@@ -478,6 +478,9 @@ async function run(name, a, api) {
       const w = Math.round(+a.width), h = Math.round(+a.height);
       if (!(w > 0 && h > 0)) throw new Error('canva_create needs width and height in px.');
       const ready = (v) => v && !v.err;
+      // The new design's tab becomes current (tab_id alone no longer switches),
+      // so a design that opens in a new tab is followed through agent.tabId.
+      api.agent.tabId = id;
       await api.exec('navigate', { url: `https://www.canva.com/design?create&width=${w}&height=${h}&units=px`, tab_id: id });
       id = api.agent.tabId;
       let d = await until(api, id, pageDesign, ready, 12000);

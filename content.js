@@ -1387,9 +1387,23 @@
   }
 
   // Trusted key path: focus the ref (if any) and start watching for changes.
+  // editable: the caller is about to paste, so something must take text —
+  // a real Ctrl+V on a page with no field focused lands on whatever page
+  // shortcut it triggers, and reports success.
   function keyPrep(t = {}) {
     if (t.ref || t.target) prepField({ ref: t.ref, target: t.target, near: t.near, nth: t.nth, clear: false, anyElement: true });
     else begin();
+    if (t.editable) {
+      // Only refuse what surely can't take a paste: nothing focused, or a
+      // button-like control. Canvas apps, custom editors and cross-origin
+      // frames keep focus on other elements and handle the paste themselves.
+      const a = deepActive();
+      const k = a && tag(a);
+      const none = !a || ((a === a.ownerDocument.body || a === a.ownerDocument.documentElement) &&
+        !a.isContentEditable && a.ownerDocument.designMode !== 'on');
+      const control = k === 'button' || k === 'select' || k === 'a' || (k === 'input' && !!INPUT_ROLE[(a.type || '').toLowerCase()] && a.type !== 'search' && a.type !== 'number');
+      if (none || control) throw new Error(`Nothing that takes text has focus on ${location.host}${control ? ` (focus is on ${describe(a)})` : ''}, so the paste would go nowhere. Pass ref or target for the field to paste into, and check this is the tab you meant.`);
+    }
     return true;
   }
 
@@ -1469,11 +1483,51 @@
 
   // ── Reading ──
 
+  // Does the text under root live partly in shadow roots or same-origin
+  // frames? innerText skips both, so pages built from web components (LMSes,
+  // Salesforce, YouTube) or framed content read as nearly empty.
+  function hasHiddenText(root) {
+    for (const el of elements(root)) {
+      if (el.shadowRoot?.childNodes.length) return true;
+      if ((el.tagName === 'IFRAME' || el.tagName === 'FRAME') && frameDoc(el)?.body?.childNodes.length) return true;
+    }
+    return false;
+  }
+
+  // innerText that also reads shadow roots (through their slots) and
+  // same-origin frames, in rendered order.
+  function deepText(root) {
+    const out = [];
+    const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'svg', 'SVG']);
+    const walk = (n) => {
+      if (n.nodeType === 3) { out.push(n.data.replace(/\s+/g, ' ')); return; }
+      if (n.nodeType === 11) { n.childNodes.forEach(walk); return; }
+      if (n.nodeType !== 1 || SKIP.has(n.tagName) || n.id === HOST_ID || MIRROR.test(n.id)) return;
+      if (n.tagName === 'BR') { out.push('\n'); return; }
+      const st = styleOf(n);
+      if (st.display === 'none') return;
+      const cell = st.display === 'table-cell';
+      const block = !cell && !st.display.startsWith('inline') && st.display !== 'contents';
+      if (block) out.push('\n');
+      if (n.tagName === 'IFRAME' || n.tagName === 'FRAME') { const d = frameDoc(n); if (d?.body) walk(d.body); }
+      else if (n.tagName === 'SLOT') { const as = n.assignedNodes({ flatten: true }); (as.length ? as : [...n.childNodes]).forEach(walk); }
+      else if (n.shadowRoot) n.shadowRoot.childNodes.forEach(walk);
+      else n.childNodes.forEach(walk);
+      if (cell) out.push('\t'); else if (block) out.push('\n');
+    };
+    walk(root);
+    return out.join('').replace(/ *\n */g, '\n').replace(/\t+\n/g, '\n');
+  }
+
+  function pageText(root) {
+    return hasHiddenText(root) ? deepText(root) : (root.innerText || '');
+  }
+
   function text({ maxChars = 15000, selector, query } = {}) {
     let root = selector ? document.querySelector(selector) : null;
     if (selector && !root) throw new Error(`No element matches ${selector}`);
     root ||= document.body;
-    let t = (root.innerText || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    let t = pageText(root).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
     const head = `${document.title} — ${location.href}`;
     if (query) return `${head}\n\n${grep(t, query, maxChars)}`;
     const total = t.length;
@@ -1508,18 +1562,52 @@
     return `${hits.length} matching line${hits.length === 1 ? '' : 's'} for "${query}"${note}:\n${out.join('\n')}`;
   }
 
+  // Text as a user perceives it: rendered text (shadow roots and frames
+  // included) plus the labels of visible controls — a "Stop response" button
+  // is often only an aria-label, which innerText never contains.
+  function onPage(txt) {
+    const want = String(txt).toLowerCase();
+    const root = document.body || document.documentElement;
+    if ((root.innerText || '').toLowerCase().includes(want)) return true;
+    for (const el of elements(root)) {
+      for (const at of ['aria-label', 'title', 'placeholder', 'alt']) {
+        const v = el.getAttribute(at);
+        if (v && v.toLowerCase().includes(want) && visible(el)) return true;
+      }
+    }
+    return hasHiddenText(root) && deepText(root).toLowerCase().includes(want);
+  }
+
+  // Waiting for something to go presumes it is there: when it isn't yet (the
+  // reply hasn't started streaming), give it a moment to show up first instead
+  // of answering "gone" at once.
+  const GONE_GRACE = 1500;
   async function waitFor({ text: txt, selector, timeout = 5000, gone = false } = {}) {
-    const present = () => (selector ? !!document.querySelector(selector) : (document.body.innerText || '').toLowerCase().includes(String(txt).toLowerCase()));
-    const test = () => present() !== !!gone;
+    const present = () => (selector ? !!document.querySelector(selector) : onPage(txt));
     const what = selector || `"${txt}"`;
-    const okMsg = gone ? `${what} is gone` : `Found ${what}`;
-    if (test()) return okMsg;
-    return new Promise((res) => {
-      const mo = new MutationObserver(() => { if (test()) end(true); });
-      const timer = setTimeout(() => end(false), Math.min(timeout, 20000));
-      function end(ok) { mo.disconnect(); clearTimeout(timer); res(ok ? okMsg : `Timed out waiting for ${what}${gone ? ' to disappear' : ''}`); }
+    const cap = Math.min(timeout, 20000);
+    const until = (want, ms) => new Promise((res) => {
+      if (present() === want) return res(true);
+      let queued = 0;
+      // Streaming pages mutate constantly: test at most every 100ms.
+      const mo = new MutationObserver(() => {
+        if (queued) return;
+        queued = setTimeout(() => { queued = 0; if (present() === want) end(true); }, 100);
+      });
+      const timer = setTimeout(() => end(present() === want), ms);
+      function end(ok) { mo.disconnect(); clearTimeout(timer); clearTimeout(queued); res(ok); }
       mo.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
     });
+    const t0 = performance.now();
+    if (!gone) {
+      if (present()) return `Found ${what} (it was already on the page when the wait began — if you meant new content, wait for text only it contains)`;
+      return (await until(true, cap)) ? `Found ${what}` : `Timed out waiting for ${what}`;
+    }
+    if (!present()) {
+      if (!(await until(true, Math.min(GONE_GRACE, cap)))) return `${what} was not on the page (it did not appear within ${GONE_GRACE / 1000}s, so there was nothing to wait out)`;
+    }
+    const left = Math.max(0, cap - (performance.now() - t0));
+    return (await until(false, left)) ? `${what} is gone` : `Timed out waiting for ${what} to disappear`;
   }
 
   function viewport() {

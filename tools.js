@@ -395,10 +395,22 @@ async function jsCdp(tabId, code) {
     expression: `(async () => { const ser = ${SER}; return ser(await (async () => ${body})()); })()`,
     awaitPromise: true, returnByValue: true, userGesture: true,
   });
-  let out = await run(`(${code}\n)`);
-  if (out.exceptionDetails && /SyntaxError/.test(out.exceptionDetails.exception?.description || '')) out = await run(`{${code}\n}`);
-  if (out.exceptionDetails) return { err: out.exceptionDetails.exception?.description || out.exceptionDetails.text };
-  return { ok: out.result?.value ?? 'undefined' };
+  return withFocus(tabId, async () => {
+    let out = await run(`(${code}\n)`);
+    if (out.exceptionDetails && /SyntaxError/.test(out.exceptionDetails.exception?.description || '')) out = await run(`{${code}\n}`);
+    if (out.exceptionDetails) return { err: out.exceptionDetails.exception?.description || out.exceptionDetails.text };
+    return { ok: out.result?.value ?? 'undefined' };
+  });
+}
+
+// Run with the page believing it has focus, as it would for a user. Without it
+// navigator.clipboard and other focus-gated APIs fail ("Document is not
+// focused") while the panel has focus, and the model clicks around the page to
+// get focus, landing on whatever control is there.
+async function withFocus(tabId, fn) {
+  const on = await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true }).then(() => true, () => false);
+  try { return await fn(); }
+  finally { if (on) cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {}); }
 }
 
 // Real clipboard + ⌘V/Ctrl+V: a trusted paste for pages that ignore synthetic
@@ -441,7 +453,7 @@ async function pasteContent(id, a = {}) {
     if (!r) throw new Error('Page is navigating; try again.');
     if (!r.unhandled) return r.text;
   }
-  await cs(id, 'keyPrep', { ref: a.ref, target: a.target, near: a.near, nth: a.nth });
+  await cs(id, 'keyPrep', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, editable: true });
   await clipboardPaste(id, html, text);
   return `Pasted ${html ? 'formatted ' : ''}text (${text.length} chars) through the clipboard` + ((await cs(id, 'settle', 80, 900)) || '');
 }
@@ -559,11 +571,13 @@ export function normalize(name, a) {
 }
 
 // ── Helpers ──
+// tab_id aims one call at another tab; it does not make that tab current
+// (only tab_switch and tab_open do). Switching here sent the next untargeted
+// paste and Enter to the wrong tab.
 async function resolveTab(a = {}) {
   if (a.tab_id != null) {
     const id = +a.tab_id;
     await chrome.tabs.get(id).catch(() => { throw new Error(`No tab ${id}. Call tabs_list.`); });
-    agent.tabId = id;
     return id;
   }
   if (agent.tabId != null) {
@@ -1101,7 +1115,7 @@ async function run(name, a) {
       if (agent.trusted && !frameIds) r = await jsCdp(id, code).catch((e) => { cdpErr = e; return null; });
       if (!r) {
         try {
-          [{ result: r } = {}] = await chrome.scripting.executeScript({
+          const inject = () => chrome.scripting.executeScript({
             target: frameIds ? { tabId: id, frameIds } : { tabId: id }, world: 'MAIN', args: [code],
             func: async (code) => {
               const ser = (v) => {
@@ -1122,6 +1136,7 @@ async function run(name, a) {
               try { return { ok: ser(await f()) }; } catch (e) { return { err: String(e?.stack || e).slice(0, 1500) }; }
             },
           });
+          [{ result: r } = {}] = await (agent.trusted ? withFocus(id, inject) : inject());
         } catch (e) { const f = friendly(e); if (f) throw f; }
         if (r?.csp && frameIds) throw new Error('That frame blocks eval (CSP); run_js without frame can still reach same-origin frames.');
         if (r?.csp) {

@@ -140,6 +140,33 @@ window.runChecks = async () => {
   });
 
   await check('get_text query finds the fact', () => has(T.text({ query: 'answer' }), '» Footer fact: the answer is 42.'));
+  await check('get_text reads shadow DOM and same-origin frames', () => has(T.text(), 'Shadow save', 'Frame button', 'Footer fact'));
+
+  await check('wait: text already on the page is flagged', async () => has(await T.waitFor({ text: 'Footer fact' }), 'already on the page'));
+  await check('wait gone: absent text is reported, not "gone"', async () =>
+    has(await T.waitFor({ text: 'No such spinner xyz', gone: true, timeout: 3000 }), 'was not on the page'));
+  await check('wait gone: matches an aria-label-only control', async () => {
+    const b = document.createElement('button');
+    b.setAttribute('aria-label', 'Stop streaming reply');
+    b.textContent = '■';
+    document.body.prepend(b);
+    setTimeout(() => b.remove(), 400);
+    const r = await T.waitFor({ text: 'Stop streaming reply', gone: true, timeout: 3000 });
+    return has(r, 'is gone');
+  });
+  await check('wait gone: waits for text that shows up late', async () => {
+    const p = document.createElement('p');
+    setTimeout(() => { p.textContent = 'Late spinner'; document.body.prepend(p); }, 300);
+    setTimeout(() => p.remove(), 900);
+    const t = performance.now();
+    const r = await T.waitFor({ text: 'Late spinner', gone: true, timeout: 3000 });
+    return (r.includes('is gone') && performance.now() - t >= 850) || { pass: false, detail: r };
+  });
+  await check('paste fallback refuses when nothing takes text', async () => {
+    document.activeElement?.blur();
+    try { T.keyPrep({ editable: true }); return { pass: false, detail: 'no error' }; }
+    catch (e) { return has(e.message, 'Nothing that takes text has focus'); }
+  });
 
   await check('modal: snapshot leads with the open dialog', async () => {
     await T.click({ target: 'Open settings' });
