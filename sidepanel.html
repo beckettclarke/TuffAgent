@@ -81,10 +81,20 @@
           <textarea id="input" rows="1" placeholder="Tell it what to do" spellcheck="false" aria-label="Message TuffAgent"></textarea>
         </div>
         <div class="composer-row">
-          <div id="tabChip" class="tab-chip" title="Current tab">
-            <i class="tab-fallback fa-sharp fa-regular fa-globe" aria-hidden="true"></i>
-            <img id="tabIcon" alt="">
-            <span id="tabTitle">No tab</span>
+          <div class="tab-scope" id="tabScope">
+            <button id="modeBtn" class="mode-btn" type="button" title="Full browser mode — click to lock to one tab" aria-label="Toggle single-tab mode" aria-pressed="false">
+              <i class="fa-sharp fa-regular fa-browsers" aria-hidden="true"></i>
+              <span id="modeLabel">All</span>
+            </button>
+            <button id="tabChip" class="tab-chip" type="button" title="Current tab">
+              <i class="tab-fallback fa-sharp fa-regular fa-globe" aria-hidden="true"></i>
+              <img id="tabIcon" alt="">
+              <span id="tabTitle">No tab</span>
+              <span id="tabBg" class="tab-bg" hidden>bg</span>
+            </button>
+            <button id="pinBtn" class="pin-btn" type="button" title="Lock to the tab you're viewing instead" aria-label="Lock to active tab" hidden>
+              <i class="fa-sharp fa-regular fa-thumbtack" aria-hidden="true"></i>
+            </button>
           </div>
           <button id="modelBtn" class="model-chip" title="Choose model" aria-label="Choose model">
             <i class="fa-sharp fa-regular fa-microchip" aria-hidden="true"></i>
@@ -188,6 +198,10 @@
         <label class="set-row">
           <i class="set-ic fa-sharp fa-regular fa-bolt" aria-hidden="true"></i><div><b>Fastest providers</b><small>Route to the lowest-latency host</small></div>
           <input type="checkbox" class="switch" id="setFast">
+        </label>
+        <label class="set-row">
+          <i class="set-ic fa-sharp fa-regular fa-lock" aria-hidden="true"></i><div><b>Single-tab mode</b><small>Lock TuffAgent to one tab so it keeps working in the background while you use other tabs</small></div>
+          <input type="checkbox" class="switch" id="setSingleTab">
         </label>
         <label class="set-row">
           <i class="set-ic fa-sharp fa-regular fa-arrow-pointer" aria-hidden="true"></i><div><b>Page highlight</b><small>Glow and cursor on pages the agent controls</small></div>

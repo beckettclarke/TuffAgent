@@ -4,16 +4,34 @@ import { CAN_DEBUG, FIREFOX } from './compat.js';
 import './keys.js';
 import { mdToHtml, htmlToText } from './docmd.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
+import { ViewRegistry, sameView, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, skippedView, validateRegion, captureOutputSize } from './visual.js';
 
 export const agent = {
   tabId: null,
   windowId: null,
   trusted: false,
   overlay: true,
+  // Single-tab mode: when set, the agent can only see and act on this tab
+  // (even while it sits in the background as the user browses other tabs).
+  lockedTabId: null,
+  lockedAt: 0,
   // What the page pill says while a tool runs (set by the panel per step).
   label: '',
   touched: new Set(),
 };
+
+export async function setLockedTab(tabId) {
+  const prev = agent.lockedTabId;
+  if (prev != null && prev !== tabId) {
+    chrome.tabs.update?.(prev, { autoDiscardable: true })?.catch?.(() => {});
+  }
+  agent.lockedTabId = tabId ?? null;
+  agent.lockedAt = tabId != null ? Date.now() : 0;
+  if (tabId != null) {
+    agent.tabId = tabId;
+    chrome.tabs.update?.(tabId, { autoDiscardable: false })?.catch?.(() => {});
+  }
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
@@ -36,7 +54,7 @@ chrome.webNavigation.onBeforeNavigate.addListener((d) => {
 chrome.webNavigation.onDOMContentLoaded.addListener(navDone);
 chrome.webNavigation.onErrorOccurred.addListener(navDone);
 chrome.webNavigation.onCompleted.addListener(navDone);
-chrome.tabs.onRemoved.addListener((id) => { navDone({ tabId: id, frameId: 0 }); nav.delete(id); agent.touched.delete(id); });
+chrome.tabs.onRemoved.addListener((id) => { navDone({ tabId: id, frameId: 0 }); nav.delete(id); agent.touched.delete(id); views.clear(id); });
 // Single-page apps change the URL without loading a page.
 const spaNav = (d) => {
   if (d.frameId !== 0) return;
@@ -52,6 +70,13 @@ const opened = [];
 chrome.tabs.onCreated.addListener((t) => {
   opened.push({ id: t.id, opener: t.openerTabId, windowId: t.windowId, at: performance.now() });
   if (opened.length > 20) opened.shift();
+});
+// Track each window's current and previous active tab so single-tab mode can
+// restore the user's focus if a background page triggers a popup/new tab.
+const activeByWin = new Map();
+chrome.tabs.onActivated?.addListener(({ tabId, windowId }) => {
+  const prev = activeByWin.get(windowId);
+  activeByWin.set(windowId, { cur: tabId, prev: prev && prev.cur !== tabId ? prev.cur : prev?.prev ?? null });
 });
 
 function navStartedSince(tabId, t0) {
@@ -109,7 +134,7 @@ function within(p, ms) {
 
 async function cs(tabId, method, ...args) {
   const target = { tabId };
-  const ov = agent.overlay ? agent.label || 'Working' : null;
+  const ov = agent.overlay && !['viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'changedContext', 'menuHas', 'elementRect'].includes(method) ? agent.label || 'Working' : null;
   // Calls that wait on purpose get their own wait on top.
   const ms = CS_TIMEOUT + (method === 'waitFor' ? Math.min(+args[0]?.timeout || 5000, 20000) : 0);
   const fx = !CAN_DEBUG;
@@ -147,9 +172,12 @@ async function cs(tabId, method, ...args) {
 
 // ── Trusted input via the DevTools protocol (opt-in; shows Chrome's debug bar) ──
 const dbg = new Set();
+// Tabs with persistent focus emulation enabled (kept active across steps for
+// background/locked tabs so menus, selections and focus don't drop between calls).
+const dbgFocus = new Set();
 // XHR/fetch requests in flight per attached tab: requestId → { at, key }.
 const inflight = new Map();
-chrome.debugger?.onDetach.addListener((s) => { dbg.delete(s.tabId); inflight.delete(s.tabId); });
+chrome.debugger?.onDetach.addListener((s) => { dbg.delete(s.tabId); dbgFocus.delete(s.tabId); inflight.delete(s.tabId); });
 
 // Things the page did on its own (dialogs it showed), reported with the next tool result.
 const notes = [];
@@ -172,6 +200,13 @@ chrome.debugger?.onEvent.addListener((src, method, p) => {
   } else if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') reqs.delete(p.requestId);
 });
 
+async function ensureBackgroundFocus(tabId) {
+  if (!CAN_DEBUG || !dbg.has(tabId) || dbgFocus.has(tabId)) return;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || (tab.active && agent.lockedTabId == null)) return;
+  await chrome.debugger.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: true })
+    .then(() => { dbgFocus.add(tabId); }, () => {});
+}
 async function attach(tabId) {
   if (!CAN_DEBUG) throw new Error('This needs the DevTools protocol, which only Chrome has. Try the plain click/type/key tools instead.');
   await chrome.debugger.attach({ tabId }, '1.3').catch((e) => { if (!/already attached/i.test(e.message)) throw e; });
@@ -180,6 +215,7 @@ async function attach(tabId) {
   // Page events answer dialogs as they open; network events let actions wait for
   // the requests they started.
   await Promise.all(['Page.enable', 'Network.enable'].map((m) => chrome.debugger.sendCommand({ tabId }, m).catch(() => {})));
+  await ensureBackgroundFocus(tabId);
 }
 async function cdp(tabId, method, params = {}) {
   if (!dbg.has(tabId)) await attach(tabId);
@@ -189,6 +225,7 @@ async function cdp(tabId, method, params = {}) {
     // Detached behind our back (onDetach doesn't fire for our own detach calls): re-attach once.
     if (!/not attached/i.test(e.message)) throw e;
     dbg.delete(tabId);
+    dbgFocus.delete(tabId);
     await attach(tabId);
     return chrome.debugger.sendCommand({ tabId }, method, params);
   }
@@ -196,14 +233,16 @@ async function cdp(tabId, method, params = {}) {
 // Attach before measuring where to click: the first attach shows Chrome's
 // debugging bar, which shrinks the viewport under the coordinates.
 async function ready(tabId) {
-  if (dbg.has(tabId)) return;
+  if (dbg.has(tabId)) { await ensureBackgroundFocus(tabId); return; }
   const first = !dbg.size;
   await attach(tabId);
   if (first) await sleep(150);
 }
 async function detach(tabId) {
+  const hadFocus = dbgFocus.delete(tabId);
   dbg.delete(tabId);
   inflight.delete(tabId);
+  if (hadFocus) await chrome.debugger?.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
   await chrome.debugger?.detach({ tabId }).catch(() => {});
 }
 // A page call timed out: if a JS dialog is what froze it, answer it.
@@ -275,7 +314,7 @@ async function settleAfter(tabId, t0, quiet = 80, cap = 700) {
   if (!inflight.has(tabId)) return (await cs(tabId, 'settle', quiet, cap)) || '';
   await cs(tabId, 'quiet', quiet, cap);
   if (await netQuiet(tabId, t0)) await cs(tabId, 'quiet', 60, cap);
-  return (await cs(tabId, 'changes')) || '';
+  return ((await cs(tabId, 'changes')) || '') + ((await cs(tabId, 'changedContext')) || '');
 }
 export async function detachAll() {
   await Promise.all([...dbg].map(detach));
@@ -341,44 +380,73 @@ async function cdpClick(tabId, x, y, clicks = 1, modifiers = 0) {
 async function cdpDrag(tabId, p, modifiers = 0, hold = 0) {
   let data = null;
   const onEv = (src, method, params) => { if (src.tabId === tabId && method === 'Input.dragIntercepted') data = params.data; };
-  chrome.debugger.onEvent.addListener(onEv);
-  await cdp(tabId, 'Input.setInterceptDrags', { enabled: true }).catch(() => {});
+  const intercept = !p.surface || !!p.draggable;
+  if (intercept) {
+    chrome.debugger.onEvent.addListener(onEv);
+    await cdp(tabId, 'Input.setInterceptDrags', { enabled: true }).catch(() => {});
+  }
+  let pressed = false, released = false, curX = p.x1, curY = p.y1;
+  const dispatchMove = async (x, y, extra) => {
+    const pending = mouseEv(tabId, 'mouseMoved', x, y, extra);
+    const slow = await Promise.race([pending.then(() => false), sleep(120).then(() => true)]);
+    if (slow) await Promise.race([cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 1, optimizeForSpeed: true }).catch(() => {}), sleep(500)]);
+    return pending;
+  };
   try {
-    await mouseEv(tabId, 'mouseMoved', p.x1, p.y1, { modifiers });
+    await dispatchMove(p.x1, p.y1, { modifiers });
+    pressed = true;
     await mouseEv(tabId, 'mousePressed', p.x1, p.y1, { button: 'left', buttons: 1, clickCount: 1, modifiers });
-    await sleep(Math.min(Math.max(+hold || 0, 40), 3000));
+    const holdMs = p.surface ? Math.min(Math.max(+hold || 0, 20), 3000) : Math.min(Math.max(+hold || 0, 40), 3000);
+    await sleep(holdMs);
     // A small first move: pointer sortables (dnd-kit, react-beautiful-dnd) only
     // start dragging past an activation distance, and need a beat to pick up.
-    const len = Math.hypot(p.x2 - p.x1, p.y2 - p.y1) || 1;
-    await mouseEv(tabId, 'mouseMoved', p.x1 + (p.x2 - p.x1) / len * 6, p.y1 + (p.y2 - p.y1) / len * 6, { button: 'left', buttons: 1, modifiers });
-    await sleep(50);
-    const steps = Math.max(8, Math.min(30, Math.round(len / 25)));
+    const len = Math.hypot(p.x2 - p.x1, p.y2 - p.y1);
+    if (len > 6) {
+      curX = p.x1 + (p.x2 - p.x1) / len * 6; curY = p.y1 + (p.y2 - p.y1) / len * 6;
+      await dispatchMove(curX, curY, { button: 'left', buttons: 1, clickCount: 1, modifiers });
+      await sleep(p.surface ? 18 : 35);
+    }
+    const steps = len === 0 ? 0 : p.surface ? Math.max(6, Math.min(18, Math.round(len / 35))) : Math.max(8, Math.min(26, Math.round(len / 28)));
+    const stepMs = p.surface ? 8 : 12;
     const at = (i) => [p.x1 + (p.x2 - p.x1) * i / steps, p.y1 + (p.y2 - p.y1) * i / steps];
     let i = 1;
     for (; i <= steps && !data; i++) {
       const [x, y] = at(i);
-      await mouseEv(tabId, 'mouseMoved', x, y, { button: 'left', buttons: 1, modifiers });
-      await sleep(16);
+      if (len > 6 && Math.hypot(x - p.x1, y - p.y1) <= 6) continue;
+      curX = x; curY = y;
+      await dispatchMove(x, y, { button: 'left', buttons: 1, clickCount: 1, modifiers });
+      await sleep(stepMs);
     }
     if (!data) {
       // Hover at the destination so the library settles on its drop position.
-      await mouseEv(tabId, 'mouseMoved', p.x2, p.y2, { button: 'left', buttons: 1, modifiers });
-      await sleep(150);
+      if (curX !== p.x2 || curY !== p.y2) {
+        curX = p.x2; curY = p.y2;
+        await dispatchMove(p.x2, p.y2, { button: 'left', buttons: 1, clickCount: 1, modifiers });
+      }
+      await sleep(p.surface ? 35 : 90);
       await mouseEv(tabId, 'mouseReleased', p.x2, p.y2, { button: 'left', buttons: 0, clickCount: 1, modifiers });
+      released = true;
       return null;
     }
     const drag = (type, x, y) => cdp(tabId, 'Input.dispatchDragEvent', { type, x, y, data, modifiers });
-    await drag('dragEnter', ...at(i - 1));
-    for (; i <= steps; i++) { await drag('dragOver', ...at(i)); await sleep(16); }
+    await drag('dragEnter', curX, curY);
+    for (; i <= steps; i++) { const [x, y] = at(i); curX = x; curY = y; await drag('dragOver', x, y); await sleep(stepMs); }
     await drag('dragOver', p.x2, p.y2);
-    await sleep(60);
+    await sleep(50);
     let res = 'dropped';
     await drag('drop', p.x2, p.y2).catch(() => { res = 'refused'; });
     await mouseEv(tabId, 'mouseReleased', p.x2, p.y2, { button: 'left', buttons: 0, clickCount: 1, modifiers });
+    released = true;
     return res;
   } finally {
-    chrome.debugger.onEvent.removeListener(onEv);
-    await cdp(tabId, 'Input.setInterceptDrags', { enabled: false }).catch(() => {});
+    if (pressed && !released) {
+      if (data) await cdp(tabId, 'Input.dispatchDragEvent', { type: 'dragCancel', x: curX, y: curY, data, modifiers }).catch(() => {});
+      await mouseEv(tabId, 'mouseReleased', curX, curY, { button: 'left', buttons: 0, clickCount: 1, modifiers }).catch(() => {});
+    }
+    if (intercept) {
+      chrome.debugger.onEvent.removeListener(onEv);
+      await cdp(tabId, 'Input.setInterceptDrags', { enabled: false }).catch(() => {});
+    }
   }
 }
 
@@ -408,17 +476,17 @@ async function jsCdp(tabId, code) {
 // focused") while the panel has focus, and the model clicks around the page to
 // get focus, landing on whatever control is there.
 async function withFocus(tabId, fn) {
+  if (dbgFocus.has(tabId)) return fn();
   const on = await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true }).then(() => true, () => false);
   try { return await fn(); }
-  finally { if (on) cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {}); }
+  finally { if (on && !dbgFocus.has(tabId)) cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {}); }
 }
 
 // Real clipboard + ⌘V/Ctrl+V: a trusted paste for pages that ignore synthetic
 // ones. Focus emulation lets the page write the clipboard while the panel has focus.
 async function clipboardPaste(tabId, html, text) {
   if (!CAN_DEBUG) return clipboardPasteFirefox(tabId, html, text);
-  await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
-  try {
+  return withFocus(tabId, async () => {
     const items = { 'text/plain': text, ...(html ? { 'text/html': html } : {}) };
     const out = await cdp(tabId, 'Runtime.evaluate', {
       expression: `navigator.clipboard.write([new ClipboardItem(Object.fromEntries(Object.entries(${JSON.stringify(items)}).map(([t, v]) => [t, new Blob([v], { type: t })])))]).then(() => 1)`,
@@ -426,9 +494,7 @@ async function clipboardPaste(tabId, html, text) {
     });
     if (out.exceptionDetails) throw new Error('Clipboard write failed: ' + (out.exceptionDetails.exception?.description || out.exceptionDetails.text));
     await cdpKeys(tabId, MAC ? 'Meta+v' : 'Control+v');
-  } finally {
-    cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
-  }
+  });
 }
 
 // Firefox: write the clipboard from the panel, then paste with the page's own
@@ -562,6 +628,16 @@ export function normalize(name, a) {
     if (a.ref != null) a.ref = normRef(a.ref);
     if (a.to_ref != null) a.to_ref = normRef(a.to_ref);
   }
+  if (name === 'drag' || name === 'drag_paths') {
+    if (a.hold == null && a.hold_ms != null) a.hold = a.hold_ms;
+    if (a.from && typeof a.from === 'object' && a.x == null && a.y == null) { a.x = a.from.x; a.y = a.from.y; delete a.from; }
+    if (a.to && typeof a.to === 'object' && a.to_x == null && a.to_y == null) { a.to_x = a.to.x; a.to_y = a.to.y; delete a.to; }
+    if (Array.isArray(a.paths)) {
+      a.paths = a.paths.map((p) => (p && typeof p === 'object' && !Array.isArray(p)
+        ? { ...p, ...(p.ref != null ? { ref: normRef(p.ref) } : {}), ...(p.to_ref != null ? { to_ref: normRef(p.to_ref) } : {}) }
+        : p));
+    }
+  }
   if (name === 'type') a.text ??= a.value ?? a.content ?? a.input;
   if (name === 'navigate' || name === 'tab_open') a.url ??= a.href ?? a.link;
   if (name === 'key') a.keys ??= a.key ?? a.combo;
@@ -575,6 +651,17 @@ export function normalize(name, a) {
 // (only tab_switch and tab_open do). Switching here sent the next untargeted
 // paste and Enter to the wrong tab.
 async function resolveTab(a = {}) {
+  if (agent.lockedTabId != null) {
+    const id = agent.lockedTabId;
+    if (a.tab_id != null && +a.tab_id !== id) {
+      throw new Error(`Single-tab mode is active: TuffAgent can only access its locked tab [${id}].`);
+    }
+    await chrome.tabs.get(id).catch(() => {
+      throw new Error('The locked tab was closed. Pin another tab or switch to Full browser mode.');
+    });
+    agent.tabId = id;
+    return id;
+  }
   if (a.tab_id != null) {
     const id = +a.tab_id;
     await chrome.tabs.get(id).catch(() => { throw new Error(`No tab ${id}. Call tabs_list.`); });
@@ -619,25 +706,56 @@ async function tabReady(tabId) {
 // After an input action: if it opened a tab or kicked off a navigation, wait
 // for the new document and hand back a fresh snapshot — saves the model a
 // round trip, and keeps it from acting on a tab it has left.
-async function afterAction(tabId, t0, text) {
+async function afterAction(tabId, t0, text, state = null) {
   if (!navStartedSince(tabId, t0)) await sleep(0);
-  const born = opened.filter((o) => o.at >= t0 && o.id !== tabId && (o.opener === tabId || o.windowId === agent.windowId));
+  const locked = agent.lockedTabId != null;
+  const born = opened.filter((o) => o.at >= t0 && o.id !== tabId && (locked ? o.opener === tabId : (o.opener === tabId || o.windowId === agent.windowId)));
   if (born.length) {
     for (const o of born) opened.splice(opened.indexOf(o), 1);
     const o = born[born.length - 1];
+    if (locked) {
+      // Single-tab mode: never leave the locked tab or steal focus from the user.
+      // Restore the user's foreground tab if Chrome activated the popup, close
+      // the spawned tab, and navigate the locked tab to its URL instead.
+      const t0Tab = await chrome.tabs.get(o.id).catch(() => null);
+      if (t0Tab?.active) {
+        const prev = activeByWin.get(t0Tab.windowId)?.prev;
+        if (prev && prev !== o.id && prev !== tabId) chrome.tabs.update(prev, { active: true }).catch(() => {});
+      }
+      let nextUrl = t0Tab?.url || t0Tab?.pendingUrl || '';
+      if (!/^https?:/i.test(nextUrl)) {
+        await Promise.race([tabReady(o.id), sleep(1500)]);
+        const t1Tab = await chrome.tabs.get(o.id).catch(() => null);
+        nextUrl = t1Tab?.url || t1Tab?.pendingUrl || nextUrl;
+      }
+      await chrome.tabs.remove(o.id).catch(() => {});
+      if (/^https?:/i.test(nextUrl)) {
+        const wait = loaded(tabId);
+        await chrome.tabs.update(tabId, { url: nextUrl });
+        await wait;
+        if (state) { state.navigated = true; state.tabId = tabId; }
+        const now = await chrome.tabs.get(tabId).catch(() => null);
+        return `${text}\nOpened link in this locked tab → ${now?.title || ''} — ${now?.url || nextUrl}` + (await quickSnapshot(tabId));
+      }
+      return `${text}\n(Blocked a popup/new tab in single-tab mode.)`;
+    }
+    if (state) state.newTab = o.id;
     await tabReady(o.id);
     const t = await chrome.tabs.get(o.id).catch(() => null);
     if (t) {
-      if (!t.active) return `${text}\nOpened a background tab [${t.id}] ${t.title || ''} — ${t.url || t.pendingUrl || ''} (tab_switch to use it).`;
+      if (!t.active) { if (state) state.backgroundTab = o.id; return `${text}\nOpened a background tab [${t.id}] ${t.title || ''} — ${t.url || t.pendingUrl || ''} (tab_switch to use it).`; }
       agent.tabId = t.id;
+      if (state) state.tabId = t.id;
       return `${text}\nOpened a new tab [${t.id}] ${t.title || ''} — ${t.url || t.pendingUrl || ''} (now the current tab; the old one is [${tabId}]).` +
         (await quickSnapshot(t.id));
     }
   }
   if (!navStartedSince(tabId, t0)) {
     const spa = nav.get(tabId)?.spa;
+    if (spa && spa.at >= t0 && state) state.navigated = true;
     return spa && spa.at >= t0 ? `${text}\nURL changed → ${spa.url}` : text;
   }
+  if (state) { state.navigated = true; state.tabId = tabId; }
   await waitNav(tabId);
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   return `${text}\nPage navigated → ${tab?.title || ''} — ${tab?.url || ''}` + (await quickSnapshot(tabId));
@@ -662,6 +780,311 @@ function blobToDataURL(blob) {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
 }
 
+// ── Viewport captures and coordinate identity ──
+const views = new ViewRegistry(8);
+const DETAIL = {
+  fast: { width: 640, quality: 50, encode: 0.5 },
+  normal: { width: 1440, quality: 88, encode: 0.85 },
+  high: { width: 2048, quality: 95, encode: 0.92 },
+};
+
+async function bitmap(url) {
+  return createImageBitmap(await (await fetch(url)).blob());
+}
+
+export async function captureView(tabId, a = {}) {
+  const id = tabId ?? await resolveTab(a);
+  const detail = DETAIL[a.detail] ? a.detail : 'normal';
+  const spec = DETAIL[detail];
+  const tab = await chrome.tabs.get(id);
+  if (!tab.active && CAN_DEBUG) await ready(id);
+  const prep = await cs(id, 'capturePrep', { labels: a.labels !== false });
+  if (!prep) throw new Error('Page is navigating; no viewport capture was taken.');
+  const vp = prep.vp;
+  let crop = null;
+  if (a.crop) {
+    const x = Math.max(0, +a.crop.x || 0), y = Math.max(0, +a.crop.y || 0);
+    const w = Math.min(+a.crop.w || 0, vp.w - x), h = Math.min(+a.crop.h || 0, vp.h - y);
+    if (!(w > 0 && h > 0)) throw new Error('The requested surface is outside the capturable viewport.');
+    crop = { x, y, w, h };
+  }
+  let raw;
+  const c0 = performance.now();
+  try {
+    if (!tab.active) {
+      if (CAN_DEBUG) {
+        const shot = await cdp(id, 'Page.captureScreenshot', { format: 'jpeg', quality: spec.quality, fromSurface: true });
+        raw = `data:image/jpeg;base64,${shot.data}`;
+      } else {
+        if (typeof chrome.tabs.captureTab !== 'function') throw new Error('This browser cannot capture an inactive tab without changing focus.');
+        raw = await chrome.tabs.captureTab(id, { format: 'jpeg', quality: spec.quality });
+      }
+    } else {
+      try { raw = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: spec.quality }); }
+      catch (e) {
+        if (!CAN_DEBUG) throw e;
+        const shot = await cdp(id, 'Page.captureScreenshot', { format: 'jpeg', quality: spec.quality, fromSurface: true });
+        raw = `data:image/jpeg;base64,${shot.data}`;
+      }
+    }
+  } finally { await cs(id, 'captureDone').catch(() => {}); }
+  const captureMs = performance.now() - c0;
+  const e0 = performance.now();
+  const bmp = await bitmap(raw);
+  const origin = crop || { x: 0, y: 0, w: vp.w || bmp.width, h: vp.h || bmp.height };
+  const rx = origin.x * bmp.width / vp.w, ry = origin.y * bmp.height / vp.h;
+  const rw = origin.w * bmp.width / vp.w, rh = origin.h * bmp.height / vp.h;
+  const { w, h } = captureOutputSize(rw, rh, { originW: origin.w, specWidth: spec.width, detail, cropped: !!crop });
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+  if (crop && w > rw * 1.5 && ctx) ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(bmp, rx, ry, rw, rh, 0, 0, w, h);
+  bmp.close();
+  const image = await blobToDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: spec.encode }));
+  const encodeMs = performance.now() - e0;
+  const scale = { x: origin.w / w, y: origin.h / h };
+  const entry = views.add({ tabId: id, url: prep.url || tab.url || '', documentId: prep.documentId, layout: prep.layout,
+    viewport: vp, scroll: prep.scroll, width: w, height: h, scale, origin: crop ? { x: origin.x, y: origin.y } : null }, image);
+  const cropText = crop ? ` Crop origin (${crop.x}, ${crop.y}), ${crop.w}×${crop.h} CSS pixels; after scaling add that origin to obtain viewport coordinates.` : '';
+  const head = `${a.initial ? 'Initial visual page context' : crop ? 'Area screenshot' : 'Screenshot'} of ${tab.title} — view_id ${entry.view_id}; ${w}×${h} image, ${vp.w}×${vp.h} CSS viewport, DPR ${vp.dpr}; scroll (${Math.round(prep.scroll.x)}, ${Math.round(prep.scroll.y)}).${cropText} ` +
+    `For image-space input use view_id ${entry.view_id}; multiply image x/y by (${scale.x.toFixed(4)}, ${scale.y.toFixed(4)})${crop ? ' and add the crop origin' : ''} to obtain CSS viewport coordinates.`;
+  return {
+    text: `${head}${prep.legend ? `\nTagged elements:\n${prep.legend}` : ''}`,
+    image, imageText: head, view: entry, view_id: entry.view_id,
+    metrics: { view_mode: detail, view_id: entry.view_id, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) },
+    label: `Captured view ${entry.view_id}`,
+  };
+}
+
+export async function initialView({ tabId, vision = true } = {}) {
+  const id = tabId ?? await resolveTab();
+  let detected = null;
+  try { detected = await cs(id, 'autoView'); } catch {}
+  if (vision && detected?.visual) {
+    try {
+      const shot = await captureView(id, { detail: 'normal', labels: true, initial: true });
+      return { ...shot, visual: true, text: `${shot.text}\nCanvas detection: ${detected.reason}. Use this supplied view instead of a discovery screenshot.` };
+    } catch {}
+  }
+  try {
+    const s = await cs(id, 'snapshot', { mode: 'all', maxChars: 10000, wait: true });
+    return { visual: !!detected?.visual, text: `Initial page context (rendered text and controls):\n${s || 'Page is still navigating.'}` };
+  } catch (e) { return { visual: !!detected?.visual, text: `Initial page context unavailable: ${e.message}` }; }
+}
+
+async function pixelEvidence(before, after, regions) {
+  if (!before?.image || !after?.image || !sameView(before, after) || before.width !== after.width || before.height !== after.height) return null;
+  try {
+    const [a, b] = await Promise.all([bitmap(before.image), bitmap(after.image)]);
+    const w = Math.max(1, Math.min(after.width, 320));
+    const h = Math.max(1, Math.round(after.height * (w / after.width)));
+    const sx = w / after.width, sy = h / after.height;
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(a, 0, 0, w, h); const old = ctx.getImageData(0, 0, w, h).data;
+    ctx.drawImage(b, 0, 0, w, h); const now = ctx.getImageData(0, 0, w, h).data;
+    a.close(); b.close();
+    let boxes = regions?.length ? regions.map((p) => ({
+      x: Math.max(0, Math.floor((p.x - 64) / after.scale.x * sx)), y: Math.max(0, Math.floor((p.y - 64) / after.scale.y * sy)),
+      w: Math.min(w, Math.ceil(128 / after.scale.x * sx)), h: Math.min(h, Math.ceil(128 / after.scale.y * sy)),
+    })) : [{ x: 0, y: 0, w, h }];
+    boxes = boxes.map((r) => ({ ...r, w: Math.min(r.w, w - r.x), h: Math.min(r.h, h - r.y) })).filter((r) => r.w > 0 && r.h > 0);
+    let samples = 0, changed = 0, delta = 0;
+    for (const r of boxes) {
+      const stride = Math.max(1, Math.floor(Math.sqrt(r.w * r.h / 2048)));
+      for (let y = r.y; y < r.y + r.h; y += stride) for (let x = r.x; x < r.x + r.w; x += stride) {
+        const i = (y * w + x) * 4;
+        const d = (Math.abs(old[i] - now[i]) + Math.abs(old[i + 1] - now[i + 1]) + Math.abs(old[i + 2] - now[i + 2])) / 3;
+        samples++; delta += d; if (d > 18) changed++;
+      }
+    }
+    if (!samples) return null;
+    const mean = delta / samples, fraction = changed / samples;
+    return { changed: fraction > 0.02 || (fraction > 0.005 && mean > 2), mean_delta: +mean.toFixed(2), changed_fraction: +fraction.toFixed(4) };
+  } catch { return null; }
+}
+
+async function finishView(id, a, { spatial = false, surface = false, baseline = null, regions = null, settleMs = 0 } = {}) {
+  const mode = a.view || 'auto';
+  if (mode === 'none') {
+    const skipped = skippedView(regions || []);
+    return { text: `\nscreenshotSkipped=true; pixel_changed=null${surface ? '; application outcome unknown without structural or visual evidence' : ''}`, metrics: { view_mode: mode, view_id: null, settle_ms: settleMs, pixel_changed: null }, skipped };
+  }
+  if (mode === 'compact' || (mode === 'auto' && !spatial)) return { text: '', metrics: { view_mode: mode, settle_ms: settleMs, pixel_changed: null } };
+  const shot = await captureView(id, { detail: 'normal', labels: true });
+  const pixel = await pixelEvidence(baseline, shot.view, regions);
+  const diagnostic = pixel == null ? 'null (no compatible baseline)' : `${pixel.changed} (mean delta ${pixel.mean_delta}, changed fraction ${pixel.changed_fraction})`;
+  const unchangedNote = pixel?.changed === false ? '\nNote: pixel_changed=false — visual surface did not change (may have hit a pan/zoom limit or missed target).' : '';
+  return {
+    text: `${unchangedNote}\n\nFresh view:\n${shot.text}\npixel_changed: ${diagnostic}. Pixels are diagnostic only, not proof of application success.`,
+    image: shot.image, imageText: shot.imageText, view_id: shot.view_id,
+    metrics: { ...shot.metrics, view_mode: mode, settle_ms: settleMs, pixel_changed: pixel?.changed ?? null },
+    pixel,
+  };
+}
+
+async function refuseWithView(id, e) {
+  if (!['NO_VIEW', 'STALE_VIEW', 'AMBIGUOUS_VIEW'].includes(e.code)) throw e;
+  try {
+    const shot = await captureView(id, { detail: 'normal', labels: true });
+    e.message += `\nFresh view ${shot.view_id} follows. Re-measure explicitly against this new view_id; no input was sent.`;
+    e.image = shot.image; e.imageText = shot.imageText; e.metrics = shot.metrics;
+  } catch {}
+  throw e;
+}
+
+async function prepareCoordinates(id, a) {
+  const options = validateViewArgs(a);
+  const hasPoint = a.x != null || a.y != null;
+  if (options.space === 'image' && !hasPoint) throw visualError('INVALID_ARGUMENT', 'space:"image" requires coordinate input.');
+  if (!hasPoint && options.view_id == null) return { a, options, baseline: views.latest(id), view: null };
+  try {
+    const meta = await cs(id, 'viewMeta');
+    const view = coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta });
+    const mapped = hasPoint ? { ...a, ...mapPoint(a, view, options.space, meta) } : { ...a };
+    return { a: mapped, options, meta, view, baseline: view || views.latest(id, meta) };
+  } catch (e) { return refuseWithView(id, e); }
+}
+
+async function prepareDrag(id, a) {
+  const options = validateViewArgs(a);
+  const from = a.x != null || a.y != null, to = a.to_x != null || a.to_y != null, offset = a.dx != null || a.dy != null;
+  if (options.space === 'image' && !from && !to && !offset) throw visualError('INVALID_ARGUMENT', 'space:"image" requires a coordinate endpoint or offset.');
+  const measured = from || to || (offset && options.space === 'image');
+  if (!measured && options.view_id == null) return { a, options, baseline: views.latest(id), view: null };
+  try {
+    const meta = await cs(id, 'viewMeta');
+    const view = coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta });
+    const mapped = { ...a };
+    if (from) Object.assign(mapped, mapPoint(a, view, options.space, meta));
+    if (to) {
+      const p = mapPoint({ x: a.to_x, y: a.to_y }, view, options.space, meta);
+      mapped.to_x = p.x; mapped.to_y = p.y;
+    }
+    if (options.space === 'image' && (a.dx != null || a.dy != null)) {
+      if (!view) throw visualError('NO_VIEW', 'Image-space drag offsets need a retained view.');
+      if (a.dx != null) mapped.dx = +a.dx * view.scale.x;
+      if (a.dy != null) mapped.dy = +a.dy * view.scale.y;
+    }
+    return { a: mapped, options, meta, view, baseline: view || views.latest(id, meta) };
+  } catch (e) { return refuseWithView(id, e); }
+}
+
+function inputBasis(prepared) {
+  const v = prepared.view;
+  return v ? `\nInput view_id ${v.view_id}; image-to-CSS scale (${v.scale.x.toFixed(4)}, ${v.scale.y.toFixed(4)}).` : '';
+}
+
+async function clickBurst(id, a, burst, t0) {
+  const tab = await chrome.tabs.get(id);
+  if (packsForUrl(tab.url).some((p) => p.id === 'gdocs' || p.id === 'canva')) throw visualError('UNSUPPORTED_BURST', 'Semantic document/design editors require their dedicated tools; no input was sent.');
+  if (agent.trusted) await ready(id);
+  let meta, view, points;
+  try {
+    meta = await cs(id, 'viewMeta');
+    view = coordinateView(views, { tabId: id, view_id: burst.view_id, space: burst.space, meta });
+    points = burst.points.map((p) => mapPoint(p, view, burst.space, meta));
+  } catch (e) { return refuseWithView(id, e); }
+  const checked = await cs(id, 'burstPoints', { points });
+  if (!checked) throw new Error('Page is navigating; no burst input was sent.');
+  const baseline = view || views.latest(id, meta);
+  const clicks = Math.max(1, Math.min(3, +a.clicks || 1));
+  let settleMs;
+  if (agent.trusted) {
+    for (const p of checked) await cdpClick(id, p.x, p.y, clicks, mouseMods(a.modifiers));
+    settleMs = await cs(id, 'paintSettle', burst.settle_ms);
+  } else {
+    const r = await cs(id, 'clickBurst', { points: checked, clicks, modifiers: a.modifiers, settle_ms: burst.settle_ms, validated: true });
+    settleMs = r.settleMs;
+  }
+  const state = { tabId: id };
+  let text = await afterAction(id, t0, `Clicked ${checked.length} independent canvas point${checked.length === 1 ? '' : 's'} in one burst (input basis ${burst.space}).`, state) + inputBasis({ view });
+  const finalId = state.tabId || id;
+  const out = await finishView(finalId, { ...a, view: burst.view }, { spatial: true, surface: true, baseline, regions: checked, settleMs });
+  const pixel = out.pixel?.changed ?? null;
+  text += `\nBurst points (pixel outcome is for the whole burst, not individual clicks):\n${checked.map((p) => `  (${p.x}, ${p.y}) — pixel_changed=${pixel}`).join('\n')}`;
+  return { text: text + out.text, image: out.image, imageText: out.imageText, metrics: { ...out.metrics, input_view_id: view?.view_id ?? null, input_scale: view?.scale || null }, label: `Clicked ${checked.length} canvas points` };
+}
+
+async function repeatedClick(id, a, repeat, prepared, t0) {
+  let text, settleMs = 0;
+  if (agent.trusted) {
+    const p = await cs(id, 'point', a);
+    if (!p) throw new Error('Page is navigating; no repeated click was sent.');
+    if (p.surface) throw new Error('repeat is only for ordinary DOM controls; use measured surface actions instead.');
+    if (p.popup || p.covered) throw new Error('repeat needs one uncovered control with no open popup; use a single click first.');
+    for (let i = 0; i < repeat; i++) {
+      if (i) await sleep(35);
+      try {
+        const q = i ? await cs(id, 'point', a) : p;
+        if (!q || q.surface || q.popup || q.covered) throw new Error('The control moved, became covered, or is no longer an ordinary DOM target.');
+        await cdpClick(id, q.x, q.y, 1, mouseMods(a.modifiers));
+      } catch (e) { throw new Error(`Repeated click stopped after ${i} of ${repeat} completed; the current click may have received input and was not retried. ${e.message}`); }
+      if (navStartedSince(id, t0)) throw new Error(`Repeated click stopped after ${i + 1} of ${repeat} because navigation started; no completed click was retried.`);
+    }
+    const q0 = performance.now();
+    const diff = await settleAfter(id, t0);
+    settleMs = Math.round(performance.now() - q0);
+    text = `Clicked ${p.desc} ${repeat} times` + diff;
+  } else {
+    const r = await cs(id, 'clickRepeat', { ...a, repeat });
+    text = r.text; settleMs = r.settleMs;
+  }
+  const state = { tabId: id };
+  text = await afterAction(id, t0, text, state);
+  const out = await finishView(state.tabId || id, a, { spatial: false, surface: false, baseline: prepared.baseline, settleMs });
+  return { text: text + inputBasis(prepared) + out.text, image: out.image, imageText: out.imageText, metrics: out.metrics, label: firstLine(text) };
+}
+
+async function dragPathBurst(id, a, burst, t0) {
+  const tab = await chrome.tabs.get(id);
+  if (packsForUrl(tab.url).some((p) => p.id === 'gdocs' || p.id === 'canva')) throw visualError('UNSUPPORTED_BURST', 'Semantic document/design editors require their dedicated tools; no input was sent.');
+  if (agent.trusted) await ready(id);
+  let meta, view, paths;
+  try {
+    meta = await cs(id, 'viewMeta');
+    const usesCoords = burst.paths.some((p) => p.x != null || p.to_x != null);
+    view = usesCoords || burst.view_id != null || burst.space === 'image'
+      ? coordinateView(views, { tabId: id, view_id: burst.view_id, space: burst.space, meta })
+      : views.latest(id, meta);
+    paths = burst.paths.map((p) => {
+      const out = {};
+      if (p.ref != null) out.ref = p.ref;
+      else { const from = mapPoint(p, view, burst.space, meta); out.x = from.x; out.y = from.y; }
+      if (p.to_ref != null) out.to_ref = p.to_ref;
+      else { const to = mapPoint({ x: p.to_x, y: p.to_y }, view, burst.space, meta); out.to_x = to.x; out.to_y = to.y; }
+      return out;
+    });
+  } catch (e) { return refuseWithView(id, e); }
+  const checked = await cs(id, 'dragBurstPoints', { paths });
+  if (!checked) throw new Error('Page is navigating; no drag-path input was sent.');
+  const baseline = view || views.latest(id, meta), texts = [];
+  let settleMs = 0;
+  if (agent.trusted) {
+    for (let i = 0; i < checked.length; i++) {
+      const p = checked[i];
+      try {
+        const before = i ? await cs(id, 'surfaceState', p.x1, p.y1) : p.vectorBefore;
+        await cdpDrag(id, p, mouseMods(a.modifiers), a.hold);
+        texts.push(`Dragged ${p.desc}${await cs(id, 'surfaceDone', before, p.x1, p.y1) || ''}`);
+      } catch (e) { throw new Error(`Drag burst stopped after ${i} of ${checked.length} completed; the current path may have received input and was not retried. ${e.message}`); }
+      if (navStartedSince(id, t0)) throw new Error(`Drag burst stopped after ${i + 1} of ${checked.length} because navigation started; no completed path was retried.`);
+    }
+    settleMs = await cs(id, 'paintSettle', burst.settle_ms);
+  } else {
+    const r = await cs(id, 'dragBurst', { paths: checked, hold: a.hold, modifiers: a.modifiers, settle_ms: burst.settle_ms, validated: true });
+    texts.push(...r.texts); settleMs = r.settleMs;
+  }
+  const state = { tabId: id };
+  let text = await afterAction(id, t0, `Executed ${checked.length} independent surface drag path${checked.length === 1 ? '' : 's'} in one burst.\n${texts.join('\n')}`, state) + inputBasis({ view });
+  const regions = checked.flatMap((p) => [{ x: p.x1, y: p.y1 }, { x: p.x2, y: p.y2 }]);
+  const out = await finishView(state.tabId || id, { ...a, view: burst.view }, { spatial: true, surface: true, baseline, regions, settleMs });
+  const pixel = out.pixel?.changed ?? null;
+  text += `\nWhole-burst pixel_changed=${pixel}; this is diagnostic and not proof of individual connections.`;
+  return { text: text + out.text, image: out.image, imageText: out.imageText,
+    metrics: { ...out.metrics, input_view_id: view?.view_id ?? null, input_scale: view?.scale || null }, label: `Dragged ${checked.length} surface paths` };
+}
+
 function fmtTab(t, cur) {
   const flags = [t.id === cur ? 'current' : '', t.active ? 'active' : '', t.pinned ? 'pinned' : '', t.audible ? 'audible' : '', t.groupId > 0 ? `group:${t.groupId}` : '']
     .filter(Boolean).join(',');
@@ -678,12 +1101,17 @@ const ago = (ms) => {
 
 // ── Tool schema (kept terse: every token here is latency) ──
 const ref = { type: 'string', description: 'Element ref from read_page/find, e.g. "e12"' };
-const tabId = { type: 'integer', description: 'Target tab (default: current tab)' };
+const tabId = { type: 'integer', description: 'Only when targeting another tab; omit for the current tab' };
 // Every element tool can aim by label instead of ref.
 const target = { type: 'string', description: 'Instead of ref: the element\'s visible label, e.g. "Add to cart"' };
 const near = { type: 'string', description: 'With target: pick the match nearest this text (same row, card or list item), e.g. a product or person name' };
 const nth = { type: 'integer', description: 'With target: which of several equal matches, in page order (1 = first)' };
 const aimBy = { ref, target, near, nth };
+const spatialView = {
+  space: { type: 'string', enum: ['css', 'image'], description: 'Coordinate basis (default css); image requires view_id' },
+  view_id: { type: 'integer', description: 'Positive id of the measured viewport capture' },
+  view: { type: 'string', enum: ['auto', 'full', 'compact', 'none'], description: 'Fresh view after the action (default auto; pass "full" on DOM controls that update a canvas)' },
+};
 const fn = (name, description, properties = {}, required = []) => ({
   type: 'function',
   function: { name, description, parameters: { type: 'object', properties, required } },
@@ -714,17 +1142,24 @@ export const TOOLS = [
     tab_id: tabId,
   }),
   fn('get_text', 'Plain text of the page (reading/summarizing). With query: only the lines that mention it, with context — fastest way to find a fact on a long page.', {
-    query: { type: 'string', description: 'Words to look for' },
+    query: { type: 'string', description: 'Words to look for; all terms must match one line by default' },
+    any: { type: 'boolean', description: 'Explicitly allow partial-term matches when no line contains every term' },
     selector: { type: 'string', description: 'Limit to an element' },
     max_chars: { type: 'integer' },
     tab_id: tabId,
   }),
   fn('find', 'Find elements by visible text/label. Returns refs. Query with the label words themselves ("Playfair Display"), not a description.', { query: { type: 'string' }, tab_id: tabId }, ['query']),
-  fn('click', 'Click an element by ref, or by its visible label (target, plus near/nth to pick among repeats), or a CSS selector. x/y only for canvas content with no element; it snaps to the control at that point. Result lists what appeared or changed (menus, dialogs, messages) with refs.', {
+  fn('click', 'Click by ref, visible label (target plus near/nth), selector, or viewport x/y. image-space coordinates require view_id. Canvas clicks return a fresh view; pass view:"full" on DOM buttons that update a canvas (e.g. zoom). For 1–20 independent canvas points, use click_points.', {
     ...aimBy, selector: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' },
+    ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400, description: 'Optional canvas delay; omit for fast two-frame paint settle' },
+    repeat: { type: 'integer', minimum: 2, maximum: 20, description: 'Repeat one uncovered ordinary DOM control with one shared settle (e.g. zoom out); not for coordinates/canvas' },
     clicks: { type: 'integer', description: '2 = double-click, 3 = triple-click (selects a paragraph)' },
     modifiers: { type: 'string', description: 'Held keys, e.g. "shift" to extend a selection, "meta" to open a link in a background tab' }, tab_id: tabId,
   }),
+  fn('click_points', 'Click 1–20 independent known canvas points in one burst (one validation, settle, and final view). Never use for dependent actions or semantic editors.', {
+    points: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] } },
+    ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400 }, clicks: { type: 'integer' }, modifiers: { type: 'string' }, tab_id: tabId,
+  }, ['points']),
   fn('type', 'Type text in one go. Into a field (ref or target), replacing its text unless clear=false; without one, at the current caret/focus without clearing (rich editors like Google Docs — click into them first). Date/time inputs take their value format (2025-03-14, 13:30); a <select> picks the matching option.', {
     ...aimBy, selector: { type: 'string' }, text: { type: 'string' },
     clear: { type: 'boolean' }, submit: { type: 'boolean', description: 'Press Enter after' }, tab_id: tabId,
@@ -739,24 +1174,46 @@ export const TOOLS = [
   fn('menu', 'Click through a menu path by visible labels in one call, e.g. ["Format","Paragraph styles","Title"]. Opens menus and submenus in order; returns what is on screen after the last click.', {
     path: { type: 'array', items: { type: 'string' } }, tab_id: tabId,
   }, ['path']),
-  fn('drag', 'Drag an element (ref/target, or x/y) to another (to_ref/to_target), a point (to_x/to_y), or by an offset (dx/dy: sliders, resizing, panning). Real drag-and-drop for kanban cards, sortable lists, file trees; also plain mouse drags to select text or table cells. Reports whether the item moved.', {
+  fn('drag', 'Drag from a required start (ref/target, or x/y) to a destination (to_ref/to_target, to_x/to_y, or dx/dy for sliders, resizing, panning). Sortable results include the full order.', {
     ...aimBy, x: { type: 'number' }, y: { type: 'number' },
     to_ref: { type: 'string' }, to_target: { type: 'string', description: 'Destination\'s visible label (a column title, list item, drop zone)' },
     to_near: { type: 'string', description: 'With to_target: the match nearest this text' },
-    to_x: { type: 'number' }, to_y: { type: 'number' }, dx: { type: 'number' }, dy: { type: 'number' },
+    to_x: { type: 'number' }, to_y: { type: 'number' }, dx: { type: 'number' }, dy: { type: 'number' }, ...spatialView,
+    settle_ms: { type: 'integer', minimum: 0, maximum: 400 },
     to_position: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'], description: 'Where on the destination to drop (default center). top/bottom drops before/after an item in a list.' },
     hold: { type: 'integer', description: 'Ms to hold the press before moving, for long-press-to-drag UIs' },
     modifiers: { type: 'string' }, tab_id: tabId,
   }),
-  fn('scroll', 'Scroll the page (or the scrollable area under center); the result shows what is on screen after. ref/target alone brings it into view; with direction scrolls inside that element (lists, sidebars, dialogs).', {
+  fn('drag_paths', 'Execute 1–20 independent surface drag strokes in one burst (e.g. wiring all flowchart connectors at once). Validates every endpoint before one shared settle and final view. Each path is {x,y,to_x,to_y} or {ref,to_ref}/{ref,to_x,to_y}.', {
+    paths: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, to_x: { type: 'number' }, to_y: { type: 'number' }, ref: { type: 'string' }, to_ref: { type: 'string' } } } },
+    ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400 }, hold: { type: 'integer' }, modifiers: { type: 'string' }, tab_id: tabId,
+  }, ['paths']),
+  fn('reorder', 'Reorder one visible sortable list with sequential drags. Pass every direct child ref in the desired final order. Validates the complete plan first, stops on failure, and returns the actual full order.', {
+    order: { type: 'array', minItems: 2, maxItems: 20, items: { type: 'string' } }, tab_id: tabId,
+  }, ['order']),
+  fn('scroll', 'Scroll the page or a scrollable container; pass find:"text" to scan a long or virtualized list/feed until that text appears and return its visible controls with refs. x/y set the wheel centre in CSS coordinates. Spatial views include a fresh screenshot.', {
     direction: { type: 'string', enum: ['down', 'up', 'top', 'bottom', 'left', 'right'] },
     amount: { type: 'integer', description: 'Pixels (default ~1 screen)' },
-    ...aimBy, tab_id: tabId,
+    find: { type: 'string', description: 'Scroll through the page or scrollable container until this text appears (fast for virtualized lists/feeds)' },
+    x: { type: 'number' }, y: { type: 'number' },
+    ...aimBy, ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400 }, tab_id: tabId,
   }),
   fn('hover', 'Hover an element (menus, tooltips).', { ...aimBy, x: { type: 'number' }, y: { type: 'number' }, tab_id: tabId }),
   fn('select_option', 'Choose an option in a native <select> (ref/target is the select or its label).', { ...aimBy, value: { type: 'string', description: 'Option value or label' }, tab_id: tabId }, ['value']),
-  fn('screenshot', 'Capture the viewport. Clickable elements are boxed and tagged with their refs (listed in the result) — click those by ref. Edge rulers mark every 100px for x/y.', {
-    labels: { type: 'boolean', description: 'Ref tags and rulers (default true)' }, tab_id: tabId,
+  fn('screenshot', 'Capture the viewport or a zoomed-in area screenshot (without modifying the page). Pass region:[x,y,w,h] (CSS viewport box) or ref/target/selector to crop and zoom cleanly into a small region, map label, or canvas detail. detail fast = 640px/JPEG-50 for checks, normal = 1440px for aiming (default), high = up to 2048px for tiny details. Do not repeat after an action that returned a full view.', {
+    labels: { type: 'boolean', description: 'Ref tags and rulers (default true for full viewport, false for cropped area)' },
+    detail: { type: 'string', enum: ['fast', 'normal', 'high'] },
+    region: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4, description: 'Optional [x, y, w, h] CSS viewport box to crop and zoom into' },
+    ...aimBy, selector: { type: 'string' }, tab_id: tabId,
+  }),
+  fn('surface_inspect', 'Inspect one visible canvas or labelled SVG without exploratory run_js. info returns exact CSS viewport mapping, canvas top colors, and SVG groups/texts/shapes/paths with CSS centers (css.cx/cy). components returns shape_counts, by_color breakdown (rgb + per-shape counts; touching shapes are flagged as "compound"), and classified components. scan finds row/column pixel runs. Pass region:[x,y,w,h] with view:"full" for a zoomed-in crop of that exact surface region.', {
+    operation: { type: 'string', enum: ['info', 'colors', 'components', 'scan'], description: 'Default info (inferred as components when color/min_area is given)' },
+    ...aimBy, selector: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' },
+    region: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4, description: 'Optional [x, y, w, h] surface pixel box; default whole surface' },
+    color: { type: 'array', items: { type: 'integer' }, minItems: 3, maxItems: 3, description: 'Target [r,g,b]; omit in components/scan for non-background pixels' },
+    tolerance: { type: 'integer', minimum: 0, maximum: 255 }, min_area: { type: 'integer', minimum: 1 }, min_count: { type: 'integer', minimum: 1 },
+    limit: { type: 'integer', minimum: 1, maximum: 24 },
+    view: { type: 'string', enum: ['none', 'full'], description: 'Default none' }, detail: { type: 'string', enum: ['fast', 'normal', 'high'] }, tab_id: tabId,
   }),
   fn('run_js', 'Run JavaScript in the page (main world). Expression or statements; use `return` for statements. Async ok. Returns JSON.', {
     code: { type: 'string' }, frame: { type: 'string', description: 'Run inside an iframe: part of its URL/host (cross-origin ok)' }, tab_id: tabId,
@@ -784,11 +1241,40 @@ export const TOOLS = [
   }),
 ];
 
+// Benchmark-targeted tools kept in the codebase but turned off by default so
+// agent performance reflects general real-world capabilities.
+export const DISABLED_TOOLS = new Set([
+  'surface_inspect', 'drag_paths', 'reorder',
+]);
+
+// Browser-wide tools hidden and blocked in single-tab mode.
+export const BROWSER_ONLY_TOOLS = new Set([
+  'tabs_list', 'tab_open', 'tab_switch', 'tab_close', 'tab_group',
+  'bookmarks', 'history_search',
+]);
+
+function stripTabId(tool) {
+  const props = tool.function?.parameters?.properties;
+  if (!props || !('tab_id' in props)) return tool;
+  const { tab_id, ...rest } = props;
+  const req = tool.function.parameters.required?.filter((k) => k !== 'tab_id');
+  return {
+    ...tool,
+    function: {
+      ...tool.function,
+      parameters: { ...tool.function.parameters, properties: rest, ...(req ? { required: req } : {}) },
+    },
+  };
+}
+
 // Core tools, plus site packs (e.g. Google Docs) only when active.
-export const toolsFor = (vision, packIds = []) => [
-  ...(vision ? TOOLS : TOOLS.filter((t) => t.function.name !== 'screenshot')),
-  ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => p.tools),
-];
+export const toolsFor = (vision, packIds = [], { singleTab = false } = {}) => {
+  const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name));
+  const core = vision ? enabled : enabled.filter((t) => t.function.name !== 'screenshot');
+  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => p.tools)];
+  if (!singleTab) return all;
+  return all.filter((t) => !BROWSER_ONLY_TOOLS.has(t.function.name)).map(stripTabId);
+};
 
 // Short label while a tool runs.
 export function preLabel(name, a = {}) {
@@ -806,13 +1292,17 @@ export function preLabel(name, a = {}) {
     case 'get_text': return 'Reading text';
     case 'find': return `Finding ${q(a.query)}`;
     case 'click': return `Clicking${at}`;
+    case 'click_points': return `Clicking ${a.points?.length || ''} canvas points`;
     case 'type': return `Typing ${q(a.text)}`;
-    case 'drag': return `Dragging${at}${a.to_target ? ` to ${q(a.to_target)}` : ''}`;
+    case 'drag': return a.paths ? `Dragging ${a.paths.length} surface paths` : `Dragging${at}${a.to_target ? ` to ${q(a.to_target)}` : ''}`;
+    case 'drag_paths': return `Dragging ${a.paths?.length || ''} surface paths`;
+    case 'reorder': return `Reordering ${a.order?.length || ''} items`;
     case 'key': return `Pressing ${a.keys}`;
-    case 'scroll': return (a.ref || a.target) && !a.direction ? 'Scrolling into view' : `Scrolling ${a.direction || 'down'}`;
+    case 'scroll': return a.find ? `Scrolling to ${q(a.find)}` : (a.ref || a.target) && !a.direction ? 'Scrolling into view' : `Scrolling ${a.direction || 'down'}`;
     case 'hover': return `Hovering${at}`;
     case 'select_option': return `Selecting ${q(a.value)}`;
-    case 'screenshot': return 'Taking screenshot';
+    case 'screenshot': return a.region || a.ref || a.target || a.selector ? 'Capturing area screenshot' : 'Taking screenshot';
+    case 'surface_inspect': return `Inspecting ${a.operation || 'surface'}`;
     case 'run_js': return 'Running JavaScript';
     case 'bookmarks': return { search: `Searching bookmarks ${q(a.query)}`, recent: 'Recent bookmarks', tree: 'Reading bookmarks', create: `Bookmarking ${q(a.title)}`, remove: 'Removing bookmark' }[a.action] || 'Bookmarks';
     case 'history_search': return a.query ? `Searching history ${q(a.query)}` : 'Recent history';
@@ -838,6 +1328,12 @@ export async function exec(name, a = {}) {
 let opens = 0;
 async function run(name, a) {
   const t0 = performance.now();
+  if (DISABLED_TOOLS.has(name)) {
+    throw new Error(`"${name}" is currently disabled.`);
+  }
+  if (agent.lockedTabId != null && BROWSER_ONLY_TOOLS.has(name)) {
+    throw new Error(`"${name}" is unavailable in single-tab mode. Work only within the locked tab.`);
+  }
   switch (name) {
     case 'tabs_list': {
       const tabs = await chrome.tabs.query({});
@@ -926,7 +1422,7 @@ async function run(name, a) {
 
     case 'get_text': {
       const id = await resolveTab(a);
-      const s = await cs(id, 'text', { maxChars: a.max_chars || 15000, selector: a.selector, query: a.query });
+      const s = await cs(id, 'text', { maxChars: a.max_chars || 15000, selector: a.selector, query: a.query, any: !!a.any });
       const tab = await chrome.tabs.get(id);
       return { text: s ?? 'Page is navigating; try again.', label: `Read text of ${hostOf(tab.url)}` };
     }
@@ -939,50 +1435,127 @@ async function run(name, a) {
     }
 
     case 'click': {
+      const burst = validateBurstArgs(a), repeat = validateRepeatArgs(a);
       const id = await resolveTab(a);
-      let text;
+      if (burst.points) return clickBurst(id, a, burst, t0);
+      if (agent.trusted) await ready(id);
+      const prepared = await prepareCoordinates(id, a);
+      a = prepared.a;
+      if (repeat > 1) return repeatedClick(id, a, repeat, prepared, t0);
+      let text, surface = false, settleMs = 0;
+      const singleTab = agent.lockedTabId != null;
       if (agent.trusted) {
-        await ready(id);
-        let p = await cs(id, 'point', a);
+        let p = await cs(id, 'point', { ...a, singleTab });
         if (!p) throw new Error('Page is navigating; try again.');
         if (p.popup) {
           // An open list or menu sits on the target: close it rather than click through it.
           await cdpKeys(id, 'Escape');
           await cs(id, 'quiet', 60, 400);
-          p = await cs(id, 'point', a);
+          p = await cs(id, 'point', { ...a, singleTab });
           if (!p) throw new Error('Page is navigating; try again.');
           if (p.popup) throw new Error(`${p.desc}: an open list or menu (${p.popup}) covers it and Escape did not close it. Pick an option in it or close it first.`);
           p.desc += ' (closed an open list that covered it)';
         }
+        surface = p.surface;
         if (p.covered) {
           // Every spot of the element is under something else (a banner, an overlay):
           // a real click would land on that, so send the click to the element itself.
-          text = await cs(id, 'click', a) ?? 'Clicked (page navigated)';
+          const r = await cs(id, 'click', { ...a, singleTab, report: true, settle_ms: prepared.options.settle_ms });
+          text = typeof r === 'object' ? r.text : r ?? 'Clicked (page navigated)';
+          if (typeof r === 'object') settleMs = r.settleMs;
         } else {
           await cdpClick(id, p.x, p.y, Math.max(1, Math.min(3, +a.clicks || (a.double ? 2 : 1))), mouseMods(a.modifiers));
-          text = `Clicked ${p.desc}` + await settleAfter(id, t0);
+          if (surface) settleMs = await cs(id, 'paintSettle', prepared.options.settle_ms);
+          const q0 = performance.now();
+          const diff = surface ? '' : await settleAfter(id, t0);
+          if (!surface) settleMs = Math.round(performance.now() - q0);
+          text = `Clicked ${p.desc}` + diff;
         }
       } else {
-        text = (await cs(id, 'click', a)) ?? 'Clicked (page navigated)';
+        const r = await cs(id, 'click', { ...a, singleTab, report: true, settle_ms: prepared.options.settle_ms });
+        text = typeof r === 'object' ? r.text : r ?? 'Clicked (page navigated)';
+        if (typeof r === 'object') { surface = r.surface; settleMs = r.settleMs; }
       }
-      text = await afterAction(id, t0, text);
-      return { text: text + await selectionNote(id), label: firstLine(text).replace(/ \((warning|\d+ matches|no exact match|closed an open).*$/, '') };
+      const state = { tabId: id };
+      text = await afterAction(id, t0, text, state);
+      const finalId = state.tabId || id;
+      const out = await finishView(finalId, a, { spatial: prepared.options.space === 'image' || a.x != null || surface, surface, baseline: prepared.baseline, regions: a.x != null ? [{ x: a.x, y: a.y }] : null, settleMs });
+      return { text: text + inputBasis(prepared) + out.text + await selectionNote(finalId), image: out.image, imageText: out.imageText,
+        metrics: { ...out.metrics, input_view_id: prepared.view?.view_id ?? null, input_scale: prepared.view?.scale || null },
+        label: firstLine(text).replace(/ \((warning|\d+ matches|no exact match|closed an open).*$/, '') };
+    }
+
+    case 'click_points': {
+      const burst = validateBurstArgs(a);
+      if (!burst.points) throw visualError('INVALID_ARGUMENT', 'click_points requires points (1–20 coordinates).');
+      const id = await resolveTab(a);
+      return clickBurst(id, a, burst, t0);
+    }
+
+    case 'drag_paths': {
+      const burst = validateDragPathsArgs(a);
+      if (!burst.paths) throw visualError('INVALID_ARGUMENT', 'drag_paths requires paths (1–20 surface strokes).');
+      const id = await resolveTab(a);
+      return dragPathBurst(id, a, burst, t0);
     }
 
     case 'drag': {
+      if (a.paths != null && DISABLED_TOOLS.has('drag_paths')) {
+        throw new Error('"drag_paths" is currently disabled. Execute drags individually with drag.');
+      }
+      const burst = validateDragPathsArgs(a);
       const id = await resolveTab(a);
-      let text;
+      if (burst.paths) return dragPathBurst(id, a, burst, t0);
+      if (agent.trusted) await ready(id);
+      const prepared = await prepareDrag(id, a);
+      a = prepared.a;
+      let text, surface = false, settleMs = 0;
       if (agent.trusted) {
-        await ready(id);
         const p = await cs(id, 'dragPoints', a);
         if (!p) throw new Error('Page is navigating; try again.');
+        surface = p.surface;
         const how = await cdpDrag(id, p, mouseMods(a.modifiers), a.hold);
         const note = how === 'dropped' ? ' (drag-and-drop: dropped)' : how === 'refused' ? ' (drag-and-drop: target did not accept the drop)' : '';
-        const diff = await settleAfter(id, t0, 100, 900);
-        text = `Dragged ${p.desc}${note}${(await cs(id, 'dragDone', p.desc, diff)) || ''}` + diff;
-      } else text = (await cs(id, 'drag', a)) ?? 'Dragged (page navigated)';
-      text = await afterAction(id, t0, text);
-      return { text: text + await selectionNote(id), label: firstLine(text) };
+        if (surface) {
+          settleMs = await cs(id, 'paintSettle', prepared.options.settle_ms);
+          const vecNote = !DISABLED_TOOLS.has('drag_paths') ? (await cs(id, 'surfaceDone', p.vectorBefore, p.x1, p.y1) || '') : '';
+          text = `Dragged ${p.desc}${note}${vecNote}`;
+        } else {
+          const q0 = performance.now();
+          const diff = await settleAfter(id, t0, a._reorder ? 50 : 100, a._reorder ? 400 : 900);
+          settleMs = Math.round(performance.now() - q0);
+          text = `Dragged ${p.desc}${note}${(await cs(id, 'dragDone', p.desc, diff)) || ''}` + diff;
+        }
+      } else {
+        const r = await cs(id, 'drag', { ...a, report: true, settle_ms: prepared.options.settle_ms, vectorEvidence: !DISABLED_TOOLS.has('drag_paths') });
+        text = typeof r === 'object' ? r.text : r ?? 'Dragged (page navigated)';
+        if (typeof r === 'object') { surface = r.surface; settleMs = r.settleMs; }
+      }
+      const state = { tabId: id };
+      text = await afterAction(id, t0, text, state);
+      const finalId = state.tabId || id;
+      const out = await finishView(finalId, a, { spatial: a.x != null || a.to_x != null || surface, surface, baseline: prepared.baseline,
+        regions: a.x != null && a.to_x != null ? [{ x: a.x, y: a.y }, { x: a.to_x, y: a.to_y }] : null, settleMs });
+      return { text: text + inputBasis(prepared) + out.text + await selectionNote(finalId), image: out.image, imageText: out.imageText,
+        metrics: { ...out.metrics, input_view_id: prepared.view?.view_id ?? null, input_scale: prepared.view?.scale || null }, label: firstLine(text) };
+    }
+
+    case 'reorder': {
+      const id = await resolveTab(a);
+      if (agent.trusted) await ready(id);
+      const plan = await cs(id, 'reorderPlan', { order: a.order });
+      if (!plan) throw new Error('Page is navigating; no reorder input was sent.');
+      if (!plan.operations.length) return { text: `List already matches the requested order.${plan.before}`, label: 'List order already correct' };
+      let done = 0;
+      for (const op of plan.operations) {
+        try { await run('drag', { ...op, view: 'none', _reorder: true }); done++; }
+        catch (e) {
+          const current = await cs(id, 'reorderStatus', plan.first_ref).catch(() => '');
+          throw new Error(`Reorder stopped after ${done} of ${plan.operations.length} planned drags; completed work was not repeated. ${e.message}${current}`);
+        }
+      }
+      const current = await cs(id, 'reorderStatus', plan.first_ref);
+      return { text: `Reordered list with ${done} sequential drag${done === 1 ? '' : 's'}; verify this measured final order:${current}`, label: `Reordered ${a.order.length} items` };
     }
 
     case 'type': {
@@ -1051,10 +1624,31 @@ async function run(name, a) {
     }
 
     case 'scroll': {
+      validateViewArgs(a);
       const id = await resolveTab(a);
-      const s = await cs(id, 'scroll', a);
+      if (agent.trusted && (a.x != null || a.y != null || a.view_id != null)) await ready(id);
+      const prepared = await prepareCoordinates(id, a);
+      a = prepared.a;
+      let s = await cs(id, 'scroll', { ...a, wheelProbe: true, wheelFallback: !agent.trusted, deferSurface: agent.trusted, settle_ms: prepared.options.settle_ms });
       if (s == null) throw new Error('Page is navigating; try again.');
-      return { text: s, label: firstLine(s).replace(/;.*$/, '') };
+      let settleMs = s.settleMs || 0;
+      if (agent.trusted && s.surface) {
+        if (!s.moved) {
+          await ready(id);
+          const dir = a.direction || 'down';
+          const amount = +a.amount || Math.round((prepared.meta?.viewport?.h || 800) * 0.85);
+          const delta = dir === 'top' || dir === 'bottom' ? 10000 : amount;
+          const deltaX = dir === 'left' ? -delta : dir === 'right' ? delta : 0;
+          const deltaY = dir === 'up' || dir === 'top' ? -delta : dir === 'down' || dir === 'bottom' ? delta : 0;
+          await mouseEv(id, 'mouseWheel', s.x, s.y, { deltaX, deltaY });
+          s.text += `\nSent a trusted wheel to the canvas at (${s.x}, ${s.y}); pixel evidence is diagnostic, not proof of scrolling.`;
+        }
+        settleMs = await cs(id, 'paintSettle', prepared.options.settle_ms);
+      }
+      const spatial = a.x != null || s.surface;
+      const out = await finishView(id, a, { spatial, surface: s.surface, baseline: prepared.baseline, settleMs });
+      return { text: s.text + inputBasis(prepared) + out.text, image: out.image, imageText: out.imageText,
+        metrics: { ...out.metrics, input_view_id: prepared.view?.view_id ?? null, input_scale: prepared.view?.scale || null }, label: firstLine(s.text).replace(/;.*$/, '') };
     }
 
     case 'hover': {
@@ -1065,7 +1659,11 @@ async function run(name, a) {
         const p = await cs(id, 'point', { ...a, hover: true });
         if (!p) throw new Error('Page is navigating; try again.');
         await mouseEv(id, 'mouseMoved', p.x, p.y, {});
-        s = `Hovered ${p.desc}` + await settleAfter(id, t0);
+        const diff = await settleAfter(id, t0);
+        const hint = p.menuTrigger && !/\n\n(New on screen|Changed):/.test(diff)
+          ? '\n(No submenu appeared on hover — if it opens on click, try click or menu.)'
+          : '';
+        s = `Hovered ${p.desc}` + diff + hint;
       } else s = await cs(id, 'hover', a);
       return { text: s, label: firstLine(s) };
     }
@@ -1077,26 +1675,37 @@ async function run(name, a) {
     }
 
     case 'screenshot': {
+      const reg = validateRegion(a.region);
+      const hasEl = ['ref', 'target', 'selector'].some((k) => a[k] != null);
+      if (reg && hasEl) throw visualError('INVALID_ARGUMENT', 'screenshot cannot combine region with ref/target/selector.');
       const id = await resolveTab(a);
-      const tab = await chrome.tabs.get(id);
-      if (!tab.active) { await chrome.tabs.update(id, { active: true }); await sleep(150); }
-      const prep = await cs(id, 'capturePrep', { labels: a.labels !== false }).catch(() => null);
-      const vp = prep?.vp;
-      let raw;
-      try { raw = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 85 }); }
-      finally { if (prep) cs(id, 'captureDone').catch(() => {}); }
-      const bmp = await createImageBitmap(await (await fetch(raw)).blob());
-      const w = Math.min(vp?.w || bmp.width, 1280, bmp.width);
-      const h = Math.round(bmp.height * (w / bmp.width));
-      const canvas = new OffscreenCanvas(w, h);
-      canvas.getContext('2d').drawImage(bmp, 0, 0, w, h);
-      const image = await blobToDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 }));
-      const k = vp ? vp.w / w : 1;
-      return {
-        text: `Screenshot of ${tab.title} (${w}×${h}). ` + (Math.abs(k - 1) < 0.01 ? 'Image pixels = viewport coords for click x/y.' : `Multiply image coords by ${k.toFixed(3)} for click x/y.`) +
-          (prep?.legend ? `\nTagged elements:\n${prep.legend}` : ''),
-        image, label: 'Took screenshot',
-      };
+      let crop = reg;
+      if (!crop && hasEl) {
+        crop = await cs(id, 'elementRect', a);
+        if (!crop) throw new Error('Page is navigating; no area screenshot was taken.');
+      }
+      const labels = a.labels != null ? a.labels !== false : !crop;
+      return captureView(id, { ...a, crop, labels });
+    }
+
+    case 'surface_inspect': {
+      const id = await resolveTab(a);
+      const info = await cs(id, 'surfaceInspect', a);
+      if (!info) throw new Error('Page is navigating; no surface was inspected.');
+      let text = clip(JSON.stringify(info), 12000), image, imageText, metrics;
+      if (a.view === 'full') {
+        const crop = info.region && info.scale
+          ? {
+            x: info.rect.x + info.region.x * info.scale.x,
+            y: info.rect.y + info.region.y * info.scale.y,
+            w: info.region.w * info.scale.x,
+            h: info.region.h * info.scale.y,
+          }
+          : info.rect;
+        const shot = await captureView(id, { detail: a.detail || 'normal', labels: false, crop });
+        text += `\n\n${shot.text}`; image = shot.image; imageText = shot.imageText; metrics = shot.metrics;
+      }
+      return { text, image, imageText, metrics, label: `Inspected ${info.kind} (${a.operation || 'info'})` };
     }
 
     case 'run_js': {
@@ -1195,7 +1804,9 @@ async function run(name, a) {
     }
 
     case 'downloads': {
-      const list = await chrome.downloads.search({ orderBy: ['-startTime'], limit: Math.max(1, Math.min(+a.limit || 10, 50)) });
+      const q = { orderBy: ['-startTime'], limit: Math.max(1, Math.min(+a.limit || 10, 50)) };
+      if (agent.lockedTabId != null && agent.lockedAt) q.startedAfter = new Date(agent.lockedAt).toISOString();
+      const list = await chrome.downloads.search(q);
       return { text: list.map(fmtDownload).join('\n') || 'No downloads.', label: `Found ${list.length} download${list.length === 1 ? '' : 's'}` };
     }
 
@@ -1223,12 +1834,25 @@ async function run(name, a) {
         if (!p) throw new Error('Page is navigating; try again.');
         const used = p.desc.match(/ \(no exact match for .*\)$/);
         if (used) notes.push(used[0]);
+        const last = i === path.length - 1;
         if (agent.trusted) {
           await mouseEv(id, 'mouseMoved', p.x, p.y, {});
-          await cdpClick(id, p.x, p.y);
-        } else await cs(id, 'click', { ref: p.ref });
+          let openedByHover = false;
+          if (!last) {
+            await cs(id, 'quiet', 50, 200);
+            openedByHover = !!(await cs(id, 'menuHas', { label: path[i + 1] }));
+          }
+          if (!openedByHover) await cdpClick(id, p.x, p.y);
+        } else {
+          let openedByHover = false;
+          if (!last) {
+            await cs(id, 'hover', { ref: p.ref, fast: true });
+            openedByHover = !!(await cs(id, 'menuHas', { label: path[i + 1] }));
+          }
+          if (!openedByHover) await cs(id, 'click', { ref: p.ref });
+        }
         // Submenus open on hover/click; wait until the DOM settles before the next label.
-        diff = i === path.length - 1 ? await settleAfter(id, t0, 60, 700) : (await cs(id, 'settle', 60, 450)) || '';
+        diff = last ? await settleAfter(id, t0, 60, 700) : (await cs(id, 'settle', 60, 450)) || '';
       }
       const text = `Clicked ${path.join(' › ')}${notes.length ? notes.join('') : ''}` + diff;
       return { text: await afterAction(id, t0, text), label: `Clicked ${clip(path.join(' › '), 70)}` };

@@ -83,6 +83,14 @@ window.runChecks = async () => {
     const r = await T.click({ target: 'I agree to the terms' });
     return $('#agree').checked ? has(r, 'Changed', 'checked') : { pass: false, detail: 'not checked:\n' + r };
   });
+  await check('click: bounded DOM repeat executes every click with one result', async () => {
+    const r = await T.clickRepeat({ target: 'Zoom out', repeat: 4 });
+    return $('#repeatCount').textContent === '4' ? has(r, '4 times') : { pass: false, detail: r.text };
+  });
+  await check('click: major DOM replacement returns current page context', async () => {
+    const r = await T.click({ target: 'Replace app' });
+    return has(r, 'Page context after major update', 'New application heading', 'New control 6');
+  });
   await check('click: coordinates snap to a tiny button', async () => {
     $('#tiny').scrollIntoView({ block: 'center' });
     const r = $('#tiny').getBoundingClientRect();
@@ -140,6 +148,12 @@ window.runChecks = async () => {
   });
 
   await check('get_text query finds the fact', () => has(T.text({ query: 'answer' }), '» Footer fact: the answer is 42.'));
+  await check('get_text query omits partial matches unless any is explicit', () => {
+    const strict = T.text({ query: 'Footer missing' });
+    const partial = T.text({ query: 'Footer missing', any: true });
+    if (!strict.includes('No line contains every query term') || strict.includes('» Footer fact')) return { pass: false, detail: strict };
+    return has(partial, 'explicit any:true', '» Footer fact');
+  });
   await check('get_text reads shadow DOM and same-origin frames', () => has(T.text(), 'Shadow save', 'Frame button', 'Footer fact'));
 
   await check('wait: text already on the page is flagged', async () => has(await T.waitFor({ text: 'Footer fact' }), 'already on the page'));
@@ -178,7 +192,21 @@ window.runChecks = async () => {
   await check('drag: pointer sortable reorders and is verified', async () => {
     const r = await T.drag({ target: 'Alpha', to_target: 'Gamma', to_position: 'bottom' });
     const order = [...document.querySelectorAll('#sortable li')].map((l) => l.textContent).join(',');
-    return order === 'Beta,Gamma,Alpha' ? has(r, 'moved') : { pass: false, detail: order + '\n' + r };
+    return order === 'Beta,Gamma,Alpha' ? has(r, 'moved', 'List order', 'Beta', 'Gamma', 'Alpha') : { pass: false, detail: order + '\n' + r };
+  });
+  await check('reorder: validates the full desired order and reports the measured result', async () => {
+    const ref = (name) => T.point({ target: name }).desc.match(/^\[(e\d+)\]/)?.[1];
+    const plan = T.reorderPlan({ order: [ref('Alpha'), ref('Beta'), ref('Gamma')] });
+    if (plan.operations.length !== 1) return { pass: false, detail: JSON.stringify(plan) };
+    await T.drag(plan.operations[0]);
+    const order = [...document.querySelectorAll('#sortable li')].map((l) => l.textContent).join(',');
+    return order === 'Alpha,Beta,Gamma' ? has(T.reorderStatus(ref('Alpha')), 'Alpha', 'Beta', 'Gamma') : { pass: false, detail: order };
+  });
+  await check('reorder: incomplete lists are refused before input', async () => {
+    const ref = (name) => T.point({ target: name }).desc.match(/^\[(e\d+)\]/)?.[1];
+    const before = [...document.querySelectorAll('#sortable li')].map((l) => l.textContent).join(',');
+    try { T.reorderPlan({ order: [ref('Alpha'), ref('Beta')] }); return { pass: false, detail: 'no error' }; }
+    catch (e) { return [...document.querySelectorAll('#sortable li')].map((l) => l.textContent).join(',') === before ? has(e.message, 'every visible direct child') : { pass: false, detail: 'list changed' }; }
   });
   await check('drag: HTML5 drag-and-drop', async () => {
     $('#native').scrollIntoView({ block: 'center' });
@@ -201,12 +229,146 @@ window.runChecks = async () => {
     return $('#frame').contentDocument.querySelector('button').textContent === 'Frame clicked';
   });
 
+  await check('canvas: dominant application canvas selects initial visual context', async () => {
+    $('#pad').scrollIntoView({ block: 'center' });
+    const r = T.autoView();
+    return r.visual === true || { pass: false, detail: JSON.stringify(r) };
+  });
+  await check('canvas: complete burst is validated before any input', async () => {
+    const r = $('#pad').getBoundingClientRect();
+    padEvents.length = 0;
+    try { await T.clickBurst({ points: [{ x: r.left + 20, y: r.top + 20 }, { x: -1, y: 20 }] }); return { pass: false, detail: 'no error' }; }
+    catch (e) { return padEvents.length === 0 ? has(e.message, 'outside', 'no input was sent') : { pass: false, detail: 'input fired before validation completed' }; }
+  });
+  await check('canvas: one pointer sequence per burst point and one aggregate settle', async () => {
+    const r = $('#pad').getBoundingClientRect();
+    padEvents.length = 0;
+    const started = performance.now();
+    const result = await T.clickBurst({ points: [{ x: r.left + 30, y: r.top + 30 }, { x: r.left + 70, y: r.top + 50 }], settle_ms: 35 });
+    const elapsed = performance.now() - started;
+    const n = (type) => padEvents.filter((e) => e.type === type).length;
+    return n('pointerdown') === 2 && n('pointerup') === 2 && n('click') === 2 && result.settleMs >= 30 && elapsed >= 30 ? true :
+      { pass: false, detail: JSON.stringify({ events: padEvents, result, elapsed }) };
+  });
+  await check('surface inspect: canvas mapping, colors, components and scan are measured', async () => {
+    const info = T.surfaceInspect({ selector: '#pad' });
+    const colors = T.surfaceInspect({ selector: '#pad', operation: 'colors' });
+    const components = T.surfaceInspect({ selector: '#pad', operation: 'components', color: [51, 102, 204], tolerance: 0, min_area: 20 });
+    const inferred = T.surfaceInspect({ selector: '#pad', color: [51, 102, 204], tolerance: 0, min_area: 20 });
+    const scan = T.surfaceInspect({ selector: '#pad', operation: 'scan', color: [51, 102, 204], tolerance: 0 });
+    return info.kind === 'canvas' && info.intrinsic.w === 640 && Array.isArray(info.colors) && info.colors.length >= 1 &&
+      colors.colors[0].rgb.join(',') === '255,255,255' && components.count === 2 && inferred.count === 2 &&
+      components.shape_counts?.square === 2 && components.components[0].css?.x > 0 &&
+      scan.columns.length === 2 && scan.rows.length === 2 ? true :
+      { pass: false, detail: JSON.stringify({ info, colors, components, scan }) };
+  });
+  await check('surface inspect: invalid regions fail without changing the canvas', async () => {
+    const before = T.surfaceInspect({ selector: '#pad', operation: 'components', color: [51, 102, 204], tolerance: 0 }).count;
+    const arrOk = T.surfaceInspect({ selector: '#pad', operation: 'colors', region: [0, 0, 100, 100] }).colors.length >= 1;
+    try { T.surfaceInspect({ selector: '#pad', operation: 'colors', region: { x: 630, y: 0, w: 20, h: 20 } }); return { pass: false, detail: 'no error' }; }
+    catch (e) { return arrOk && T.surfaceInspect({ selector: '#pad', operation: 'components', color: [51, 102, 204], tolerance: 0 }).count === before ? has(e.message, 'must fit') : { pass: false, detail: 'canvas changed' }; }
+  });
+  await check('canvas: adaptive paint settle is bounded and explicit delay is honored', async () => {
+    let started = performance.now();
+    await T.paintSettle();
+    const adaptive = performance.now() - started;
+    started = performance.now();
+    await T.paintSettle(30);
+    const explicit = performance.now() - started;
+    return adaptive < 500 && explicit >= 25 && explicit < 300 || { pass: false, detail: JSON.stringify({ adaptive, explicit }) };
+  });
+  await check('SVG: a connector drag reports structural evidence, not a false movement failure', async () => {
+    $('#vectorPad').scrollIntoView({ block: 'center' });
+    const a = $('#vectorStart').getBoundingClientRect(), b = $('#vectorEnd').getBoundingClientRect();
+    const before = a.x;
+    const r = await T.drag({ x: a.x + a.width / 2, y: a.y + a.height / 2, to_x: b.x + b.width / 2, to_y: b.y + b.height / 2, report: true });
+    return r.surface === true && $('#vectorEdges').children.length === 1 && $('#vectorStart').getBoundingClientRect().x === before ?
+      has(r.text, 'SVG structure changed', '2→3 shapes', '0→1 paths') : { pass: false, detail: JSON.stringify(r) };
+  });
+  await check('surface inspect: SVG labels, shapes and connector paths are structured with CSS centers', async () => {
+    const info = T.surfaceInspect({ selector: '#vectorPad' });
+    return info.kind === 'svg' && info.name === 'Flowchart test' && info.shapes.length === 3 && info.shapes[0].css?.cx > 0 && info.paths.length === 1 && info.paths[0].d === 'M60,80 L240,80' ? true : { pass: false, detail: JSON.stringify(info) };
+  });
+  await check('snapshot: draggable items and visual surfaces get refs immediately', async () => {
+    const s = await T.snapshot({ mode: 'all', maxChars: 60000 });
+    return has(s, 'li "One" draggable', 'canvas (', 'svg "Flowchart test"');
+  });
+  await check('drag paths: all endpoints validate before input and a burst shares one settle', async () => {
+    const a = $('#vectorStart').getBoundingClientRect(), b = $('#vectorEnd').getBoundingClientRect();
+    const valid = { x: a.x + a.width / 2, y: a.y + a.height / 2, to_x: b.x + b.width / 2, to_y: b.y + b.height / 2 };
+    try { await T.dragBurst({ paths: [valid, { x: 1, y: 1, to_x: 2, to_y: 2 }] }); return { pass: false, detail: 'invalid burst ran' }; }
+    catch (e) { if ($('#vectorEdges').children.length !== 1) return { pass: false, detail: 'input fired before validation' }; }
+    const r = await T.dragBurst({ paths: [valid], settle_ms: 30 });
+    return $('#vectorEdges').children.length === 2 && r.texts.length === 1 && r.settleMs >= 25 ? true : { pass: false, detail: JSON.stringify(r) };
+  });
+  await check('canvas: unmoving surface gets a synthetic wheel fallback', async () => {
+    const app = document.createElement('div'); app.setAttribute('role', 'application');
+    const c = document.createElement('canvas'); c.width = 400; c.height = 300; c.style.cssText = 'position:fixed;left:0;top:0;z-index:100';
+    app.appendChild(c); document.body.appendChild(app);
+    let wheels = 0; c.addEventListener('wheel', () => wheels++);
+    scrollTo(0, 0);
+    const r = await T.scroll({ x: 100, y: 100, direction: 'up', amount: 40, wheelProbe: true, wheelFallback: true, settle_ms: 0 });
+    app.remove();
+    return r.wheel === 'synthetic' && wheels === 1 || { pass: false, detail: JSON.stringify({ r, wheels }) };
+  });
   await check('scroll: shows what is on screen after', async () => {
     const r = await T.scroll({ direction: 'bottom' });
     scrollTo(0, 0);
     return has(r, 'On screen now', 'Footer fact');
   });
   await check('find: matches text blocks', () => has(T.find({ query: 'answer is 42' }), 'text "Footer fact'));
+  await check('target: chevrons stripped for exact match and prose ignored for partial match', () => {
+    const more = T.point({ target: 'More' });
+    if (!more.desc.includes('button "More ▾"') || more.desc.includes('partial match')) return { pass: false, detail: more.desc };
+    try { return { pass: false, detail: 'should not click prose: ' + T.point({ target: 'Preferences' }).desc }; }
+    catch (e) { return has(e.message, 'Nothing visible is labeled'); }
+  });
+  await check('hover: dispatches mouseenter on ancestor wrappers to open nested submenus', async () => {
+    await T.click({ target: 'More' });
+    const r = await T.hover({ target: 'Preferences' });
+    const ok = T.menuHas({ label: 'Notifications' }) && r.includes('Notifications');
+    document.getElementById('moreMenu').style.display = 'none';
+    document.getElementById('prefSub').style.display = 'none';
+    return ok || { pass: false, detail: r };
+  });
+  await check('changes: identical re-rendered buttons do not spam New on screen or majorChange', async () => {
+    const r = await T.click({ target: 'Day 2' });
+    return (!r.includes('New on screen:') && !r.includes('Page context after major update') && r.includes('Picked Day 2')) || { pass: false, detail: r };
+  });
+  await check('scroll: interactive scrollable feed is tagged and scroll find locates virtualized rows', async () => {
+    const s = await T.snapshot({ mode: 'all', maxChars: 60000 });
+    if (!s.includes('Orders feed" (scrollable,')) return { pass: false, detail: 'missing scrollable tag' };
+    const r = await T.scroll({ target: 'Orders feed', find: 'ORD-1095' });
+    return has(r, 'Found "ORD-1095"', 'ORD-1095', 'button "Flag"');
+  });
+  await check('surface inspect: unfiltered components include by_color breakdown', () => {
+    const r = T.surfaceInspect({ selector: '#pad', operation: 'components', min_area: 20 });
+    return r.count >= 2 && Array.isArray(r.by_color) && r.by_color.length >= 1 && r.by_color[0].shapes?.square >= 2 ? true : { pass: false, detail: JSON.stringify(r) };
+  });
+  await check('surface inspect: touching shapes are flagged as compound (not star) and info preserves region', () => {
+    const c = document.createElement('canvas'); c.width = 240; c.height = 160; c.style.cssText = 'position:fixed;left:0;top:0;z-index:99';
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#1d1d22'; ctx.fillRect(0, 0, 240, 160);
+    ctx.fillStyle = '#e5484d';
+    // Two squares touching at one corner (figure-8 pinch, peaks=2).
+    ctx.fillRect(40, 30, 44, 44);
+    ctx.fillRect(82, 72, 44, 44);
+    document.body.appendChild(c);
+    const comp = T.surfaceInspect({ selector: 'canvas:last-of-type', operation: 'components', min_area: 50 });
+    const info = T.surfaceInspect({ selector: 'canvas:last-of-type', operation: 'info', region: [35, 25, 100, 100] });
+    c.remove();
+    return comp.shape_counts?.compound === 1 && !comp.shape_counts?.star && /compound/.test(comp.note || '') &&
+      info.region?.x === 35 && info.region?.w === 100 ? true : { pass: false, detail: JSON.stringify({ comp, info }) };
+  });
+  await check('elementRect: returns visible CSS box for area screenshot cropping', () => {
+    const r = T.elementRect({ selector: '#pad' });
+    return r.w > 100 && r.h > 100 && Number.isFinite(r.x) && Number.isFinite(r.y) ? true : { pass: false, detail: JSON.stringify(r) };
+  });
+  await check('drag: missing start point gives actionable error with visible surface hint', () => {
+    $('#pad').scrollIntoView({ block: 'center' });
+    try { T.dragPoints({ dx: 0, dy: -100 }); return { pass: false, detail: 'no error' }; }
+    catch (e) { return has(e.message, 'drag requires a start point', 'canvas'); }
+  });
 
   await sleep(0);
   return out.sort((a, b) => a.pass - b.pass);

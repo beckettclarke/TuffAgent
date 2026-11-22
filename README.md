@@ -118,9 +118,9 @@ On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the
 | --- | --- |
 | **Tabs** | list, open, switch, close, group |
 | **Navigation** | go to a URL, back, forward, reload |
-| **Reading** | page snapshots with element refs, `get_text` with a query filter, `find` |
-| **Acting** | click, drag, type, keys, paste (text, markdown or HTML), menu paths, scroll, hover, native selects |
-| **Vision** | screenshots with every clickable tagged by ref and edge rulers added, for vision models |
+| **Reading** | page snapshots with element refs, strict all-term `get_text` queries (optional partial matches), `find` |
+| **Acting** | click/repeat, drag/path bursts, full-list reorder, type, keys, paste (text, markdown or HTML), menu paths, scroll, hover, native selects |
+| **Vision** | automatic canvas views; structured canvas/SVG inspection; cropped surface captures; fast/normal/high screenshots with ref tags, rulers, view ids and image-to-CSS scale; fresh views from spatial actions |
 | **Scripting** | JavaScript in the page or any iframe, run through the DevTools protocol so strict CSP pages work (Chrome) |
 | **Browser data** | bookmarks (search, tree, create, remove), history search, downloads |
 | **Planning** | a requirements checklist for long tasks |
@@ -153,7 +153,7 @@ Some sites get extra tools (Chrome only: both packs drive their apps through the
 
 | Tool | What it does |
 | --- | --- |
-| `canva_read` | Returns the design: title, size, background, and every element front to back (in Position › Layers order) with id, kind, text, size and position in design px, fill, opacity, font, size, weight, color and alignment, plus the current selection. It reads the scaled page container directly, so no `run_js` probing is needed. |
+| `canva_read` | Returns the design: title, size, background, and every element front to back (in Position › Layers order) with id, kind, text, size and position in design px, fill, opacity, text size, weight, color and alignment, plus the current selection. Font names are off by default; `fonts:true` selects each text box to enumerate them. Requested font edits are still verified by `canva_set`. |
 | `canva_select` | Picks an element by id, layer name or text through Position › Layers, never by clicking the canvas, and checks the selection box. |
 | `canva_set` | Sets w/h/x/y through Position › Arrange, fill and text color through the color search (hex), opacity, font, size, bold and alignment, reading each one back. |
 | `canva_arrange` | Moves an element to the front or back, or one step forward or backward, and reports the new order. |
@@ -175,11 +175,11 @@ After a click in a Canva design, the result says what got selected, for example 
 - **Every element tool aims by ref or by label.** For example `target: "Add to cart"`, with `near: "Blue T-shirt"` (same row, card or list item) or `nth` when the label repeats. A label passed as a ref works too, and a stale ref can be retried by label.
 - **Exact matches come first.** That holds in `click`, `find`, `menu` and every other tool that takes a target. A partial match is used only when it's the only one, and the result names what it hit. A partial match that would lock, delete, remove or move something ("Position" → "Lock position and appearance") is never clicked; the error lists the options instead.
 - **Clicks land where the element really is.** If a sticky header or cookie banner covers its center, another visible spot is used or the element is scrolled clear. If it's covered everywhere, the click goes to the element itself and the result names what was on top. Coordinate clicks snap to the control at the point, or within a few pixels of it. An open list or menu over the target is closed with Escape first; if it won't close, the click fails instead of going through.
-- **Drag works by ref, label (`to_target`), point or offset** (`dx`/`dy` for sliders), with a slow pick-up for pointer-based sortables, and the result says whether the item actually moved. A drag that moves nothing and changes nothing is an error.
+- **Drag works by ref, label (`to_target`), point or offset** (`dx`/`dy` for sliders), with a slow pick-up for pointer-based sortables. Ordinary DOM drags verify movement; sortable results include the full order. Large labelled SVG editors use visual-surface semantics, reporting connector/path changes when measured instead of falsely requiring a port to move. `reorder` plans a complete desired list order, while `drag paths` handles independent surface strokes with shared validation and settling.
 - **`type` replaces a field's text** (select all, type, read back). Units, rounding and masks are allowed ("230" → "230 px"); anything else ("72" → "2", "230" → "5230 px") gets one retry with the whole value, then an error. A ref that now points at a hidden element fails. `type` also fills date, time, month and color inputs from natural values ("March 14, 2025", "1:30 PM"), picks options in a `<select>`, types short text key by key so autocompletes and masks react, and waits longer for suggestion lists.
 - **`downloads` lists recent downloads** (name, type, size, state), so "download exactly once" can be checked.
 - **Hidden screen-reader copies of the page** (Canva's `accessibility_dom`) are skipped.
-- **Every action reports what changed.** The result lists what came on screen, what changed state (checked, expanded, renamed) and new text (errors, toasts, result counts). `get_text` with `query` returns just the lines that mention it, and `scroll` returns what's on screen after scrolling.
+- **Every action reports what changed.** The result lists what came on screen, what changed state (checked, expanded, renamed) and new text (errors, toasts, result counts). Large DOM replacements include a compact current-page snapshot. Coordinate clicks, canvas/SVG drags and canvas scrolling return a fresh labelled view and diagnostic pixel evidence; pixels are never treated as proof of success, and skipped views leave the outcome unknown. `get_text` requires every query term by default instead of returning unrelated partial matches; `any:true` opts into them.
 
 </details>
 
@@ -208,20 +208,23 @@ After a click in a Canva design, the result says what got selected, for example 
 - Responses stream, and tool steps show up the moment the model names them.
 - Tool calls start the moment their arguments finish streaming, so the browser works while the model is still writing the next call.
 - Several tool calls in one response run back to back. A run of independent ones (`tab_open`, `tabs_list`, `history_search`, `bookmarks`, `downloads`) starts together, so opening six tabs takes about as long as opening one; the tab opened last becomes current.
-- Navigating, opening a tab, or a click that loads a new page returns the new page snapshot right away.
+- Every run starts with bounded page context, or a screenshot when a dominant canvas application is detected, so the model doesn't need a discovery round.
+- Navigating, opening a tab, a click that loads a new page, or a major DOM replacement returns current page context. Spatial actions return their own fresh view, and up to 20 independent known canvas clicks or surface drag paths share validation, one paint settle and one final capture. Bounded `click repeat` handles one known DOM control, and `reorder` executes a prevalidated full-list ordering without a model round per drag.
 - Clicks, typing, keys and hovers report the elements that appeared on screen (menus, submenus, dialogs, suggestions) with refs, so the model can chain through menus without re-reading the page.
 - When a tool call fails, the rest of that response is skipped instead of typing or clicking into a page that no longer matches the model's plan.
 - Google Docs tools check their own work (toolbar state, title, comment cards) and fail loudly, so the model doesn't spend rounds re-reading and redoing steps that already worked.
 
 **Short waits**
 
-- Actions wait for the DOM to go quiet (about 90ms), not for a fixed delay. Navigations wait for DOMContentLoaded, not the full load.
+- Ordinary DOM actions wait for the DOM to go quiet (about 90ms), not for a fixed delay. Opaque canvas actions use two animation frames with a 120ms fallback, or an explicit 0–400ms delay. Navigations wait for DOMContentLoaded, not the full load.
 - Waiting for the page to settle ignores blinking carets and spinners, so actions in editors don't always wait the full 700ms.
 - A ref whose element was re-rendered (same role and name) is found again instead of failing as stale.
 
 **Fewer calls per task**
 
-- Screenshots tag every clickable element with its ref and add 100px edge rulers, so the model clicks by ref instead of guessing coordinates.
+- Screenshots tag every clickable element with its ref and add 100px edge rulers, so the model clicks by ref instead of guessing coordinates. `fast` captures are 640px/JPEG-50 for checks, `normal` is 1280px for aiming, and `high` uses up to 2048px for tiny details. Every capture has a `view_id`; image-space coordinates must name it, and stale navigation, viewport, scroll or layout state fails before input.
+- `surface_inspect` returns exact canvas/SVG coordinate mappings, SVG labels/shapes/paths, and bounded canvas color/component/scan measurements without repeated exploratory `run_js`. It can attach a cropped surface image whose `view_id` includes the crop origin, so image-space actions still map to the correct viewport coordinates.
+- Auto reasoning starts Low for direct actions and escalates upward to Medium at analysis/complex visual task boundaries or after repeated perception probes. It never oscillates downward, and explicit Low/Medium/High settings are never overridden.
 - Text goes in with one `type` call. Without a ref it types at the caret, which is what rich editors like Google Docs need. `key` takes repeats (`Shift+ArrowRight*5`) and handles punctuation, shifted characters and macOS editing shortcuts (⌘A/C/V/X/Z).
 - `paste` puts a whole formatted block in with one call. It sends a paste event first, which leaves your clipboard alone; if the page ignores that, it falls back to the real clipboard and ⌘V/Ctrl+V.
 - `menu` clicks through menu, submenu and item by their visible labels in one call.
@@ -255,14 +258,14 @@ Every tool, and most of their variants (scroll up vs down, Enter vs Escape, Canv
 
 The line under the composer shows totals for the whole chat: time the agent spent working (time waiting on you doesn't count), tokens and cost. The numbers update live during a run.
 
-The clock button opens your chat history. Search by title or model, click a chat to reopen it, use the download icon to export that chat's log, or use **Export all**. **Settings › Chat history** shows how much is saved and can delete everything at once. An export is a JSON file with every message and tool call (input and result), the page URL after each action, model timings (time to first token and total), token use and cost, and errors. It also includes the settings and system prompt in effect. **API keys are never included.**
+The clock button opens your chat history. Search by title or model, click a chat to reopen it, use the download icon to export that chat's log, or use **Export all**. **Settings › Chat history** shows how much is saved and can delete everything at once. An export is a JSON file with every message and tool call (input and result), the page URL after each action, model timings (time to first token and total), token use and cost, and errors. Each run ends with per-task aggregates for model rounds/time, tool time, captures, failures, tokens and cost. It also includes the settings and system prompt in effect. **API keys are never included.**
 
 ## Settings
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Model | Claude Haiku 5.5 | Any OpenRouter model that supports tools. The picker is also in the composer. |
-| Reasoning | Auto | Effort for reasoning models: Auto, Low, Medium or High. |
+| Reasoning | Auto | Auto starts Low for direct actions and escalates to Medium for analysis, complex visual tasks or repeated perception probes. Low, Medium or High explicitly override it. |
 | Theme | System | System, Light or Dark. |
 | Loader | Line | A soft line on the composer's edge, or an ASCII meter. |
 | Fastest providers | On | Routes to the lowest-latency host. |
@@ -304,7 +307,7 @@ Writes `dist/tuffagent-<version>-chrome.zip` and `dist/tuffagent-<version>-firef
 node test/unit.mjs
 ```
 
-That runs the unit tests for the streaming client (retries, errors, partial replies), tool-argument repair and aliases.
+That runs the unit tests for the streaming client (including resolved model identity), tool-argument repair, reasoning escalation, run metrics, view identity/crop origins, click and drag bursts, bounded repeat validation, initial messages and exact-only image deduplication.
 
 The page runtime and the Canva pack have browser fixtures. Serve the folder:
 
@@ -314,7 +317,7 @@ python3 -m http.server
 
 | Fixture | Run in the console | Covers |
 | --- | --- | --- |
-| `/test/fixture.html` | `await runChecks()` | Handler-only cards, hidden checkboxes, tables, labels with `near`/`nth`, covered buttons, coordinate snapping, date/time/select typing, modals, both kinds of drag, shadow DOM and iframes |
+| `/test/fixture.html` | `await runChecks()` | Existing DOM/typing/drag checks plus major-update context, strict text queries, full-list reorder, SVG connector evidence, structured canvas/SVG inspection, prevalidated click/drag bursts, bounded DOM repeat, paint settling and wheel fallback. Synthetic fixture input complements, but does not replace, an unpacked-extension trusted-input check. |
 | `/test/canva.html` | `await runCanvaChecks()` | A stand-in for Canva's editor, built from the control names and DOM seen in a real run. Exercises read, select, set, arrange, background, rename and add. It tests the pack's logic, not Canva itself. |
 
 ### Project layout
@@ -325,8 +328,9 @@ python3 -m http.server
 | [`background.js`](background.js) | Background script; only wires the toolbar button to the panel |
 | [`compat.js`](compat.js) | Firefox shims: promise-based `chrome`, and whether the DevTools protocol is there |
 | [`sidepanel.html`](sidepanel.html) · [`sidepanel.css`](sidepanel.css) · [`sidepanel.js`](sidepanel.js) | The panel UI and the agent loop |
-| [`llm.js`](llm.js) | Streaming OpenRouter client with retries |
-| [`tools.js`](tools.js) | Tool definitions, labels and execution |
+| [`llm.js`](llm.js) | Streaming OpenRouter client with retries and resolved-model metrics |
+| [`visual.js`](visual.js) | Pure reasoning/escalation, run metrics, initial-message, view-registry, coordinate/burst and image-admission helpers |
+| [`tools.js`](tools.js) | Tool definitions, capture/view helpers, labels and execution |
 | [`content.js`](content.js) | Page runtime in the isolated world: snapshots, refs, aiming, actions |
 | [`keys.js`](keys.js) | Key-sequence parsing shared by the page and the panel |
 | [`md.js`](md.js) · [`docmd.js`](docmd.js) | Markdown for the panel, and markdown to HTML for pasting into rich editors |

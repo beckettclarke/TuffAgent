@@ -109,7 +109,7 @@ export async function complete({ apiKey, body, signal, onText, onReasoning, onTo
   const msg = { role: 'assistant', content: '', tool_calls: [] };
   const details = [];
   let reasoning = '';
-  let usage = null, finish = null, ttft = 0, provider = null, genId = null;
+  let usage = null, finish = null, ttft = 0, provider = null, genId = null, responseModel = null;
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '', ready = 0;
@@ -133,6 +133,7 @@ export async function complete({ apiKey, body, signal, onText, onReasoning, onTo
         if (j.usage) usage = j.usage;
         if (j.provider) provider = j.provider;
         if (j.id) genId = j.id;
+        if (j.model) responseModel = j.model;
         const ch = j.choices?.[0];
         if (!ch) continue;
         if (ch.finish_reason) finish = ch.finish_reason;
@@ -173,5 +174,5 @@ export async function complete({ apiKey, body, signal, onText, onReasoning, onTo
   msg.tool_calls = msg.tool_calls.filter(Boolean);
   if (!msg.tool_calls.length) delete msg.tool_calls;
   if (details.length) msg.reasoning_details = details.filter(Boolean);
-  return { msg, reasoning, usage, finish, ttft, provider, genId, ms: performance.now() - started };
+  return { msg, reasoning, usage, finish, ttft, provider, genId, model: responseModel, ms: performance.now() - started };
 }

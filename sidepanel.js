@@ -1,11 +1,12 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
-import { agent, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, currentTabInfo, restoreChecklist, openChecklist, parseArgs, TOOLS } from './tools.js';
+import { agent, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, currentTabInfo, restoreChecklist, openChecklist, parseArgs, TOOLS, initialView } from './tools.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkKey, listModels } from './llm.js';
 import { md } from './md.js';
 import { field } from './field.js';
 import { fa, toolIcon } from './icons.js';
 import { activity } from './activity.js';
+import { reasoningEffort, escalateReasoning, summarizeRun, initialTurnMessages, admitImages, trimCutoffs, MAX_SQUEEZE } from './visual.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -13,7 +14,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 const DEFAULTS = {
   apiKey: '', model: 'anthropic/claude-haiku-5.5', reasoning: 'auto', fast: true, overlay: true,
-  trusted: true, maxSteps: 100, unlimited: false, instructions: '', loader: 'line', theme: 'system', recent: [], v: 3,
+  trusted: true, mode: 'full', maxSteps: 100, unlimited: false, instructions: '', loader: 'line', theme: 'system', recent: [], v: 3,
 };
 // What the pill on the page says during a step. Typed text stays off the page,
 // and steps that aren't about this page (lookups, opening tabs) just say Working.
@@ -101,7 +102,7 @@ const modelInfo = (id = S.model) => models.find((m) => m.id === id);
 
 // ── Icons for tool steps ──
 const icon = (name, args) => fa(toolIcon(name, args));
-const CHECK = '<i class="check fa-sharp fa-regular fa-check" aria-hidden="true"></i>';
+const CHEV = '<i class="scaret fa-sharp fa-regular fa-chevron-right" aria-hidden="true"></i>';
 const XMARK = '<i class="xmark fa-sharp fa-regular fa-xmark" aria-hidden="true"></i>';
 
 // ── Scroll management: follow output unless the user scrolled up ──
@@ -183,8 +184,9 @@ class Turn {
     setEmpty();
   }
   stepsGroup() {
-    if (!this.steps || this.root.lastElementChild !== this.steps) this.steps = this.root.appendChild(el('div', 'steps'));
-    return this.steps;
+    const last = this.root.lastElementChild;
+    if (last?.classList.contains('steps')) return (this.steps = last);
+    return (this.steps = this.root.appendChild(el('div', 'steps')));
   }
   waiting(label = 'Thinking') {
     this.clearWait();
@@ -197,22 +199,65 @@ class Turn {
   // One LLM response: thinking, streaming text, then tool steps.
   response() {
     const t = this;
-    let thinkEl, textEl, rafT = 0, pendingText = '', thinkStart = 0;
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let thinkEl, thinkBody, textEl, rafT = 0, thinkOpenRaf = 0, thinkScrollRaf = 0;
+    let pendingText = '', thinkStart = 0, thinkStick = true, lastThinkTop = 0;
     const pending = new Map();
+    const setThinkOpen = (open) => {
+      if (!thinkEl) return;
+      thinkEl.classList.toggle('open', open);
+      thinkEl.querySelector('.think-head')?.setAttribute('aria-expanded', String(open));
+    };
+    const scrollThink = () => {
+      thinkScrollRaf = 0;
+      if (!thinkEl || !thinkBody || !thinkStick || thinkEl.dataset.done || !thinkEl.classList.contains('open')) return;
+      const target = thinkBody.scrollHeight - thinkBody.clientHeight;
+      const diff = target - thinkBody.scrollTop;
+      if (diff <= 0.5 || reducedMotion) {
+        if (diff > 0) { thinkBody.scrollTop = target; lastThinkTop = thinkBody.scrollTop; }
+        return;
+      }
+      // Glide smoothly toward the newest reasoning lines instead of snapping per chunk.
+      thinkBody.scrollTop += Math.max(1.5, diff * 0.18);
+      lastThinkTop = thinkBody.scrollTop;
+      follow();
+      thinkScrollRaf = requestAnimationFrame(scrollThink);
+    };
     return {
       reasoning(r) {
+        if (!r.trim()) return;
         t.clearWait();
         activity.set('think');
         if (!thinkEl) {
           thinkStart = performance.now();
-          thinkEl = t.root.appendChild(el('details', 'think', `<summary>${fa('chevron-right')}<span class="shimmer">Thinking</span></summary><div class="tbody"></div>`));
+          thinkStick = true;
+          lastThinkTop = 0;
+          thinkEl = t.root.appendChild(el('div', 'think', `<button type="button" class="think-head" aria-expanded="false">${fa('chevron-right')}<span class="shimmer">Thinking</span></button><div class="think-body"><div><div class="tbody"></div></div></div>`));
+          thinkBody = thinkEl.querySelector('.tbody');
+          const head = thinkEl.querySelector('.think-head');
+          head.onclick = () => setThinkOpen(!thinkEl.classList.contains('open'));
+          thinkBody.addEventListener('scroll', () => {
+            const top = thinkBody.scrollTop;
+            const atBottom = thinkBody.scrollHeight - top - thinkBody.clientHeight < 16;
+            if (top < lastThinkTop - 2) thinkStick = false;
+            else if (atBottom) thinkStick = true;
+            lastThinkTop = top;
+          }, { passive: true });
+          thinkOpenRaf = requestAnimationFrame(() => {
+            thinkOpenRaf = 0;
+            if (!thinkEl || thinkEl.dataset.done) return;
+            void thinkEl.offsetHeight;
+            setThinkOpen(true);
+            follow();
+            if (!thinkScrollRaf) thinkScrollRaf = requestAnimationFrame(scrollThink);
+          });
         }
-        const b = thinkEl.querySelector('.tbody');
-        b.textContent = r;
-        b.scrollTop = b.scrollHeight;
+        thinkBody.textContent = r;
+        if (thinkStick && !thinkScrollRaf) thinkScrollRaf = requestAnimationFrame(scrollThink);
         follow();
       },
       text(s) {
+        if (!s.trim()) return;
         t.clearWait();
         activity.set('write');
         this.endThinking();
@@ -221,11 +266,14 @@ class Turn {
         if (!rafT) rafT = requestAnimationFrame(() => { rafT = 0; textEl.innerHTML = md(pendingText); follow(); });
       },
       endThinking() {
+        if (thinkOpenRaf) cancelAnimationFrame(thinkOpenRaf), thinkOpenRaf = 0;
+        if (thinkScrollRaf) cancelAnimationFrame(thinkScrollRaf), thinkScrollRaf = 0;
         if (thinkEl && !thinkEl.dataset.done) {
           thinkEl.dataset.done = 1;
-          const s = thinkEl.querySelector('summary span');
+          const s = thinkEl.querySelector('.think-head span');
           s.className = '';
           s.textContent = `Thought for ${fmtMs(performance.now() - thinkStart)}`;
+          setThinkOpen(false);
         }
       },
       toolStart(i, name) {
@@ -242,28 +290,41 @@ class Turn {
         t.clearWait();
         this.endThinking();
         if (rafT) cancelAnimationFrame(rafT), rafT = 0;
-        if (textEl) { textEl.classList.remove('streaming'); textEl.innerHTML = md(msg.content || ''); }
-        if (textEl && msg.content) textEl.after(copyBtn(msg.content));
-        if (!msg.content && textEl) textEl.remove();
+        const text = (msg.content || '').trim();
+        if (textEl && text) {
+          textEl.classList.remove('streaming');
+          textEl.innerHTML = md(text);
+          textEl.after(copyBtn(text));
+        } else if (textEl) {
+          textEl.remove();
+          textEl = null;
+        } else if (text) {
+          const d = t.root.appendChild(el('div', 'md', md(text)));
+          d.after(copyBtn(text));
+        }
         return (msg.tool_calls || []).map((tc, i) => this.stepAt(i, tc.function.name));
       },
       // A failed attempt that will be retried: take its partial output off screen.
       discard() {
         if (rafT) cancelAnimationFrame(rafT), rafT = 0;
+        if (thinkOpenRaf) cancelAnimationFrame(thinkOpenRaf), thinkOpenRaf = 0;
+        if (thinkScrollRaf) cancelAnimationFrame(thinkScrollRaf), thinkScrollRaf = 0;
         thinkEl?.remove(); textEl?.remove();
         for (const s of pending.values()) s.el.remove();
         if (t.steps && !t.steps.children.length) { t.steps.remove(); t.steps = null; }
-        thinkEl = textEl = null;
+        thinkEl = thinkBody = textEl = null;
         pending.clear();
       },
     };
   }
 
   step(name, label) {
+    this.clearWait();
     const s = el('div', 'step running');
-    s.innerHTML = `<button class="step-head"><span class="sicon">${icon(name)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"><i class="ring"></i></span></button><div class="step-body"><div></div></div>`;
+    s.innerHTML = `<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${icon(name)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"><i class="ring"></i></span></button><div class="step-body"><div></div></div>`;
     s.querySelector('.slabel').textContent = label;
-    s.querySelector('.step-head').onclick = () => s.classList.toggle('open');
+    const head = s.querySelector('.step-head');
+    head.onclick = () => head.setAttribute('aria-expanded', String(s.classList.toggle('open')));
     this.stepsGroup().appendChild(s);
     follow();
     field.at(s.querySelector('.sicon'), 'step');
@@ -278,7 +339,7 @@ class Turn {
         s.classList.add(ok ? 'ok' : 'fail');
         if (label || args) api.label(label || s.querySelector('.slabel').textContent, args);
         s.querySelector('.slabel').title = label || '';
-        s.querySelector('.sstate').innerHTML = ok ? CHECK : XMARK;
+        s.querySelector('.sstate').innerHTML = ok ? CHEV : XMARK;
         field.at(s.querySelector('.sicon'), ok ? 'ok' : 'fail');
         if (ms != null) s.querySelector('.stime').textContent = fmtMs(ms);
         const body = s.querySelector('.step-body > div');
@@ -286,11 +347,10 @@ class Turn {
         body.innerHTML = (argStr ? `<span class="k">Input</span><pre>${esc(argStr)}</pre>` : '') +
           (result ? `<span class="k">${ok ? 'Result' : 'Error'}</span><pre>${esc(result.length > 6000 ? result.slice(0, 6000) + '\n…' : result)}</pre>` : '');
         if (image) {
-          const th = el('div', 'step-thumb');
-          const img = th.appendChild(el('img'));
+          body.appendChild(el('span', 'k', 'View'));
+          const img = body.appendChild(el('img', 'shot'));
           img.src = image;
-          img.onclick = () => s.classList.toggle('open');
-          s.appendChild(th);
+          img.alt = label || 'Captured view';
         }
         follow();
       },
@@ -359,7 +419,8 @@ function replay() {
     if (m.role !== 'assistant') continue;
     turn ||= new Turn();
     turn.root.style.animation = 'none';
-    if (m.content) turn.root.append(el('div', 'md', md(m.content)), copyBtn(m.content));
+    const text = (m.content || '').trim();
+    if (text) turn.root.append(el('div', 'md', md(text)), copyBtn(text));
     for (const tc of m.tool_calls || []) {
       const r = results.get(tc.id);
       let args = {};
@@ -377,35 +438,39 @@ function replay() {
 
 // ── Prompt + request assembly ──
 const activePacks = () => PACKS.filter((p) => chatPacks.has(p.id));
+const isSingleTab = () => agent.lockedTabId != null;
 
 function systemPrompt() {
+  const single = isSingleTab();
   // Date only: the system prompt opens every request, so it must stay byte-stable for prompt caching.
-  return `You are TuffAgent, a fast browser agent living in the user's ${FIREFOX ? 'Firefox sidebar' : 'Chrome side panel'}. You control the browser through tools.
+  return `You are TuffAgent, a fast browser agent living in the user's ${FIREFOX ? 'Firefox sidebar' : 'Chrome side panel'}. You control ${single ? 'a single locked browser tab' : 'the browser'} through tools.
 Date: ${new Date().toDateString()}. Platform: ${MAC ? 'macOS — shortcuts use Meta (⌘), e.g. Meta+a, Meta+z, Meta+Shift+h' : 'Windows/Linux — shortcuts use Control'}.
 
 How to work:
-- Act, don't narrate. Do the task with tools; only ask when genuinely blocked or before risky actions.
-- Speed matters: every response costs a model round trip, so do as much as you can per response. When the next steps are predictable, emit several tool calls in one response (e.g. type into each field, then click submit, or a batch of independent edits) — they run in order. Consecutive tab_open, tabs_list, history_search, bookmarks and downloads calls run at the same time, so open several tabs in one response. One tool call per response is the slow path.
-- Snapshots list the page in reading order: text, headings, table rows ("| a | b |") and controls with refs ("[e12] button …"); links inside text appear as [text](e12). navigate, tab_open and actions that load a page return one — read it instead of calling read_page. Lines marked ·off are outside the viewport; "not shown" lines were cut for length.
+- Act, don't narrate. Do the task with tools; only ask when genuinely blocked or before risky actions.${single ? '\n- Single-tab mode is active: you are strictly scoped to one locked tab (which may be in the background while the user browses other tabs). You cannot see, open, switch to, or close other tabs, bookmarks, or browsing history. Stay in this tab and use navigate when you need to go to another URL.' : ''}
+- Speed matters: every response costs a model round trip, so do as much as you can per response. When the next steps are predictable, emit several tool calls in one response (e.g. type + click Submit, select_option + toggle + Save + Submit, or a batch of independent edits) — they run in order.${single ? '' : ' Consecutive tab_open, tabs_list, history_search, bookmarks and downloads calls run at the same time, so open several tabs in one response.'} One tool call per response is the slow path.
+- The run starts with rendered page context, or a labelled screenshot for a dominant canvas app. Use that supplied context instead of a redundant discovery read or screenshot. Snapshots list the page in reading order: text, headings, table rows ("| a | b |") and controls with refs ("[e12] button …"); links inside text appear as [text](e12). ${single ? 'navigate' : 'navigate, tab_open'}, actions that load a page, and actions with a "Page context after major update" section return current context — read it instead of calling read_page. Lines marked ·off are outside the viewport; "not shown" lines were cut for length.
 - Aim with a ref (e12), or with target = the element's visible label ("Add to cart"); when a label repeats, add near = text in the same row or card ("Order #1234") or nth. Never guess coordinates for elements that have a ref or a label. Refs go stale after navigation; labels don't.
 - Action results report what appeared or changed ("New on screen", "Changed", "New text": menus, dialogs, suggestions, errors, toasts) with refs. Act on those directly — no read_page or find needed. Chain through menus in one response when you know the item names.
-- Links that open a new tab switch the current tab to it (the result says so). Page alerts and confirms are accepted automatically and reported.
+- ${single ? 'Links that target a new tab open inside this locked tab instead.' : 'Links that open a new tab switch the current tab to it (the result says so).'} Page alerts and confirms are accepted automatically and reported.
 - Long or formatted text: paste (markdown or HTML) instead of type — headings, lists, tables and links in one call.
-- Menus: menu with the visible labels (["Insert","Table"]) clicks through menu, submenu and item in one call.
-- To find a fact on a long page, get_text with query (the lines that mention it). get_text to read or summarize, find to locate an element, run_js for bulk extraction or anything tools can't do.
+- Menus: use menu with the visible labels (["Format","Paragraph styles","Title"] or ["Insert","Table"]) to traverse nested menus and submenus in one call (handles both hover and click submenus) instead of stepping one hover/click per round.
+- To find a fact on a long page, get_text with query (all terms must match by default; any:true explicitly allows partial matches). For long or virtualized scrollable lists/feeds (marked "scrollable"), use scroll with find:"text" (and the list's ref if shown) to scan and center the matching row with fresh refs in one call instead of writing run_js scroll loops. get_text to read or summarize, find to locate an element, run_js only for bulk extraction or things dedicated tools cannot do.
+- Never alter or mess with the page's DOM, CSS, layout, or browser zoom to inspect or see something — never inject overlay or helper elements, never resize or scale up canvases or elements, never press browser zoom shortcuts (Meta+=/Meta+-), and never return base64 images from run_js. Always use area screenshots instead.
 - Go straight to URLs when you can build them: a site's search results (https://www.google.com/search?q=…, https://en.wikipedia.org/w/index.php?search=…, https://github.com/search?q=…, or the site's own ?q= pattern), a known page, sorted or filtered listings. Clear cookie banners and popups that cover the page.${modelInfo()?.vision === false ? '' : `
-- Use screenshot when visual layout matters, the snapshot is confusing, or content is drawn on a canvas (Google Docs/Sheets text). Screenshots tag clickable elements with their refs — click those by ref, never by guessed coordinates. Use x/y only for canvas content, reading positions off the 100px edge rulers. To see the result of actions, end that same response with a screenshot call instead of spending a separate round.`}
+- Use screenshot when visual layout matters or the supplied context is insufficient. detail:"fast" is for checks, normal for aiming, high for tiny details. When text, labels, or details on a map, chart, or canvas are small or unclear, take a cropped area screenshot with screenshot(region:[x,y,w,h]) or screenshot(ref:"e12") — it crops and zooms cleanly without touching the page. Full-viewport screenshots tag clickable elements with refs — click those by ref, never by guessed coordinates. Use x/y only for canvas content. For image-space coordinates, pass space:"image" and the exact measured view_id; a refused stale view needs explicit re-measurement, never the same coordinates against a new id.
+- Use click_points for 1–20 independent known canvas points in one burst (all endpoints validate before one shared settle and final view). Never use bursts for dependent actions or semantic document/design editors. Coordinate click, drag and scroll default to a fresh full view; do not call screenshot after an action that already returned one. Pass view:"full" on DOM controls that update a canvas (e.g. Zoom in/out buttons) so you get the updated image without an extra screenshot round. Use view:"none" only when no structural or visual confirmation is needed. pixel_changed is diagnostic, not proof of success; never blindly retry or re-aim unverified canvas input.`}
 - Text goes in with one type call, never key-by-key. In rich editors (Google Docs etc.), click where the text goes, then type without ref (types at the caret); use key Enter for new paragraphs.
 - key takes repeats ("Shift+ArrowRight*12"). Select ranges with drag, a triple click (clicks: 3), or click then click again with modifiers: "shift".
-- Move cards, list items and files with drag (ref → to_ref); to_position "top"/"bottom" drops before/after an item. A drag that moves nothing returns an error.
+- Move cards, list items and files with drag (ref → to_ref); to_position "top"/"bottom" drops before/after an item. Sortable drags return the complete list order. Repeat one ordinary control (such as zoom or steppers) with click repeat:N instead of separate model rounds. Ordinary DOM drags that change nothing fail; visual-surface drags report visual evidence or an honest unknown outcome.
 - Exact numbers beat dragging: when an app has number fields for size and position (W, H, X, Y, rotation, font size), type the values there. Never drag resize handles or tap arrow keys to place or size things.
 - type replaces a field's text and reads it back; an error means the field holds something else, so read it and type the whole value again.
-- The current tab is given in <context>. tab_open (active) and tab_switch change it; other page tools accept tab_id.
+- ${single ? 'The locked tab is given in <context>; every tool targets it automatically.' : 'The current tab is given in <context>. tab_open (active) and tab_switch change it; omit tab_id on tool calls unless targeting a different tab.'}
 - Tasks with many requirements: call checklist first (one item per requirement), mark items done only after verifying them, and report from it with exact counts.
 - Stay in scope: do what was asked, nothing more. No extra documents, designs, tabs, files or downloads, and no page-wide shortcuts ("Change all", "Apply to all", "Replace all") unless the task asks for them.
 - When the task says what must be on top or behind, set the stacking order explicitly (To front / To back, Bring forward / Send backward) and read it back; never infer it.
 - Recover without destroying: fix forward. Don't delete and recreate content, undo a long run of steps, or reload to escape a bad state; undo only the step that just went wrong.
-- Trust tool results. A result without an error means it happened; don't re-check each step with screenshots, read_page or re-reads, and never redo something a result or an earlier check already confirmed. Verify once after a batch of edits and once at the end.
+- Trust measured tool results. A result without an error means the input was dispatched and any stated checks ran; "outcome unknown" is neither success nor failure. Don't re-check each step with screenshots, read_page or re-reads, and never redo something a result already confirmed. Verify once after a batch of edits and once at the end.
 - Keep thinking short: pick the obvious next actions and emit them. Don't re-plan the whole task every round.
 - If something fails, adapt (re-read the page, try another element, scroll) instead of repeating the same call. When a call fails, the remaining calls in that response are skipped, so re-plan from the error. After two failures on the same approach, switch approach (a dedicated tool, paste, menu search, run_js), or skip the item and come back to it.
 - Finish the job. Don't stop with requirements left because a step is slow or fiddly; skip a stuck item, do the rest, then come back to it. Stop early only when truly blocked (sign-in, permission, missing information), and then say exactly what is left.
@@ -414,20 +479,18 @@ How to work:
 - Finish with a short answer or summary in markdown, built from evidence: say only what tool results showed. Give no reasons or explanations the tools didn't show, and every number must match a value a tool measured (no rounding into a different number). No preamble.${activePacks().map((p) => `\n\n${p.prompt}`).join('')}${S.instructions.trim() ? `\n\nUser's custom instructions:\n${S.instructions.trim()}` : ''}`;
 }
 
-// Tool results are trimmed by age. The cut-off points move in steps of 10
-// results, so earlier messages stay byte-identical between rounds and provider
-// prompt caches keep hitting. After a context overflow (squeeze 1–3) fewer
-// results stay whole and the steps get finer.
-const KEEP_FULL = [6, 4, 2, 1], FULL_STEP = [10, 10, 5, 1], KEEP_MID = [40, 20, 10, 4], MID_CAP = [1200, 900, 600, 300];
+// Tool results and screenshots are trimmed in coarse cache-aligned batches so
+// earlier messages stay byte-identical between rounds and provider prompt caches
+// keep hitting. After a context overflow (squeeze 1–3) cutoffs tighten.
 function buildMessages() {
   const isAnthropic = S.model.includes('anthropic/');
   const lastUser = messages.findLastIndex(typed);
-  const lastImg = messages.findLastIndex((m) => m._img);
-  const toolOrd = new Map();
-  messages.forEach((m, i) => { if (m.role === 'tool') toolOrd.set(i, toolOrd.size); });
-  const step = FULL_STEP[squeeze];
-  const fullFrom = Math.max(0, Math.floor((toolOrd.size - KEEP_FULL[squeeze]) / step) * step);
-  const briefFrom = Math.max(0, Math.floor((toolOrd.size - KEEP_MID[squeeze]) / 20) * 20);
+  const toolOrd = new Map(), imgOrd = new Map();
+  messages.forEach((m, i) => {
+    if (m.role === 'tool') toolOrd.set(i, toolOrd.size);
+    if (m._img) imgOrd.set(i, imgOrd.size);
+  });
+  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze);
   // Old reasoning is most of the context on long runs (and invites the model to
   // re-argue settled steps). Drop plain reasoning text before the same cut-off as
   // tool results so the cache breaks at the same moment; signed or encrypted
@@ -443,10 +506,10 @@ function buildMessages() {
     }
     if (m.role === 'tool' && typeof c.content === 'string') {
       const n = toolOrd.get(i);
-      const cap = i < lastUser || n < briefFrom ? 300 : n < fullFrom ? MID_CAP[squeeze] : Infinity;
+      const cap = i < lastUser || n < briefFrom ? 300 : n < fullFrom ? midCap : Infinity;
       if (c.content.length > cap) c.content = c.content.slice(0, cap) + '\n…[trimmed]';
     }
-    if (m._img && (i !== lastImg || squeeze >= 2)) c.content = '[earlier screenshot omitted]';
+    if (m._img && imgOrd.get(i) < imgFrom) c.content = '[earlier screenshot omitted]';
     return c;
   });
   if (isAnthropic) {
@@ -467,12 +530,12 @@ function buildMessages() {
   return [sys, ...out];
 }
 
-function requestBody() {
+function requestBody(effort = S.reasoning) {
   const info = modelInfo();
   const body = {
     model: S.model,
     messages: buildMessages(),
-    tools: toolsFor(info ? info.vision : true, [...chatPacks]),
+    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab() }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
     // Room for reasoning plus a long paste or a batch of calls: some providers
@@ -485,14 +548,18 @@ function requestBody() {
   // speed, not tokens per second.
   if (S.fast) body.provider = { sort: 'latency' };
   if (S.reasoning !== 'auto') body.reasoning = { effort: S.reasoning };
+  else if (effort !== 'auto' && info?.reasoning !== false) body.reasoning = { effort };
   return body;
 }
 
 async function contextLine() {
   const t = await currentTabInfo();
   if (!t) return '';
-  const count = (await chrome.tabs.query({ windowId: agent.windowId })).length;
   const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (isSingleTab()) {
+    return `\n\n<context>Time: ${time}. Locked tab [${t.id}]: ${t.title || ''} — ${t.url || ''}\nSingle-tab mode: you can only see and control this tab${t.active ? '' : ' (currently in the background while the user works in another tab)'}.</context>`;
+  }
+  const count = (await chrome.tabs.query({ windowId: agent.windowId })).length;
   return `\n\n<context>Time: ${time}. Current tab [${t.id}]: ${t.title || ''} — ${t.url || ''}\n${count} tab${count === 1 ? '' : 's'} open in this window.</context>`;
 }
 
@@ -527,6 +594,7 @@ function askHostAccess() {
 async function send(text) {
   text = text.trim();
   if (!text || running) return;
+  if (S.mode === 'tab' && agent.lockedTabId == null) await setMode('tab', { silent: true });
   askHostAccess();
   remember(text);
   userBubble(text);
@@ -544,12 +612,13 @@ async function run() {
   document.body.classList.add('running');
   activity.set('wait', waitingOn());
   updateSend();
+  paintMode();
   const turn = new Turn();
   ctrl = new AbortController();
   const signal = ctrl.signal;
   agent.trusted = S.trusted && CAN_DEBUG;
   agent.overlay = S.overlay;
-  const t0 = performance.now();
+  const t0 = performance.now(), logStart = chatLog.length;
   liveTotals(true);
   let steps = 0, cost = 0, tokens = 0, lastAssistant = null, hitLimit = true, stopped = false;
   // Recoveries left this run: retried model calls, and nudges back to work
@@ -564,16 +633,27 @@ async function run() {
   const GRIND = {
     keys: [20, 'key presses', 'Tapping keys to nudge or step through things is the slow path: type the value into the app\'s number field, or use a menu command.'],
     drags: [5, 'drags that moved nothing', 'Dragging is not working here: use the app\'s size and position fields, or a site tool.'],
-    js: [10, 'run_js calls', 'Probing the page with run_js is not converging: use read_page, find, a site tool, or act on what you already know.'],
+    js: [10, 'run_js calls', 'Probing the page with run_js is not converging: use read_page, find, screenshot, a site tool, or act on what you already know.'],
   };
   // Site edits since the site's own read tool last ran, for the check before the final answer.
   let seq = 0, lastEdit = 0, lastRead = 0, finalChecked = false;
   const task = messages.findLast(typed)?._display || '';
   squeeze = 0;
+  let initial = { visual: false, text: '' };
+  try { initial = await initialView({ tabId: agent.tabId, vision: modelInfo()?.vision !== false }); }
+  catch (e) { initial = { visual: false, text: `Initial page context unavailable: ${e.message}` }; }
+  const typedMessage = messages.findLast(typed);
+  if (initial.visual && initial.image) messages.push(initialTurnMessages(task, '', initial)[1]);
+  else if (typedMessage && initial.text) typedMessage.content += `\n\n${initial.text}`;
+  let lastModelImage = initial.image || null;
+  let effort = reasoningEffort(task, S.reasoning, { visual: initial.visual });
+  let lastHeading = '', perceptionProbes = 0;
+  if (initial.text) log('tool', { name: 'initial_view', auto: true, ok: true, visual: initial.visual, ...initial.metrics,
+    result: initial.visual && initial.image ? `Initial visual context, view_id ${initial.view_id}` : initial.text.slice(0, 4000) });
   const limit = S.unlimited ? Infinity : S.maxSteps;
   log('run', {
     prompt: messages.findLast(typed)?._display, model: S.model, version: chrome.runtime.getManifest().version,
-    settings: { reasoning: S.reasoning, fast: S.fast, trusted: S.trusted, overlay: S.overlay, maxSteps: S.unlimited ? 'unlimited' : S.maxSteps },
+    settings: { reasoning: S.reasoning, resolvedReasoning: effort, fast: S.fast, trusted: S.trusted, overlay: S.overlay, mode: S.mode, maxSteps: S.unlimited ? 'unlimited' : S.maxSteps },
   });
   const nudge = (text) => { messages.push({ role: 'user', content: text, _hidden: true }); nudges--; };
   // Abortable pause between retries.
@@ -629,19 +709,20 @@ async function run() {
         activity.set('act', preLabel(name, args || {}), icon(name, args || {}));
         agent.label = pageLabel(name, args || {});
         const s0 = performance.now();
-        let content, label, ok = true, image;
+        let content, label, ok = true, image, imageText, metrics;
         try {
           if (!args) {
             throw new Error(`Invalid JSON arguments: ${tc.function.arguments?.slice(0, 200)}` +
               (cutOff ? ' — your response hit the output token limit mid-call. Send long content in smaller pieces.' : ''));
           }
           const r = await exec(name, args);
-          content = r.text; label = r.label; image = r.image;
+          content = r.text; label = r.label; image = r.image; imageText = r.imageText; metrics = r.metrics;
         } catch (e) {
           ok = false;
           failed = name;
           content = `Error: ${e.message}`;
           label = `${preLabel(name, args || {})} — failed`;
+          image = e.image; imageText = e.imageText; metrics = e.metrics;
         }
         const ms = performance.now() - s0;
         sv.done(ok, { label, args, result: content, ms, image });
@@ -653,13 +734,17 @@ async function run() {
         recent.push({ sig, content });
         if (recent.length > 12) recent.shift();
         let said = content;
-        if (same >= 2 && name !== 'wait' && name !== 'checklist') {
-          said += `\n\nNote: this is call number ${same + 1} of ${name} with these exact arguments and the same result. Repeating it won't help: take a different approach (another element, find, scroll, keyboard, run_js, or another route to the goal).`;
+        if (((!ok && same >= 1) || same >= 2) && name !== 'wait' && name !== 'checklist') {
+          said += !ok
+            ? `\n\nNote: ${name} failed ${same + 1} times with these exact arguments. Fix the missing/invalid parameter or switch approach instead of repeating the same call.`
+            : `\n\nNote: this is call number ${same + 1} of ${name} with these exact arguments and the same result. Repeating it won't help: take a different approach (another element, find, scroll, keyboard, run_js, or another route to the goal).`;
         }
         if (name === 'checklist' && ok && (args?.set || args?.done?.length || args?.failed?.length)) Object.assign(grind, { keys: 0, drags: 0, js: 0, next: {} });
         if (name === 'key' && args?.keys) grind.keys += globalThis.TuffKeys.parse(String(args.keys)).reduce((n, k) => n + (k.text ? 0 : k.n), 0);
         if (name === 'drag' && /nothing moved|did not move/.test(content)) grind.drags++;
         if (name === 'run_js') grind.js++;
+        if (['run_js', 'screenshot', 'surface_inspect'].includes(name)) perceptionProbes++;
+        else if (name === 'drag' && !ok) perceptionProbes += 2;
         for (const [k, [max, what, tip]] of Object.entries(GRIND)) {
           if (grind[k] <= Math.max(max, grind.next[k] || 0)) continue;
           said += `\n\nNote: ${grind[k]} ${what} since the checklist last changed. ${tip} Stop and take a different approach.`;
@@ -671,10 +756,10 @@ async function run() {
         else if (pack && ok) lastEdit = seq;
         const tab = agent.tabId != null ? await chrome.tabs.get(agent.tabId).catch(() => null) : null;
         log('tool', {
-          name, args: args ?? tc.function.arguments, ok, ms: Math.round(ms), label, url: tab?.url,
+          name, args: args ?? tc.function.arguments, ok, ms: Math.round(ms), label, url: tab?.url, ...metrics,
           result: content.length > 4000 ? content.slice(0, 4000) + `…[${content.length} chars]` : content,
         });
-        if (image) images.push(image);
+        if (image) images.push({ url: image, text: imageText || `${name} returned a viewport image.`, view_id: metrics?.view_id });
         results[k] = { role: 'tool', tool_call_id: tc.id, content: said, _label: label, _ok: ok, _ms: Math.round(ms) };
         steps++;
       };
@@ -686,7 +771,7 @@ async function run() {
         let err = null;
         try {
           res = await complete({
-            apiKey: S.apiKey, body: requestBody(), signal,
+            apiKey: S.apiKey, body: requestBody(effort), signal,
             onText: (s) => view.text(s), onReasoning: (r) => view.reasoning(r), onToolStart: (idx, name) => view.toolStart(idx, name),
             onToolReady: (idx, tc) => { calls[idx] = tc; pump(false); },
           });
@@ -711,7 +796,7 @@ async function run() {
         if (signal.aborted) throw err;
         const anthropicCache = cacheTail && /^400\b/.test(err.message) && /cache/i.test(err.message) && S.model.includes('anthropic/');
         if (anthropicCache) cacheTail = false;
-        else if (err.overflow && squeeze < KEEP_FULL.length - 1) squeeze++;
+        else if (err.overflow && squeeze < MAX_SQUEEZE) squeeze++;
         else if (!err.retriable || attempt >= RETRIES || recoveries-- <= 0) throw err;
         const wait = anthropicCache || err.overflow ? 0
           : err.retryAfter ? Math.min(err.retryAfter * 1000, 30000) : Math.min(1000 * 2 ** attempt, 16000) * (0.75 + Math.random() / 2);
@@ -724,10 +809,10 @@ async function run() {
         view = turn.response();
       }
       if (resumed) continue;
-      const { msg, usage, finish, ttft, ms: llmMs, provider, genId } = res;
+      const { msg, usage, finish, ttft, ms: llmMs, provider, genId, model: resolvedModel } = res;
       cutOff = finish === 'length';
       log('llm', {
-        round: i, model: S.model, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze,
+        round: i, requested_model: S.model, model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze,
         text: msg.content || '', toolCalls: (msg.tool_calls || []).map((tc) => tc.function.name),
       });
       view.finish(msg);
@@ -736,6 +821,18 @@ async function run() {
       calls.length = msg.tool_calls?.length || 0;
       pump(true);
       await chain;
+      const resultText = results.filter(Boolean).map((r) => r.content).join('\n');
+      const mainHeadings = [...resultText.matchAll(/\] h[12] "([^"]+)"/g)].map((m) => m[1]);
+      const headings = mainHeadings.length ? mainHeadings : [...resultText.matchAll(/\] h3 "([^"]+)"/g)].map((m) => m[1]);
+      const heading = headings.at(-1) || lastHeading;
+      if (heading && lastHeading && heading !== lastHeading) perceptionProbes = 0;
+      const hasSurface = images.length > 0 || /\] (?:canvas|svg)\b/i.test(resultText);
+      const nextEffort = escalateReasoning(effort, S.reasoning, { heading, prevHeading: lastHeading, visual: hasSurface, probes: perceptionProbes });
+      if (nextEffort !== effort) {
+        log('reasoning', { from: effort, to: nextEffort, heading, probes: perceptionProbes });
+        effort = nextEffort;
+      }
+      lastHeading = heading;
       // Every 20 rounds, the request again, at the end of the newest message (the
       // cached prefix stays put): long runs drift away from what was asked.
       if (i && i % 20 === 0 && results.length) {
@@ -783,10 +880,14 @@ async function run() {
         break;
       }
       if (images.length) {
-        messages.push({
-          role: 'user', _img: true,
-          content: [{ type: 'text', text: 'Screenshot from the screenshot tool:' }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))],
-        });
+        const admitted = admitImages(images, lastModelImage);
+        lastModelImage = admitted.previous;
+        const content = [];
+        for (const item of admitted.admitted) {
+          content.push({ type: 'text', text: item.text }, { type: 'image_url', image_url: { url: item.url } });
+        }
+        for (const note of admitted.notes) content.push({ type: 'text', text: note });
+        messages.push(admitted.admitted.length ? { role: 'user', _img: true, content } : { role: 'user', _hidden: true, content: content.map((c) => c.text).join('\n\n') });
       }
       refreshTab();
       if (signal.aborted) { hitLimit = false; stopped = true; turn.notice('Stopped.'); break; }
@@ -798,7 +899,7 @@ async function run() {
     if (e.name === 'AbortError' || signal.aborted) { stopped = true; turn.notice('Stopped.'); }
     else { log('error', { message: e.message, status: e.status, stack: e.stack }); turn.error(e.message, () => run(), e.status); }
   } finally {
-    log('end', { steps, ms: Math.round(performance.now() - t0), cost, tokens, stopped, hitLimit });
+    log('end', { steps, ms: Math.round(performance.now() - t0), cost, tokens, stopped, hitLimit, tasks: summarizeRun(chatLog.slice(logStart)) });
     liveTotals(false);
     running = false;
     ctrl = null;
@@ -812,6 +913,17 @@ async function run() {
     await saveThread();
     overlayOff();
     detachAll();
+    if (S.mode === 'tab') {
+      const alive = agent.lockedTabId != null ? await chrome.tabs.get(agent.lockedTabId).catch(() => null) : null;
+      if (!alive) {
+        const [active] = await chrome.tabs.query({ active: true, windowId: agent.windowId ?? undefined }).catch(() => []);
+        await setLockedTab(active?.id ?? null);
+      }
+    } else if (activeTabId != null) {
+      agent.tabId = activeTabId;
+    }
+    paintMode();
+    refreshTab();
     ended();
   }
 }
@@ -894,7 +1006,104 @@ async function newChat() {
 }
 $('#newBtn').onclick = newChat;
 
-// ── Current tab chip ──
+// ── Control scope (Full browser vs. Single-tab lock) & current tab chip ──
+let activeTabId = null;
+
+const SUGGESTIONS = {
+  full: {
+    sub: 'Reads pages, clicks, types, works your tabs and bookmarks, runs JavaScript.',
+    items: [
+      ['Summarize this page', 'Summarize this page in a few bullet points.', 'file-lines'],
+      ['Open the top 3 Hacker News stories', 'Open the top 3 stories on Hacker News in new background tabs and tell me what each is about.', 'newspaper'],
+      ['Group my tabs by topic', 'Look at all my open tabs and group them by topic with short, clear names.', 'object-group'],
+      ['Bookmark something interesting here', "Find links on this page I haven't visited before and bookmark the most interesting one into a folder called TuffAgent.", 'bookmark'],
+    ],
+  },
+  tab: {
+    sub: 'Locked to one tab — keeps working in the background while you use other tabs.',
+    items: [
+      ['Summarize this page', 'Summarize this page in a few bullet points.', 'file-lines'],
+      ['Extract key data into a table', 'Extract the main items, numbers, or facts on this page into a clean markdown table.', 'table'],
+      ['List key takeaways & action items', 'List the main takeaways and any action items from this page.', 'list-check'],
+      ['Map out sections & useful links', 'List the main sections and most useful links on this page.', 'compass'],
+    ],
+  },
+};
+
+function paintMode() {
+  const locked = isSingleTab();
+  const inBg = locked && activeTabId != null && activeTabId !== agent.lockedTabId;
+  const btn = $('#modeBtn');
+  btn.classList.toggle('locked', locked);
+  btn.setAttribute('aria-pressed', String(locked));
+  btn.querySelector('i').className = `fa-sharp fa-regular fa-${locked ? 'lock' : 'browsers'}`;
+  $('#modeLabel').textContent = locked ? '1 tab' : 'All';
+  btn.title = locked
+    ? 'Single-tab mode — locked to this tab (runs even in the background). Click for full browser mode.'
+    : 'Full browser mode — follows active tab and can open/switch tabs. Click to lock to one tab.';
+  const chip = $('#tabChip');
+  chip.classList.toggle('locked', locked);
+  chip.classList.toggle('bg', inBg);
+  $('#tabBg').hidden = !inBg;
+  $('#pinBtn').hidden = !inBg || running;
+  const set = $('#setSingleTab');
+  if (set) set.checked = locked;
+  const copy = SUGGESTIONS[locked ? 'tab' : 'full'];
+  const sub = $('#empty .sub');
+  if (sub && sub.textContent !== copy.sub) {
+    sub.textContent = copy.sub;
+    document.querySelectorAll('#empty .sugg').forEach((b, i) => {
+      const it = copy.items[i];
+      if (!it) return;
+      b.dataset.prompt = it[1];
+      b.querySelector('.st').textContent = it[0];
+      b.querySelector('.go').innerHTML = fa(it[2]);
+    });
+  }
+}
+
+async function setMode(mode, { tabId, silent = false } = {}) {
+  if (mode === 'tab') {
+    let target = tabId ?? (running ? agent.tabId : activeTabId ?? agent.tabId);
+    if (target == null) {
+      const [active] = await chrome.tabs.query({ active: true, windowId: agent.windowId ?? undefined }).catch(() => []);
+      target = active?.id ?? null;
+    }
+    if (target == null) { if (!silent) toast('No tab to lock'); return; }
+    await setLockedTab(target);
+    S.mode = 'tab';
+    save();
+    paintMode();
+    refreshTab();
+    if (!silent) { toast('Locked to this tab'); field.at($('#modeBtn'), 'ok'); }
+    return;
+  }
+  await setLockedTab(null);
+  if (!running && activeTabId != null) agent.tabId = activeTabId;
+  S.mode = 'full';
+  save();
+  paintMode();
+  refreshTab();
+  if (!silent) { toast('Full browser mode'); field.at($('#modeBtn'), 'ok'); }
+}
+
+async function pinActiveTab() {
+  if (running || S.mode !== 'tab' || activeTabId == null || activeTabId === agent.lockedTabId) return;
+  await setLockedTab(activeTabId);
+  paintMode();
+  refreshTab();
+  toast('Locked to active tab');
+  field.at($('#tabChip'), 'ok');
+}
+
+$('#modeBtn').onclick = () => setMode(isSingleTab() ? 'full' : 'tab');
+$('#pinBtn').onclick = () => pinActiveTab();
+$('#tabChip').onclick = () => {
+  if (isSingleTab() && activeTabId !== agent.lockedTabId && agent.lockedTabId != null) {
+    chrome.tabs.update(agent.lockedTabId, { active: true }).catch(() => {});
+  }
+};
+
 async function refreshTab() {
   const t = await currentTabInfo();
   const chip = $('#tabChip');
@@ -908,15 +1117,32 @@ async function refreshTab() {
   const img = $('#tabIcon');
   const src = t?.favIconUrl && !t.favIconUrl.startsWith('chrome://') ? t.favIconUrl : '';
   if (src) img.src = src; else img.removeAttribute('src');
-  chip.title = t?.url || '';
+  const inBg = isSingleTab() && activeTabId != null && activeTabId !== agent.lockedTabId;
+  chip.title = inBg
+    ? `Locked background tab — click to view\n${t?.url || ''}`.trim()
+    : isSingleTab()
+      ? `Locked tab\n${t?.url || ''}`.trim()
+      : (t?.url || '');
+  paintMode();
 }
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   if (windowId !== agent.windowId) return;
-  if (!running) agent.tabId = tabId;
+  activeTabId = tabId;
+  if (!running && !isSingleTab()) agent.tabId = tabId;
+  paintMode();
   refreshTab();
 });
 chrome.tabs.onUpdated.addListener((id, info) => {
-  if (id === agent.tabId && (info.title || info.favIconUrl || info.url)) refreshTab();
+  if (id === (agent.lockedTabId ?? agent.tabId) && (info.title || info.favIconUrl || info.url)) refreshTab();
+});
+chrome.tabs.onRemoved.addListener(async (id) => {
+  if (id !== agent.lockedTabId || running) return;
+  const [next] = await chrome.tabs.query({ active: true, windowId: agent.windowId ?? undefined }).catch(() => []);
+  activeTabId = next?.id ?? null;
+  await setLockedTab(next?.id ?? null);
+  paintMode();
+  refreshTab();
+  if (next) toast('Locked tab closed — pinned to active tab');
 });
 
 // ── Sheets ──
@@ -1164,6 +1390,7 @@ $('#exportAll').onclick = async () => {
 function openSettings() {
   $('#setReasoning').value = S.reasoning;
   $('#setFast').checked = S.fast;
+  $('#setSingleTab').checked = isSingleTab();
   $('#setOverlay').checked = S.overlay;
   $('#setTrusted').checked = S.trusted;
   $('#setTrusted').closest('.set-row').style.display = CAN_DEBUG ? '' : 'none';
@@ -1181,6 +1408,7 @@ function openSettings() {
 $('#settingsBtn').onclick = openSettings;
 $('#setReasoning').onchange = (e) => { S.reasoning = e.target.value; save(); };
 $('#setFast').onchange = (e) => { S.fast = e.target.checked; save(); };
+$('#setSingleTab').onchange = (e) => { setMode(e.target.checked ? 'tab' : 'full'); };
 $('#setOverlay').onchange = (e) => { S.overlay = e.target.checked; save(); };
 $('#setTrusted').onchange = (e) => { S.trusted = e.target.checked; save(); };
 $('#setSteps').onchange = (e) => { S.maxSteps = Math.max(1, Math.min(500, +e.target.value || DEFAULTS.maxSteps)); e.target.value = S.maxSteps; save(); };
@@ -1307,7 +1535,9 @@ $('#obForm').onsubmit = async (e) => {
   if (S.v !== DEFAULTS.v) { S.v = DEFAULTS.v; save(); }
   agent.windowId = win.id;
   const [active] = await chrome.tabs.query({ active: true, windowId: win.id });
-  agent.tabId = active?.id ?? null;
+  activeTabId = active?.id ?? null;
+  agent.tabId = activeTabId;
+  if (S.mode === 'tab' && activeTabId != null) await setLockedTab(activeTabId);
   if (currentChat) loadChat((await chrome.storage.local.get('chat:' + currentChat))['chat:' + currentChat]);
   else if (Array.isArray(legacy) && legacy.length) {
     loadChat({ messages: legacy });
@@ -1315,6 +1545,7 @@ $('#obForm').onsubmit = async (e) => {
   }
   chrome.storage.local.remove('thread');
   paintModel();
+  paintMode();
   refreshTab();
   replay();
   loadModels();

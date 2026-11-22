@@ -59,6 +59,9 @@
   <button id="openModal">Open settings</button>
   <button class="tiny" id="tiny" aria-label="Tiny">+</button>
   <span id="tinyCount">0</span>
+  <button id="repeatZoom">Zoom out</button><span id="repeatCount">0</span>
+  <button id="replaceApp">Replace app</button>
+  <div id="replaceRoot"><button>Old control 1</button><button>Old control 2</button><button>Old control 3</button><button>Old control 4</button><button>Old control 5</button><button>Old control 6</button></div>
 </section>
 
 <section id="drag">
@@ -78,6 +81,35 @@
   <span id="dlstate"></span>
   <div id="static" style="padding:8px;background:#fed;width:160px">Static block</div>
   <div id="accessibility_dom-0"><p><strong>Mirror only text</strong></p></div>
+  <p id="proseHint">In the app below, open More → Preferences → Notifications to configure alerts.</p>
+  <div id="hoverMenuWrap" style="position:relative;display:inline-block">
+    <button id="moreBtn">More ▾</button>
+    <div id="moreMenu" role="menu" style="display:none">
+      <div id="prefWrap" style="position:relative">
+        <button id="prefItem" role="menuitem">Preferences ›</button>
+        <div id="prefSub" role="menu" style="display:none">
+          <button id="notifItem" role="menuitem">Notifications</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="rerenderGrid"><button>Day 1</button><button>Day 2</button><button>Day 3</button><button>Day 4</button><button>Day 5</button></div>
+  <div id="vfeed" tabindex="0" aria-label="Orders feed" style="height:120px;overflow-y:auto;border:1px solid #aaa;position:relative">
+    <div id="vspacer" style="height:3600px;position:relative"></div>
+  </div>
+</section>
+
+<section id="visualFixture">
+  <h2>Canvas surface</h2>
+  <div id="canvasApp" role="application" aria-label="Drawing test">
+    <canvas id="pad" width="640" height="360" style="max-width:100%;border:1px solid #888"></canvas>
+  </div>
+  <span id="padSummary">No canvas input</span>
+  <svg id="vectorPad" role="img" aria-label="Flowchart test" viewBox="0 0 300 160" width="300" height="160" style="display:block;border:1px solid #888;background:#fafafa">
+    <g id="vectorEdges"></g>
+    <circle id="vectorStart" cx="60" cy="80" r="10" fill="#36c" aria-label="Start output" style="cursor:pointer"></circle>
+    <circle id="vectorEnd" cx="240" cy="80" r="10" fill="#283" aria-label="End input" style="cursor:pointer"></circle>
+  </svg>
 </section>
 
 <div class="spacer"></div>
@@ -95,6 +127,10 @@
   document.querySelectorAll('[data-row]').forEach((b) => b.onclick = () => { document.getElementById('deleted').textContent = 'Deleted ' + b.dataset.row; });
   document.getElementById('load').onclick = () => setTimeout(() => { document.getElementById('results').innerHTML = '<div>Loaded 3 results</div>'; }, 40);
   document.getElementById('tiny').onclick = () => { const c = document.getElementById('tinyCount'); c.textContent = +c.textContent + 1; };
+  document.getElementById('repeatZoom').onclick = () => { const c = document.getElementById('repeatCount'); c.textContent = +c.textContent + 1; };
+  document.getElementById('replaceApp').onclick = () => {
+    document.getElementById('replaceRoot').innerHTML = '<h3>New application heading</h3><button>New control 1</button><button>New control 2</button><button>New control 3</button><button>New control 4</button><button>New control 5</button><button>New control 6</button>';
+  };
   document.getElementById('full').style.zIndex = 1;
   document.getElementById('banner').style.zIndex = 5;
   document.getElementById('half').style.zIndex = 6; // above banner, partly
@@ -143,9 +179,53 @@
   // An open file-type list over the Download button; Escape closes it.
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.getElementById('typelist')?.remove(); });
   document.getElementById('dlbtn').onclick = () => { document.getElementById('dlstate').textContent = 'Downloaded'; };
+  // Hover submenu driven by mouseenter on the wrapper parent (not the child button).
+  document.getElementById('moreBtn').onclick = () => { document.getElementById('moreMenu').style.display = 'block'; };
+  document.getElementById('prefWrap').addEventListener('mouseenter', () => { document.getElementById('prefSub').style.display = 'block'; });
+  document.getElementById('prefWrap').addEventListener('mouseleave', () => { document.getElementById('prefSub').style.display = 'none'; });
+  // Re-rendered buttons with identical labels (simulating calendar/list re-render).
+  const rg = document.getElementById('rerenderGrid');
+  rg.addEventListener('click', (e) => {
+    if (e.target.tagName !== 'BUTTON') return;
+    rg.innerHTML = '<button>Day 1</button><button>Day 2</button><button>Day 3</button><button>Day 4</button><button>Day 5</button><span id="pickedDay">Picked ' + e.target.textContent + '</span>';
+  });
+  // Virtualized scrollable feed (only renders visible rows).
+  const vfeed = document.getElementById('vfeed'), vspacer = document.getElementById('vspacer');
+  const renderFeed = () => {
+    const start = Math.floor(vfeed.scrollTop / 30);
+    let html = '';
+    for (let i = start; i < Math.min(120, start + 6); i++) {
+      html += `<div style="position:absolute;top:${i * 30}px;height:28px">ORD-${1000 + i} <button>Flag</button></div>`;
+    }
+    vspacer.innerHTML = html;
+  };
+  vfeed.addEventListener('scroll', renderFeed);
+  renderFeed();
   const sh = document.getElementById('host').attachShadow({ mode: 'open' });
   sh.innerHTML = '<button id="sb">Shadow save</button>';
   sh.getElementById('sb').onclick = function () { this.textContent = 'Shadow saved'; };
+  const pad = document.getElementById('pad'), ctx = pad.getContext('2d');
+  window.padEvents = [];
+  window.padWheels = 0;
+  const draw = () => { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, pad.width, pad.height); ctx.fillStyle = '#36c'; for (const e of padEvents.filter((e) => e.type === 'pointerdown')) ctx.fillRect(e.x - 6, e.y - 6, 12, 12); };
+  for (const type of ['pointerover', 'pointerdown', 'pointerup', 'click']) pad.addEventListener(type, (e) => {
+    const r = pad.getBoundingClientRect();
+    padEvents.push({ type, x: e.clientX - r.left, y: e.clientY - r.top });
+    if (type === 'pointerdown') { draw(); document.getElementById('padSummary').textContent = `${padEvents.filter((x) => x.type === 'pointerdown').length} points`; }
+  });
+  pad.addEventListener('wheel', (e) => { e.preventDefault(); window.padWheels++; }, { passive: false });
+  draw();
+  const vector = document.getElementById('vectorPad');
+  let vectorDrag = false;
+  document.getElementById('vectorStart').addEventListener('pointerdown', (e) => { e.preventDefault(); vectorDrag = true; });
+  document.getElementById('vectorEnd').addEventListener('pointerup', () => {
+    if (!vectorDrag) return;
+    vectorDrag = false;
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M60,80 L240,80'); path.setAttribute('stroke', '#222'); path.setAttribute('fill', 'none');
+    document.getElementById('vectorEdges').appendChild(path);
+  });
+  document.addEventListener('pointerup', () => { vectorDrag = false; });
 </script>
 <script src="../keys.js"></script>
 <script src="../content.js"></script>

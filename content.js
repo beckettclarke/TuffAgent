@@ -4,6 +4,7 @@
   if (window.__tuff) return;
 
   const HOST_ID = '__tuff_host';
+  const DOCUMENT_ID = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
   const refs = new Map();
   const ids = new WeakMap();
   let seq = 0;
@@ -92,11 +93,21 @@
     const p = el.parentElement || el.parentNode?.host;
     return !p || styleOf(p).cursor !== 'pointer';
   }
+  function grabCursor(el) {
+    if (NO_POINTER.has(el.tagName)) return false;
+    const c = styleOf(el).cursor;
+    if (c !== 'grab' && c !== 'move') return false;
+    const p = el.parentElement || el.parentNode?.host;
+    return !p || (styleOf(p).cursor !== 'grab' && styleOf(p).cursor !== 'move');
+  }
+  function isDraggableItem(el) {
+    return el.getAttribute?.('draggable') === 'true' || grabCursor(el);
+  }
 
   function isInteractive(el, role) {
     if (role && ROLES.has(role)) return true;
     if (el.hasAttribute('onclick') || (el.tabIndex >= 0 && el.hasAttribute('tabindex') && role !== 'heading')) return true;
-    return role !== 'heading' && pointer(el);
+    return role !== 'heading' && (pointer(el) || isDraggableItem(el));
   }
 
   // A field's label when the page didn't link one: the short text right before it.
@@ -232,7 +243,11 @@
     while (node) {
       if (node.id === HOST_ID || MIRROR.test(node.id)) { node = nextSkipping(walker, node); continue; }
       const t = node.tagName;
-      if (t === 'SCRIPT' || t === 'STYLE' || t === 'NOSCRIPT' || t === 'TEMPLATE' || t === 'SVG' || t === 'svg' || t === 'HEAD') {
+      if (t === 'SCRIPT' || t === 'STYLE' || t === 'NOSCRIPT' || t === 'TEMPLATE' || t === 'HEAD') {
+        node = nextSkipping(walker, node); continue;
+      }
+      if (t === 'SVG' || t === 'svg') {
+        if (node.getAttribute('role') === 'img') yield node;
         node = nextSkipping(walker, node); continue;
       }
       yield node;
@@ -302,7 +317,11 @@
     if (aria('aria-pressed') === 'true') s += ' pressed';
     if (aria('aria-invalid') === 'true') s += ' invalid';
     if (el.disabled || aria('aria-disabled') === 'true') s += ' disabled';
+    if (isDraggableItem(el) && !ROLES.has(role)) s += ' draggable';
     if (role === 'slider' && t !== 'input' && aria('aria-valuenow') != null) s += ` value=${aria('aria-valuetext') || aria('aria-valuenow')}`;
+    if (!isField(el) && el !== document.body && el !== document.documentElement && el.scrollHeight > el.clientHeight + 120 && /(auto|scroll|overlay)/.test(styleOf(el).overflowY)) {
+      s += ` (scrollable, ${Math.round(el.scrollTop)}/${Math.round(el.scrollHeight - el.clientHeight)}px)`;
+    }
     if (role === 'heading') s = s.replace('heading', 'h' + (t.match(/h(\d)/)?.[1] || aria('aria-level') || ''));
     return s;
   }
@@ -417,6 +436,18 @@
         } else if (role === 'heading') {
           if (visible(el)) s = line(el, role, nameOf(el, role));
           if (s) doneText.add(el);
+        } else if (t === 'CANVAS' && visible(el)) {
+          const r = rectOf(el);
+          if (r.w >= 100 && r.h >= 100) {
+            const nm = nameOf(el, 'canvas');
+            s = `[${refOf(el, 'canvas', nm)}] canvas${nm ? ` "${nm}"` : ''} (${Math.round(r.w)}×${Math.round(r.h)})`;
+          }
+        } else if ((t === 'svg' || t === 'SVG') && role === 'img' && visible(el)) {
+          const r = rectOf(el);
+          if (r.w >= 100 && r.h >= 100) {
+            const nm = nameOf(el, 'img');
+            s = `[${refOf(el, 'svg', nm)}] svg${nm ? ` "${nm}"` : ''} (${Math.round(r.w)}×${Math.round(r.h)})`;
+          }
         } else if (all) {
           if (t === 'TR' || ROW_ROLES.has(el.getAttribute('role'))) {
             if (visible(el)) { s = rowText(el); if (s) doneText.add(el); }
@@ -436,6 +467,10 @@
                 // Links cut off by the clip keep their own lines.
                 for (const a of links) if (s.includes(`(${refOf(a)})`)) inlined.add(a);
                 for (const a of links.notes || []) inlined.add(a);
+              } else if (el !== document.body && el !== document.documentElement && visible(el) && el.scrollHeight > el.clientHeight + 120 && /(auto|scroll|overlay)/.test(styleOf(el).overflowY)) {
+                const nm = nameOf(el, role);
+                const maxY = Math.max(0, el.scrollHeight - el.clientHeight);
+                s = `[${refOf(el, tag(el), nm)}] ${tag(el)}${nm ? ` "${nm}"` : ''} (scrollable, ${Math.round(el.scrollTop)}/${Math.round(maxY)}px)`;
               }
             }
           }
@@ -495,8 +530,8 @@
 
   // ── Finding elements by what they say ──
 
-  // Submenu arrows ("Roboto ►") and quotes don't count toward a label.
-  const norm = (s) => clean(s).toLowerCase().replace(/[‘’'"“”…►▸▶]|\.\.\.$/g, '').replace(/\s+/g, ' ').trim();
+  // Submenu arrows ("Roboto ►", "More ▾", "Preferences ›") and quotes don't count toward a label.
+  const norm = (s) => clean(s).toLowerCase().replace(/[‘’'"“”…►▸▶◄◀▾▴▼▲›‹]|\.\.\.$/g, '').replace(/\s+/g, ' ').trim();
   // A label as a match key: menu items carry their shortcut ("Copy ⌘C", "Bold Ctrl+B"),
   // which isn't part of the name a person would say.
   const labelKey = (s) => norm(s).replace(/\s+(?:(?:[⌘⌥⇧⌃]|(?:ctrl|alt|shift|cmd|meta|option)\+)+\s*[\w.,/;=+`\\[\]-]{1,6})$/i, '');
@@ -554,7 +589,7 @@
       const got = exact ? 0 : label.filter((w) => hay.includes(w)).length;
       if (!exact && (!label.length || got < Math.max(1, Math.ceil(label.length * 0.5)))) continue;
       if (!visible(el)) continue;
-      const nm = name.toLowerCase().replace(/[►▸▶]/g, '').trim();
+      const nm = name.toLowerCase().replace(/[►▸▶◄◀▾▴▼▲›‹]/g, '').trim();
       const off = viewRect(el) ? '' : ' ·off';
       const s = (interactive ? line(el, role || tag(el), nameOf(el, role)) : `[${refOf(el)}] ${role === 'heading' ? line(el, role, name).split('] ')[1] : `text "${clip(name, 120)}"`}`) + off;
       // A label that is exactly the query leads, whatever else contains its words.
@@ -595,6 +630,8 @@
       const name = norm(labels.join(' '));
       if (!name) continue;
       const exact = labels.some((l) => labelKey(l) === want);
+      // Never partial-match a long non-interactive prose paragraph (e.g. instructions mentioning a button name).
+      if (!exact && !interactive && r !== 'heading' && name.length > want.length + 24) continue;
       let s = exact ? 100 : name.startsWith(want) ? 60 : wordRe.test(name) ? 45
         : name.includes(want) ? 30 : words.length > 1 && words.every((w) => name.includes(w)) ? 15 : 0;
       if (!s || !visible(el)) continue;
@@ -731,10 +768,22 @@
     }
     return map;
   }
-  let watch = null, added = null, mo = null;
+  let watch = null, added = null, mo = null, majorChange = false, watchHeadings = null;
+  function visibleHeadings() {
+    const out = [];
+    for (const h of document.querySelectorAll('h1,h2,[role=heading][aria-level="1"],[role=heading][aria-level="2"]')) {
+      if (h.id === HOST_ID || !visible(h)) continue;
+      const t = clean(h.textContent);
+      if (t) out.push(t);
+      if (out.length >= 12) break;
+    }
+    return out.join('\n');
+  }
   function begin() {
     watch = onScreen();
+    watchHeadings = visibleHeadings();
     added = new Set();
+    majorChange = false;
     mo?.disconnect();
     mo = new MutationObserver((ms) => record(ms));
     mo.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
@@ -782,14 +831,27 @@
     if (!before) return text;
     const after = onScreen();
     if (!after) return text;
+    const sig = (l) => l.replace(/^\[e\d+\] /, '');
+    const goneSigs = new Map();
+    let goneRaw = 0;
+    for (const [el, l] of before) {
+      if (after.has(el)) continue;
+      goneRaw++;
+      const s = sig(l);
+      goneSigs.set(s, (goneSigs.get(s) || 0) + 1);
+    }
     const fresh = [], changed = [];
+    let rerendered = 0;
     for (const [el, l] of after) {
       const was = before.get(el);
-      if (was == null) fresh.push(l);
-      else if (was !== l) changed.push(`${l}  (was: ${was.replace(/^\[e\d+\] /, '')})`);
+      if (was == null) {
+        const s = sig(l);
+        const rem = goneSigs.get(s) || 0;
+        if (rem > 0) { goneSigs.set(s, rem - 1); rerendered++; }
+        else fresh.push(l);
+      } else if (was !== l) changed.push(`${l}  (was: ${sig(was)})`);
     }
-    let gone = 0;
-    for (const el of before.keys()) if (!after.has(el)) gone++;
+    const gone = Math.max(0, goneRaw - rerendered);
     const list = (title, ls, max) => {
       if (!ls.length) return '';
       let s = '';
@@ -799,15 +861,27 @@
       }
       return `\n\n${title}:${s}`;
     };
-    return list('New on screen', fresh, 50) + list('Changed', changed, 15) + text +
+    const headingChanged = watchHeadings != null && visibleHeadings() !== watchHeadings;
+    watchHeadings = null;
+    majorChange = headingChanged || (fresh.length >= 2 && gone >= 4) || (fresh.length >= 3 && gone >= 3) || (fresh.length >= 10 && gone >= 2);
+    // When majorChange appends a full viewport snapshot ("Page context after major update"),
+    // skip dumping a redundant 50-line "New on screen" list right above it.
+    const textOut = (majorChange ? '' : list('New on screen', fresh, 50)) + list('Changed', changed, 15) + text +
       (gone ? `\n(${gone} element${gone === 1 ? '' : 's'} left the screen)` : '');
+    return textOut;
+  }
+  async function changedContext() {
+    if (!majorChange) return '';
+    majorChange = false;
+    const s = await snapshot({ mode: 'all', viewportOnly: true, maxChars: 5000 });
+    return s ? `\n\nPage context after major update:\n${s}` : '';
   }
   async function finish(quiet, cap) {
     await settle(quiet, cap);
     // Firefox: the panel watches the network with webRequest. Let it wait for the
     // requests this action started, then let the DOM settle on what they returned.
     if (netHold && await chrome.runtime.sendMessage({ tuffNet: 1 }).catch(() => false)) await settle(60, cap);
-    return changes();
+    return changes() + await changedContext();
   }
 
   // ── Firefox stand-ins for what Chrome does through the DevTools protocol ──
@@ -878,6 +952,331 @@
     return null;
   }
 
+  function surfaceOf(el) {
+    for (let e = el, k = 0; e && e.nodeType === 1 && k < 12; e = e.parentElement || e.parentNode?.host, k++) {
+      if (e.tagName === 'CANVAS' || e.getAttribute('role') === 'application' || e.hasAttribute('data-tuff-canvas')) return e;
+      if (tag(e) === 'svg' && e.getAttribute('role') === 'img') {
+        const r = e.getBoundingClientRect();
+        if (r.width >= 100 && r.height >= 100) return e;
+      }
+    }
+    return null;
+  }
+  function opaqueSurface(el) {
+    const surface = surfaceOf(el);
+    if (!surface) return null;
+    if (tag(surface) === 'svg') return ROLES.has(roleOf(el)) ? null : surface;
+    if (el.tagName === 'CANVAS' || el === surface) return surface;
+    return isInteractive(el, roleOf(el)) ? null : surface;
+  }
+  function opaqueAt(x, y) {
+    const hit = hitDeep(x, y).el;
+    const snapped = snapAt(x, y);
+    if (snapped && !opaqueSurface(snapped.el)) return null;
+    return hit && surfaceOf(hit);
+  }
+
+  function vectorState(surface) {
+    if (!surface || tag(surface) !== 'svg') return null;
+    const shapes = [...surface.querySelectorAll('path,line,polyline,polygon,rect,circle,ellipse')];
+    let hash = 2166136261;
+    const add = (s) => { for (let i = 0; i < s.length; i++) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619); };
+    const pathDs = [];
+    for (const el of shapes.slice(0, 600)) {
+      const tk = tag(el);
+      add(tk);
+      const d = el.getAttribute('d') || '';
+      if (['path', 'line', 'polyline', 'polygon'].includes(tk) && d) pathDs.push(d);
+      for (const k of ['d', 'points', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height']) add(el.getAttribute(k) || '');
+    }
+    return { shapes: shapes.length, paths: shapes.filter((el) => ['path', 'line', 'polyline', 'polygon'].includes(tag(el))).length, signature: (hash >>> 0).toString(36), pathDs: pathDs.slice(-40) };
+  }
+  function vectorChange(before, after) {
+    if (!before || !after) return '';
+    if (before.signature === after.signature) return ' (SVG structure unchanged; no structural evidence of a connection)';
+    if (before.shapes === after.shapes && before.paths === after.paths) {
+      return ` (SVG attributes changed without adding a shape/path: ${after.shapes} shapes, ${after.paths} paths — check if a drag preview or handle moved instead of completing a connection)`;
+    }
+    const prev = new Set(before.pathDs || []);
+    const added = (after.pathDs || []).filter((d) => d && !prev.has(d));
+    const sample = added.length ? `; new path: "${clip(added.at(-1), 70)}"` : '';
+    return ` (SVG structure changed: ${before.shapes}→${after.shapes} shapes, ${before.paths}→${after.paths} paths${sample}; intended outcome still needs verification)`;
+  }
+  function surfaceDone(before, x, y) {
+    const hit = hitDeep(x, y).el;
+    return vectorChange(before, vectorState(hit && surfaceOf(hit)));
+  }
+  function surfaceState(x, y) {
+    const hit = hitDeep(x, y).el;
+    return vectorState(hit && surfaceOf(hit));
+  }
+
+  function surfaceTarget(t = {}) {
+    if ((t.x == null) !== (t.y == null)) throw new Error('Both x and y are required to aim at a surface point.');
+    if (t.x != null && !(+t.x >= 0 && +t.y >= 0 && +t.x <= innerWidth && +t.y <= innerHeight)) throw new Error(`Surface point (${t.x}, ${t.y}) is outside the viewport.`);
+    let el = t.x != null ? hitDeep(+t.x, +t.y).el : resolve(t);
+    let surface = el && surfaceOf(el);
+    if (!surface && !['ref', 'target', 'selector'].some((k) => t[k] != null)) {
+      const all = [...document.querySelectorAll('canvas,svg[role="img"]')].filter((e) => visible(e) && viewRect(e));
+      all.sort((a, b) => { const x = rectOf(a), y = rectOf(b); return y.w * y.h - x.w * x.h; });
+      surface = all[0] || null;
+    }
+    if (surface && !['canvas', 'svg'].includes(tag(surface))) {
+      const nested = [...surface.querySelectorAll('canvas,svg[role="img"]')].filter((e) => visible(e) && viewRect(e));
+      nested.sort((a, b) => { const x = rectOf(a), y = rectOf(b); return y.w * y.h - x.w * x.h; });
+      surface = nested[0] || surface;
+    }
+    if (!surface || !viewRect(surface)) throw new Error('No visible canvas or labelled SVG surface. Aim with its ref, selector, or an x/y point on it.');
+    return surface;
+  }
+  function surfaceInfo(surface) {
+    const r = rectOf(surface), kind = tag(surface) === 'svg' ? 'svg' : tag(surface) === 'canvas' ? 'canvas' : 'application';
+    const vb = kind === 'svg' && surface.viewBox?.baseVal?.width ? surface.viewBox.baseVal : null;
+    const intrinsic = { w: kind === 'canvas' ? surface.width : vb?.width || r.w, h: kind === 'canvas' ? surface.height : vb?.height || r.h };
+    const out = {
+      ref: refOf(surface, roleOf(surface) || kind, nameOf(surface)), kind, name: nameOf(surface),
+      rect: { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.w.toFixed(2), h: +r.h.toFixed(2) }, intrinsic,
+      scale: { x: +(r.w / intrinsic.w).toFixed(6), y: +(r.h / intrinsic.h).toFixed(6) },
+      mapping: 'CSS viewport x = rect.x + surface_x * scale.x; y = rect.y + surface_y * scale.y',
+    };
+    if (kind === 'canvas') {
+      try {
+        const px = pixelRegion(surface);
+        out.colors = pixelColors(px, 10).colors;
+      } catch {}
+      return out;
+    }
+    if (kind !== 'svg') return out;
+    const cssOf = (el) => {
+      const q = rectOf(el);
+      return q.w > 0 || q.h > 0 ? { x: Math.round(q.x), y: Math.round(q.y), w: Math.round(q.w), h: Math.round(q.h), cx: Math.round(q.cx), cy: Math.round(q.cy) } : null;
+    };
+    const item = (el) => {
+      let b = null;
+      try { const q = el.getBBox(); b = { x: +q.x.toFixed(2), y: +q.y.toFixed(2), w: +q.width.toFixed(2), h: +q.height.toFixed(2) }; } catch {}
+      const label = nameOf(el);
+      return { ref: refOf(el, roleOf(el) || tag(el), label), kind: tag(el), label, box: b, css: cssOf(el) };
+    };
+    const groups = [];
+    for (const g of surface.querySelectorAll('g')) {
+      if (!shown(g)) continue;
+      if (!g.querySelector('rect,polygon,ellipse,path') || !g.querySelector('text')) continue;
+      if (g.querySelector('g text')) continue;
+      const txt = clip(clean(g.textContent), 80);
+      const css = cssOf(g);
+      if (txt && css) groups.push({ ref: refOf(g, 'group', txt), text: txt, css });
+      if (groups.length >= 60) break;
+    }
+    if (groups.length) out.groups = groups;
+    const shapes = [...surface.querySelectorAll('rect,circle,ellipse,path,line,polyline,polygon')];
+    out.texts = [...surface.querySelectorAll('text')].filter(visible).slice(0, 60).map((el) => ({ ...item(el), text: clip(clean(el.textContent), 120) }));
+    out.shapes = shapes.filter(shown).slice(0, 80).map(item);
+    out.paths = shapes.filter((el) => ['path', 'line', 'polyline', 'polygon'].includes(tag(el))).slice(0, 80).map((el) => {
+      const p = { ...item(el), d: clip(el.getAttribute('d') || el.getAttribute('points') || '', 300) };
+      for (const k of ['x1', 'y1', 'x2', 'y2']) { const v = el.getAttribute(k); if (v != null) p[k] = v; }
+      return p;
+    });
+    out.truncated = shapes.length > 80;
+    return out;
+  }
+  function pixelRegion(surface, region = {}) {
+    const W = surface.width, H = surface.height;
+    if (Array.isArray(region)) {
+      if (region.length !== 4) throw new Error('region array must be [x, y, w, h].');
+      region = { x: region[0], y: region[1], w: region[2], h: region[3] };
+    }
+    region ||= {};
+    const r = { x: region.x == null ? 0 : +region.x, y: region.y == null ? 0 : +region.y,
+      w: region.w == null ? W : +region.w, h: region.h == null ? H : +region.h };
+    if (![r.x, r.y, r.w, r.h].every(Number.isFinite) || r.x < 0 || r.y < 0 || r.w < 1 || r.h < 1 || r.x + r.w > W || r.y + r.h > H) throw new Error(`Region must fit inside the ${W}×${H} surface.`);
+    for (const k of ['x', 'y', 'w', 'h']) r[k] = Math.round(r[k]);
+    if (r.w * r.h > 2000000) throw new Error('Pixel region is too large; inspect a smaller region (maximum 2,000,000 pixels).');
+    let data;
+    try { data = surface.getContext('2d').getImageData(r.x, r.y, r.w, r.h).data; }
+    catch { throw new Error('This canvas is not pixel-readable (possibly cross-origin-tainted). Use a screenshot instead.'); }
+    return { ...r, data };
+  }
+  function pixelColors(r, limit = 12) {
+    const counts = new Map(), d = r.data;
+    const stride = Math.max(1, Math.floor(Math.sqrt(r.w * r.h / 100000)));
+    let samples = 0;
+    for (let y = 0; y < r.h; y += stride) for (let x = 0; x < r.w; x += stride) {
+      const i = (y * r.w + x) * 4, key = `${d[i]},${d[i + 1]},${d[i + 2]}`;
+      counts.set(key, (counts.get(key) || 0) + 1); samples++;
+    }
+    return { colors: [...counts].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([rgb, count]) => ({ rgb: rgb.split(',').map(Number), count })), samples, stride };
+  }
+  function colorArg(v) {
+    if (v == null) return null;
+    if (!Array.isArray(v) || v.length !== 3 || !v.every((x) => Number.isInteger(x) && x >= 0 && x <= 255)) throw new Error('color must be [r,g,b] with integer channels from 0 to 255.');
+    return v;
+  }
+  function classifyComponent(w, h, fillRatio, rOverSqrtA, radialRatio, peaks) {
+    if (Math.min(w, h) <= 4 && Math.max(w, h) / Math.max(1, Math.min(w, h)) >= 3) return 'line';
+    const aspect = Math.max(w, h) / Math.max(1, Math.min(w, h));
+    if (radialRatio >= 0.84 && rOverSqrtA <= 0.63 && aspect <= 1.25) return 'circle';
+    if (aspect > 2.0 && fillRatio >= 0.72) return 'rectangle';
+    // Two touching/overlapping shapes put the centroid near the pinch (very low radialRatio) with <= 3 peaks.
+    if (radialRatio < 0.25 && peaks <= 3 && rOverSqrtA >= 0.88) return 'compound';
+    if (peaks >= 5 && radialRatio >= 0.22 && radialRatio < 0.58) return 'star';
+    if (peaks === 3 || (rOverSqrtA >= 0.79 && rOverSqrtA <= 0.94 && radialRatio >= 0.40 && radialRatio <= 0.59)) return 'triangle';
+    if (peaks === 4 || (rOverSqrtA >= 0.64 && rOverSqrtA <= 0.78 && radialRatio >= 0.60 && radialRatio <= 0.84)) {
+      return aspect > 1.35 && fillRatio >= 0.78 ? 'rectangle' : 'square';
+    }
+    if (radialRatio >= 0.82 && rOverSqrtA <= 0.64) return 'circle';
+    return 'polygon';
+  }
+  function parseSurfaceRegion(intrinsic, region) {
+    if (region == null) return null;
+    if (Array.isArray(region)) {
+      if (region.length !== 4) throw new Error('region array must be [x, y, w, h].');
+      region = { x: region[0], y: region[1], w: region[2], h: region[3] };
+    }
+    const r = { x: +region.x, y: +region.y, w: +region.w, h: +region.h };
+    if (![r.x, r.y, r.w, r.h].every(Number.isFinite) || r.x < 0 || r.y < 0 || r.w < 1 || r.h < 1 || r.x + r.w > intrinsic.w || r.y + r.h > intrinsic.h) {
+      throw new Error(`Region must fit inside the ${intrinsic.w}×${intrinsic.h} surface.`);
+    }
+    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) };
+  }
+  function surfaceInspect(t = {}) {
+    const surface = surfaceTarget(t), info = surfaceInfo(surface);
+    const inferred = !t.operation && (t.color != null || t.min_area != null) && info.kind === 'canvas' ? 'components' : 'info';
+    const operation = t.operation || inferred;
+    if (!['info', 'colors', 'components', 'scan'].includes(operation)) throw new Error('operation must be info, colors, components or scan.');
+    if (operation === 'info') {
+      const reg = t.region != null ? parseSurfaceRegion(info.intrinsic, t.region) : null;
+      return reg ? { ...info, region: reg } : info;
+    }
+    if (info.kind !== 'canvas') throw new Error('Pixel operations require a canvas; SVG info already exposes shapes and paths.');
+    const r = pixelRegion(surface, t.region);
+    if (operation === 'colors') {
+      const limit = t.limit == null ? 12 : +t.limit;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 24) throw new Error('limit must be an integer from 1 to 24.');
+      return { ...info, region: { x: r.x, y: r.y, w: r.w, h: r.h }, ...pixelColors(r, limit) };
+    }
+    const selected = colorArg(t.color), rawTolerance = t.tolerance == null ? 12 : +t.tolerance;
+    if (!Number.isFinite(rawTolerance)) throw new Error('tolerance must be a number from 0 to 255.');
+    const tolerance = Math.max(0, Math.min(255, rawTolerance));
+    const background = selected || pixelColors(r, 1).colors[0]?.rgb || [0, 0, 0];
+    const target = (i) => {
+      const delta = Math.max(Math.abs(r.data[i] - background[0]), Math.abs(r.data[i + 1] - background[1]), Math.abs(r.data[i + 2] - background[2]));
+      return selected ? delta <= tolerance : delta > tolerance;
+    };
+    const common = { ...info, region: { x: r.x, y: r.y, w: r.w, h: r.h }, target: selected ? { color: selected, tolerance } : { not_background: background, tolerance } };
+    if (operation === 'scan') {
+      const cols = new Uint32Array(r.w), rows = new Uint32Array(r.h);
+      for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) if (target((y * r.w + x) * 4)) { cols[x]++; rows[y]++; }
+      const min = Math.max(1, +t.min_count || 1);
+      const runs = (a) => {
+        const out = [];
+        for (let i = 0; i < a.length;) {
+          if (a[i] < min) { i++; continue; }
+          const start = i; let peak = 0, total = 0;
+          while (i < a.length && a[i] >= min) { peak = Math.max(peak, a[i]); total += a[i++]; }
+          out.push({ start, end: i - 1, peak, total });
+        }
+        return out.slice(0, 100);
+      };
+      return { ...common, columns: runs(cols), rows: runs(rows) };
+    }
+    const n = r.w * r.h, mask = new Uint8Array(n), queue = new Int32Array(n), components = [];
+    for (let i = 0; i < n; i++) mask[i] = target(i * 4) ? 1 : 0;
+    const minArea = Math.max(1, +t.min_area || 16);
+    const BINS = 36, binMax = new Float32Array(BINS), border = [];
+    for (let start = 0; start < n; start++) {
+      if (mask[start] !== 1) continue;
+      let head = 0, tail = 0, area = 0, sumX = 0, sumY = 0, sumR = 0, sumG = 0, sumB = 0, intN = 0, intR = 0, intG = 0, intB = 0, minX = r.w, minY = r.h, maxX = 0, maxY = 0;
+      border.length = 0;
+      queue[tail++] = start; mask[start] = 2;
+      while (head < tail) {
+        const p = queue[head++], x = p % r.w, y = Math.floor(p / r.w), pi = p * 4;
+        area++; sumX += x; sumY += y; sumR += r.data[pi]; sumG += r.data[pi + 1]; sumB += r.data[pi + 2];
+        if (x < minX) minX = x; if (y < minY) minY = y; if (x > maxX) maxX = x; if (y > maxY) maxY = y;
+        let edge = x === 0 || y === 0 || x + 1 === r.w || y + 1 === r.h;
+        for (const q of [x ? p - 1 : -1, x + 1 < r.w ? p + 1 : -1, y ? p - r.w : -1, y + 1 < r.h ? p + r.w : -1]) {
+          if (q < 0) continue;
+          if (mask[q] === 1) { mask[q] = 2; queue[tail++] = q; }
+          else if (mask[q] === 0) edge = true;
+        }
+        if (edge) border.push(p);
+        else { intN++; intR += r.data[pi]; intG += r.data[pi + 1]; intB += r.data[pi + 2]; }
+      }
+      if (area < minArea) continue;
+      const w = maxX - minX + 1, h = maxY - minY + 1;
+      const cx = sumX / area, cy = sumY / area;
+      let rMax = 0, rMin = Infinity;
+      binMax.fill(0);
+      for (let k = 0; k < border.length; k++) {
+        const bp = border[k], bx = bp % r.w, by = Math.floor(bp / r.w);
+        const dx = bx - cx, dy = by - cy, d = Math.hypot(dx, dy);
+        if (d > rMax) rMax = d;
+        if (d < rMin) rMin = d;
+        const bin = ((Math.floor(((Math.atan2(dy, dx) + Math.PI) / (2 * Math.PI)) * BINS) % BINS) + BINS) % BINS;
+        if (d > binMax[bin]) binMax[bin] = d;
+      }
+      if (!Number.isFinite(rMin)) rMin = 0;
+      // Count distinct angular radius peaks (smoothed 3-bin window) for robust corner/star counting.
+      let peaks = 0;
+      const sm = new Float32Array(BINS);
+      for (let b = 0; b < BINS; b++) {
+        const a0 = binMax[(b + BINS - 1) % BINS], a1 = binMax[b], a2 = binMax[(b + 1) % BINS];
+        sm[b] = (a0 + a1 * 2 + a2) / 4;
+      }
+      const thresh = rMax * 0.78;
+      for (let b = 0; b < BINS; b++) {
+        const prev = sm[(b + BINS - 1) % BINS], cur = sm[b], next = sm[(b + 1) % BINS];
+        if (cur >= thresh && cur >= prev && cur > next) peaks++;
+      }
+      const fillRatio = +(area / (w * h)).toFixed(3);
+      const rOverSqrtA = +(rMax / Math.sqrt(area)).toFixed(3);
+      const radialRatio = rMax > 0 ? +(rMin / rMax).toFixed(3) : 0;
+      const shape = classifyComponent(w, h, fillRatio, rOverSqrtA, radialRatio, peaks);
+      // Use interior (non-border) pixels so anti-aliased dark borders don't shift thin-shape colors.
+      let rgb = intN > 0
+        ? [Math.round(intR / intN), Math.round(intG / intN), Math.round(intB / intN)]
+        : [Math.round(sumR / area), Math.round(sumG / area), Math.round(sumB / area)];
+      if (!selected && info.colors?.length) {
+        let best = null, bestD = 32;
+        for (const c of info.colors) {
+          const d = Math.max(Math.abs(rgb[0] - c.rgb[0]), Math.abs(rgb[1] - c.rgb[1]), Math.abs(rgb[2] - c.rgb[2]));
+          if (d < bestD) { bestD = d; best = c.rgb; }
+        }
+        if (best) rgb = best;
+      }
+      const sx = r.x + cx, sy = r.y + cy;
+      components.push({
+        area, shape, ...(selected ? {} : { rgb }),
+        box: { x: r.x + minX, y: r.y + minY, w, h },
+        center: { x: Math.round(sx), y: Math.round(sy) },
+        css: { x: Math.round(info.rect.x + sx * info.scale.x), y: Math.round(info.rect.y + sy * info.scale.y) },
+        fill_ratio: fillRatio, r_over_sqrt_area: rOverSqrtA, radial_ratio: radialRatio, peaks,
+      });
+    }
+    components.sort((a, b) => b.area - a.area);
+    const shapeCounts = {};
+    const byColorMap = new Map();
+    for (const c of components) {
+      shapeCounts[c.shape] = (shapeCounts[c.shape] || 0) + 1;
+      if (!selected && c.rgb) {
+        const key = c.rgb.join(',');
+        let row = byColorMap.get(key);
+        if (!row) { row = { rgb: c.rgb, count: 0, shapes: {} }; byColorMap.set(key, row); }
+        row.count++;
+        row.shapes[c.shape] = (row.shapes[c.shape] || 0) + 1;
+      }
+    }
+    const byColor = !selected ? [...byColorMap.values()].sort((a, b) => b.count - a.count) : null;
+    const compounds = components.filter((c) => c.shape === 'compound');
+    const note = compounds.length
+      ? `${compounds.length} component${compounds.length === 1 ? ' is' : 's are'} "compound" (likely touching/overlapping shapes, not a single star). Inspect ${compounds.slice(0, 3).map((c) => `region:[${c.box.x},${c.box.y},${c.box.w},${c.box.h}]`).join(', ')} with surface_inspect(..., view:"full") to see them zoomed in.`
+      : undefined;
+    const { colors: _palette, ...metaNoColors } = common;
+    return {
+      count: components.length, shape_counts: shapeCounts, ...(byColor ? { by_color: byColor } : {}), ...(note ? { note } : {}),
+      ...metaNoColors, ...(selected ? {} : { colors: _palette }), truncated: components.length > 60, components: components.slice(0, 60),
+    };
+  }
+
   // The control a viewport point means: the interactive element under it, or one
   // within a few pixels when the point lands on padding, a gap or an icon's edge.
   // Text, editors and canvases keep the exact point (caret placement, drawings).
@@ -887,7 +1286,7 @@
     for (let e = h.el, k = 0; e && e.nodeType === 1 && k < 8; e = e.parentElement || e.parentNode?.host, k++) {
       if (isInteractive(e, roleOf(e))) return { el: e, x, y, lx: h.lx, ly: h.ly, snapped: 0 };
     }
-    if (h.el.tagName === 'CANVAS' || h.el.isContentEditable || clean(ownText(h.el)).length > 1) return null;
+    if (h.el.tagName === 'CANVAS' || surfaceOf(h.el) || h.el.isContentEditable || clean(ownText(h.el)).length > 1) return null;
     let best = null, bd = 25;
     for (const el of elements(document.body || document.documentElement)) {
       const role = roleOf(el);
@@ -956,11 +1355,107 @@
     return { ...b, desc: `${b.desc} (closed an open list that covered it)` };
   }
 
+  function surfaceAt(t = {}) {
+    const x = +t.x, y = +t.y;
+    if (!(x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight)) throw new Error(`(${x}, ${y}) is outside the ${innerWidth}×${innerHeight} viewport`);
+    return !!opaqueAt(x, y);
+  }
+
+  function burstPoints({ points = [] } = {}) {
+    return points.map((p, i) => {
+      const x = +p.x, y = +p.y;
+      if (!(x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight)) throw new Error(`Point ${i + 1} (${x}, ${y}) is outside the ${innerWidth}×${innerHeight} viewport; no input was sent.`);
+      const surface = opaqueAt(x, y);
+      if (!surface) throw new Error(`Point ${i + 1} (${x}, ${y}) is not on an opaque canvas/application surface. Use separate element actions; no input was sent.`);
+      return { x, y, surface: true, desc: `(${x}, ${y}) on ${describe(surface)}` };
+    });
+  }
+
+  async function clickBurst(t = {}) {
+    const points = t.validated ? t.points : burstPoints(t);
+    const texts = [];
+    for (const p of points) texts.push(await click({ ...p, clicks: t.clicks, modifiers: t.modifiers, defer: true }));
+    const settleMs = await paintSettle(t.settle_ms);
+    return { points, texts, settleMs };
+  }
+  async function clickRepeat(t = {}) {
+    const repeat = +t.repeat;
+    if (!Number.isInteger(repeat) || repeat < 2 || repeat > 20) throw new Error('repeat must be an integer from 2 to 20.');
+    const first = aim(t), surface = opaqueSurface(first.el);
+    if (surface) throw new Error('repeat is only for ordinary DOM controls; use separate measured actions on a visual surface.');
+    const ref = refOf(first.el, roleOf(first.el) || tag(first.el), nameOf(first.el));
+    const q0 = performance.now();
+    for (let i = 0; i < repeat; i++) {
+      try { await click({ ref, modifiers: t.modifiers, defer: true }); }
+      catch (e) { throw new Error(`Repeated click stopped after ${i} of ${repeat} completed; no completed click was retried. ${e.message}`); }
+    }
+    const diff = await finish();
+    return { text: `Clicked ${first.desc} ${repeat} times` + diff, surface: false, settleMs: Math.round(performance.now() - q0) };
+  }
+  function dragBurstPoints(t = {}) {
+    let root = null;
+    const paths = t.paths.map((p, i) => {
+      const { from, to } = dragEnds(p), surface = opaqueSurface(from.el), end = hitDeep(to.x, to.y).el;
+      if (!surface || surfaceOf(end) !== surface) throw new Error(`Path ${i + 1} must start and end on one opaque canvas/SVG surface; no input was sent.`);
+      if (root && root !== surface) throw new Error(`Path ${i + 1} is on a different surface; no input was sent.`);
+      root ||= surface;
+      dragged = null;
+      return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, desc: `${from.desc} to ${to.desc}`, surface: true, draggable: !!dragSource(from.el), vectorBefore: vectorState(surface) };
+    });
+    return paths;
+  }
+  async function dragBurst(t = {}) {
+    const paths = t.validated ? t.paths : dragBurstPoints(t), texts = [];
+    for (let i = 0; i < paths.length; i++) {
+      const p = paths[i];
+      try {
+        const r = await drag({ x: p.x1, y: p.y1, to_x: p.x2, to_y: p.y2, report: true, deferSurface: true, hold: t.hold, modifiers: t.modifiers });
+        texts.push(r.text);
+      } catch (e) { throw new Error(`Drag burst stopped after ${i} of ${paths.length} completed; the current path may have received input and was not retried. ${e.message}`); }
+    }
+    return { texts, settleMs: await paintSettle(t.settle_ms) };
+  }
+  function reorderPlan({ order = [] } = {}) {
+    if (!Array.isArray(order) || order.length < 2 || order.length > 20) throw new Error('reorder needs 2–20 element refs in the desired final order.');
+    const els = order.map((r) => byRef(String(r).replace(/^\[|\]$/g, '')));
+    if (els.some((el) => !el) || new Set(els).size !== els.length) throw new Error('Every desired-order ref must be a unique, current list item; read_page before reordering.');
+    const parent = els[0].parentElement;
+    if (!parent || els.some((el) => el.parentElement !== parent)) throw new Error('All reorder items must have the same direct parent; no input was sent.');
+    const siblings = [...parent.children].filter(visible);
+    if (siblings.length !== els.length || siblings.some((el) => !els.includes(el))) throw new Error('The desired order must include every visible direct child exactly once; no input was sent.');
+    for (const el of els) refOf(el, roleOf(el) || tag(el), nameOf(el));
+    const current = [...siblings], operations = [];
+    for (let i = 0; i < els.length; i++) {
+      if (current[i] === els[i]) continue;
+      const at = current.indexOf(els[i]);
+      if (at < 0) throw new Error(`Cannot plan position ${i + 1}; no input was sent.`);
+      operations.push({ ref: refOf(els[i]), to_ref: refOf(current[i]), to_position: 'top' });
+      current.splice(at, 1); current.splice(i, 0, els[i]);
+    }
+    return { operations, before: listOrder(parent), first_ref: refOf(els[0]), parent_ref: refOf(parent) };
+  }
+  function reorderStatus(ref) {
+    const el = byRef(ref);
+    return el ? listOrder(el.parentElement) : '\nCurrent list order unavailable; read_page to verify.';
+  }
+
+  // In single-tab mode, keep links/forms that target a new tab inside this tab
+  // so clicking them never steals the user's focus from another tab.
+  function keepInTab(el) {
+    const host = el?.closest?.('a[target], area[target], form[target]') || (el?.form?.getAttribute?.('target') ? el.form : null);
+    if (!host) return;
+    const prev = host.getAttribute('target');
+    if (!prev || /^_(self|parent|top)$/i.test(prev.trim())) return;
+    host.setAttribute('target', '_self');
+    setTimeout(() => { try { if (host.isConnected && host.getAttribute('target') === '_self') host.setAttribute('target', prev); } catch {} }, 800);
+  }
+
   // Synthetic click: the event sequence a mouse makes, dispatched on the element.
   async function click(t = {}) {
     const a = await clearPopup(t, aim(t));
     begin();
     let { el } = a;
+    if (t.singleTab) keepInTab(el);
     const doc = el.ownerDocument;
     let target = el;
     const top = doc.elementFromPoint(a.lx, a.ly);
@@ -976,20 +1471,38 @@
       mouse(target, 'click', a.lx, a.ly, { detail: i + 1, ...mods });
     }
     if (n >= 2) mouse(target, 'dblclick', a.lx, a.ly, { detail: 2, ...mods });
-    return `Clicked ${a.desc}${a.covered ? ' — sent the click to the element itself' : ''}${selectHint(el)}` + await finish();
+    const text = `Clicked ${a.desc}${a.covered ? ' — sent the click to the element itself' : ''}${selectHint(el)}`;
+    if (t.defer) return text;
+    if (t.x != null && opaqueSurface(el)) {
+      const settleMs = await paintSettle(t.settle_ms);
+      return t.report ? { text, surface: true, settleMs } : text;
+    }
+    const q0 = performance.now(), changed = await finish();
+    return t.report ? { text: text + changed, surface: false, settleMs: Math.round(performance.now() - q0) } : text + changed;
   }
 
   // Coordinates for trusted (CDP) input; the panel dispatches the real events.
   function point(t = {}) {
     const a = aim(t);
+    if (t.singleTab && !t.hover) keepInTab(a.el);
     begin();
     if (!t.hover) fx.ripple(a.x, a.y);
-    return { x: a.x, y: a.y, desc: a.desc + selectHint(a.el), covered: a.covered, popup: a.popup };
+    const r = roleOf(a.el);
+    const menuTrigger = !!(r?.startsWith('menuitem') || a.el.hasAttribute('aria-haspopup') || a.el.getAttribute('aria-expanded') === 'false' || /[›▸►▶▾▼]\s*$/.test(nameOf(a.el, r)));
+    return { x: a.x, y: a.y, desc: a.desc + selectHint(a.el), covered: a.covered, popup: a.popup, coordinate: t.x != null, surface: !!opaqueSurface(a.el), menuTrigger };
   }
 
   // ── Drag ──
   let dragged = null;
   function dragEnds(t = {}) {
+    if (!t.ref && !t.target && !t.selector && (t.x == null || t.y == null)) {
+      const surfaces = [...document.querySelectorAll('canvas,svg[role="img"]')].filter((e) => visible(e) && viewRect(e));
+      surfaces.sort((a, b) => { const ra = rectOf(a), rb = rectOf(b); return rb.w * rb.h - ra.w * ra.h; });
+      const s = surfaces[0];
+      const sr = s && viewRect(s);
+      const hint = sr ? `. To drag the visible ${tag(s)}, pass x: ${Math.round(sr.cx)}, y: ${Math.round(sr.cy)} (or ref: "${refOf(s, roleOf(s) || tag(s), nameOf(s))}") alongside dx/dy.` : '.';
+      throw new Error(`drag requires a start point: pass ref, target (visible label), selector, or start coordinates x and y${hint}`);
+    }
     const from = aim(t);
     let to;
     const toEl = t.to_ref || t.to_target ? resolve({ ref: t.to_ref, target: t.to_target, near: t.to_near }) : null;
@@ -1001,7 +1514,11 @@
       const x = pos === 'left' ? r.x + ins(r.w) : pos === 'right' ? r.x + r.w - ins(r.w) : r.cx;
       const y = pos === 'top' ? r.y + ins(r.h) : pos === 'bottom' ? r.y + r.h - ins(r.h) : r.cy;
       to = { x, y, desc: describe(toEl) + lastNote + (pos === 'center' ? '' : ` (${pos})`) };
-    } else if (t.to_x != null && t.to_y != null) to = { x: +t.to_x, y: +t.to_y, desc: `(${t.to_x}, ${t.to_y})` };
+    } else if (t.to_x != null && t.to_y != null) {
+      const x = +t.to_x, y = +t.to_y;
+      if (!(x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight)) throw new Error(`Destination (${x}, ${y}) is outside the ${innerWidth}×${innerHeight} viewport`);
+      to = { x, y, desc: `(${t.to_x}, ${t.to_y})` };
+    }
     else if (t.dx != null || t.dy != null) {
       // Relative moves: sliders, resize handles, panning.
       const x = from.x + (+t.dx || 0), y = from.y + (+t.dy || 0);
@@ -1017,7 +1534,15 @@
   const valueNow = (el) => ('value' in el && tag(el) !== 'button' ? String(el.value) : el.getAttribute('aria-valuenow'));
   function dragPoints(t) {
     const { from, to } = dragEnds(t);
-    return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, desc: `${from.desc} to ${to.desc}` };
+    const surfaceEl = opaqueSurface(from.el);
+    if (surfaceEl) dragged = null;
+    return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, desc: `${from.desc} to ${to.desc}`, coordinate: t.x != null || t.to_x != null, surface: !!surfaceEl,
+      draggable: !!dragSource(from.el), vectorBefore: vectorState(surfaceEl) };
+  }
+  function listOrder(parent) {
+    const items = parent ? [...parent.children].filter(visible) : [];
+    if (items.length < 2 || items.length > 50) return '';
+    return `\nList order (top to bottom):\n${items.map((el, i) => `  ${i + 1}. [${refOf(el, roleOf(el) || tag(el), nameOf(el))}] ${clip(clean(el.innerText || el.textContent), 80)}`).join('\n')}`;
   }
   // Did the drag do anything? The element moved (sortable lists re-render, so a
   // vanished element is looked up again by its ref), a slider's value changed,
@@ -1030,7 +1555,7 @@
     if (!el) return { text: ' (the dragged element was re-rendered; check the result)', moved: true };
     const r = rectOf(el);
     const idx = [...(el.parentElement?.children || [])].indexOf(el);
-    const moved = (text) => ({ text, moved: true });
+    const moved = (text, parent = el.parentElement) => ({ text: text + listOrder(parent), moved: true });
     if (el.parentElement !== d.parent) return moved(` (moved to a new container: now inside ${describe(el.parentElement)})`);
     if (idx !== d.index) return moved(` (moved from position ${d.index + 1} to ${idx + 1} in its list)`);
     if (Math.abs(r.x - d.x) > 3 || Math.abs(r.y - d.y) > 3) return moved(` (moved by ${Math.round(r.x - d.x)}, ${Math.round(r.y - d.y)} px)`);
@@ -1054,6 +1579,8 @@
   }
   async function drag(t) {
     const { from, to } = dragEnds(t);
+    const surface = opaqueSurface(from.el);
+    const vectorBefore = vectorState(surface);
     const mods = MODS(t.modifiers);
     mouse(from.el, 'pointerdown', from.lx, from.ly, mods); mouse(from.el, 'mousedown', from.lx, from.ly, { detail: 1, ...mods });
     if (+t.hold > 0) await new Promise((r) => setTimeout(r, Math.min(+t.hold, 3000)));
@@ -1098,11 +1625,20 @@
       dragEv(src, 'dragend', end.lx, end.ly);
     } else if (end.el) { mouse(end.el, 'pointerup', end.lx, end.ly, mods); mouse(end.el, 'mouseup', end.lx, end.ly, { detail: 1, ...mods }); }
     const how = dt ? (dropped ? ' (drag-and-drop: dropped)' : ' (drag-and-drop: target did not accept the drop)') : '';
-    const diff = await finish(100, 900);
+    if (surface) {
+      dragged = null;
+      const settleMs = t.deferSurface ? 0 : await paintSettle(t.settle_ms);
+      const vec = t.vectorEvidence !== false ? vectorChange(vectorBefore, vectorState(surface)) : '';
+      const text = `Dragged ${from.desc} to ${to.desc}${how}${vec}`;
+      return t.report ? { text, surface: true, settleMs } : text;
+    }
+    const q0 = performance.now(), diff = await finish(100, 900);
+    const settleMs = Math.round(performance.now() - q0);
     const check = dragCheck();
     const fail = dragFailed(`${from.desc} to ${to.desc}`, check, diff);
     if (fail) throw fail;
-    return `Dragged ${from.desc} to ${to.desc}${how}${check.text}` + diff;
+    const text = `Dragged ${from.desc} to ${to.desc}${how}${check.text}` + diff;
+    return t.report ? { text, surface: false, settleMs } : text;
   }
 
   // ── Fields ──
@@ -1339,6 +1875,9 @@
     return { x: p.x, y: p.y, ref: refOf(el), desc: describe(el) + note, expanded: el.getAttribute('aria-expanded'), sub: el.getAttribute('aria-haspopup'),
       checked: on('aria-checked') || on('aria-selected') || on('aria-pressed'), exact: best.exact, names: popupNames };
   }
+  function menuHas({ label } = {}) {
+    try { menuFind({ label, strict: true }); return true; } catch { return false; }
+  }
 
   // ── Keys ──
 
@@ -1421,18 +1960,103 @@
     return document.scrollingElement || document.documentElement;
   }
 
+  const tickFrame = () => new Promise((r) => (document.hidden ? setTimeout(r, 16) : requestAnimationFrame(() => r())));
+
+  async function scrollFind(t, el) {
+    const needle = clean(t.find).toLowerCase();
+    if (!needle) throw new Error('scroll find needs non-empty text');
+    let sc = null;
+    if (el) {
+      if (scrollable(el)) sc = el;
+      else {
+        const inner = [...el.querySelectorAll('*')].filter((e) => visible(e) && scrollable(e) && e.scrollHeight > e.clientHeight + 80);
+        inner.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
+        sc = inner[0] || scrollerFrom(el);
+      }
+    } else if (t.x != null && t.y != null) {
+      sc = scrollerFrom(hitDeep(+t.x, +t.y).el);
+    } else {
+      const scrollers = [...document.querySelectorAll('*')].filter((e) => e !== document.body && e !== document.documentElement && visible(e) && viewRect(e) && scrollable(e) && e.scrollHeight > e.clientHeight + 120);
+      scrollers.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
+      sc = scrollers[0] || document.scrollingElement || document.documentElement;
+    }
+    const page = sc === document.scrollingElement || sc === document.documentElement;
+    const where = page ? 'the page' : describe(sc);
+    const y0 = sc.scrollTop;
+    const textOf = () => clean(page ? pageText(document.body || document.documentElement) : (sc.innerText || sc.textContent || '')).toLowerCase();
+    const centerMatch = async () => {
+      let best = null, bestLen = Infinity;
+      for (const n of elements(page ? (document.body || document.documentElement) : sc)) {
+        if (!visible(n)) continue;
+        const txt = clean(n.innerText || n.textContent || '');
+        if (!txt || txt.length >= bestLen) continue;
+        if (txt.toLowerCase().includes(needle)) { best = n; bestLen = txt.length; }
+      }
+      if (best) {
+        best.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        await tickFrame();
+      }
+    };
+    const q0 = performance.now();
+    let found = textOf().includes(needle);
+    let max = Math.max(0, sc.scrollHeight - sc.clientHeight);
+    if (!found && max > 0) {
+      const step = Math.max(100, Math.floor((page ? innerHeight : sc.clientHeight) * 0.75));
+      let prevTxt = textOf();
+      let asyncRender = false;
+      const deadline = performance.now() + 4500;
+      for (let pos = 0, k = 0; k < 260 && performance.now() < deadline; k++) {
+        sc.scrollTop = pos;
+        sc.dispatchEvent(new Event('scroll'));
+        let cur = textOf();
+        if (asyncRender || (k === 0 && cur === prevTxt)) {
+          await tickFrame();
+          cur = textOf();
+          if (k === 0 && cur !== prevTxt) asyncRender = true;
+        } else if (cur === prevTxt) {
+          await tickFrame();
+          cur = textOf();
+          if (cur !== prevTxt) asyncRender = true;
+        }
+        prevTxt = cur;
+        if (cur.includes(needle)) { found = true; break; }
+        max = Math.max(0, sc.scrollHeight - sc.clientHeight);
+        if (pos >= max) break;
+        pos = Math.min(max, pos + step);
+      }
+    }
+    if (!found) {
+      sc.scrollTop = y0;
+      sc.dispatchEvent(new Event('scroll'));
+      const text = `Scrolled through ${where} (0–${Math.round(max)}px) and did not find "${t.find}".`;
+      return t.wheelProbe ? { text, moved: false, surface: false, settleMs: Math.round(performance.now() - q0) } : text;
+    }
+    await centerMatch();
+    max = Math.max(0, sc.scrollHeight - sc.clientHeight);
+    const view = await snapshot({ mode: 'all', viewportOnly: true, maxChars: 5000 });
+    const text = `Found "${t.find}" in ${where} at scroll ${Math.round(sc.scrollTop)}/${Math.round(max)}\n\nOn screen now:\n${view.split('\n').slice(2).join('\n').trim()}`;
+    return t.wheelProbe ? { text, moved: true, surface: false, settleMs: Math.round(performance.now() - q0) } : text;
+  }
+
   async function scroll(t = {}) {
     const el = t.ref || t.target || t.selector ? resolve(t) : null;
+    if (t.find != null && String(t.find).trim()) return scrollFind(t, el);
     if (el && !t.direction) {
       begin();
       el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       focusTarget(el);
-      return `Scrolled ${describe(el)}${lastNote} into view` + await finish(60, 300);
+      const q0 = performance.now();
+      const text = `Scrolled ${describe(el)}${lastNote} into view` + await finish(60, 300);
+      return t.wheelProbe ? { text, moved: true, surface: !!opaqueSurface(el), settleMs: Math.round(performance.now() - q0) } : text;
     }
     const dir = t.direction || 'down';
-    // Inside the given element, else the scrollable area under the screen's center
+    const cx = t.x == null ? innerWidth / 2 : +t.x, cy = t.y == null ? innerHeight / 2 : +t.y;
+    if (!(cx >= 0 && cy >= 0 && cx <= innerWidth && cy <= innerHeight)) throw new Error(`Wheel centre (${cx}, ${cy}) is outside the ${innerWidth}×${innerHeight} viewport`);
+    const hit = hitDeep(cx, cy).el;
+    const surface = opaqueAt(cx, cy);
+    // Inside the given element, else the scrollable area under the requested centre
     // (an open dialog's list scrolls, not the page behind it).
-    const sc = el ? scrollerFrom(el) : scrollerFrom(hitDeep(innerWidth / 2, innerHeight / 2).el);
+    const sc = el ? scrollerFrom(el) : scrollerFrom(hit);
     const page = sc === document.scrollingElement || sc === document.documentElement;
     const amt = +t.amount || Math.round((page ? innerHeight : sc.clientHeight) * 0.85);
     const opts = { behavior: 'instant' };
@@ -1443,23 +2067,71 @@
     else if (dir === 'left') sc.scrollBy({ left: -amt, ...opts });
     else if (dir === 'right') sc.scrollBy({ left: amt, ...opts });
     else sc.scrollBy({ top: amt, ...opts });
-    // Infinite lists load more when they reach the bottom.
-    await settle(120, 900);
+    // Infinite lists load more when they reach the bottom; opaque surfaces use paint timing.
+    let settleMs = 0;
+    const q0 = performance.now();
+    if (!surface) { await settle(120, 900); settleMs = Math.round(performance.now() - q0); }
     const max = Math.max(0, sc.scrollHeight - sc.clientHeight);
-    const moved = sc.scrollTop !== y0 || sc.scrollLeft !== x0;
+    let moved = sc.scrollTop !== y0 || sc.scrollLeft !== x0;
+    let wheel = null;
+    if (!moved && surface && t.wheelFallback) {
+      const deltaX = dir === 'left' ? -amt : dir === 'right' ? amt : 0;
+      const deltaY = dir === 'up' || dir === 'top' ? -amt : dir === 'down' || dir === 'bottom' ? amt : 0;
+      hit.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, composed: true, clientX: cx, clientY: cy, deltaX, deltaY }));
+      wheel = 'synthetic';
+    }
+    if (surface && !t.deferSurface) settleMs = await paintSettle(t.settle_ms);
+    moved = sc.scrollTop !== y0 || sc.scrollLeft !== x0;
     const where = page ? 'the page' : describe(sc);
     const head = `Scrolled ${where} ${dir}; position ${Math.round(sc.scrollTop)}/${max}${sc.scrollTop >= max - 2 ? ' (at bottom)' : ''}` +
-      (moved ? '' : ' — it did not move (nothing more that way, or the wrong scroll area: pass ref of the list to scroll it)');
+      (moved ? '' : wheel ? ` — DOM position did not move; sent a ${wheel} wheel to ${describe(surface)} (visual outcome is not proven)` :
+        ' — it did not move (nothing more that way, or the wrong scroll area: pass ref of the list to scroll it)');
     // What is on screen now, so the model can read on without a read_page.
     const view = await snapshot({ mode: 'all', viewportOnly: true, maxChars: 5000 });
-    return `${head}\n\nOn screen now:\n${view.split('\n').slice(2).join('\n').trim()}`;
+    const text = `${head}\n\nOn screen now:\n${view.split('\n').slice(2).join('\n').trim()}`;
+    return t.wheelProbe ? { text, moved, surface: !!surface, x: cx, y: cy, wheel, settleMs } : text;
   }
 
+  let lastHover = null;
+  function ancestorsOf(el) {
+    const list = [];
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement || e.parentNode?.host) list.push(e);
+    return list;
+  }
   async function hover(t = {}) {
     const a = aim(t);
     begin();
-    for (const ty of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) mouse(a.el, ty, a.lx, a.ly, { bubbles: !ty.endsWith('enter') });
-    return `Hovered ${a.desc}` + await finish();
+    const nextChain = ancestorsOf(a.el);
+    const nextSet = new Set(nextChain);
+    const prev = lastHover && lastHover.isConnected ? lastHover : null;
+    const prevChain = prev ? ancestorsOf(prev) : [];
+    const prevSet = new Set(prevChain);
+    if (prev && prev !== a.el) {
+      mouse(prev, 'pointerout', a.lx, a.ly, { relatedTarget: a.el });
+      mouse(prev, 'mouseout', a.lx, a.ly, { relatedTarget: a.el });
+      for (const anc of prevChain) {
+        if (nextSet.has(anc)) break;
+        mouse(anc, 'pointerleave', a.lx, a.ly, { bubbles: false, relatedTarget: a.el });
+        mouse(anc, 'mouseleave', a.lx, a.ly, { bubbles: false, relatedTarget: a.el });
+      }
+    }
+    mouse(a.el, 'pointerover', a.lx, a.ly, { relatedTarget: prev });
+    mouse(a.el, 'mouseover', a.lx, a.ly, { relatedTarget: prev });
+    const entering = nextChain.filter((anc) => !prevSet.has(anc)).reverse();
+    for (const anc of entering) {
+      mouse(anc, 'pointerenter', a.lx, a.ly, { bubbles: false, relatedTarget: prev });
+      mouse(anc, 'mouseenter', a.lx, a.ly, { bubbles: false, relatedTarget: prev });
+    }
+    mouse(a.el, 'pointermove', a.lx, a.ly, {});
+    mouse(a.el, 'mousemove', a.lx, a.ly, {});
+    lastHover = a.el;
+    const diff = await (t.fast ? finish(50, 200) : finish());
+    const r = roleOf(a.el);
+    const menuTrigger = !!(r?.startsWith('menuitem') || a.el.hasAttribute('aria-haspopup') || a.el.getAttribute('aria-expanded') === 'false' || /[›▸►▶▾▼]\s*$/.test(nameOf(a.el, r)));
+    const hint = !t.fast && menuTrigger && !/\n\n(New on screen|Changed):/.test(diff)
+      ? '\n(No submenu appeared on hover — if it opens on click or uses CSS :hover, try click or menu.)'
+      : '';
+    return `Hovered ${a.desc}` + diff + hint;
   }
 
   async function selectOption(t = {}) {
@@ -1523,19 +2195,19 @@
     return hasHiddenText(root) ? deepText(root) : (root.innerText || '');
   }
 
-  function text({ maxChars = 15000, selector, query } = {}) {
+  function text({ maxChars = 15000, selector, query, any = false } = {}) {
     let root = selector ? document.querySelector(selector) : null;
     if (selector && !root) throw new Error(`No element matches ${selector}`);
     root ||= document.body;
     let t = pageText(root).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
     const head = `${document.title} — ${location.href}`;
-    if (query) return `${head}\n\n${grep(t, query, maxChars)}`;
+    if (query) return `${head}\n\n${grep(t, query, maxChars, any)}`;
     const total = t.length;
     if (t.length > maxChars) t = t.slice(0, maxChars) + `\n… (${total - maxChars} more chars; pass query, a selector, or a larger max_chars)`;
     return `${head}\n\n${t}`;
   }
   // Lines that mention the query, best first, each with a line of context.
-  function grep(t, query, maxChars) {
+  function grep(t, query, maxChars, any = false) {
     const lines = t.split('\n').map((l) => l.trim());
     const terms = norm(query).split(' ').filter((w) => w.length > 1 || /\d/.test(w));
     if (!terms.length) throw new Error('Empty query');
@@ -1543,7 +2215,8 @@
     const scored = lines.map((l, i) => ({ i, n: l ? score(l) : 0 })).filter((x) => x.n);
     if (!scored.length) return `No lines mention "${query}". Try other words, or read the page.`;
     const top = Math.max(...scored.map((x) => x.n));
-    const need = top === terms.length ? top : Math.max(1, Math.ceil(terms.length / 2));
+    if (!any && top < terms.length) return `No line contains every query term for "${query}" (${terms.length} terms). Partial matches are omitted; use any:true explicitly for a partial-word search.`;
+    const need = any && top < terms.length ? Math.max(1, Math.ceil(terms.length / 2)) : top;
     const hits = scored.filter((x) => x.n >= need).sort((a, b) => b.n - a.n || a.i - b.i).slice(0, 30).sort((a, b) => a.i - b.i);
     const out = [];
     let last = -2, size = 0;
@@ -1558,7 +2231,7 @@
       last = to;
       if (size > maxChars) { out.push('…'); break; }
     }
-    const note = top < terms.length ? ` (no line has every word; showing lines with ${need}+ of ${terms.length})` : '';
+    const note = top < terms.length ? ` (explicit any:true; no line has every word, showing lines with ${need}+ of ${terms.length})` : '';
     return `${hits.length} matching line${hits.length === 1 ? '' : 's'} for "${query}"${note}:\n${out.join('\n')}`;
   }
 
@@ -1614,6 +2287,60 @@
     return { w: innerWidth, h: innerHeight, dpr: devicePixelRatio };
   }
 
+  async function paintSettle(ms) {
+    const started = performance.now();
+    if (ms != null) {
+      const delay = Math.max(0, Math.min(400, +ms || 0));
+      if (delay) await new Promise((r) => setTimeout(r, delay));
+    } else if (document.hidden) {
+      await new Promise((r) => setTimeout(r, 40));
+    } else {
+      const frames = new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await Promise.race([frames, new Promise((r) => setTimeout(r, 120))]);
+    }
+    return Math.round(performance.now() - started);
+  }
+
+  function layoutFingerprint() {
+    let hash = 2166136261, n = 0;
+    const add = (s) => { for (let i = 0; i < s.length; i++) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619); };
+    for (const el of elements(document.body || document.documentElement)) {
+      if (el.id === HOST_ID || within(document.getElementById(HOST_ID), el)) continue;
+      if (el.tagName !== 'CANVAS' && !isInteractive(el, roleOf(el)) || !visible(el)) continue;
+      const r = viewRect(el);
+      if (!r) continue;
+      add(`${el.tagName}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)};`);
+      if (++n >= 100) break;
+    }
+    return (hash >>> 0).toString(36);
+  }
+
+  function viewMeta() {
+    return { url: location.href, documentId: DOCUMENT_ID, viewport: viewport(), scroll: { x: scrollX, y: scrollY }, layout: layoutFingerprint() };
+  }
+
+  function autoView() {
+    const host = location.hostname.replace(/^www\./, '');
+    const known = /(^|\.)(excalidraw\.com|tldraw\.com|figma\.com|miro\.com|diagrams\.net|draw\.io)$/.test(host);
+    let largest = null;
+    for (const c of document.querySelectorAll('canvas')) {
+      if (!visible(c)) continue;
+      const r = viewRect(c);
+      if (!r) continue;
+      const area = r.w * r.h;
+      if (!largest || area > largest.area) largest = { c, r, area };
+    }
+    if (!largest || largest.r.w < 100 || largest.r.h < 100) return { visual: false, reason: 'no dominant canvas' };
+    let shell = null;
+    for (let e = largest.c, k = 0; e && k < 8; e = e.parentElement || e.parentNode?.host, k++) {
+      if (e.getAttribute?.('role') === 'application' || /(?:^|[\s_-])(app|application|editor|workspace|whiteboard)(?:$|[\s_-])/i.test(`${e.id || ''} ${typeof e.className === 'string' ? e.className : ''}`)) { shell = e; break; }
+    }
+    shell ||= document.querySelector('[role=application]');
+    const large = largest.r.w >= 320 && largest.r.h >= 200 && largest.area >= innerWidth * innerHeight * 0.25;
+    const visual = (known || (large && !!shell)) && !/(^|\.)canva\.com$/.test(host);
+    return { visual, reason: visual ? known ? 'known canvas application' : 'large canvas in an application shell' : 'DOM content remains useful' };
+  }
+
   // ── Screenshot labels: a ref tag on every clickable element in view ──
   function markable(max = 120) {
     const out = [], t0 = performance.now();
@@ -1634,6 +2361,7 @@
   }
 
   async function capturePrep({ labels = true } = {}) {
+    const meta = viewMeta();
     let legend = '';
     if (labels) {
       const list = markable();
@@ -1645,7 +2373,7 @@
       }
     }
     await fx.capture(true);
-    return { vp: viewport(), legend };
+    return { ...meta, vp: meta.viewport, legend };
   }
   function captureDone() { fx.capture(false); return true; }
 
@@ -1718,7 +2446,8 @@
         if (on) {
           ensure();
           if (label) root.querySelector('.label').textContent = label;
-          requestAnimationFrame(() => { frame.classList.add('on'); pill.classList.add('on'); });
+          if (document.hidden) { frame.classList.add('on'); pill.classList.add('on'); }
+          else requestAnimationFrame(() => { frame.classList.add('on'); pill.classList.add('on'); });
         } else if (host) {
           frame.classList.remove('on'); pill.classList.remove('on'); cursorEl.classList.remove('on');
           hideT = setTimeout(() => host?.remove(), 400);
@@ -1764,6 +2493,7 @@
         if (on) {
           ensure();
           host.classList.add('cap');
+          if (document.hidden) return new Promise((r) => setTimeout(() => r(true), 16));
           const frames = new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));
           return Promise.race([frames, new Promise((r) => setTimeout(() => r(true), 120))]);
         }
@@ -1776,12 +2506,19 @@
     };
   })();
 
+  function elementRect(t = {}) {
+    const el = resolve(t);
+    if (!el) throw new Error('Element not found for screenshot crop; pass ref, target, or selector.');
+    const r = focusTarget(el);
+    return { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.w.toFixed(2), h: +r.h.toFixed(2) };
+  }
+
   window.__tuff = {
-    snapshot, find, click, point, type, key, keyPrep, scroll, hover, selectOption, drag, dragPoints, dragCheck, paste, menuFind,
+    snapshot, find, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, scroll, hover, selectOption, drag, dragPoints, dragCheck, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, menuFind, menuHas, elementRect,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, fieldState, reselect, guard, unguard, execPaste,
     dragDone: (desc, diff) => { const c = dragCheck(); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },
-    text, waitFor, viewport, begin, changes,
+    text, waitFor, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext,
     settle: (q, c) => finish(q, c),
     quiet: (q, c) => settle(q, c).then(() => true),
     capturePrep, captureDone,

@@ -1,0 +1,281 @@
+// Pure visual-context, coordinate-safety and reasoning helpers.
+
+export class ViewRegistry {
+  constructor(limit = 8) {
+    this.limit = Math.max(1, limit);
+    this.next = 1;
+    this.tabs = new Map();
+  }
+
+  add(view, image) {
+    const entry = { ...view, view_id: this.next++, image };
+    const list = this.tabs.get(view.tabId) || [];
+    list.push(entry);
+    if (list.length > this.limit) list.splice(0, list.length - this.limit);
+    this.tabs.set(view.tabId, list);
+    return entry;
+  }
+
+  list(tabId) { return [...(this.tabs.get(tabId) || [])]; }
+  get(tabId, id) { return this.list(tabId).find((v) => v.view_id === id) || null; }
+  latest(tabId, meta) {
+    const list = this.list(tabId);
+    if (meta) return list.filter((v) => sameView(v, { ...meta, tabId })).at(-1) || null;
+    return list.at(-1) || null;
+  }
+  clear(tabId) { this.tabs.delete(tabId); }
+}
+
+const sameNumber = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < 0.01;
+export function sameView(a, b) {
+  if (!a || !b || a.tabId !== b.tabId || a.url !== b.url) return false;
+  if (a.documentId && b.documentId && a.documentId !== b.documentId) return false;
+  if (a.layout && b.layout && a.layout !== b.layout) return false;
+  for (const k of ['w', 'h', 'dpr']) if (!sameNumber(a.viewport?.[k], b.viewport?.[k])) return false;
+  if (a.origin !== undefined && b.origin !== undefined &&
+    (!sameNumber(a.origin?.x || 0, b.origin?.x || 0) || !sameNumber(a.origin?.y || 0, b.origin?.y || 0))) return false;
+  return sameNumber(a.scroll?.x, b.scroll?.x) && sameNumber(a.scroll?.y, b.scroll?.y);
+}
+
+export function visualError(code, message) {
+  return Object.assign(new Error(`${code}: ${message}`), { code });
+}
+
+export function validateViewArgs(a = {}) {
+  const space = a.space || 'css';
+  const view = a.view || 'auto';
+  if (!['css', 'image'].includes(space)) throw visualError('INVALID_ARGUMENT', 'space must be "css" or "image".');
+  if (!['auto', 'full', 'compact', 'none'].includes(view)) throw visualError('INVALID_ARGUMENT', 'view must be auto, full, compact or none.');
+  if (a.view_id != null && (!Number.isInteger(+a.view_id) || +a.view_id <= 0)) throw visualError('INVALID_ARGUMENT', 'view_id must be a positive integer.');
+  if (a.settle_ms != null && (!Number.isInteger(+a.settle_ms) || +a.settle_ms < 0 || +a.settle_ms > 400)) throw visualError('INVALID_ARGUMENT', 'settle_ms must be an integer from 0 to 400.');
+  return { space, view, view_id: a.view_id == null ? null : +a.view_id, settle_ms: a.settle_ms == null ? null : +a.settle_ms };
+}
+
+export function validateBurstArgs(a = {}) {
+  const common = validateViewArgs(a);
+  const plural = Object.hasOwn(a, 'points');
+  const singular = Object.hasOwn(a, 'x') || Object.hasOwn(a, 'y');
+  if (plural && singular) throw visualError('INVALID_ARGUMENT', 'points is mutually exclusive with singular x/y.');
+  if (!plural) {
+    if (Object.hasOwn(a, 'x') !== Object.hasOwn(a, 'y')) throw visualError('INVALID_ARGUMENT', 'Both x and y are required for coordinate input.');
+    return { ...common, points: null };
+  }
+  if (!Array.isArray(a.points) || a.points.length < 1 || a.points.length > 20) throw visualError('INVALID_ARGUMENT', 'points must be an array containing 1–20 coordinates.');
+  if (['ref', 'target', 'selector', 'near', 'nth'].some((k) => a[k] != null)) throw visualError('INVALID_ARGUMENT', 'A coordinate burst cannot also name an element.');
+  const points = a.points.map((p, i) => {
+    if (Array.isArray(p) && p.length === 2 && typeof p[0] === 'number' && typeof p[1] === 'number' && Number.isFinite(p[0]) && Number.isFinite(p[1])) return { x: p[0], y: p[1] };
+    if (!p || typeof p !== 'object' || Array.isArray(p) || typeof p.x !== 'number' || typeof p.y !== 'number' || !Number.isFinite(p.x) || !Number.isFinite(p.y)) throw visualError('INVALID_ARGUMENT', `points[${i}] needs finite numeric x and y values.`);
+    return { x: p.x, y: p.y };
+  });
+  return { ...common, points };
+}
+
+export function validateRepeatArgs(a = {}) {
+  if (a.repeat == null) return 1;
+  if (!Number.isInteger(+a.repeat) || +a.repeat < 2 || +a.repeat > 20) throw visualError('INVALID_ARGUMENT', 'repeat must be an integer from 2 to 20.');
+  if (['points', 'x', 'y', 'view_id'].some((k) => a[k] != null)) throw visualError('INVALID_ARGUMENT', 'repeat requires one ordinary element target, not coordinates or a point burst.');
+  if (!['ref', 'target', 'selector'].some((k) => a[k] != null)) throw visualError('INVALID_ARGUMENT', 'repeat needs a ref, target or selector.');
+  if (+a.clicks > 1 || a.double) throw visualError('INVALID_ARGUMENT', 'repeat cannot be combined with double/triple-click.');
+  return +a.repeat;
+}
+
+export function validateDragPathsArgs(a = {}) {
+  const common = validateViewArgs(a);
+  if (a.paths == null) return { ...common, paths: null };
+  if (!Array.isArray(a.paths) || a.paths.length < 1 || a.paths.length > 20) throw visualError('INVALID_ARGUMENT', 'paths must be an array containing 1–20 independent drags.');
+  if (['ref', 'target', 'selector', 'near', 'nth', 'x', 'y', 'to_ref', 'to_target', 'to_near', 'to_x', 'to_y', 'dx', 'dy'].some((k) => a[k] != null)) throw visualError('INVALID_ARGUMENT', 'paths cannot be combined with singular drag endpoints or targets.');
+  const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  const paths = a.paths.map((p, i) => {
+    if (Array.isArray(p)) {
+      if (p.length === 4 && p.every(num)) return { x: p[0], y: p[1], to_x: p[2], to_y: p[3] };
+      throw visualError('INVALID_ARGUMENT', `paths[${i}] tuple needs 4 finite numbers [x, y, to_x, to_y].`);
+    }
+    if (!p || typeof p !== 'object') throw visualError('INVALID_ARGUMENT', `paths[${i}] must be an object or [x, y, to_x, to_y] tuple.`);
+    const hasRef = p.ref != null && String(p.ref).trim() !== '';
+    const hasFromXY = p.x !== undefined || p.y !== undefined;
+    const hasToRef = p.to_ref != null && String(p.to_ref).trim() !== '';
+    const hasToXY = p.to_x !== undefined || p.to_y !== undefined;
+    if (hasRef && hasFromXY) throw visualError('INVALID_ARGUMENT', `paths[${i}] cannot combine ref with x/y.`);
+    if (hasToRef && hasToXY) throw visualError('INVALID_ARGUMENT', `paths[${i}] cannot combine to_ref with to_x/to_y.`);
+    if (!hasRef && !(num(p.x) && num(p.y))) throw visualError('INVALID_ARGUMENT', `paths[${i}] needs ref or finite numeric x and y values.`);
+    if (!hasToRef && !(num(p.to_x) && num(p.to_y))) throw visualError('INVALID_ARGUMENT', `paths[${i}] needs to_ref or finite numeric to_x and to_y values.`);
+    const out = {};
+    if (hasRef) out.ref = String(p.ref).trim(); else { out.x = p.x; out.y = p.y; }
+    if (hasToRef) out.to_ref = String(p.to_ref).trim(); else { out.to_x = p.to_x; out.to_y = p.to_y; }
+    return out;
+  });
+  return { ...common, paths };
+}
+
+export function coordinateView(registry, { tabId, view_id, space = 'css', meta }) {
+  if (view_id != null) {
+    const view = registry.get(tabId, view_id);
+    if (!view) throw visualError('NO_VIEW', `View ${view_id} is unknown or no longer retained. Measure a fresh screenshot.`);
+    if (!meta || !sameView(view, { ...meta, tabId })) throw visualError('STALE_VIEW', `View ${view_id} belongs to an earlier navigation, viewport, scroll or layout. Re-measure using a fresh view_id.`);
+    return view;
+  }
+  if (space === 'image') throw visualError('NO_VIEW', 'Image-space coordinates require the positive view_id of the screenshot being measured.');
+  const list = registry.list(tabId);
+  if (!meta) {
+    if (list.length > 1) throw visualError('AMBIGUOUS_VIEW', 'The current viewport could not be identified and more than one capture is retained. Take a fresh screenshot.');
+    return list[0] || null;
+  }
+  return registry.latest(tabId, meta);
+}
+
+export function mapPoint(point, view, space = 'css', meta) {
+  if (!point || !Number.isFinite(+point.x) || !Number.isFinite(+point.y)) throw visualError('INVALID_ARGUMENT', 'A coordinate needs finite numeric x and y values.');
+  let x = +point.x, y = +point.y;
+  if (space === 'image') {
+    if (!view) throw visualError('NO_VIEW', 'Image-space coordinates need a retained view.');
+    const sx = view.scale?.x, sy = view.scale?.y;
+    if (!(sx > 0 && sy > 0 && Number.isFinite(sx) && Number.isFinite(sy))) throw visualError('INCOMPATIBLE_SCALE', `View ${view.view_id} has no usable image-to-CSS scale.`);
+    x *= sx; y *= sy;
+    x += view.origin?.x || 0; y += view.origin?.y || 0;
+  }
+  const vp = meta?.viewport || view?.viewport;
+  if (!(vp?.w > 0 && vp?.h > 0)) throw visualError('NO_VIEW', 'The current CSS viewport is unknown; take a fresh screenshot.');
+  if (x < 0 || y < 0 || x > vp.w || y > vp.h) throw visualError('OFF_SCREEN', `(${x}, ${y}) is outside the current ${vp.w}×${vp.h} CSS viewport.`);
+  return { x, y };
+}
+
+export function initialTurnMessages(text, context, initial) {
+  const visual = initial?.visual && initial.image;
+  const user = {
+    role: 'user',
+    content: text + (context || '') + (!visual && initial?.text ? `\n\n${initial.text}` : ''),
+    _display: text,
+  };
+  if (!visual) return [user];
+  return [user, {
+    role: 'user', _img: true,
+    content: [
+      { type: 'text', text: initial.text || 'Initial page view.' },
+      { type: 'image_url', image_url: { url: initial.image } },
+    ],
+  }];
+}
+
+export function admitImages(items, previous = null) {
+  const admitted = [], notes = [];
+  for (const item of items) {
+    if (item.url && item.url === previous) {
+      notes.push(`${item.text || `View ${item.view_id || ''}`.trim()}\nImage omitted: byte-identical to the immediately preceding model image. Capture metadata is retained above.`);
+      continue;
+    }
+    admitted.push(item);
+    if (item.url) previous = item.url;
+  }
+  return { admitted, notes, previous };
+}
+
+export function skippedView(points = []) {
+  return {
+    screenshotSkipped: true,
+    pixel_changed: null,
+    points: points.map((p) => ({ x: p.x, y: p.y, pixel_changed: null })),
+  };
+}
+
+export function reasoningEffort(task, selected = 'auto', { visual = false } = {}) {
+  if (['low', 'medium', 'high'].includes(selected)) return selected;
+  const t = String(task || '').toLowerCase();
+  const analysis = /\b(count|how many|analy[sz]e|inspect|read|extract|compare|summari[sz]e|synthesi[sz]e|write|draft|generate|explain|identify|what (?:do you see|is shown)|describe)\b/;
+  const knownCoordinates = /\b(?:click|tap|press)\b[^.\n]*\(\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*\)/;
+  if (analysis.test(t) || (visual && !knownCoordinates.test(t))) return 'medium';
+  return 'low';
+}
+
+export function escalateReasoning(current, selected = 'auto', { heading = '', prevHeading = '', visual = false, probes = 0 } = {}) {
+  if (['low', 'medium', 'high'].includes(selected)) return selected;
+  // Re-evaluate cleanly at section/page heading boundaries so one visual or
+  // analytical step does not permanently lock later ordinary DOM work to Medium.
+  if (heading && prevHeading && heading !== prevHeading) {
+    return probes >= 3 ? 'medium' : reasoningEffort(heading, 'auto', { visual });
+  }
+  if (current !== 'low') return current;
+  if (probes >= 3) return 'medium';
+  return reasoningEffort(heading, 'auto', { visual });
+}
+
+export function summarizeRun(events = []) {
+  const tasks = [], byTask = new Map();
+  let name = 'Run start';
+  const segment = () => {
+    if (!byTask.has(name)) {
+      const row = { task: name, rounds: 0, model_ms: 0, ttft_ms: 0, tool_ms: 0, captures: 0, failures: 0, cost: 0, tokens: 0, tools: {} };
+      byTask.set(name, row); tasks.push(row);
+    }
+    return byTask.get(name);
+  };
+  for (const e of events) {
+    if (e.type === 'tool') {
+      const headings = [...String(e.result || '').matchAll(/\] h[1-3] "([^"]+)"/g)];
+      if (headings.length) name = headings.at(-1)[1];
+      const row = segment();
+      row.tools[e.name || 'unknown'] = (row.tools[e.name || 'unknown'] || 0) + 1;
+      row.tool_ms += e.ms || 0;
+      if (e.capture_ms != null) row.captures++;
+      if (e.ok === false) row.failures++;
+    } else if (e.type === 'llm') {
+      const row = segment();
+      row.rounds++; row.model_ms += e.ms || 0; row.ttft_ms += e.ttft || 0;
+      row.cost += e.usage?.cost || 0; row.tokens += e.usage?.total_tokens || 0;
+    }
+  }
+  return tasks;
+}
+
+// Cache-aligned message trimming cutoffs: tool results and screenshots are
+// evicted in coarse batches so earlier messages stay byte-identical between
+// rounds and provider prompt caches keep hitting.
+const KEEP_FULL = [12, 6, 2, 1], FULL_STEP = [20, 10, 5, 1];
+const KEEP_MID = [60, 25, 10, 4], MID_STEP = [20, 20, 10, 4];
+const MID_CAP = [1200, 900, 600, 300];
+const KEEP_IMG = [4, 2, 0, 0], IMG_STEP = [12, 4, 2, 1];
+export const MAX_SQUEEZE = KEEP_FULL.length - 1;
+export function trimCutoffs(toolCount, imgCount, squeeze = 0) {
+  const s = Math.max(0, Math.min(3, squeeze | 0));
+  const fullFrom = Math.max(0, Math.floor((toolCount - KEEP_FULL[s]) / FULL_STEP[s]) * FULL_STEP[s]);
+  const briefFrom = Math.max(0, Math.floor((toolCount - KEEP_MID[s]) / MID_STEP[s]) * MID_STEP[s]);
+  const imgFrom = s >= 2 ? imgCount : Math.max(0, Math.floor((imgCount - KEEP_IMG[s]) / IMG_STEP[s]) * IMG_STEP[s]);
+  return { fullFrom, briefFrom, midCap: MID_CAP[s], imgFrom };
+}
+
+export function validateRegion(region) {
+  if (region == null) return null;
+  let x, y, w, h;
+  if (Array.isArray(region)) {
+    if (region.length !== 4) throw visualError('INVALID_ARGUMENT', 'region must be [x, y, w, h] with 4 finite numbers.');
+    [x, y, w, h] = region;
+  } else if (typeof region === 'object') {
+    ({ x, y, w, h } = region);
+  } else {
+    throw visualError('INVALID_ARGUMENT', 'region must be [x, y, w, h].');
+  }
+  if (![x, y, w, h].every((v) => typeof v === 'number' && Number.isFinite(v)) || w < 4 || h < 4) {
+    throw visualError('INVALID_ARGUMENT', 'region needs finite numbers [x, y, w, h] with w >= 4 and h >= 4.');
+  }
+  return { x, y, w, h };
+}
+
+// Compute output bitmap size for full-viewport vs cropped area captures.
+// Cropped captures preserve physical DPR detail and upscale small regions cleanly
+// so fine text/shapes are legible without mutating the page.
+export function captureOutputSize(rw, rh, { originW = rw, specWidth = 1280, detail = 'normal', cropped = false } = {}) {
+  if (!(rw > 0 && rh > 0)) return { w: 1, h: 1 };
+  let w;
+  if (cropped) {
+    const zoomCap = detail === 'high' ? 1024 : detail === 'fast' ? 512 : 768;
+    const natural = Math.min(specWidth, rw);
+    const zoomed = rw < zoomCap ? Math.min(zoomCap, rw * 4) : natural;
+    w = Math.min(specWidth, Math.max(natural, zoomed));
+    const hRaw = rh * (w / rw);
+    if (hRaw > specWidth) w = w * (specWidth / hRaw);
+  } else {
+    w = Math.min(specWidth, rw);
+  }
+  w = Math.max(1, Math.round(w));
+  const h = Math.max(1, Math.round(rh * (w / rw)));
+  return { w, h };
+}

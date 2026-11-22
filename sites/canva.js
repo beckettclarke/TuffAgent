@@ -228,7 +228,6 @@ const waitCtl = (api, id, q, ms = 1500) => until(api, id, pageControl, Boolean, 
 const said = (q) => (q.name != null ? `"${q.name}"` : `"${q.prefix}…"`);
 
 async function clickAt(api, id, p) {
-  await api.mouseEv(id, 'mouseMoved', p.x, p.y, {});
   await api.click(id, p.x, p.y);
   await api.cs(id, 'quiet', 60, 600);
 }
@@ -282,7 +281,7 @@ function fmtEl(e) {
   const head = `${e.id} ${e.shape || e.kind}${e.layer ? ` "${clip(e.layer, 40)}"` : ''}: ${num(e.w)}×${num(e.h)} at (${num(e.x)}, ${num(e.y)})`;
   const bits = [];
   if (e.text != null) bits.push(`text "${clip(e.text.replace(/\n/g, ' ⏎ '), 80)}"`);
-  if (e.text != null) bits.push(`${e.font || 'font ?'} ${e.size}${+e.weight >= 600 ? ' bold' : ''}${e.italic ? ' italic' : ''}, color ${e.color || '?'}, align ${e.align}`);
+  if (e.text != null) bits.push(`${e.font ? e.font + ' ' : ''}${e.size}${+e.weight >= 600 ? ' bold' : ''}${e.italic ? ' italic' : ''}, color ${e.color || '?'}, align ${e.align}`);
   if (e.fill) bits.push(`fill ${e.fill}`);
   if (e.opacity !== 1) bits.push(`opacity ${e.opacity}`);
   return `${head}${bits.length ? '; ' + bits.join('; ') : ''}`;
@@ -509,7 +508,7 @@ async function run(name, a, api) {
       if (rows) attachLayers(d, rows);
       const was = d.selection;
       // Font names live only in the toolbar: select each text box through Layers to read them.
-      if (rows && a.fonts !== false) {
+      if (rows && a.fonts === true) {
         for (const e of d.elements.filter((x) => x.text != null && x.row != null)) {
           try { await selectEl(api, id, e.id); Object.assign(e, Object.fromEntries(Object.entries(await textToolbar(api, id)).filter(([, v]) => v != null))); }
           catch {}
@@ -517,11 +516,11 @@ async function run(name, a, api) {
         if (was?.id) await selectEl(api, id, was.id).catch(() => {});
         else if (was?.page) await selectEl(api, id, 'background').catch(() => {});
       }
-      const now = await design(api, id);
+      const now = a.fonts === true ? await design(api, id) : d;
       const head = `"${d.title}" — ${d.w}×${d.h} px design, background ${d.background || 'none'}`;
       const body = d.elements.length ? d.elements.map((e) => '  ' + fmtEl(e)).join('\n') : '  (no elements)';
       return {
-        text: `${head}\nElements, front to back${rows ? ' (Position › Layers order)' : ''}:\n${body}\n${selText(now)}${note}\nSizes and positions are design px read from the page (±1). Font sizes are what Canva's size box shows.`,
+        text: `${head}\nElements, front to back${rows ? ' (Position › Layers order)' : ''}:\n${body}\n${selText(now)}${note}\nSizes and positions are design px read from the page (±1). Font sizes are what Canva's size box shows.${a.fonts === true ? '' : ' Font names omitted; pass fonts:true only when font enumeration is required.'}`,
         label: `Read “${clip(d.title, 40)}”`,
       };
     }
@@ -673,7 +672,7 @@ export default {
   title: 'Canva',
   match: (url) => SITE_RE.test(url),
   prompt: `Canva tools (canva_*) are on. Canva draws the design as scaled HTML; these tools read and change it in design pixels and check their own work.
-- Read with canva_read: every element with its id, kind, text, size and position, fill, opacity, font, size, weight, color, stacking order, plus the title and background. Never measure with run_js or screenshots.
+- Read with canva_read: every element with its id, kind, text, size and position, fill, opacity, text size/weight/color, stacking order, plus the title and background. Font names are omitted by default; use fonts:true only when enumeration is required. Never measure with run_js or screenshots.
 - Pick elements with canva_select (id, layer name or text): it goes through Position › Layers. Don't click shapes on the canvas: a click there often selects the page background or starts editing text.
 - Size and place with canva_set w/h/x/y (Position › Arrange number fields). Never drag handles or tap arrow keys to move or size anything.
 - canva_set also sets fill and opacity, and for text: font, size, bold, color and align, each read back. Put independent canva_set calls in ONE response.
@@ -705,8 +704,8 @@ export default {
     fn('canva_create', 'Create a new custom-size Canva design (px) in the current tab and open it in the editor.', {
       width: { type: 'number' }, height: { type: 'number' },
     }, ['width', 'height']),
-    fn('canva_read', 'The open design: title, size, background, and every element front to back with id, kind, text, size and position in design px, fill, opacity, font, size, weight, color, align, plus what is selected.', {
-      fonts: { type: 'boolean', description: 'Read font names from the toolbar by selecting each text box (default true)' },
+    fn('canva_read', 'The open design: title, size, background, and every element front to back with id, kind, text, geometry, fill, opacity, text size/weight/color/align, plus selection. Font names are omitted by default to avoid selecting every text box.', {
+      fonts: { type: 'boolean', description: 'Also read font names through the toolbar (default false); canva_set verifies requested font changes without this' },
     }),
     fn('canva_select', 'Select an element through Position › Layers (never by clicking the canvas) and confirm the selection.', { id: where }, ['id']),
     fn('canva_add', 'Add a text box (with its text) or a shape from the Elements panel. Returns the new element\'s id; it stays selected.', {

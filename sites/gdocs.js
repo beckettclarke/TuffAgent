@@ -524,7 +524,7 @@ const LIST_KEY = { numbered: '7', number: '7', ordered: '7', bulleted: '8', bull
 async function run(name, a, api) {
   const id = await api.resolveTab(a);
   const tab = await chrome.tabs.get(id);
-  if (!DOC_RE.test(tab.url || '')) throw new Error('The current tab is not a Google Doc. Switch to it (tab_switch) first.');
+  if (!DOC_RE.test(tab.url || '')) throw new Error(api.agent.lockedTabId != null ? 'The locked tab is not a Google Doc.' : 'The current tab is not a Google Doc. Switch to it (tab_switch) first.');
   switch (name) {
     case 'gdocs_read': {
       // Let recent edits reach Drive before exporting: a short beat for "Saving…" to
@@ -715,7 +715,7 @@ async function run(name, a, api) {
       await focusDoc(api, id);
       const want = String(a.title).trim();
       const ok = await until(api, id, pageState, (s) => s?.title === want, 2500);
-      if (!ok) throw new Error(`Docs did not keep the title (it shows "${(await api.page(id, pageState))?.title}"). Rename it from Drive instead: tab_open https://drive.google.com/file/d/${(tab.url.match(/\/d\/([\w-]+)/) || [])[1]}/view, click "Rename", type, OK.`);
+      if (!ok) throw new Error(`Docs did not keep the title (it shows "${(await api.page(id, pageState))?.title}"). Rename it from Drive instead: ${api.agent.lockedTabId != null ? 'navigate' : 'tab_open'} https://drive.google.com/file/d/${(tab.url.match(/\/d\/([\w-]+)/) || [])[1]}/view, click "Rename", type, OK.`);
       return { text: `Renamed the document to “${want}” (checked).`, label: `Renamed to “${clip(want, 30)}”` };
     }
 

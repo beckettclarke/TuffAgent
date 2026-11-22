@@ -8,6 +8,7 @@ const { default: canva } = await import('../sites/canva.js');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const T = window.__tuff;
+let fontSelections = 0, mouseMoves = 0;
 const api = {
   agent: { trusted: false, tabId: 1 },
   resolveTab: async () => 1,
@@ -16,9 +17,11 @@ const api = {
     if (method === 'quiet' || method === 'settle') { await sleep(30); return true; }
     return T[method](...args);
   },
-  mouseEv: async () => {},
+  mouseEv: async () => { mouseMoves++; },
   click: async (id, x, y) => {
     const el = document.elementFromPoint(x, y);
+    const layer = el?.closest('#pp-Layers button');
+    if (layer?.getAttribute('aria-label') === 'Harbor Lights Festival') fontSelections++;
     if (!el) return;
     const ev = (t) => el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, clientX: x, clientY: y }));
     ev('mousedown');
@@ -62,15 +65,26 @@ window.runCanvaChecks = async () => {
   const count = (s) => (s.match(/^\s+c\d+ /gm) || []).length;
 
   let read = '';
-  await check('read: elements, layer names, fonts and background', async () => {
+  await check('read: default skips per-text font selection but keeps geometry and styles', async () => {
+    fontSelections = 0;
     read = await run('canva_read');
-    return has(read, 'background #2b6cb0', 'circle "Shape": 200×200 at (840, 1110); fill #ffd166',
-      'text "Harbor Lights Festival": 846×112 at (116, 172)', 'Roboto Condensed 72 bold, color #ffffff, align center',
-      'shape "Shape": 980×230 at (50, 113); fill #ffffff; opacity 0.8', 'Position › Layers order');
+    return fontSelections === 0 && !read.includes('Roboto Condensed') ? has(read, 'background #2b6cb0', 'circle "Shape": 200×200 at (840, 1110); fill #ffd166',
+      'text "Harbor Lights Festival": 846×112 at (116, 172)', '72 bold, color #ffffff, align center', 'fonts:true') :
+      { detail: `font selections ${fontSelections}; ${read}` };
+  });
+  await check('read: explicit fonts enumerates font names and restores selection', async () => {
+    fontSelections = 0;
+    read = await run('canva_read', { fonts: true });
+    return fontSelections === 1 ? has(read, 'Roboto Condensed 72 bold, color #ffffff, align center',
+      'shape "Shape": 980×230 at (50, 113); fill #ffffff; opacity 0.8', 'Position › Layers order') : { detail: `font selections ${fontSelections}` };
   });
   await check('read: the screen-reader copy is not an element', () => count(read) === 3 || { detail: read });
   const idOf = (kind) => (read.match(new RegExp(`(c\\d+) ${kind} `)) || [])[1];
-  await check('select: by id through Layers', async () => has(await run('canva_select', { id: idOf('circle') }), `Selected: ${idOf('circle')} circle`));
+  await check('select: by id through Layers without a duplicate panel-side mouse move', async () => {
+    mouseMoves = 0;
+    const r = await run('canva_select', { id: idOf('circle') });
+    return mouseMoves === 0 ? has(r, `Selected: ${idOf('circle')} circle`) : { detail: `${mouseMoves} duplicate mouse moves` };
+  });
   await check('set: size, position, fill and opacity, read back', async () =>
     has(await run('canva_set', { id: idOf('shape'), x: 60, y: 120, w: 960, h: 240, fill: '#EEEEEE', opacity: 0.5 }), '960×240 at (60, 120); fill #eeeeee; opacity 0.5'));
   await check('set: font, size, bold, color and align of text', async () =>
