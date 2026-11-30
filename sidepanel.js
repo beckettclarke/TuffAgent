@@ -857,7 +857,7 @@ async function run() {
   const t0 = performance.now(), logStart = chatLog.length;
   liveTotals(true);
   let steps = 0, cost = 0, tokens = 0, estimated = false, lastAssistant = null, hitLimit = true, stopped = false;
-  const usage = { input: 0, cached: 0, output: 0, reasoning: 0 };
+  const runUsage = { input: 0, cached: 0, output: 0, reasoning: 0 };
   const be = mainBackend();
   const price = priceOf(S.backend, S.model);
   // Recoveries left this run: retried model calls, and nudges back to work
@@ -1091,8 +1091,8 @@ async function run() {
           if (u) {
             const c = usageCost(u, price, { anthropic: be.kind === 'anthropic' });
             cost += c.cost; tokens += u.total_tokens || 0; if (c.estimated) estimated = true;
-            usage.input += u.prompt_tokens || 0; usage.cached += u.cached_tokens || 0; usage.output += u.completion_tokens || 0;
-            usage.reasoning += +(u.completion_tokens_details?.reasoning_tokens ?? u.reasoning_tokens ?? 0) || 0;
+            runUsage.input += u.prompt_tokens || 0; runUsage.cached += u.cached_tokens || 0; runUsage.output += u.completion_tokens || 0;
+            runUsage.reasoning += +(u.completion_tokens_details?.reasoning_tokens ?? u.reasoning_tokens ?? 0) || 0;
             live.cost = cost; live.tokens = tokens; paintTotals();
           }
           const m = res.msg;
@@ -1257,7 +1257,7 @@ async function run() {
     updateSend();
     const meta = { steps, ms: performance.now() - t0, cost, tokens, est: estimated || undefined, consult: consult || undefined };
     turn.meta(meta);
-    recordStats({ ...meta, usage });
+    recordStats({ ...meta, usage: runUsage });
     field.at($('#composer'), stopped ? 'ok' : 'done');
     if (lastAssistant) lastAssistant._meta = meta;
     await saveThread();
