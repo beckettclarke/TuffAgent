@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+// Where a run's prompt tokens go. Reads chat logs exported from the panel
+// (History › Export) and splits each model call's prompt into its sources:
+// system prompt, tool definitions, page snapshot lines, change reports, other
+// tool output, screenshots, kept reasoning, assistant turns and user text.
+// It also counts how many snapshot lines repeat between successive views of
+// the same page, which decides whether snapshot deltas are worth building.
+//
+//   node scripts/analyze-log.mjs ~/Downloads/tuffagent-*.json [--json] [--image-tokens 1100]
+//
+// Estimates come from character counts, then get scaled so each call's total
+// matches the prompt_tokens the provider reported. Screenshots are counted at a
+// flat per-image cost (exports keep only a placeholder for them). Nothing from
+// the page, the prompt or the user is printed: only counts.
+import fs from 'node:fs';
+import path from 'node:path';
+import { trimCutoffs } from '../visual.js';
+
+// Rough characters per token for each kind of text (snapshot lines are dense
+// with brackets, refs and short words, so they tokenize worse than prose).
+export const CHARS_PER_TOKEN = { system: 4, tools: 3.6, snapshot: 3.2, changes: 3.4, toolText: 3.6, reasoning: 4.1, assistant: 3.8, user: 4 };
+export const SOURCES = ['system', 'tools', 'snapshot', 'changes', 'toolText', 'screenshots', 'reasoning', 'assistant', 'user'];
+
+// A line that belongs to a page snapshot: a ref'd control, the viewport header,
+// or plain text inside a snapshot block.
+const REF_LINE = /^\s*(?:[│|]\s*)?\[(?:e|f\d+e)\d+\] /;
+const SNAP_START = /^(?:Page now:|Page context after major update:|Initial page context|Fresh view:|Tagged elements:)/;
+const VIEWPORT = /^viewport \d+×\d+/;
+const CHANGE_START = /^(?:New on screen|Changed|New text|Gone|Removed)\b/;
+
+// Split one tool result (or user text) into snapshot, change-report and other lines.
+export function splitToolText(text) {
+  const out = { snapshot: [], changes: [], other: [], views: [] };
+  const lines = String(text ?? '').split('\n');
+  let mode = 'other', view = null;
+  // read_page and navigate results open with "Title — url" then "viewport …".
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (SNAP_START.test(line) || (VIEWPORT.test(lines[i + 1] || '') && / — \S+/.test(line)) || VIEWPORT.test(line)) {
+      if (mode !== 'snapshot' || VIEWPORT.test(line) && !view) {
+        view = { url: (line.match(/ — (\S+)$/) || lines[i - 1]?.match(/ — (\S+)$/) || [])[1] || '', lines: [] };
+        out.views.push(view);
+      }
+      mode = 'snapshot';
+    } else if (CHANGE_START.test(line)) { mode = 'changes'; view = null; }
+    else if (/^Note: |^Reminder of the task|^\s*$/.test(line) && mode !== 'snapshot') mode = 'other';
+    if (mode === 'snapshot') { out.snapshot.push(line); view?.lines.push(line); }
+    else if (mode === 'changes' || REF_LINE.test(line)) out.changes.push(line);
+    else out.other.push(line);
+  }
+  return out;
+}
+
+const len = (arr) => arr.reduce((n, l) => n + l.length + 1, 0);
+const reasoningChars = (m) => (m.reasoning_content?.length || 0) +
+  (m.reasoning_details || []).reduce((n, d) => n + (d.text?.length || 0) + (d.summary?.length || 0) + (d.data?.length || 0), 0);
+
+// The panel trims history the same way every round (see buildMessages in
+// sidepanel.js). Rebuild what one request carried, as character counts per source.
+export function requestComposition(messages, upTo, { squeeze = 0, imageTokens = 1100 } = {}) {
+  const typed = (m) => m.role === 'user' && !m._img && !m._hidden;
+  const msgs = messages.slice(0, upTo);
+  let lastUser = -1;
+  msgs.forEach((m, i) => { if (typed(m)) lastUser = i; });
+  const toolOrd = new Map(), imgOrd = new Map();
+  msgs.forEach((m, i) => { if (m.role === 'tool') toolOrd.set(i, toolOrd.size); if (m._img) imgOrd.set(i, imgOrd.size); });
+  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze);
+  const reasonFrom = fullFrom ? [...toolOrd].find(([, n]) => n === fullFrom)[0] : 0;
+  const chars = Object.fromEntries(SOURCES.map((s) => [s, 0]));
+  let images = 0;
+  msgs.forEach((m, i) => {
+    if (m.role === 'tool') {
+      const n = toolOrd.get(i);
+      const cap = i < lastUser || n < briefFrom ? 300 : n < fullFrom ? midCap : Infinity;
+      const text = String(m.content ?? '');
+      const kept = text.length > cap ? text.slice(0, cap) : text;
+      const s = splitToolText(kept);
+      chars.snapshot += len(s.snapshot); chars.changes += len(s.changes); chars.toolText += len(s.other);
+    } else if (m._img) {
+      if (imgOrd.get(i) >= imgFrom) images++;
+    } else if (m.role === 'user') {
+      const s = splitToolText(typeof m.content === 'string' ? m.content : (m.content || []).map((c) => c.text || '').join('\n'));
+      chars.snapshot += len(s.snapshot); chars.changes += len(s.changes); chars.user += len(s.other);
+    } else if (m.role === 'assistant') {
+      chars.assistant += (m.content?.length || 0) + (m.tool_calls || []).reduce((n, tc) => n + tc.function.name.length + (tc.function.arguments?.length || 0), 0);
+      // Plain reasoning is dropped before the trim cut-off; signed reasoning stays.
+      const keep = i >= reasonFrom || (m.reasoning_details || []).some((d) => d.signature || d.data || d.type === 'reasoning.encrypted');
+      if (keep) chars.reasoning += reasoningChars(m);
+    }
+  });
+  return { chars, images, screenshotTokens: images * imageTokens };
+}
+
+// Snapshot lines seen again in the next view of the same page (same URL).
+export function snapshotRepeats(messages) {
+  const last = new Map();
+  let views = 0, lines = 0, repeated = 0, chars = 0, repeatedChars = 0;
+  for (const m of messages) {
+    if (m.role !== 'tool' && !(m.role === 'user' && typeof m.content === 'string')) continue;
+    for (const v of splitToolText(m.content).views) {
+      const body = v.lines.filter((l) => l.trim() && !SNAP_START.test(l) && !VIEWPORT.test(l));
+      if (!body.length) continue;
+      views++;
+      const key = v.url.split('#')[0];
+      const prev = last.get(key);
+      for (const l of body) {
+        lines++; chars += l.length + 1;
+        if (prev?.has(l)) { repeated++; repeatedChars += l.length + 1; }
+      }
+      last.set(key, new Set(body));
+    }
+  }
+  return { views, lines, repeated, chars, repeatedChars, share: lines ? repeated / lines : 0 };
+}
+
+async function toolDefinitionChars(packs = []) {
+  try {
+    globalThis.chrome ??= new Proxy({}, { get: () => new Proxy({}, { get: (_, k) => (/^on[A-Z]/.test(k) ? { addListener() {}, removeListener() {} } : () => Promise.resolve()) }) });
+    globalThis.navigator ??= { platform: 'MacIntel' };
+    const { toolsFor } = await import('../tools.js');
+    return JSON.stringify(toolsFor(true, packs)).length;
+  } catch { return 0; }
+}
+
+export async function analyzeExport(data, { imageTokens = 1100 } = {}) {
+  const systemChars = String(data.systemPrompt || '').length;
+  const report = { chats: [] };
+  for (const chat of data.chats || []) {
+    const messages = chat.messages || [];
+    const llm = (chat.log || []).filter((e) => e.type === 'llm');
+    const toolChars = await toolDefinitionChars(chat.packs || []);
+    const assistantAt = [];
+    messages.forEach((m, i) => { if (m.role === 'assistant') assistantAt.push(i); });
+    const totals = Object.fromEntries(SOURCES.map((s) => [s, 0]));
+    let reported = 0, cached = 0, rounds = 0;
+    llm.forEach((e, k) => {
+      const at = assistantAt[k];
+      if (at == null) return;
+      const { chars, screenshotTokens } = requestComposition(messages, at, { squeeze: e.squeeze || 0, imageTokens });
+      chars.system = systemChars; chars.tools = toolChars;
+      const est = Object.fromEntries(SOURCES.map((s) => [s, s === 'screenshots' ? screenshotTokens : chars[s] / CHARS_PER_TOKEN[s]]));
+      const sum = Object.values(est).reduce((a, b) => a + b, 0) || 1;
+      const actual = e.usage?.prompt_tokens || 0;
+      // Scale to the reported total so every round counts at its true size.
+      const scale = actual ? actual / sum : 1;
+      for (const s of SOURCES) totals[s] += est[s] * scale;
+      reported += actual || sum; cached += e.usage?.cached_tokens || e.usage?.prompt_tokens_details?.cached_tokens || 0; rounds++;
+    });
+    report.chats.push({ id: chat.id, model: chat.model, rounds, promptTokens: Math.round(reported), cachedTokens: cached,
+      bySource: Object.fromEntries(SOURCES.map((s) => [s, Math.round(totals[s])])), repeats: snapshotRepeats(messages) });
+  }
+  return report;
+}
+
+function merge(reports) {
+  const all = { rounds: 0, promptTokens: 0, cachedTokens: 0, bySource: Object.fromEntries(SOURCES.map((s) => [s, 0])), repeats: { views: 0, lines: 0, repeated: 0, chars: 0, repeatedChars: 0 } };
+  for (const r of reports) for (const c of r.chats) {
+    all.rounds += c.rounds; all.promptTokens += c.promptTokens; all.cachedTokens += c.cachedTokens;
+    for (const s of SOURCES) all.bySource[s] += c.bySource[s];
+    for (const k of Object.keys(all.repeats)) all.repeats[k] += c.repeats[k];
+  }
+  all.repeats.share = all.repeats.lines ? all.repeats.repeated / all.repeats.lines : 0;
+  return all;
+}
+
+const pct = (a, b) => (b ? `${(100 * a / b).toFixed(1)}%` : '—');
+const num = (n) => Math.round(n).toLocaleString('en-US');
+function print(label, r) {
+  console.log(`\n${label}: ${r.rounds} model calls, ${num(r.promptTokens)} prompt tokens (${pct(r.cachedTokens, r.promptTokens)} read from cache)`);
+  const width = Math.max(...SOURCES.map((s) => s.length));
+  for (const s of [...SOURCES].sort((a, b) => r.bySource[b] - r.bySource[a])) {
+    console.log(`  ${s.padEnd(width)}  ${num(r.bySource[s]).padStart(12)}  ${pct(r.bySource[s], r.promptTokens).padStart(6)}`);
+  }
+  const rp = r.repeats;
+  console.log(`  snapshot views: ${rp.views}, lines: ${num(rp.lines)}, repeated from the previous view of the same page: ${num(rp.repeated)} (${pct(rp.repeated, rp.lines)} of lines, ${pct(rp.repeatedChars, rp.chars)} of characters)`);
+}
+
+async function main(argv) {
+  const files = [], opts = { imageTokens: 1100, json: false };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--json') opts.json = true;
+    else if (argv[i] === '--image-tokens') opts.imageTokens = +argv[++i] || opts.imageTokens;
+    else if (fs.existsSync(argv[i]) && fs.statSync(argv[i]).isDirectory()) files.push(...fs.readdirSync(argv[i]).filter((f) => /^tuffagent-.*\.json$/.test(f)).map((f) => path.join(argv[i], f)));
+    else files.push(argv[i]);
+  }
+  if (!files.length) { console.error('Usage: node scripts/analyze-log.mjs <export.json|dir>... [--json] [--image-tokens N]'); process.exit(2); }
+  const reports = [];
+  for (const f of files) {
+    const data = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (data.app !== 'TuffAgent') { console.error(`skip ${path.basename(f)}: not a TuffAgent export`); continue; }
+    const r = await analyzeExport(data, opts);
+    r.file = path.basename(f);
+    reports.push(r);
+  }
+  const all = merge(reports);
+  if (opts.json) { console.log(JSON.stringify({ files: reports, total: all }, null, 2)); return; }
+  for (const r of reports) print(r.file, merge([r]));
+  if (reports.length > 1) print('All files', all);
+  console.log(`\nScreenshots are estimated at ${opts.imageTokens} tokens each (--image-tokens to change). Tool definitions are measured from the current code.`);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) await main(process.argv.slice(2));

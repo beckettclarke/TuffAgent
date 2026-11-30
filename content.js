@@ -532,9 +532,13 @@
 
   // Submenu arrows ("Roboto ►", "More ▾", "Preferences ›") and quotes don't count toward a label.
   const norm = (s) => clean(s).toLowerCase().replace(/[‘’'"“”…►▸▶◄◀▾▴▼▲›‹]|\.\.\.$/g, '').replace(/\s+/g, ' ').trim();
-  // A label as a match key: menu items carry their shortcut ("Copy ⌘C", "Bold Ctrl+B"),
-  // which isn't part of the name a person would say.
-  const labelKey = (s) => norm(s).replace(/\s+(?:(?:[⌘⌥⇧⌃]|(?:ctrl|alt|shift|cmd|meta|option)\+)+\s*[\w.,/;=+`\\[\]-]{1,6})$/i, '');
+  // A label as a match key: menu items carry their shortcut ("Copy ⌘C", "Bold Ctrl+B",
+  // "HeaderCtrl+⌘O Ctrl+⌘H") or promo badges ("Page elementsUpdated►"), which aren't part of the name.
+  const labelKey = (s) => norm(
+    clean(s)
+      .replace(/(?<=[a-z])(?:New|Updated|Premium|Beta)(?=\s|[►▸▶]|$)/g, '')
+      .replace(/(?:\s*(?:(?:[⌘⌥⇧⌃]|(?:ctrl|alt|shift|cmd|meta|option)\+)+\s*[\w.,/;=+`\\[\]-]{1,6}))+(?=\s*[►▸▶]?$)/gi, ''),
+  );
 
   // Words in a label that mean the control changes or destroys something. A
   // partial match carrying one ("Position" → "Lock position and appearance",
@@ -885,20 +889,34 @@
   }
 
   // ── Firefox stand-ins for what Chrome does through the DevTools protocol ──
-  // While the agent works a tab, alert/confirm/prompt are answered at once (they
-  // would freeze the page, and our scripts with it) and reported to the panel.
+  // While the agent works a tab, dialogs are answered at once (they would freeze
+  // the page, and our scripts with it) and reported to the panel. Firefox can't
+  // keep one open for later, so an alert is accepted and a confirm or prompt gets
+  // "cancel", unless the dialog tool allowed the next one (allowDialog).
   // unguard() puts the page's own functions back when the run ends.
   let netHold = false;
   let dialogs = null;
+  let allowNext = null;
   function guard() {
     netHold = true;
     if (dialogs || typeof exportFunction !== 'function') return;
     const w = window.wrappedJSObject;
     dialogs = { alert: w.alert, confirm: w.confirm, prompt: w.prompt };
-    const say = (type, m) => { chrome.runtime.sendMessage({ tuffDialog: { type, message: String(m ?? '') } }).catch(() => {}); };
-    w.alert = exportFunction((m) => { say('alert', m); }, window);
-    w.confirm = exportFunction((m) => { say('confirm', m); return true; }, window);
-    w.prompt = exportFunction((m, d) => { say('prompt', m); return d == null ? '' : String(d); }, window);
+    const say = (type, m, accepted) => { chrome.runtime.sendMessage({ tuffDialog: { type, message: String(m ?? ''), accepted } }).catch(() => {}); };
+    // One allowance, for the same kind of dialog with the same message, then gone.
+    const allowed = (type, m) => {
+      const ok = allowNext && allowNext.type === type && allowNext.message === String(m ?? '');
+      const a = allowNext;
+      allowNext = null;
+      return ok ? a : null;
+    };
+    w.alert = exportFunction((m) => { say('alert', m, true); }, window);
+    w.confirm = exportFunction((m) => { const a = allowed('confirm', m); say('confirm', m, !!a); return !!a; }, window);
+    w.prompt = exportFunction((m, d) => { const a = allowed('prompt', m); say('prompt', m, !!a); return a ? String(a.text ?? d ?? '') : null; }, window);
+  }
+  function allowDialog({ type, message, text } = {}) {
+    allowNext = { type, message: String(message ?? ''), text };
+    return true;
   }
   function unguard() {
     netHold = false;
@@ -1582,6 +1600,9 @@
     const surface = opaqueSurface(from.el);
     const vectorBefore = vectorState(surface);
     const mods = MODS(t.modifiers);
+    // Let the ghost cursor land on the grab point before pressing; it then tracks the drag move for move.
+    const glide = fx.cursor(from.x, from.y);
+    if (glide && !document.hidden) await new Promise((r) => setTimeout(r, glide));
     mouse(from.el, 'pointerdown', from.lx, from.ly, mods); mouse(from.el, 'mousedown', from.lx, from.ly, { detail: 1, ...mods });
     if (+t.hold > 0) await new Promise((r) => setTimeout(r, Math.min(+t.hold, 3000)));
     // HTML5 drag-and-drop runs on drag events, not mouse moves.
@@ -1599,10 +1620,14 @@
       if (!dragEv(src, 'dragstart', from.lx, from.ly)) dt = null;
     }
     const steps = 12;
+    let stepAt = performance.now();
     for (let i = 1; i <= steps; i++) {
       const x = from.x + (to.x - from.x) * i / steps, y = from.y + (to.y - from.y) * i / steps;
       const h = hitDeep(x, y);
-      fx.cursor(x, y);
+      // Each hop lasts as long as the last step did, so the cursor arrives as the mouse moves on.
+      const now = performance.now();
+      fx.cursor(x, y, Math.min(120, Math.max(16, now - stepAt)));
+      stepAt = now;
       if (!h.el) continue;
       if (dt) {
         if (h.el !== over) {
@@ -1655,7 +1680,9 @@
   // Pick the field to type into. A ref to a non-editable wrapper (e.g. a canvas
   // editor's "Document content" box) types where the caret already is, so focus
   // and selection aren't thrown away. Without a ref: the focused element, as is.
-  function prepField(t) {
+  // Which element a type call goes to, and whether it was named (own) or is
+  // just whatever has focus. Throws when the named element can't take text.
+  function pickField(t) {
     const active = deepActive();
     let el = resolve(t);
     let own = !!el;
@@ -1676,6 +1703,67 @@
     }
     el ||= active;
     if (!el || el === document.body && !el.isContentEditable) throw new Error('Nothing is focused — pass a ref or target, or click into the field first.');
+    return { el, own };
+  }
+  const kindOf = (el) => (tag(el) === 'select' ? 'select' : tag(el) === 'input' && VALUE_TYPES.has(el.type) ? 'value'
+    : tag(el) === 'input' || tag(el) === 'textarea' ? 'plain' : 'rich');
+  // The kind of field a type call would go to, without touching focus or selection.
+  function fieldKind(t) { return kindOf(pickField(t).el); }
+
+  // Chat composers send on Enter, so a new line there is Shift+Enter; document
+  // editors (Notion, Docs, mail bodies) take Enter as a new paragraph. A short
+  // editor that calls itself a message box, or sits next to a Send button, is a
+  // composer.
+  const COMPOSER_LABEL = /\b(message|reply|comment|chat|tweet|post|ask|prompt|send|write something|what'?s happening|say something)\b/i;
+  const DOC_LABEL = /\b(document|body|page|article|editor|notes?|description|draft content)\b/i;
+  function isComposer(el) {
+    const host = el.closest?.('[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"]') || el;
+    const r = host.getBoundingClientRect();
+    if (r.height > 260) return false;
+    const label = [host.getAttribute('aria-label'), host.getAttribute('aria-placeholder'), host.getAttribute('placeholder'), host.dataset?.placeholder,
+      host.getAttribute('data-testid'), host.id, host.className?.baseVal ?? host.className].filter(Boolean).join(' ');
+    if (DOC_LABEL.test(label) && !/message/i.test(label)) return false;
+    if (COMPOSER_LABEL.test(label)) return true;
+    // A Send/Post button within a few ancestors.
+    let box = host;
+    for (let i = 0; i < 5 && box.parentElement; i++) {
+      box = box.parentElement;
+      for (const b of box.querySelectorAll('button,[role=button],input[type=submit]')) {
+        const name = clean(b.getAttribute('aria-label') || b.getAttribute('title') || b.value || b.innerText || '');
+        if (/^(send|post|reply|tweet|submit|comment)\b/i.test(name)) return true;
+      }
+    }
+    return false;
+  }
+  // Controls that commit something hard to undo: sending, paying, deleting,
+  // publishing. With "Ask before irreversible actions" on, the panel asks the
+  // user before clicking one. Mirrored in tools.js (RISKY) for menu labels.
+  const COMMITS = /\b(submit|send|pay|pay now|purchase|buy|buy now|place (?:your )?order|check ?out|complete (?:order|purchase|payment)|confirm (?:order|purchase|payment|transfer|deletion)|delete|remove|discard|erase|destroy|empty trash|unsubscribe|cancel (?:subscription|order|account|membership)|close account|publish|post|tweet|reply|share|transfer|withdraw|donate|book now|reserve|sign up|subscribe|move to trash)\b/i;
+  function riskOf(t = {}) {
+    const el = t.x != null && t.y != null && !t.ref && !t.target && !t.selector ? hitDeep(t.x, t.y) : resolve(t);
+    const ctl = el?.closest?.('button,[role=button],input[type=submit],input[type=button],[role=menuitem],[role=menuitemcheckbox],[role=option],a[href]') || el;
+    if (!ctl) return null;
+    const role = roleOf(ctl) || tag(ctl);
+    if (!/^(button|menuitem|menuitemcheckbox|option|link|input|a)$/.test(role) && !(tag(ctl) === 'input' && /submit|button/.test(ctl.type))) return null;
+    const name = clean(nameOf(ctl, roleOf(ctl)) || ctl.value || ctl.innerText || '').slice(0, 80);
+    if (!name || !COMMITS.test(name)) return null;
+    return { what: describe(ctl), name };
+  }
+
+  // Whether the caret really sits in this editor (some only take focus from a click).
+  function editorFocused() {
+    const el = lastField, a = deepActive();
+    return !!el && !!a && (a === el || within(el, a) || within(a, el));
+  }
+
+  // Pick the field to type into. A ref to a non-editable wrapper (e.g. a canvas
+  // editor's "Document content" box) types where the caret already is, so focus
+  // and selection aren't thrown away. Without a ref: the focused element, as is.
+  // keyboardClear: a rich editor is cleared by the panel with trusted keys
+  // (select all, Backspace), which editors such as Slate, Lexical, ProseMirror,
+  // Draft and Quill follow; a selection set from script leaves them out of sync.
+  function prepField(t) {
+    const { el, own } = pickField(t);
     const desc = (own ? describe(el) : 'the focused element') + lastNote;
     if (own) {
       const r = focusTarget(el);
@@ -1684,8 +1772,7 @@
     }
     lastField = el;
     begin();
-    const kind = tag(el) === 'select' ? 'select' : tag(el) === 'input' && VALUE_TYPES.has(el.type) ? 'value'
-      : tag(el) === 'input' || tag(el) === 'textarea' ? 'plain' : 'rich';
+    const kind = kindOf(el);
     let cleared = false;
     // Typing replaces a field's text unless told otherwise; only rich editors
     // without a named field (Docs at the caret) insert where the cursor is.
@@ -1694,9 +1781,11 @@
       if (clear) {
         if (kind === 'plain') { el.select?.(); cleared = !!el.value; }
         else if (el.isContentEditable) {
-          const sel = el.ownerDocument.getSelection(); const range = el.ownerDocument.createRange();
-          range.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(range);
           cleared = !!clean(el.innerText);
+          if (!t.keyboardClear) {
+            const sel = el.ownerDocument.getSelection(); const range = el.ownerDocument.createRange();
+            range.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(range);
+          }
         }
       } else if (own && kind === 'plain') {
         try { el.setSelectionRange(el.value.length, el.value.length); } catch {}
@@ -1705,7 +1794,15 @@
     // Fields that suggest as you type need longer to show their list.
     const suggest = roleOf(el) === 'combobox' || el.getAttribute('aria-autocomplete') || el.hasAttribute('list') ||
       el.type === 'search' || /listbox|menu|dialog|grid|tree/.test(el.getAttribute('aria-haspopup') || '');
-    return { el, cleared, kind, plain: kind === 'plain', replace: clear, suggest: !!suggest, ref: refOf(el), password: el.type === 'password', desc };
+    const rich = kind === 'rich';
+    return { el, cleared, kind, plain: kind === 'plain', replace: clear, suggest: !!suggest, ref: refOf(el), password: el.type === 'password', desc, own,
+      ...(rich ? { focused: editorFocused(), composer: isComposer(el) } : {}) };
+  }
+  // What a rich editor shows after typing, to check the text landed.
+  function editorText() {
+    const el = lastField;
+    const host = el?.closest?.('[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"]') || el;
+    return host ? clean(host.innerText).slice(0, 4000) : '';
   }
   // Select the prepared field's whole text again, after the page's focus handlers
   // had their turn: some reformat the value on focus ("378 px" → "378"), which
@@ -2028,7 +2125,8 @@
     if (!found) {
       sc.scrollTop = y0;
       sc.dispatchEvent(new Event('scroll'));
-      const text = `Scrolled through ${where} (0–${Math.round(max)}px) and did not find "${t.find}".`;
+      const note = sc.querySelector('canvas') ? ' (This scrollable area draws on a canvas, so scroll find cannot read its text — use the site\'s find/select tool or scroll by direction.)' : '';
+      const text = `Scrolled through ${where} (0–${Math.round(max)}px) and did not find "${t.find}".${note}`;
       return t.wheelProbe ? { text, moved: false, surface: false, settleMs: Math.round(performance.now() - q0) } : text;
     }
     await centerMatch();
@@ -2258,7 +2356,7 @@
   async function waitFor({ text: txt, selector, timeout = 5000, gone = false } = {}) {
     const present = () => (selector ? !!document.querySelector(selector) : onPage(txt));
     const what = selector || `"${txt}"`;
-    const cap = Math.min(timeout, 20000);
+    const cap = Math.min(timeout, 300000);
     const until = (want, ms) => new Promise((res) => {
       if (present() === want) return res(true);
       let queued = 0;
@@ -2362,9 +2460,10 @@
 
   async function capturePrep({ labels = true } = {}) {
     const meta = viewMeta();
-    let legend = '';
+    let legend = '', refs = 0;
     if (labels) {
       const list = markable();
+      refs = list.length;
       fx.marks(list.map((m) => ({ r: m.r, ref: refOf(m.el) })));
       for (const m of list) {
         const l = line(m.el, m.role || tag(m.el), nameOf(m.el, m.role));
@@ -2373,39 +2472,63 @@
       }
     }
     await fx.capture(true);
-    return { ...meta, vp: meta.viewport, legend };
+    // Few refs, or a canvas that dominates the page: the panel adds a coordinate grid to the model's copy.
+    return { ...meta, vp: meta.viewport, legend, refs, canvas: labels ? autoView().visual : false };
   }
   function captureDone() { fx.capture(false); return true; }
 
-  // ── Visual feedback: glow frame + ghost cursor, all pointer-events: none ──
+  // ── Visual feedback: soft edge glow + animated pill + ghost cursor, all pointer-events: none ──
   const fx = (() => {
-    let host, root, cursorEl, frame, pill, marksEl, hideT, shown = false;
-    // Monochrome, like the panel: an ink frame with a paper hairline reads on light and dark pages alike.
+    let host, root, cursorEl, frame, pill, pillIn, labelEl, marksEl, hideT, widthT, shown = false, curLabel = 'Working';
+    // Soft diffused edge glow (no hard square hairline) so it wraps cleanly inside
+    // rounded browser viewports (Arc, Zen, Tuff) and reads on both light and dark pages.
     const css = `
       :host { all: initial; }
-      .frame { position: fixed; inset: 0; pointer-events: none; opacity: 0;
-        box-shadow: inset 0 0 0 2px rgba(10,10,10,.9), inset 0 0 0 3px rgba(255,255,255,.7), inset 0 0 40px 2px rgba(10,10,10,.16);
-        transition: opacity .28s ease; }
+      .frame { position: fixed; inset: 0; pointer-events: none; opacity: 0; border-radius: 12px;
+        box-shadow: inset 0 0 18px 2px rgba(255,255,255,.22), inset 0 0 48px 6px rgba(255,255,255,.09), inset 0 0 22px 1px rgba(0,0,0,.34);
+        transition: opacity .3s ease; }
       .frame.on { opacity: 1; animation: breathe 2.8s ease-in-out infinite; }
-      @keyframes breathe { 50% { box-shadow: inset 0 0 0 2px rgba(10,10,10,.9), inset 0 0 0 3px rgba(255,255,255,.85), inset 0 0 56px 4px rgba(10,10,10,.24); } }
+      @keyframes breathe { 50% {
+        box-shadow: inset 0 0 26px 4px rgba(255,255,255,.32), inset 0 0 64px 10px rgba(255,255,255,.14), inset 0 0 28px 2px rgba(0,0,0,.44);
+      } }
       .pill { position: fixed; left: 50%; bottom: 18px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none;
-        display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 12px 0 9px; max-width: calc(100vw - 40px);
-        font: 600 10px/1 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; letter-spacing: .14em; text-transform: uppercase;
-        color: #ececec; background: rgba(10,10,10,.9); backdrop-filter: blur(10px);
-        border: 1px solid rgba(255,255,255,.13); border-radius: 3px;
-        box-shadow: 0 10px 30px -8px rgba(0,0,0,.45);
-        transition: opacity .25s ease, transform .35s cubic-bezier(.16,1,.3,1); }
+        box-sizing: border-box; display: inline-flex; align-items: center; padding: 1.5px; max-width: calc(100vw - 40px);
+        border-radius: 999px;
+        box-shadow: 0 12px 32px -8px rgba(0,0,0,.65);
+        transition: opacity .25s ease, transform .35s cubic-bezier(.16,1,.3,1), width .32s cubic-bezier(.16,1,.3,1); }
       .pill.on { opacity: 1; transform: translate(-50%, 0); }
-      .pill svg { width: 14px; height: 14px; flex: none; }
-      .pill .sep { width: 1px; height: 12px; background: rgba(255,255,255,.18); flex: none; }
-      .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9a9a9a; max-width: 46ch;
-        font: 500 12px/1 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; letter-spacing: 0; text-transform: none; }
-      .dot { width: 5px; height: 5px; background: #ececec; flex: none; animation: blink 1s steps(2) infinite; }
+      .pill-halo, .pill-rim { position: absolute; inset: 0; border-radius: 999px; pointer-events: none; }
+      .pill-rim { overflow: hidden; background: rgba(255,255,255,.11); }
+      .pill-halo i, .pill-rim i { position: absolute; top: 0; left: 0; display: block; border-radius: 50%;
+        offset-path: inset(0 round 17px); offset-rotate: 0deg; animation: pillOrbit 3.4s linear infinite; will-change: offset-distance; }
+      .pill-halo i { width: 38px; height: 38px; filter: blur(11px);
+        background: radial-gradient(circle, rgba(255,255,255,.65) 0%, rgba(255,255,255,.22) 48%, transparent 74%); }
+      .pill-halo .t2 { width: 34px; height: 34px; opacity: .55; animation-delay: -.11s; }
+      .pill-rim i { width: 52px; height: 52px;
+        background: radial-gradient(circle, #ffffff 0%, rgba(255,255,255,.88) 22%, rgba(255,255,255,.32) 52%, transparent 74%); }
+      .pill-rim .t2 { width: 46px; height: 46px; opacity: .62; animation-delay: -.09s; }
+      .pill-rim .t3 { width: 40px; height: 40px; opacity: .32; animation-delay: -.19s; }
+      @keyframes pillOrbit { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+      .pill-in { position: relative; z-index: 1; box-sizing: border-box; width: 100%; min-width: 0; overflow: hidden;
+        display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 13px 0 12px; border-radius: 999px;
+        font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; letter-spacing: -.01em;
+        color: #ececef; background: rgba(14,14,17,.94); backdrop-filter: blur(12px); }
+      .pill .logo { width: 15px; height: 13.5px; flex: none; display: block; }
+      .pill .sep { width: 1px; height: 13px; background: rgba(255,255,255,.14); flex: none; }
+      .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9898a0; max-width: min(72ch, calc(100vw - 170px)); min-width: 0;
+        font: 450 12px/1.2 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; letter-spacing: 0; }
+      .label.swap { animation: labelIn .26s cubic-bezier(.16,1,.3,1) both; }
+      @keyframes labelIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+      .dot { width: 5.5px; height: 5.5px; border-radius: 50%; background: #ececef; flex: none; animation: blink 1s steps(2) infinite; }
       @keyframes blink { 0% { opacity: 1; } 100% { opacity: 0; } }
-      .cursor { position: fixed; left: 0; top: 0; width: 22px; height: 22px; pointer-events: none; opacity: 0;
-        transform: translate(var(--x), var(--y)); transition: transform .2s cubic-bezier(.2,.8,.2,1), opacity .2s ease;
-        filter: drop-shadow(0 2px 4px rgba(0,0,0,.35)); }
-      .cursor.on { opacity: 1; }
+      .cursor { position: fixed; left: 0; top: 0; width: 22px; height: 22px; pointer-events: none; opacity: 0; will-change: transform, opacity;
+        transform: translate3d(var(--x), var(--y), 0) scale(.84); transform-origin: 4px 3px;
+        transition: transform var(--cdur, .36s) var(--cease, cubic-bezier(.22,1,.36,1)), opacity .24s ease;
+        filter: drop-shadow(0 3px 6px rgba(0,0,0,.42)); }
+      .cursor.on { opacity: 1; transform: translate3d(var(--x), var(--y), 0) scale(1); }
+      .cursor.tap svg { animation: ctap .24s cubic-bezier(.22,1,.36,1); }
+      .cursor svg { width: 100%; height: 100%; display: block; transform-origin: 4px 3px; }
+      @keyframes ctap { 0% { transform: scale(1); } 40% { transform: scale(.82); } 100% { transform: scale(1); } }
       :host(.cap) .frame, :host(.cap) .pill, :host(.cap) .cursor, :host(.cap) .ripple { visibility: hidden; transition: none; animation: none; }
       .marks { position: fixed; inset: 0; pointer-events: none; }
       .mk { position: absolute; box-sizing: border-box; border: 1.5px solid var(--c); border-radius: 2px; }
@@ -2419,10 +2542,11 @@
       .rule.x::before { left: 50%; top: 10px; width: 1px; height: 5px; }
       .rule.y::before { top: 50%; left: 100%; margin-left: 2px; width: 5px; height: 1px; }
       .ripple { position: fixed; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; pointer-events: none; box-sizing: border-box;
-        border: 2px solid rgba(10,10,10,.85); box-shadow: 0 0 0 1px rgba(255,255,255,.75), inset 0 0 0 1px rgba(255,255,255,.75);
-        animation: rip .5s cubic-bezier(.2,.7,.3,1) forwards; }
-      @keyframes rip { from { transform: scale(.3); opacity: 1; } to { transform: scale(1.4); opacity: 0; } }
-      @media (prefers-reduced-motion: reduce) { .frame.on, .dot { animation: none; } .cursor, .pill { transition: none; } }`;
+        border: 1.5px solid rgba(255,255,255,.85); box-shadow: 0 0 0 1px rgba(10,10,10,.45), 0 0 10px rgba(255,255,255,.3);
+        animation: rip .56s cubic-bezier(.16,1,.3,1) forwards; }
+      @keyframes rip { from { transform: scale(.25); opacity: .95; } to { transform: scale(1.55); opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { .frame.on, .dot, .pill-halo i, .pill-rim i, .label.swap, .cursor.tap svg, .ripple { animation: none; } .cursor, .pill { transition: none; } }`;
+    let curX = null, curY = null;
     function ensure() {
       if (host?.isConnected) return;
       host = document.createElement('div');
@@ -2430,14 +2554,37 @@
       host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
       root = host.attachShadow({ mode: 'open' });
       root.innerHTML = `<style>${css}</style><div class="frame"></div>
-        <div class="pill" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="2.5" fill="#ececec"/><path d="M6.5 7.5h11M12.9 7.5 10.4 18" stroke="#0a0a0a" stroke-width="2.6" stroke-linecap="square" fill="none"/></svg><span>TuffAgent</span><i class="sep"></i><span class="label">Working</span><span class="dot"></span></div>
-        <svg class="cursor" viewBox="0 0 24 24" style="--x:-40px;--y:-40px"><path d="M4 2.5l15 8.2-6.6 1.6-3.1 6.3z" fill="#0a0a0a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        <div class="pill" role="status"><span class="pill-halo" aria-hidden="true"><i class="t1"></i><i class="t2"></i></span><span class="pill-rim" aria-hidden="true"><i class="t1"></i><i class="t2"></i><i class="t3"></i></span><div class="pill-in"><svg class="logo" viewBox="0 0 175 158" fill="none" aria-hidden="true"><path d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z" fill="#ececef"/></svg><span>TuffAgent</span><i class="sep"></i><span class="label">Working</span><span class="dot"></span></div></div>
+        <div class="cursor" style="--x:-40px;--y:-40px"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.5l15 8.2-6.6 1.6-3.1 6.3z" fill="#0a0a0a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
         <div class="marks"></div>`;
       marksEl = root.querySelector('.marks');
       frame = root.querySelector('.frame');
       pill = root.querySelector('.pill');
+      pillIn = root.querySelector('.pill-in');
+      labelEl = root.querySelector('.label');
       cursorEl = root.querySelector('.cursor');
+      curX = curY = null;
       document.documentElement.appendChild(host);
+    }
+    function setLabel(next) {
+      if (!next || next === curLabel) return;
+      const animate = pill.classList.contains('on') && !document.hidden;
+      const prevW = animate ? pill.getBoundingClientRect().width : 0;
+      curLabel = next;
+      labelEl.textContent = next;
+      if (!animate || !prevW) return;
+      clearTimeout(widthT);
+      pill.style.transition = 'none';
+      pill.style.width = 'max-content';
+      const nextW = Math.min(Math.ceil(pill.getBoundingClientRect().width) + 2, Math.max(120, window.innerWidth - 40));
+      pill.style.width = Math.ceil(prevW) + 'px';
+      void pill.offsetWidth;
+      pill.style.transition = '';
+      labelEl.classList.remove('swap');
+      void labelEl.offsetWidth;
+      labelEl.classList.add('swap');
+      pill.style.width = nextW + 'px';
+      widthT = setTimeout(() => { if (pill) pill.style.width = ''; }, 360);
     }
     return {
       show(on, label) {
@@ -2445,27 +2592,50 @@
         shown = !!on;
         if (on) {
           ensure();
-          if (label) root.querySelector('.label').textContent = label;
+          if (label) setLabel(label);
           if (document.hidden) { frame.classList.add('on'); pill.classList.add('on'); }
           else requestAnimationFrame(() => { frame.classList.add('on'); pill.classList.add('on'); });
         } else if (host) {
+          clearTimeout(widthT);
           frame.classList.remove('on'); pill.classList.remove('on'); cursorEl.classList.remove('on');
-          hideT = setTimeout(() => host?.remove(), 400);
+          hideT = setTimeout(() => { curLabel = 'Working'; curX = curY = null; host?.remove(); }, 400);
         }
         return true;
       },
-      cursor(x, y) {
-        if (!host?.isConnected) return;
-        cursorEl.style.setProperty('--x', x - 4 + 'px');
-        cursorEl.style.setProperty('--y', y - 3 + 'px');
-        cursorEl.classList.add('on');
+      // track: ms per hop. Short linear hops make the ghost cursor follow a live mouse (drags)
+      // instead of gliding on a 260ms+ ease-out that lags behind it. Returns the glide's ms.
+      cursor(x, y, track) {
+        if (!host?.isConnected) return 0;
+        const nx = x - 4, ny = y - 3;
+        let dur = 0;
+        if (!cursorEl.classList.contains('on') || curX == null) {
+          cursorEl.style.transition = 'none';
+          cursorEl.style.setProperty('--x', nx + 'px');
+          cursorEl.style.setProperty('--y', ny + 'px');
+          void cursorEl.offsetWidth;
+          cursorEl.style.transition = '';
+          cursorEl.classList.add('on');
+        } else {
+          dur = track != null ? Math.round(Math.max(0, track)) : Math.round(Math.min(480, Math.max(260, 220 + Math.hypot(nx - curX, ny - curY) * 0.32)));
+          cursorEl.style.setProperty('--cdur', dur + 'ms');
+          cursorEl.style.setProperty('--cease', track != null ? 'linear' : 'cubic-bezier(.22,1,.36,1)');
+          cursorEl.style.setProperty('--x', nx + 'px');
+          cursorEl.style.setProperty('--y', ny + 'px');
+        }
+        curX = nx; curY = ny;
+        return dur;
       },
       ripple(x, y) {
         if (!host?.isConnected) return;
+        if (cursorEl) {
+          cursorEl.classList.remove('tap');
+          void cursorEl.offsetWidth;
+          cursorEl.classList.add('tap');
+        }
         const r = document.createElement('div');
         r.className = 'ripple'; r.style.left = x + 'px'; r.style.top = y + 'px';
         root.appendChild(r);
-        setTimeout(() => r.remove(), 520);
+        setTimeout(() => r.remove(), 580);
       },
       // Ref tags (plus 100px rulers on the top/left edges) drawn only for screenshots.
       marks(list) {
@@ -2516,12 +2686,13 @@
   window.__tuff = {
     snapshot, find, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, scroll, hover, selectOption, drag, dragPoints, dragCheck, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, menuFind, menuHas, elementRect,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
-    setValue, fieldState, reselect, guard, unguard, execPaste,
+    setValue, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf,
     dragDone: (desc, diff) => { const c = dragCheck(); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },
     text, waitFor, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext,
     settle: (q, c) => finish(q, c),
     quiet: (q, c) => settle(q, c).then(() => true),
     capturePrep, captureDone,
     overlay: (on, label) => fx.show(on, label),
+    cursorTo: (x, y, track) => fx.cursor(x, y, track),
   };
 })();

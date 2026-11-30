@@ -9,11 +9,11 @@
 <br>
 
 **A fast browser agent that lives in your browser's sidebar, in Chrome or Firefox.**<br>
-It reads pages, clicks, types, drags and works your tabs, with any tool-calling model on OpenRouter.
+It reads pages, clicks, types, drags and works your tabs, with any tool-calling model, from OpenRouter or straight from Claude, OpenAI, Kimi, Qwen and others.
 
 <br>
 
-![Version](https://img.shields.io/badge/version-1.6.0-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Chrome](https://img.shields.io/badge/Chrome-121%2B-0a0a0a?style=flat-square&logo=googlechrome&logoColor=white&labelColor=0a0a0a&color=3a3a3a) ![Firefox](https://img.shields.io/badge/Firefox-128%2B-0a0a0a?style=flat-square&logo=firefoxbrowser&logoColor=white&labelColor=0a0a0a&color=3a3a3a) ![Manifest](https://img.shields.io/badge/Manifest-V3-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Models](https://img.shields.io/badge/models-OpenRouter-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Build](https://img.shields.io/badge/build-none-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a)
+![Version](https://img.shields.io/badge/version-1.6.0-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Chrome](https://img.shields.io/badge/Chrome-121%2B-0a0a0a?style=flat-square&logo=googlechrome&logoColor=white&labelColor=0a0a0a&color=3a3a3a) ![Firefox](https://img.shields.io/badge/Firefox-128%2B-0a0a0a?style=flat-square&logo=firefoxbrowser&logoColor=white&labelColor=0a0a0a&color=3a3a3a) ![Manifest](https://img.shields.io/badge/Manifest-V3-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Models](https://img.shields.io/badge/models-any%20provider-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Build](https://img.shields.io/badge/build-none-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a)
 
 [Install](#install) · [Features](#features) · [Site packs](#site-packs) · [How it works](#how-it-works) · [Settings](#settings) · [Development](#development)
 
@@ -32,7 +32,11 @@ It reads pages, clicks, types, drags and works your tabs, with any tool-calling 
 <table>
   <tr>
     <td width="190"><b>Any model</b></td>
-    <td>Claude, GPT, Gemini, Grok, Qwen, Kimi and 300+ more through one OpenRouter key. Switch from the composer at any time.</td>
+    <td>Claude, GPT, Gemini, Grok, Qwen, Kimi and 300+ more through one OpenRouter key, or connect Claude, OpenAI, Kimi, Qwen Cloud, DeepSeek, xAI, Mistral or your own endpoint directly. Switch from the composer at any time.</td>
+  </tr>
+  <tr>
+    <td width="190"><b>Asks an expert</b></td>
+    <td>A cheap model does the clicking and hands hard questions (quizzes, math, charts) to a stronger one on any provider, with cropped screenshots if needed. Cost shows as one figure, with the primary/expert split on hover.</td>
   </tr>
   <tr>
     <td width="190"><b>Sees pages like a person</b></td>
@@ -109,6 +113,8 @@ git clone https://github.com/beckettclarke/TuffAgent.git
 | <kbd>↑</kbd> <kbd>↓</kbd> | Step through earlier prompts (in an empty composer) |
 | <kbd>Esc</kbd> | Stop the agent, or close a sheet |
 | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>O</kbd> | New chat |
+| <kbd>⏎</kbd> while it works | Queue a message for its next step (steer); <kbd>⏎</kbd> on an empty composer sends it at once |
+| `/pin` text · `/unpin` n · `/rules` | Pin a rule to this chat (up to 8, 240 characters each), remove one (by number, words, or `all`), list them |
 
 On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the shortcuts with the keys your browser actually has bound.
 
@@ -124,6 +130,7 @@ On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the
 | **Scripting** | JavaScript in the page or any iframe, run through the DevTools protocol so strict CSP pages work (Chrome) |
 | **Browser data** | bookmarks (search, tree, create, remove), history search, downloads |
 | **Planning** | a requirements checklist for long tasks |
+| **Expert** | `consult`: ask a stronger model one or many questions in a single call, attaching cropped screenshots, the latest view or page text (optional, off by default) |
 
 ## Site packs
 
@@ -192,7 +199,11 @@ After a click in a Canva design, the result says what got selected, for example 
 - **Loops are called out.** Repeating the same call with the same result three times adds a note telling the model to change approach. So does grinding since the checklist last changed: more than 20 key presses, more than 5 drags that moved nothing, or more than 10 `run_js` calls.
 - **The goal stays in view.** Every 20 rounds the original request (and any open checklist items) is repeated at the end of the newest message.
 - **Site edits are checked before finishing.** When a site pack made edits and the model is about to finish, the pack's read tool (`gdocs_read`, `canva_read`) runs once automatically, and the model checks its summary against it.
-- **Nothing can hang the run.** Links that open a new tab switch the agent to it, with a snapshot. `alert` and `confirm` dialogs are accepted and reported instead of freezing the page, and every page call times out.
+- **Nothing can hang the run.** Links that open a new tab switch the agent to it, with a snapshot. An `alert` is accepted and reported. A `confirm`, `prompt` or leave-page dialog stays open and is reported back; the action that opened it ends right away instead of hanging, and the model answers it with `dialog` (accept or dismiss). In Firefox, which can't hold a dialog open, it is answered "cancel" and `dialog accept` allows the next one. Every page call times out.
+- **Rich editors get real input.** Slate, Lexical, ProseMirror, Draft and Quill editors (Discord, Slack, X, chat apps) are checked for focus, cleared with select-all and Backspace, and filled with trusted text insertion, in Chrome even with trusted input off. Lines are broken with Shift+Enter in chat composers, so a multi-line message isn't sent early, and with Enter in document editors.
+- **Stalls are noticed without another model.** A tool still running after 60 seconds, 4 of the last 8 actions changing nothing, only 2 distinct calls among the last 10, or more than 2.5 minutes failing on one page and heading adds one framed advisory to the next tool result (at most twice a run, 3 minutes apart) and shows an amber **Stuck?** row with Stop and Steer. It is advice about the process only and never stops a run.
+- **Repeat views of a page print only what changed.** A full snapshot is followed by views that list new or changed lines and a count of unchanged ones. A full one is printed again on navigation, every 20 views, after more than 65% of lines change, after history is trimmed for an overflow, and before the last full one falls behind the point where old results are cut short.
+- **Coordinate aids on the model's copy.** After a coordinate click the next capture rings the clicked point, and pages with few refs or a dominant canvas get a labelled coordinate grid. The capture shown in the step stays clean.
 - **Network work is waited for.** With trusted input, actions also wait for the XHR or fetch requests they started (search results, form posts) before reporting, for up to 3 seconds. Long polls are learned and ignored.
 - **Weak models are tolerated.** Tool arguments are repaired (code fences, double encoding, trailing commas, raw newlines), and tool names other agents use (`click_element`, `go_to_url`, `input_text`…) are understood.
 
@@ -264,16 +275,22 @@ The clock button opens your chat history. Search by title or model, click a chat
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Model | Claude Haiku 5.5 | Any OpenRouter model that supports tools. The picker is also in the composer. |
-| Reasoning | Auto | Auto starts Low for direct actions and escalates to Medium for analysis, complex visual tasks or repeated perception probes. Low, Medium or High explicitly override it. |
+| Providers | OpenRouter | Keys for OpenRouter, Claude (Anthropic), OpenAI, Kimi (Moonshot), Qwen Cloud, DeepSeek, xAI, Mistral or any OpenAI-compatible URL. Each takes an optional base URL (Qwen keys are regional). |
+| Model | Claude Haiku 5.5 | Any tool-calling model on a connected provider. The picker is also in the composer, with a tab per provider; type an id to use a model the list leaves out. |
+| Expert consult | Off | Lets the agent ask a stronger model, which can be on a different provider than the main one. Set its model, reasoning and a calls-per-run limit. |
+| Prices | — | For direct providers, prices come from known rates or OpenRouter's catalog; type your own for anything else. |
+| Reasoning | Auto | Auto classifies the request: Minimal for greetings, navigation, direct actions and games, Low for reading and inspecting, Medium for synthesis, counting and complex visual work. It steps up on visual surfaces, repeated probes and new section headings, and after a stopped or unfinished run at Medium or above the next run doesn't start at Minimal. The levels offered (Off, Minimal … Max) are the ones the model lists; Off is disabled for models that always reason. |
 | Theme | System | System, Light or Dark. |
 | Loader | Line | A soft line on the composer's edge, or an ASCII meter. |
 | Fastest providers | On | Routes to the lowest-latency host. |
 | Page highlight | On | Glow and cursor on pages the agent controls. |
-| Trusted input | On | Real mouse and keyboard events through the DevTools protocol. Chrome shows a debugging bar while the agent acts. Hidden in Firefox, which doesn't have it. |
+| Technical details | Off | Steps read `Clicked "Save"`; on, they show element refs and roles too (`Clicked [e12] button "Save"`). |
+| Trusted input | On | Real mouse and keyboard events through the DevTools protocol. Chrome shows a debugging bar while the agent acts. Hidden in Firefox, which doesn't have it. A leftover attachment of TuffAgent's own is replaced; DevTools or another extension attached to the tab gives a clear error. |
+| Ask before irreversible actions | Off | Before clicking a send, pay, submit or delete control (or such a menu item), the run waits on an Approve/Deny card. A denied click is refused. |
 | Step limit | 100 | Model rounds per request. Can be turned off. |
-| Custom instructions | — | Added to the system prompt. |
+| Memory | — | **Everywhere**: custom instructions, added to the system prompt. **On specific sites**: notes (500 characters each) given when a run starts on a matching site, or moves to one; matched on the tab's address, never on page text, about 3,000 characters per run at most. Notes that look like secrets or attempts to override the agent's rules are refused. |
 | Chat history | — | How many chats are saved and how much space they use, with **Delete all**. |
+| Lifetime usage | — | Input, cached, output and reasoning tokens, cost and runs since counting began, with the expert's usage apart. Deleting chat history keeps it. |
 
 Settings also lists the keyboard shortcuts and links to the source, the privacy policy and the issue tracker.
 
@@ -307,7 +324,13 @@ Writes `dist/tuffagent-<version>-chrome.zip` and `dist/tuffagent-<version>-firef
 node test/unit.mjs
 ```
 
-That runs the unit tests for the streaming client (including resolved model identity), tool-argument repair, reasoning escalation, run metrics, view identity/crop origins, click and drag bursts, bounded repeat validation, initial messages and exact-only image deduplication.
+That runs the unit tests for the streaming client (including resolved model identity), tool-argument repair, reasoning classification and escalation (plus the classifier's own suite in `test/reasoning.test.mjs`), run metrics, view identity/crop origins, click and drag bursts, bounded repeat validation, initial messages, exact-only image deduplication, page dialogs, rich-editor typing, pinned rules, memory, stall signals, snapshot deltas, approvals, Docs tables, and a size budget for the system prompt (17,100 characters for the heaviest setup).
+
+To see where a run's prompt tokens go (snapshots, screenshots, tool definitions, reasoning…) and how many snapshot lines repeat between views, export a chat from History and run:
+
+```bash
+node scripts/analyze-log.mjs ~/Downloads/tuffagent-*.json
+```
 
 The page runtime and the Canva pack have browser fixtures. Serve the folder:
 
@@ -328,8 +351,13 @@ python3 -m http.server
 | [`background.js`](background.js) | Background script; only wires the toolbar button to the panel |
 | [`compat.js`](compat.js) | Firefox shims: promise-based `chrome`, and whether the DevTools protocol is there |
 | [`sidepanel.html`](sidepanel.html) · [`sidepanel.css`](sidepanel.css) · [`sidepanel.js`](sidepanel.js) | The panel UI and the agent loop |
-| [`llm.js`](llm.js) | Streaming OpenRouter client with retries and resolved-model metrics |
-| [`visual.js`](visual.js) | Pure reasoning/escalation, run metrics, initial-message, view-registry, coordinate/burst and image-admission helpers |
+| [`llm.js`](llm.js) | Streaming client for OpenAI-compatible providers and Claude, with retries and resolved-model metrics |
+| [`backends.js`](backends.js) · [`anthropic.js`](anthropic.js) | Provider registry, prices and cost maths; translation to and from Claude's Messages API |
+| [`consult.js`](consult.js) | The `consult` tool: argument checks, the expert's prompt, and one call to it |
+| [`prompt.js`](prompt.js) | The system prompt, built from plain options so its size can be tested |
+| [`visual.js`](visual.js) | Pure reasoning/escalation, snapshot deltas, run metrics, initial-message, view-registry, coordinate/burst and image-admission helpers |
+| [`reasoning.js`](reasoning.js) | The Auto prompt classifier, ported from CrazyAgent with its tests |
+| [`rules.js`](rules.js) · [`memory.js`](memory.js) · [`stall.js`](stall.js) | Pinned rules, site memory (matching, secret and injection checks, budget), stall signals |
 | [`tools.js`](tools.js) | Tool definitions, capture/view helpers, labels and execution |
 | [`content.js`](content.js) | Page runtime in the isolated world: snapshots, refs, aiming, actions |
 | [`keys.js`](keys.js) | Key-sequence parsing shared by the page and the panel |
@@ -338,12 +366,13 @@ python3 -m http.server
 | [`sites/`](sites) | Site packs (Google Docs, Canva) |
 | [`test/`](test) | Unit tests and browser fixtures |
 | [`scripts/pack.mjs`](scripts/pack.mjs) | Builds the Chrome and Firefox store zips |
+| [`scripts/analyze-log.mjs`](scripts/analyze-log.mjs) | Prompt-token breakdown of exported chats |
 | [`PRIVACY.md`](PRIVACY.md) · [`STORE.md`](STORE.md) | Privacy policy, and the store submission kit |
 
 ## Privacy
 
-- Your OpenRouter key is kept in the extension's local storage on this device and sent only to OpenRouter.
-- Page content goes to the model you choose, through OpenRouter, only while the agent is working on a task.
+- Your API keys are kept in the extension's local storage on this device, and each is sent only to its own provider.
+- Page content goes to the model you choose, on the provider you chose, only while the agent is working on a task. With expert consult on, the questions and any screenshots or page text you let it attach also go to the expert's provider.
 - Chats and logs stay in the browser unless you export them.
 - The full policy is in [`PRIVACY.md`](PRIVACY.md).
 

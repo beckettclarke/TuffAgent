@@ -4,7 +4,11 @@ import { CAN_DEBUG, FIREFOX } from './compat.js';
 import './keys.js';
 import { mdToHtml, htmlToText } from './docmd.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
-import { ViewRegistry, sameView, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, skippedView, validateRegion, captureOutputSize } from './visual.js';
+import { consultTool, runConsult } from './consult.js';
+import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, skippedView, validateRegion, captureOutputSize } from './visual.js';
+
+// Mirrors RISKY in content.js, for labels the panel sees directly (menu paths).
+const RISKY = /\b(submit|send|pay|pay now|purchase|buy|buy now|place (?:your )?order|check ?out|complete (?:order|purchase|payment)|confirm (?:order|purchase|payment|transfer|deletion)|delete|remove|discard|erase|destroy|empty trash|unsubscribe|cancel (?:subscription|order|account|membership)|close account|publish|post|tweet|reply|share|transfer|withdraw|donate|book now|reserve|sign up|subscribe|move to trash)\b/i;
 
 export const agent = {
   tabId: null,
@@ -18,7 +22,25 @@ export const agent = {
   // What the page pill says while a tool runs (set by the panel per step).
   label: '',
   touched: new Set(),
+  // The expert model the consult tool asks (set by the panel per run; null when off).
+  consult: null,
+  // With "Ask before irreversible actions" on: async ({ action, site }) => approved?
+  // The run waits on the user's answer. null when the setting is off.
+  approve: null,
 };
+
+// Before a click on a send / pay / delete / submit control: ask, and refuse
+// unless the user approves. Nothing is clicked while the question is open.
+async function approveRisk(tabId, a, label) {
+  if (!agent.approve) return;
+  const risk = label != null
+    ? (RISKY.test(label) ? { what: `“${clip(label, 60)}”` } : null)
+    : await cs(tabId, 'riskOf', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, x: a.x, y: a.y });
+  if (!risk) return;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  const ok = await agent.approve({ action: `Click ${risk.what}`, site: hostOf(tab?.url || '') });
+  if (!ok) throw new Error(`The user denied clicking ${risk.what}, so nothing was clicked. Don't do it another way: move on, or ask the user what they want instead.`);
+}
 
 export async function setLockedTab(tabId) {
   const prev = agent.lockedTabId;
@@ -33,7 +55,28 @@ export async function setLockedTab(tabId) {
   }
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The current run's stop signal. Once it fires, every tool call stops at its
+// next step (sleep, page call or DevTools command) instead of finishing.
+let runSignal = null;
+const stoppedError = () => new DOMException('Stopped', 'AbortError');
+const halted = () => !!runSignal?.aborted;
+export function bindRun(signal) {
+  runSignal = signal;
+  signal.addEventListener('abort', () => { killJs(); }, { once: true });
+}
+const sleep = (ms) => new Promise((r, j) => {
+  const s = runSignal;
+  if (s?.aborted) return j(stoppedError());
+  const on = () => { clearTimeout(t); j(stoppedError()); };
+  const t = setTimeout(() => { s?.removeEventListener('abort', on); r(); }, ms);
+  s?.addEventListener('abort', on, { once: true });
+});
+// Resolves with an AbortError once the run is stopped.
+const whenStopped = (s) => new Promise((_, j) => {
+  if (!s) return;
+  if (s.aborted) j(stoppedError());
+  else s.addEventListener('abort', () => j(stoppedError()), { once: true });
+});
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
 const firstLine = (s) => String(s ?? '').split('\n')[0];
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
@@ -126,6 +169,8 @@ function friendly(e) {
 // A page call that never returns (a frozen page, or an alert/confirm that
 // blocks its scripts) must not hang the whole run.
 const CS_TIMEOUT = 15000;
+// Longest a wait may run (e.g. a video question that unlocks when the clip ends).
+const WAIT_MAX = 300000;
 function within(p, ms) {
   let t;
   const late = new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error('timeout'), { late: true })), ms); });
@@ -133,13 +178,15 @@ function within(p, ms) {
 }
 
 async function cs(tabId, method, ...args) {
+  if (halted()) throw stoppedError();
   const target = { tabId };
   const ov = agent.overlay && !['viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'changedContext', 'menuHas', 'elementRect'].includes(method) ? agent.label || 'Working' : null;
   // Calls that wait on purpose get their own wait on top.
-  const ms = CS_TIMEOUT + (method === 'waitFor' ? Math.min(+args[0]?.timeout || 5000, 20000) : 0);
+  const ms = CS_TIMEOUT + (method === 'waitFor' ? Math.min(+args[0]?.timeout || 5000, WAIT_MAX) : 0);
   const fx = !CAN_DEBUG;
   if (fx) watchTab(tabId);
-  const call = () => within(chrome.scripting.executeScript({
+  if (dialogs.has(tabId)) throw dialogError(dialogs.get(tabId));
+  const call = () => within(raceDialog(tabId, chrome.scripting.executeScript({
     target,
     func: async (m, a, ov, fx) => {
       const t = window.__tuff;
@@ -148,12 +195,13 @@ async function cs(tabId, method, ...args) {
       catch (e) { return { err: String(e?.message || e) }; }
     },
     args: [method, args, ov, fx],
-  }), ms);
+  })), ms);
   const attempt = async () => {
     try { return (await call())[0]?.result; }
     catch (e) {
+      if (e.code === 'DIALOG_OPEN') throw e;
       if (!e.late) { const f = friendly(e); if (f) throw f; return null; }
-      // Blocked by a JS dialog: answer it and try once more.
+      // Blocked by a JS dialog: report it, or clear it and try once more.
       if (await unblock(tabId)) return (await call().catch(() => [{ result: null }]))[0]?.result;
       throw new Error(`The page did not respond in ${ms / 1000}s (frozen or busy). Try screenshot, key Escape, or navigate.`);
     }
@@ -167,7 +215,10 @@ async function cs(tabId, method, ...args) {
   if (ov) agent.touched.add(tabId);
   if (res == null) return null;
   if (res.err) throw new Error(res.err);
-  return res.v;
+  const v = res.v;
+  if (typeof v === 'string' && v.includes(MAJOR)) return deltaTail(tabId, v);
+  if (v && typeof v.text === 'string' && v.text.includes(MAJOR)) return { ...v, text: await deltaTail(tabId, v.text) };
+  return v;
 }
 
 // ── Trusted input via the DevTools protocol (opt-in; shows Chrome's debug bar) ──
@@ -177,22 +228,88 @@ const dbg = new Set();
 const dbgFocus = new Set();
 // XHR/fetch requests in flight per attached tab: requestId → { at, key }.
 const inflight = new Map();
-chrome.debugger?.onDetach.addListener((s) => { dbg.delete(s.tabId); dbgFocus.delete(s.tabId); inflight.delete(s.tabId); });
+chrome.debugger?.onDetach.addListener((s) => { dbg.delete(s.tabId); dbgFocus.delete(s.tabId); inflight.delete(s.tabId); dialogs?.delete(s.tabId); });
 
 // Things the page did on its own (dialogs it showed), reported with the next tool result.
 const notes = [];
 const note = (s) => { if (notes.length < 10) notes.push(s); };
 const takeNotes = () => (notes.length ? '\n\n' + notes.splice(0).join('\n') : '');
 
+// ── Snapshot deltas (visual.js SnapshotDeltas) ──
+// The panel says, per tool call, where its result sits among the run's tool
+// results and which results the next request still shows in full; a delta is
+// only printed against a full snapshot the model can still read.
+const deltas = new SnapshotDeltas();
+let viewCtx = null;
+export function resetSnapshots() { deltas.reset(); }
+async function deltaSnapshot(tabId, kind, text, { full = false, ordinal = viewCtx?.ordinal, floor = viewCtx?.floor } = {}) {
+  if (typeof text !== 'string' || !text) return text;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  return deltas.apply(`${tabId} ${kind} ${viewPageUrl(tab?.url)}`, text, { full, ordinal, floor });
+}
+const MAJOR = '\n\nPage context after major update:\n';
+// Action reports end with the page's settle output, whose last part may be a
+// viewport snapshot after a major update.
+async function deltaTail(tabId, text) {
+  const i = typeof text === 'string' ? text.lastIndexOf(MAJOR) : -1;
+  if (i < 0) return text;
+  return text.slice(0, i + MAJOR.length) + await deltaSnapshot(tabId, 'viewport', text.slice(i + MAJOR.length));
+}
+
+// ── Page dialogs left open for the model (confirm, prompt, beforeunload) ──
+// While one is open the page is frozen: mouse and key events, and our own page
+// scripts, hang until it is answered. Every page call races the dialog, so the
+// action that opened it ends with a report instead of a 15 s timeout, and the
+// rest of that tool's steps never run.
+const dialogs = new Map();
+const dialogWaiters = new Map();
+const KIND = { confirm: 'confirm', prompt: 'prompt', beforeunload: 'leave-page' };
+export function dialogText(d) {
+  const kind = KIND[d.type] || d.type;
+  const msg = clip(String(d.message || '').trim(), 300);
+  return `The page opened a ${kind} dialog${msg ? `: “${msg}”` : ''}${d.type === 'prompt' && d.defaultPrompt ? ` (default answer “${clip(d.defaultPrompt, 80)}”)` : ''}. ` +
+    'It is still open and the page is frozen until it is answered. Call dialog with action "accept" or "dismiss"' +
+    `${d.type === 'prompt' ? ' (text = the answer)' : ''}; if accepting confirms something irreversible the user did not ask for, dismiss it or ask the user.`;
+}
+const dialogError = (d) => Object.assign(new Error(dialogText(d)), { dialog: d, code: 'DIALOG_OPEN' });
+function dialogOpened(tabId, d) {
+  dialogs.set(tabId, d);
+  const waiting = dialogWaiters.get(tabId);
+  // Nothing was acting on this tab (a timer opened it): report it with the next result.
+  if (!waiting?.size) { note(dialogText(d)); return; }
+  for (const reject of waiting) reject(dialogError(d));
+  waiting.clear();
+}
+// Settles like `p`, unless a dialog opens in the tab first; then it rejects with
+// the dialog's report. `p` is left to finish (or not) on its own.
+function raceDialog(tabId, p) {
+  if (tabId == null) return p;
+  const open = dialogs.get(tabId);
+  if (open) { p?.catch?.(() => {}); return Promise.reject(dialogError(open)); }
+  let reject;
+  const opened = new Promise((_, j) => { reject = j; });
+  const set = dialogWaiters.get(tabId) || new Set();
+  dialogWaiters.set(tabId, set.add(reject));
+  return Promise.race([p, opened]).finally(() => set.delete(reject));
+}
+export const pendingDialog = (tabId) => dialogs.get(tabId) || null;
+// For tests.
+export const _dialogs = { opened: dialogOpened, clear: () => { dialogs.clear(); dialogWaiters.clear(); } };
+
 chrome.debugger?.onEvent.addListener((src, method, p) => {
   const tabId = src.tabId;
   if (method === 'Page.javascriptDialogOpening') {
-    // An open alert/confirm freezes every script on the page, ours included. Accept
-    // it at once (the agent's own action raised it) and tell the model what it said.
-    note(`The page showed a ${p.type} dialog: “${clip(String(p.message || '').trim(), 300)}” — TuffAgent accepted it.`);
-    chrome.debugger.sendCommand(src, 'Page.handleJavaScriptDialog', { accept: true, promptText: p.defaultPrompt || '' }).catch(() => {});
+    // An open dialog freezes every script on the page, ours included. An alert
+    // only informs, so it is accepted at once and reported. A confirm, prompt or
+    // leave-page dialog asks for a decision ("Delete this item?"): it stays open,
+    // and the model answers it with the dialog tool.
+    if (p.type === 'alert') {
+      note(`The page showed an alert: “${clip(String(p.message || '').trim(), 300)}” — TuffAgent accepted it.`);
+      chrome.debugger.sendCommand(src, 'Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+    } else dialogOpened(tabId, { type: p.type, message: String(p.message || ''), defaultPrompt: p.defaultPrompt, url: p.url });
     return;
   }
+  if (method === 'Page.javascriptDialogClosed') { dialogs.delete(tabId); return; }
   const reqs = inflight.get(tabId);
   if (!reqs) return;
   if (method === 'Network.requestWillBeSent') {
@@ -207,9 +324,20 @@ async function ensureBackgroundFocus(tabId) {
   await chrome.debugger.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: true })
     .then(() => { dbgFocus.add(tabId); }, () => {});
 }
+const otherDebugger = () => new Error('Another debugger is attached to this tab (DevTools open on it, or another extension), so TuffAgent can\'t send trusted input here. Close DevTools for this tab or turn off the other extension, then try again. Nothing was done.');
 async function attach(tabId) {
   if (!CAN_DEBUG) throw new Error('This needs the DevTools protocol, which only Chrome has. Try the plain click/type/key tools instead.');
-  await chrome.debugger.attach({ tabId }, '1.3').catch((e) => { if (!/already attached/i.test(e.message)) throw e; });
+  await chrome.debugger.attach({ tabId }, '1.3').catch(async (e) => {
+    if (!/already attached/i.test(e.message)) throw e;
+    // Our own attachment left over from earlier (the panel reloaded mid-run):
+    // detach it and attach again, once. Anyone else's (DevTools open on the
+    // tab, another extension) can't be shared.
+    const targets = chrome.debugger.getTargets ? await chrome.debugger.getTargets().catch(() => []) : [];
+    const t = (targets || []).find((x) => x.tabId === tabId && x.attached);
+    if (t && t.extensionId !== chrome.runtime?.id) throw otherDebugger();
+    await chrome.debugger.detach({ tabId }).catch(() => {});
+    await chrome.debugger.attach({ tabId }, '1.3').catch((e2) => { throw /already attached/i.test(e2.message) ? otherDebugger() : e2; });
+  });
   dbg.add(tabId);
   inflight.set(tabId, new Map());
   // Page events answer dialogs as they open; network events let actions wait for
@@ -217,17 +345,23 @@ async function attach(tabId) {
   await Promise.all(['Page.enable', 'Network.enable'].map((m) => chrome.debugger.sendCommand({ tabId }, m).catch(() => {})));
   await ensureBackgroundFocus(tabId);
 }
+// Commands that undo a half-done action (a held button or key), still sent after a stop.
+const releases = new Set(['mouseReleased', 'keyUp', 'dragCancel', 'touchEnd', 'touchCancel']);
 async function cdp(tabId, method, params = {}) {
+  if (halted() && !releases.has(params.type) && method !== 'Input.setInterceptDrags' && params.enabled !== false) throw stoppedError();
   if (!dbg.has(tabId)) await attach(tabId);
+  const send = () => (method === 'Page.handleJavaScriptDialog' || method === 'Page.enable' ? chrome.debugger.sendCommand({ tabId }, method, params)
+    : raceDialog(tabId, chrome.debugger.sendCommand({ tabId }, method, params)));
   try {
-    return await chrome.debugger.sendCommand({ tabId }, method, params);
+    return await send();
   } catch (e) {
+    if (e.code === 'DIALOG_OPEN') throw e;
     // Detached behind our back (onDetach doesn't fire for our own detach calls): re-attach once.
     if (!/not attached/i.test(e.message)) throw e;
     dbg.delete(tabId);
     dbgFocus.delete(tabId);
     await attach(tabId);
-    return chrome.debugger.sendCommand({ tabId }, method, params);
+    return send();
   }
 }
 // Attach before measuring where to click: the first attach shows Chrome's
@@ -245,14 +379,19 @@ async function detach(tabId) {
   if (hadFocus) await chrome.debugger?.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
   await chrome.debugger?.detach({ tabId }).catch(() => {});
 }
-// A page call timed out: if a JS dialog is what froze it, answer it.
+// A page call timed out. If a dialog opened before the debugger was listening,
+// Page.enable reports it now: an alert is accepted, anything else is left open
+// for the model. One that still can't be identified is dismissed (the safe
+// answer for a confirm), never accepted.
 async function unblock(tabId) {
   try {
     await cdp(tabId, 'Page.enable');
-    await cdp(tabId, 'Page.handleJavaScriptDialog', { accept: true });
-    note('A JS dialog was blocking the page — TuffAgent accepted it.');
+    await sleep(80);
+    if (dialogs.has(tabId)) throw dialogError(dialogs.get(tabId));
+    await cdp(tabId, 'Page.handleJavaScriptDialog', { accept: false });
+    note('A page dialog was blocking the page — TuffAgent dismissed it.');
     return true;
-  } catch { return false; }
+  } catch (e) { if (e.code === 'DIALOG_OPEN') throw e; return false; }
 }
 
 // ── Firefox: no DevTools protocol, so the same jobs are done other ways ──
@@ -261,6 +400,7 @@ async function unblock(tabId) {
 // action's start is the cs() call that runs it.
 const guarded = new Set();
 const callAt = new Map();
+const fxDialogs = new Map();
 function watchTab(tabId) {
   guarded.add(tabId);
   callAt.set(tabId, performance.now());
@@ -278,7 +418,15 @@ if (!CAN_DEBUG) {
   chrome.runtime.onMessage.addListener((m, sender) => {
     const tabId = sender.tab?.id;
     if (!guarded.has(tabId)) return;
-    if (m?.tuffDialog) note(`The page showed a ${m.tuffDialog.type} dialog: “${clip(m.tuffDialog.message.trim(), 300)}” — TuffAgent accepted it.`);
+    if (m?.tuffDialog) {
+      const d = m.tuffDialog;
+      if (d.type === 'alert') note(`The page showed an alert: “${clip(d.message.trim(), 300)}” — TuffAgent accepted it.`);
+      else {
+        // Firefox can't hold a dialog open for later, so the page got "cancel".
+        fxDialogs.set(tabId, d);
+        note(`The page asked for a ${d.type}${d.message.trim() ? `: “${clip(d.message.trim(), 300)}”` : ''}. ${d.accepted ? 'TuffAgent accepted it, as dialog had allowed.' : 'TuffAgent answered cancel. To accept instead, call dialog with action "accept" (ask the user first if it confirms something irreversible), then repeat the action that opened it.'}`);
+      }
+    }
     else if (m?.tuffNet) return netQuiet(tabId, callAt.get(tabId) ?? 0);
   });
   chrome.tabs.onRemoved.addListener((id) => { guarded.delete(id); callAt.delete(id); inflight.delete(id); });
@@ -386,13 +534,26 @@ async function cdpDrag(tabId, p, modifiers = 0, hold = 0) {
     await cdp(tabId, 'Input.setInterceptDrags', { enabled: true }).catch(() => {});
   }
   let pressed = false, released = false, curX = p.x1, curY = p.y1;
+  // The ghost cursor follows the real mouse: short linear hops, as long as the last step took.
+  // Fire-and-forget so the page round trip never slows the drag itself.
+  let hopAt = performance.now();
+  const follow = (x, y) => {
+    const now = performance.now();
+    cs(tabId, 'cursorTo', x, y, Math.min(120, Math.max(16, now - hopAt))).catch(() => {});
+    hopAt = now;
+  };
   const dispatchMove = async (x, y, extra) => {
+    follow(x, y);
     const pending = mouseEv(tabId, 'mouseMoved', x, y, extra);
     const slow = await Promise.race([pending.then(() => false), sleep(120).then(() => true)]);
     if (slow) await Promise.race([cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 1, optimizeForSpeed: true }).catch(() => {}), sleep(500)]);
     return pending;
   };
   try {
+    // Land the cursor on the grab point before pressing.
+    const glide = await cs(tabId, 'cursorTo', p.x1, p.y1).catch(() => 0);
+    if (glide) await sleep(glide);
+    hopAt = performance.now();
     await dispatchMove(p.x1, p.y1, { modifiers });
     pressed = true;
     await mouseEv(tabId, 'mousePressed', p.x1, p.y1, { button: 'left', buttons: 1, clickCount: 1, modifiers });
@@ -430,7 +591,8 @@ async function cdpDrag(tabId, p, modifiers = 0, hold = 0) {
     }
     const drag = (type, x, y) => cdp(tabId, 'Input.dispatchDragEvent', { type, x, y, data, modifiers });
     await drag('dragEnter', curX, curY);
-    for (; i <= steps; i++) { const [x, y] = at(i); curX = x; curY = y; await drag('dragOver', x, y); await sleep(stepMs); }
+    for (; i <= steps; i++) { const [x, y] = at(i); curX = x; curY = y; follow(x, y); await drag('dragOver', x, y); await sleep(stepMs); }
+    follow(p.x2, p.y2);
     await drag('dragOver', p.x2, p.y2);
     await sleep(50);
     let res = 'dropped';
@@ -458,9 +620,10 @@ const SER = `(v) => {
   try { const s = JSON.stringify(v, (k, x) => (x instanceof Node ? '<' + x.nodeName.toLowerCase() + '>' : x), 1); return s === undefined ? String(v) : s; }
   catch { return String(v); }
 }`;
-async function jsCdp(tabId, code) {
+async function jsCdp(tabId, code, id) {
   const run = (body) => cdp(tabId, 'Runtime.evaluate', {
-    expression: `(async () => { const ser = ${SER}; return ser(await (async () => ${body})()); })()`,
+    expression: `(async () => { const ser = ${SER}; const sc = (${jsScope})(${JSON.stringify(id)});
+      try { return ser(await Promise.race([(async (${JS_NAMES}) => ${body})(...sc.vals), sc.stopped])); } finally { sc.done(); } })()`,
     awaitPromise: true, returnByValue: true, userGesture: true,
   });
   return withFocus(tabId, async () => {
@@ -469,6 +632,87 @@ async function jsCdp(tabId, code) {
     if (out.exceptionDetails) return { err: out.exceptionDetails.exception?.description || out.exceptionDetails.text };
     return { ok: out.result?.value ?? 'undefined' };
   });
+}
+
+// A run_js snippet gets its own timers, animation frames and fetch, so a stop
+// can cancel everything it scheduled: its pending awaits then never resume.
+// Runs in the page (stringified), so it must stay self-contained.
+const JS_NAMES = ['setTimeout', 'setInterval', 'requestAnimationFrame', 'fetch'];
+export function jsScope(id) {
+  const g = globalThis, runs = (g.__tuffJs ||= new Map());
+  const timers = new Set(), intervals = new Set(), frames = new Set(), ctls = new Set();
+  let dead = false, onStop;
+  const mark = { stopped: true };
+  const stopped = new Promise((r) => { onStop = r; });
+  const kill = () => {
+    if (dead) return;
+    dead = true;
+    timers.forEach((t) => g.clearTimeout(t));
+    intervals.forEach((t) => g.clearInterval(t));
+    frames.forEach((t) => g.cancelAnimationFrame(t));
+    ctls.forEach((c) => { try { c.abort(); } catch {} });
+    runs.delete(id);
+    onStop(mark);
+  };
+  runs.set(id, kill);
+  const never = new Promise(() => {});
+  const vals = [
+    (fn, ms, ...a) => {
+      if (dead) return 0;
+      if (typeof fn !== 'function') return g.setTimeout(fn, ms, ...a);
+      const t = g.setTimeout(() => { timers.delete(t); if (!dead) fn(...a); }, ms);
+      timers.add(t);
+      return t;
+    },
+    (fn, ms, ...a) => {
+      if (dead) return 0;
+      if (typeof fn !== 'function') return g.setInterval(fn, ms, ...a);
+      const t = g.setInterval(() => { if (!dead) fn(...a); }, ms);
+      intervals.add(t);
+      return t;
+    },
+    (fn) => {
+      if (dead) return 0;
+      const t = g.requestAnimationFrame((ts) => { frames.delete(t); if (!dead) fn(ts); });
+      frames.add(t);
+      return t;
+    },
+    (input, init = {}) => {
+      if (dead) return never;
+      const c = new AbortController();
+      const outer = init?.signal || (input instanceof Request ? input.signal : null);
+      if (outer) { if (outer.aborted) c.abort(outer.reason); else outer.addEventListener('abort', () => c.abort(outer.reason), { once: true }); }
+      ctls.add(c);
+      return g.fetch(input, { ...init, signal: c.signal }).finally(() => ctls.delete(c));
+    },
+  ];
+  // Finished on its own: forget it, but leave intervals it set on purpose running.
+  const done = () => { runs.delete(id); timers.clear(); frames.clear(); ctls.clear(); };
+  return { vals, stopped, mark, done };
+}
+
+// run_js calls in flight, so a stop can cancel them in the page.
+const liveJs = new Map();
+let jsSeq = 0;
+async function killJs() {
+  const runs = [...liveJs.values()];
+  liveJs.clear();
+  await Promise.all(runs.map(async ({ id, tabId, frameIds }) => {
+    const kill = () => chrome.scripting.executeScript({
+      target: frameIds ? { tabId, frameIds } : { tabId }, world: 'MAIN', args: [id],
+      func: (id) => { globalThis.__tuffJs?.get(id)?.(); },
+    });
+    if (await within(kill(), 300).then(() => true, (e) => !e.late)) return;
+    // The page didn't answer: the snippet is stuck in a synchronous loop. Interrupt it.
+    if (!CAN_DEBUG) return;
+    const had = dbg.has(tabId);
+    try {
+      if (!had) await chrome.debugger.attach({ tabId }, '1.3');
+      await chrome.debugger.sendCommand({ tabId }, 'Runtime.terminateExecution');
+    } catch {}
+    await within(kill(), 2000).catch(() => {});
+    if (!had) await chrome.debugger.detach({ tabId }).catch(() => {});
+  }));
 }
 
 // Run with the page believing it has focus, as it would for a user. Without it
@@ -524,6 +768,39 @@ async function pasteContent(id, a = {}) {
   return `Pasted ${html ? 'formatted ' : ''}text (${text.length} chars) through the clipboard` + ((await cs(id, 'settle', 80, 900)) || '');
 }
 
+// Text into a rich editor with trusted input only: make sure the caret is in
+// it, clear it with select-all and Backspace, insert each line with
+// Input.insertText, and break lines the way this editor expects (Shift+Enter in
+// a chat composer, where Enter sends; Enter in a document).
+async function typeRich(id, f, s, a) {
+  if (!f.focused) {
+    if (!f.own) throw new Error('The caret is not in an editor. Click into it first, or pass its ref. Nothing was typed.');
+    const p = await cs(id, 'point', { ref: f.ref });
+    if (p && !p.covered) await cdpClick(id, p.x, p.y);
+    if (!(await cs(id, 'editorFocused'))) throw new Error(`${f.desc} did not take focus, so nothing was typed. Click into it, then type without a ref.`);
+  }
+  if (f.replace && f.cleared) {
+    await cdpKeys(id, MAC ? 'Meta+a' : 'Control+a');
+    await cdpKeys(id, 'Backspace');
+  }
+  const newline = f.composer ? 'Shift+Enter' : 'Enter';
+  const parts = s.split('\n');
+  for (let i = 0; i < parts.length; i++) {
+    if (i) await cdpKeys(id, newline);
+    if (parts[i]) await cdp(id, 'Input.insertText', { text: parts[i] });
+  }
+  // The editor should now show the last line typed (editors may restyle text,
+  // so only its words are compared).
+  const words = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  // Only for a named editor: typing at the caret may go to a hidden input box
+  // (Google Docs) whose text never shows there.
+  const last = f.own ? words(parts.filter(Boolean).at(-1) || '') : '';
+  const shown = last ? words((await cs(id, 'editorText')) || '') : '';
+  const warn = last && !shown.includes(last) ? `\nWarning: the editor does not show the typed text afterwards (it shows “${clip(shown, 80)}”). Read it before going on.` : '';
+  if (a.submit) await cdpKeys(id, 'Enter');
+  return `Typed "${clip(s, 60)}" into ${f.desc}${parts.length > 1 ? ` (${parts.length} lines, ${newline} between them)` : ''}${a.submit ? ' and pressed Enter' : ''}${warn}`;
+}
+
 // Run a function in a tab's top frame (or given frames) and return its result.
 async function page(tabId, func, args = [], world = 'ISOLATED', frameIds) {
   try {
@@ -548,8 +825,15 @@ function applyChecklist(a = {}) {
   const noteFor = (ids, status) => a.note && ((ids?.length === 1) || (status === 'failed' && !a.done?.length));
   const mark = (ids, status) => {
     const miss = [];
+    // An id, the item's own text, or "id: text" all name an item.
+    const find = (k) => {
+      const s = String(k).trim(), low = s.toLowerCase();
+      return checklist.find((x) => x.id === s)
+        || checklist.find((x) => x.text.toLowerCase() === low)
+        || checklist.find((x) => x.id === s.match(/^([\w.-]{1,24})\s*:/)?.[1]);
+    };
     for (const id of ids || []) {
-      const it = checklist.find((x) => x.id === String(id));
+      const it = find(id);
       if (it) { it.status = status; if (noteFor(ids, status)) it.note = a.note; } else miss.push(id);
     }
     return miss;
@@ -690,7 +974,8 @@ function toUrl(s) {
 async function quickSnapshot(tabId, maxChars = 10000) {
   try {
     const s = await cs(tabId, 'snapshot', { mode: 'all', maxChars, wait: true });
-    return s ? `\n\nPage now:\n${s}` : '';
+    // A new page: always printed in full, and the base later views compare to.
+    return s ? `\n\nPage now:\n${await deltaSnapshot(tabId, 'page:all', s, { full: true })}` : '';
   } catch (e) { return `\n\n(${e.message})`; }
 }
 
@@ -788,6 +1073,49 @@ const DETAIL = {
   high: { width: 2048, quality: 95, encode: 0.92 },
 };
 
+// ── Coordinate aids, on the model's copy of a capture only ──
+// The point of the last coordinate click is ringed on the next capture, and a
+// labelled grid (CSS viewport coordinates) is drawn when the page has few refs
+// or a dominant canvas. The user's step shows the clean capture.
+const lastClicks = new Map(); // tabId → { url, scroll, points: [{x, y}] }
+const cleanOf = new Map(); // model image → the clean one the user sees
+export function noteClick(tabId, url, scroll, points) { lastClicks.set(tabId, { url, scroll, points: points.slice(0, 20) }); }
+const GRID_REFS = 6;
+function drawAids(ctx, { w, h, scale, origin, grid, points }) {
+  ctx.save();
+  if (grid) {
+    const vw = w * scale.x, vh = h * scale.y;
+    const step = vw > 1600 ? 200 : 100;
+    ctx.lineWidth = 1;
+    ctx.font = '600 11px ui-monospace, Menlo, monospace';
+    ctx.textBaseline = 'top';
+    const label = (t, x, y) => {
+      const m = ctx.measureText(t).width;
+      ctx.fillStyle = 'rgba(0, 0, 0, .72)'; ctx.fillRect(x, y, m + 6, 14);
+      ctx.fillStyle = '#ffe14d'; ctx.fillText(t, x + 3, y + 1.5);
+    };
+    for (let x = step; x < vw; x += step) {
+      const ix = Math.round((x - origin.x) / scale.x) + .5;
+      ctx.strokeStyle = 'rgba(255, 225, 77, .38)'; ctx.beginPath(); ctx.moveTo(ix, 0); ctx.lineTo(ix, h); ctx.stroke();
+      label(String(x), ix + 2, 2);
+    }
+    for (let y = step; y < vh; y += step) {
+      const iy = Math.round((y - origin.y) / scale.y) + .5;
+      ctx.strokeStyle = 'rgba(255, 225, 77, .38)'; ctx.beginPath(); ctx.moveTo(0, iy); ctx.lineTo(w, iy); ctx.stroke();
+      label(String(y), 2, iy + 2);
+    }
+  }
+  for (const p of points || []) {
+    const ix = (p.x - origin.x) / scale.x, iy = (p.y - origin.y) / scale.y;
+    if (ix < 0 || iy < 0 || ix > w || iy > h) continue;
+    ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(255, 40, 80, .95)';
+    ctx.beginPath(); ctx.arc(ix, iy, 9, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ix - 14, iy); ctx.lineTo(ix - 4, iy); ctx.moveTo(ix + 4, iy); ctx.lineTo(ix + 14, iy);
+    ctx.moveTo(ix, iy - 14); ctx.lineTo(ix, iy - 4); ctx.moveTo(ix, iy + 4); ctx.lineTo(ix, iy + 14); ctx.stroke();
+  }
+  ctx.restore();
+}
+
 async function bitmap(url) {
   return createImageBitmap(await (await fetch(url)).blob());
 }
@@ -840,16 +1168,32 @@ export async function captureView(tabId, a = {}) {
   if (crop && w > rw * 1.5 && ctx) ctx.imageSmoothingEnabled = false;
   ctx.drawImage(bmp, rx, ry, rw, rh, 0, 0, w, h);
   bmp.close();
-  const image = await blobToDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: spec.encode }));
-  const encodeMs = performance.now() - e0;
+  const clean = await blobToDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: spec.encode }));
   const scale = { x: origin.w / w, y: origin.h / h };
-  const entry = views.add({ tabId: id, url: prep.url || tab.url || '', documentId: prep.documentId, layout: prep.layout,
-    viewport: vp, scroll: prep.scroll, width: w, height: h, scale, origin: crop ? { x: origin.x, y: origin.y } : null }, image);
+  // Aids for the model: the last coordinate click (same page and scroll), and a
+  // grid on full views of pages with few refs or a dominant canvas.
+  const last = lastClicks.get(id);
+  const url = prep.url || tab.url || '';
+  const points = last && last.url === url && Math.abs((last.scroll?.x || 0) - prep.scroll.x) < 1 && Math.abs((last.scroll?.y || 0) - prep.scroll.y) < 1 ? last.points : [];
+  if (last) lastClicks.delete(id);
+  const grid = !crop && a.labels !== false && (prep.canvas || (prep.refs ?? GRID_REFS) < GRID_REFS);
+  let image = clean;
+  if (grid || points.length) {
+    drawAids(ctx, { w, h, scale, origin: { x: origin.x, y: origin.y }, grid, points });
+    image = await blobToDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: spec.encode }));
+    cleanOf.set(image, clean);
+    if (cleanOf.size > 8) cleanOf.delete(cleanOf.keys().next().value);
+  }
+  const encodeMs = performance.now() - e0;
+  const entry = views.add({ tabId: id, url, documentId: prep.documentId, layout: prep.layout,
+    viewport: vp, scroll: prep.scroll, width: w, height: h, scale, origin: crop ? { x: origin.x, y: origin.y } : null }, clean);
   const cropText = crop ? ` Crop origin (${crop.x}, ${crop.y}), ${crop.w}×${crop.h} CSS pixels; after scaling add that origin to obtain viewport coordinates.` : '';
   const head = `${a.initial ? 'Initial visual page context' : crop ? 'Area screenshot' : 'Screenshot'} of ${tab.title} — view_id ${entry.view_id}; ${w}×${h} image, ${vp.w}×${vp.h} CSS viewport, DPR ${vp.dpr}; scroll (${Math.round(prep.scroll.x)}, ${Math.round(prep.scroll.y)}).${cropText} ` +
     `For image-space input use view_id ${entry.view_id}; multiply image x/y by (${scale.x.toFixed(4)}, ${scale.y.toFixed(4)})${crop ? ' and add the crop origin' : ''} to obtain CSS viewport coordinates.`;
+  const aids = (grid ? ` Grid lines every ${w * scale.x > 1600 ? 200 : 100} CSS px, labelled in CSS viewport coordinates.` : '') +
+    (points.length ? ` Red ring${points.length > 1 ? 's mark your last clicks' : ' marks your last click'} at ${points.slice(0, 4).map((p) => `(${Math.round(p.x)}, ${Math.round(p.y)})`).join(', ')}${points.length > 4 ? ', …' : ''}.` : '');
   return {
-    text: `${head}${prep.legend ? `\nTagged elements:\n${prep.legend}` : ''}`,
+    text: `${head}${aids}${prep.legend ? `\nTagged elements:\n${await deltaSnapshot(id, 'legend', prep.legend)}` : ''}`,
     image, imageText: head, view: entry, view_id: entry.view_id,
     metrics: { view_mode: detail, view_id: entry.view_id, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) },
     label: `Captured view ${entry.view_id}`,
@@ -868,7 +1212,9 @@ export async function initialView({ tabId, vision = true } = {}) {
   }
   try {
     const s = await cs(id, 'snapshot', { mode: 'all', maxChars: 10000, wait: true });
-    return { visual: !!detected?.visual, text: `Initial page context (rendered text and controls):\n${s || 'Page is still navigating.'}` };
+    // It sits in the user's message, which is never trimmed during the run.
+    const shown = s ? await deltaSnapshot(id, 'page:all', s, { full: true, ordinal: Infinity }) : 'Page is still navigating.';
+    return { visual: !!detected?.visual, text: `Initial page context (rendered text and controls):\n${shown}` };
   } catch (e) { return { visual: !!detected?.visual, text: `Initial page context unavailable: ${e.message}` }; }
 }
 
@@ -997,6 +1343,7 @@ async function clickBurst(id, a, burst, t0) {
     const r = await cs(id, 'clickBurst', { points: checked, clicks, modifiers: a.modifiers, settle_ms: burst.settle_ms, validated: true });
     settleMs = r.settleMs;
   }
+  noteClick(id, meta?.url, meta?.scroll, checked);
   const state = { tabId: id };
   let text = await afterAction(id, t0, `Clicked ${checked.length} independent canvas point${checked.length === 1 ? '' : 's'} in one burst (input basis ${burst.space}).`, state) + inputBasis({ view });
   const finalId = state.tabId || id;
@@ -1236,9 +1583,12 @@ export const TOOLS = [
     done: { type: 'array', items: { type: 'string' } }, failed: { type: 'array', items: { type: 'string' } }, note: { type: 'string' },
   }),
   fn('wait', 'Wait for text/selector to appear (or disappear with gone=true, e.g. a spinner or "Loading"), or a fixed time.', {
-    text: { type: 'string' }, selector: { type: 'string' }, gone: { type: 'boolean' }, ms: { type: 'integer', description: 'Fixed wait, max 5000' },
-    timeout_ms: { type: 'integer' }, tab_id: tabId,
+    text: { type: 'string' }, selector: { type: 'string' }, gone: { type: 'boolean' }, ms: { type: 'integer', description: 'Fixed wait in ms, max 300000 (5 min)' },
+    timeout_ms: { type: 'integer', description: 'How long to wait for text/selector, default 5000, max 300000. Use a long one for things like a video that must finish before the next question appears.' }, tab_id: tabId,
   }),
+  fn('dialog', 'Answer the confirm, prompt or leave-page dialog the page has open (a result says when one opened).', {
+    action: { type: 'string', enum: ['accept', 'dismiss'] }, text: { type: 'string', description: 'Answer for a prompt dialog' }, tab_id: tabId,
+  }, ['action']),
 ];
 
 // Benchmark-targeted tools kept in the codebase but turned off by default so
@@ -1268,10 +1618,10 @@ function stripTabId(tool) {
 }
 
 // Core tools, plus site packs (e.g. Google Docs) only when active.
-export const toolsFor = (vision, packIds = [], { singleTab = false } = {}) => {
+export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null } = {}) => {
   const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name));
   const core = vision ? enabled : enabled.filter((t) => t.function.name !== 'screenshot');
-  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => p.tools)];
+  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => p.tools), ...(consult ? [consultTool(consult)] : [])];
   if (!singleTab) return all;
   return all.filter((t) => !BROWSER_ONLY_TOOLS.has(t.function.name)).map(stripTabId);
 };
@@ -1311,14 +1661,23 @@ export function preLabel(name, a = {}) {
     case 'paste': return 'Pasting';
     case 'menu': return `Menu ${q((a.path || []).join(' › '))}`;
     case 'checklist': return 'Updating checklist';
+    case 'dialog': return a.action === 'dismiss' ? 'Dismissing dialog' : 'Accepting dialog';
+    case 'consult': return 'Consulting expert';
     default: return packOf(name)?.preLabel?.(name, a) || name;
   }
 }
 
 // ── Execution ──
-export async function exec(name, a = {}) {
+export async function exec(name, a = {}, hooks = {}) {
   [name, a] = normalize(name, a);
-  const r = await run(name, a);
+  if (halted()) throw stoppedError();
+  viewCtx = hooks.view || null;
+  // A stop ends the call at once; whatever it was waiting on is abandoned.
+  // The user sees captures without the model's coordinate aids.
+  const clean = (o) => { if (o?.image && cleanOf.has(o.image)) { o.preview = cleanOf.get(o.image); cleanOf.delete(o.image); } return o; };
+  let r;
+  try { r = clean(await Promise.race([run(name, a, hooks), whenStopped(runSignal)])); }
+  catch (e) { throw clean(e); }
   // Dialogs the page raised along the way.
   const said = takeNotes();
   if (said) r.text = (r.text || '') + said;
@@ -1326,7 +1685,7 @@ export async function exec(name, a = {}) {
 }
 
 let opens = 0;
-async function run(name, a) {
+async function run(name, a, hooks = {}) {
   const t0 = performance.now();
   if (DISABLED_TOOLS.has(name)) {
     throw new Error(`"${name}" is currently disabled.`);
@@ -1417,7 +1776,8 @@ async function run(name, a) {
       const id = await resolveTab(a);
       const s = await cs(id, 'snapshot', { mode: a.mode || 'all', viewportOnly: !!a.viewport_only, wait: true });
       const tab = await chrome.tabs.get(id);
-      return { text: s ?? 'Page is navigating; try again.', label: `Read ${hostOf(tab.url)}` };
+      const kind = a.viewport_only ? 'viewport' : `page:${a.mode === 'interactive' ? 'interactive' : 'all'}`;
+      return { text: s == null ? 'Page is navigating; try again.' : await deltaSnapshot(id, kind, s), label: `Read ${hostOf(tab.url)}` };
     }
 
     case 'get_text': {
@@ -1441,6 +1801,7 @@ async function run(name, a) {
       if (agent.trusted) await ready(id);
       const prepared = await prepareCoordinates(id, a);
       a = prepared.a;
+      await approveRisk(id, a);
       if (repeat > 1) return repeatedClick(id, a, repeat, prepared, t0);
       let text, surface = false, settleMs = 0;
       const singleTab = agent.lockedTabId != null;
@@ -1476,6 +1837,7 @@ async function run(name, a) {
         text = typeof r === 'object' ? r.text : r ?? 'Clicked (page navigated)';
         if (typeof r === 'object') { surface = r.surface; settleMs = r.settleMs; }
       }
+      if (a.x != null && prepared.meta) noteClick(id, prepared.meta.url, prepared.meta.scroll, [{ x: a.x, y: a.y }]);
       const state = { tabId: id };
       text = await afterAction(id, t0, text, state);
       const finalId = state.tabId || id;
@@ -1561,14 +1923,19 @@ async function run(name, a) {
     case 'type': {
       const id = await resolveTab(a);
       let text;
-      if (agent.trusted) {
+      // Rich editors (Slate, Lexical, ProseMirror, Draft, Quill) only follow
+      // trusted input, so in Chrome they get it even with trusted input off.
+      // Firefox has no DevTools protocol and keeps the execCommand path.
+      const trusted = agent.trusted || (CAN_DEBUG && await cs(id, 'fieldKind', a) === 'rich');
+      if (trusted) {
         await ready(id);
-        const f = await cs(id, 'prepField', a);
+        const f = await cs(id, 'prepField', { ...a, keyboardClear: true });
         if (!f) throw new Error('Page is navigating; try again.');
         const s = String(a.text ?? '');
         if (f.kind === 'select') return run('select_option', { ...a, ref: f.ref, target: undefined, value: s });
         let check = '';
         if (f.kind === 'value') text = await cs(id, 'setValue', { value: s });
+        else if (f.kind === 'rich') text = await typeRich(id, f, s, a);
         else {
           // The page's focus handlers may have reformatted the value and dropped the
           // selection: select it all again with the keyboard right before typing.
@@ -1577,14 +1944,9 @@ async function run(name, a) {
             // Short text in a plain field goes in key by key, so autocompletes and
             // masks that listen for key events react as they would to a person.
             await cdpType(id, s);
-          } else {
+          } else if (s) {
             // insertText replaces the selection, so Backspace is only for clearing to empty.
-            // Rich editors get Enter between lines (a raw "\n" may not make a paragraph).
-            const parts = f.plain ? [s] : s.split('\n');
-            for (let i = 0; i < parts.length; i++) {
-              if (i) await cdpKeys(id, 'Enter');
-              if (parts[i]) await cdp(id, 'Input.insertText', { text: parts[i] });
-            }
+            await cdp(id, 'Input.insertText', { text: s });
           }
           if (!s && f.cleared) await cdpKeys(id, 'Backspace');
           // Read the value back before Enter (which may submit and clear it).
@@ -1688,6 +2050,33 @@ async function run(name, a) {
       return captureView(id, { ...a, crop, labels });
     }
 
+    case 'consult': {
+      const cfg = agent.consult;
+      if (!cfg) throw new Error('consult is turned off. Turn it on in Settings, or work this out yourself.');
+      // Attachments are captured here, in the page's own tab, and go only to the expert.
+      const capture = async (spec) => {
+        const id = await resolveTab({});
+        const [, s] = normalize('screenshot', spec);
+        let crop = validateRegion(s.region);
+        const hasEl = ['ref', 'target', 'selector'].some((k) => s[k] != null);
+        if (!crop && hasEl) {
+          crop = await cs(id, 'elementRect', s);
+          if (!crop) throw new Error('Page is navigating; no screenshot was taken.');
+        }
+        const shot = await captureView(id, { detail: s.detail || (crop ? 'high' : 'normal'), labels: false, crop });
+        const what = s.region ? `area ${crop.w}×${crop.h} at (${crop.x}, ${crop.y})` : s.ref ? `element ${s.ref}` : s.target ? `element “${clip(s.target, 40)}”` : s.selector ? `element ${clip(s.selector, 40)}` : 'the visible viewport';
+        return { url: shot.image, caption: `${crop ? 'area screenshot of' : 'screenshot of'} ${what}` };
+      };
+      const pageText = async ({ selector, maxChars, meta } = {}) => {
+        const id = await resolveTab({});
+        const tab = await chrome.tabs.get(id);
+        if (meta) return { text: '', title: tab.title || '', url: tab.url || '' };
+        const t = await cs(id, 'text', { maxChars, selector });
+        return { text: t ?? '', title: tab.title || '', url: tab.url || '' };
+      };
+      return runConsult(a, { cfg, capture, pageText, signal: runSignal, onProgress: hooks.onProgress });
+    }
+
     case 'surface_inspect': {
       const id = await resolveTab(a);
       const info = await cs(id, 'surfaceInspect', a);
@@ -1719,45 +2108,55 @@ async function run(name, a) {
         if (!f) throw new Error(`No frame matches "${a.frame}". Frames: ${frames.filter((x) => x.frameId).map((x) => clip(x.url, 80)).join(' | ') || 'none'}`);
         frameIds = [f.frameId];
       }
-      // Trusted mode already holds the debugger: evaluate there first (no CSP/Trusted Types).
-      let r = null, cdpErr = null;
-      if (agent.trusted && !frameIds) r = await jsCdp(id, code).catch((e) => { cdpErr = e; return null; });
-      if (!r) {
-        try {
-          const inject = () => chrome.scripting.executeScript({
-            target: frameIds ? { tabId: id, frameIds } : { tabId: id }, world: 'MAIN', args: [code],
-            func: async (code) => {
-              const ser = (v) => {
-                if (v === undefined) return 'undefined';
-                if (typeof v === 'function') return String(v).slice(0, 500);
-                if (v instanceof Node) return (v.outerHTML || v.textContent || String(v)).slice(0, 4000);
-                try { const s = JSON.stringify(v, (k, x) => (x instanceof Node ? `<${x.nodeName.toLowerCase()}>` : x), 1); return s === undefined ? String(v) : s; }
-                catch { return String(v); }
-              };
-              let f;
-              try { f = new Function(`return (async () => (${code}\n))()`); }
-              catch (e) {
-                if (e instanceof SyntaxError) {
-                  try { f = new Function(`return (async () => {${code}\n})()`); }
-                  catch (e2) { return e2 instanceof SyntaxError ? { err: 'SyntaxError: ' + e2.message } : { csp: 1 }; }
-                } else return { csp: 1 };
-              }
-              try { return { ok: ser(await f()) }; } catch (e) { return { err: String(e?.stack || e).slice(0, 1500) }; }
-            },
-          });
-          [{ result: r } = {}] = await (agent.trusted ? withFocus(id, inject) : inject());
-        } catch (e) { const f = friendly(e); if (f) throw f; }
-        if (r?.csp && frameIds) throw new Error('That frame blocks eval (CSP); run_js without frame can still reach same-origin frames.');
-        if (r?.csp) {
-          // Page CSP blocks eval — fall back to the DevTools protocol.
-          if (cdpErr) throw new Error(`Page blocks eval and DevTools failed: ${cdpErr.message}`);
-          if (!CAN_DEBUG) throw new Error('This page blocks eval (CSP), so run_js cannot run here. Use read_page, find and the other tools instead.');
-          r = await jsCdp(id, code);
-          if (!agent.trusted) await detach(id);
+      const jsId = `${Date.now().toString(36)}.${++jsSeq}`;
+      liveJs.set(jsId, { id: jsId, tabId: id, frameIds });
+      try {
+        // Trusted mode already holds the debugger: evaluate there first (no CSP/Trusted Types).
+        let r = null, cdpErr = null;
+        if (agent.trusted && !frameIds) r = await jsCdp(id, code, jsId).catch((e) => { cdpErr = e; return null; });
+        if (!r) {
+          try {
+            const inject = () => chrome.scripting.executeScript({
+              target: frameIds ? { tabId: id, frameIds } : { tabId: id }, world: 'MAIN', args: [code, String(jsScope), JS_NAMES, jsId],
+              func: async (code, scopeSrc, names, jsId) => {
+                const ser = (v) => {
+                  if (v === undefined) return 'undefined';
+                  if (typeof v === 'function') return String(v).slice(0, 500);
+                  if (v instanceof Node) return (v.outerHTML || v.textContent || String(v)).slice(0, 4000);
+                  try { const s = JSON.stringify(v, (k, x) => (x instanceof Node ? `<${x.nodeName.toLowerCase()}>` : x), 1); return s === undefined ? String(v) : s; }
+                  catch { return String(v); }
+                };
+                let f, scope;
+                try { scope = new Function(`return (${scopeSrc})`)(); } catch { return { csp: 1 }; }
+                try { f = new Function(...names, `return (async () => (${code}\n))()`); }
+                catch (e) {
+                  if (e instanceof SyntaxError) {
+                    try { f = new Function(...names, `return (async () => {${code}\n})()`); }
+                    catch (e2) { return e2 instanceof SyntaxError ? { err: 'SyntaxError: ' + e2.message } : { csp: 1 }; }
+                  } else return { csp: 1 };
+                }
+                const sc = scope(jsId);
+                try {
+                  const v = await Promise.race([f(...sc.vals), sc.stopped]);
+                  return v === sc.mark ? { err: 'Stopped' } : { ok: ser(v) };
+                } catch (e) { return { err: String(e?.stack || e).slice(0, 1500) }; }
+                finally { sc.done(); }
+              },
+            });
+            [{ result: r } = {}] = await (agent.trusted ? withFocus(id, inject) : inject());
+          } catch (e) { const f = friendly(e); if (f) throw f; }
+          if (r?.csp && frameIds) throw new Error('That frame blocks eval (CSP); run_js without frame can still reach same-origin frames.');
+          if (r?.csp) {
+            // Page CSP blocks eval — fall back to the DevTools protocol.
+            if (cdpErr) throw new Error(`Page blocks eval and DevTools failed: ${cdpErr.message}`);
+            if (!CAN_DEBUG) throw new Error('This page blocks eval (CSP), so run_js cannot run here. Use read_page, find and the other tools instead.');
+            r = await jsCdp(id, code, jsId);
+            if (!agent.trusted) await detach(id);
+          }
         }
-      }
-      if (r?.err) throw new Error(r.err);
-      return { text: await afterAction(id, t0, clip(r?.ok ?? 'undefined', 12000)), label: 'Ran JavaScript' };
+        if (r?.err) throw new Error(r.err);
+        return { text: await afterAction(id, t0, clip(r?.ok ?? 'undefined', 12000)), label: 'Ran JavaScript' };
+      } finally { liveJs.delete(jsId); }
     }
 
     case 'bookmarks': {
@@ -1821,6 +2220,7 @@ async function run(name, a) {
       if (agent.trusted) await ready(id);
       const path = (Array.isArray(a.path) ? a.path : String(a.path || '').split(/\s*[>›]\s*/)).map(String).filter(Boolean);
       if (!path.length) throw new Error('menu needs a path');
+      await approveRisk(id, a, path.at(-1));
       let diff = '';
       const notes = [];
       for (let i = 0; i < path.length; i++) {
@@ -1858,6 +2258,30 @@ async function run(name, a) {
       return { text: await afterAction(id, t0, text), label: `Clicked ${clip(path.join(' › '), 70)}` };
     }
 
+    case 'dialog': {
+      const id = await resolveTab(a);
+      const action = String(a.action || '').toLowerCase();
+      if (action !== 'accept' && action !== 'dismiss') throw new Error('dialog needs action "accept" or "dismiss". Nothing was changed.');
+      const accept = action === 'accept';
+      if (!CAN_DEBUG) {
+        const d = fxDialogs.get(id);
+        if (!d) throw new Error('No page dialog is waiting for an answer in this tab. Nothing was changed.');
+        fxDialogs.delete(id);
+        if (!accept) return { text: `Left the ${d.type} answered with cancel.`, label: 'Dismissed dialog' };
+        await cs(id, 'allowDialog', { type: d.type, message: d.message, text: a.text });
+        return { text: `The next ${d.type} with this message will be accepted${a.text != null ? ` with “${clip(String(a.text), 80)}”` : ''}. Repeat the action that opened it.`, label: 'Allowed dialog' };
+      }
+      const d = dialogs.get(id);
+      if (!d) throw new Error('No page dialog is open in this tab (it may have been answered already). Nothing was changed.');
+      const kind = KIND[d.type] || d.type;
+      const answer = accept && d.type === 'prompt' ? String(a.text ?? d.defaultPrompt ?? '') : undefined;
+      await chrome.debugger.sendCommand({ tabId: id }, 'Page.handleJavaScriptDialog', { accept, ...(answer != null ? { promptText: answer } : {}) });
+      dialogs.delete(id);
+      let text = `${accept ? 'Accepted' : 'Dismissed'} the ${kind} dialog “${clip(String(d.message || '').trim(), 120)}”${answer != null ? ` with “${clip(answer, 80)}”` : ''}.`;
+      text += await settleAfter(id, t0).catch(() => '');
+      return { text: await afterAction(id, t0, text), label: `${accept ? 'Accepted' : 'Dismissed'} ${kind} dialog` };
+    }
+
     case 'checklist': {
       const miss = applyChecklist(a);
       const text = checklistText(miss);
@@ -1870,7 +2294,7 @@ async function run(name, a) {
         const s = await cs(id, 'waitFor', { text: a.text, selector: a.selector, gone: !!a.gone, timeout: a.timeout_ms || 5000 });
         return { text: s, label: s };
       }
-      const ms = Math.min(+a.ms || 500, 5000);
+      const ms = Math.min(+a.ms || 500, WAIT_MAX);
       await sleep(ms);
       return { text: `Waited ${ms}ms`, label: `Waited ${ms}ms` };
     }

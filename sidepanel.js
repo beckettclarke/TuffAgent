@@ -1,26 +1,38 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
-import { agent, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, currentTabInfo, restoreChecklist, openChecklist, parseArgs, TOOLS, initialView } from './tools.js';
+import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, currentTabInfo, restoreChecklist, openChecklist, parseArgs, TOOLS, initialView } from './tools.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
-import { complete, checkKey, listModels } from './llm.js';
+import { complete, checkBackend, listModels, listBackendModels } from './llm.js';
+import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, priceFor, priceKey, usageCost, canReason } from './backends.js';
+import { DEFAULT_MAX_CALLS } from './consult.js';
 import { md } from './md.js';
 import { field } from './field.js';
-import { fa, toolIcon } from './icons.js';
+import { fa, toolIcon, providerIcon } from './icons.js';
 import { activity } from './activity.js';
-import { reasoningEffort, escalateReasoning, summarizeRun, initialTurnMessages, admitImages, trimCutoffs, MAX_SQUEEZE } from './visual.js';
+import { systemPrompt as buildPrompt } from './prompt.js';
+import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from './rules.js';
+import { StallWatch } from './stall.js';
+import { validateNote, memoryFor, hostOfUrl, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
+import { reasoningEffort, escalateReasoning, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, trimCutoffs, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const DEFAULTS = {
-  apiKey: '', model: 'anthropic/claude-haiku-5.5', reasoning: 'auto', fast: true, overlay: true,
-  trusted: true, mode: 'full', maxSteps: 100, unlimited: false, instructions: '', loader: 'line', theme: 'system', recent: [], v: 3,
+  // Where the main model runs, and the keys and base-URL overrides for every provider.
+  backend: OPENROUTER, model: 'anthropic/claude-haiku-5.5', keys: {}, bases: {},
+  // Prices typed in for models no catalog knows, as [input, output] USD per million tokens.
+  prices: {},
+  // A stronger model the agent can ask, on any provider.
+  consult: { enabled: false, backend: OPENROUTER, model: 'anthropic/claude-sonnet-5.5', effort: 'medium', maxCalls: DEFAULT_MAX_CALLS },
+  reasoning: 'auto', fast: true, overlay: true, technical: false,
+  trusted: true, confirm: false, mode: 'full', maxSteps: 100, unlimited: false, instructions: '', loader: 'line', theme: 'system', recent: [], v: 4,
 };
 // What the pill on the page says during a step. Typed text stays off the page,
 // and steps that aren't about this page (lookups, opening tabs) just say Working.
 function pageLabel(name, args) {
   const [n] = normalize(name, args);
-  if (PARALLEL.has(n) || n === 'checklist') return '';
+  if (PARALLEL.has(n) || n === 'checklist' || n === 'consult') return '';
   if (n === 'type' || n === 'paste') return 'Typing';
   return preLabel(name, args);
 }
@@ -28,8 +40,9 @@ function pageLabel(name, args) {
 const RETRIES = 5;
 // Tools that don't touch a page or each other; a run of these in one response starts together.
 const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads']);
-const FEATURED = ['anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'openai/gpt-5.6-luna',
-  'openai/gpt-5.6-terra', 'google/gemini-3.8-flash', 'x-ai/grok-4.7', 'moonshotai/kimi-k3', 'qwen/qwen3.8-flash'];
+// Always listed first in the model picker.
+const PINNED = ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-1017', 'anthropic/claude-haiku-5.5', 'openai/gpt-6-luna'];
+const FEATURED = ['anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'openai/gpt-5.6-terra', 'google/gemini-3.8-flash', 'x-ai/grok-4.7', 'moonshotai/kimi-k3', 'qwen/qwen3.8-flash'];
 
 let S = { ...DEFAULTS };
 let messages = [];
@@ -51,8 +64,17 @@ let chatCreated = 0;
 let chatLog = [];
 // Site packs this chat has used. Sticky, so the tool list (and the prompt cache) stays put.
 let chatPacks = new Set();
+// Rules pinned with /pin, sent along with each of this chat's messages.
+let chatRules = [];
+// Messages typed while a run works ("steer"), delivered before its next model
+// call; steerCall aborts the model call in flight when the user sends one now.
+let steerQueue = [];
+let steerCall = null;
 
 const save = () => chrome.storage.local.set({ settings: S });
+// Step labels name elements as `[e12] button "Save"`. Unless technical details are on,
+// show just the quoted name (or the bare role when the element has none).
+const plainLabel = (t) => (S.technical || !t ? t : t.replace(/\[[a-z]*\d+\] ([\w-]+)(?: ("[^"]*"))?/g, (_, role, name) => name || role));
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 // User turns the person typed (not screenshots or the agent's own nudges).
 const typed = (m) => m.role === 'user' && !m._img && !m._hidden;
@@ -71,7 +93,7 @@ async function saveThread() {
   const { chats = [] } = await chrome.storage.local.get('chats');
   await chrome.storage.local.set({
     chats: [meta, ...chats.filter((c) => c.id !== chatId)],
-    ['chat:' + chatId]: { ...meta, messages: slim, log: chatLog, packs: [...chatPacks] },
+    ['chat:' + chatId]: { ...meta, messages: slim, log: chatLog, packs: [...chatPacks], rules: chatRules },
     currentChat: chatId,
   }).catch(() => {});
 }
@@ -93,13 +115,77 @@ function loadChat(c) {
   chatLog = c?.log || [];
   messages = repair(Array.isArray(c?.messages) ? c.messages : []);
   chatPacks = new Set(c?.packs || []);
+  chatRules = Array.isArray(c?.rules) ? c.rules.slice(0, MAX_RULES) : [];
   restoreChecklist(messages);
+  paintRules();
+}
+
+// ── Pinned rules (/pin, /unpin, /rules) ──
+function paintRules() {
+  const box = $('#rules');
+  if (!box) return;
+  box.innerHTML = '';
+  box.hidden = !chatRules.length;
+  chatRules.forEach((r, i) => {
+    const pill = el('div', 'rule', `${fa('thumbtack')}<span></span><button type="button" aria-label="Unpin this rule" title="Unpin">${fa('xmark')}</button>`);
+    pill.querySelector('span').textContent = r;
+    pill.title = r;
+    pill.querySelector('button').onclick = () => setRules(chatRules.filter((_, k) => k !== i), 'Rule unpinned');
+    box.appendChild(pill);
+  });
+}
+function setRules(next, msg) {
+  chatRules = next;
+  paintRules();
+  if (msg) toast(msg);
+  if (messages.length) saveThread();
+}
+// A slash command typed in the composer. Returns true when it was one.
+function slashCommand(text) {
+  const c = parseSlash(text);
+  if (!c) return false;
+  if (c.cmd === 'pin') {
+    const r = addRule(chatRules, c.arg);
+    if (r.error) toast(r.error); else setRules(r.rules, 'Pinned for this chat');
+  } else if (c.cmd === 'unpin') {
+    const r = removeRule(chatRules, c.arg);
+    if (r.error) toast(r.error); else setRules(r.rules, r.removed.length > 1 ? `Unpinned ${r.removed.length} rules` : 'Rule unpinned');
+  } else {
+    if (!chatRules.length) toast('No rules pinned. Add one with /pin');
+    else { paintRules(); field.at($('#rules'), 'ok'); toast(`${chatRules.length} rule${chatRules.length === 1 ? '' : 's'} pinned for this chat`); }
+  }
+  return true;
 }
 
 const waitingOn = () => `Waiting on ${modelInfo()?.name || S.model.split('/').pop()}`;
 const log = (type, data) => chatLog.push({ t: Date.now(), type, ...data });
-const modelInfo = (id = S.model) => models.find((m) => m.id === id);
 
+// ── Providers ──
+// OpenRouter models come straight from its catalog; a model on any other provider
+// borrows capabilities and prices from the catalog entry with the same name.
+const infoFor = (backend, id) => (backend === OPENROUTER ? models.find((m) => m.id === id) : catalogMatch(models, id)) || undefined;
+const modelInfo = (id = S.model, backend = S.backend) => infoFor(backend, id);
+const isConnected = (id) => !!S.keys[id] || (id === 'custom' && !!S.bases.custom);
+const anyConnected = () => BACKEND_IDS.some(isConnected);
+const mainBackend = () => backendOf(S.backend, S);
+const priceOf = (backend, model) => priceFor(backend, model, { catalog: models, overrides: S.prices });
+const modelName = (id, backend = S.backend) => infoFor(backend, id)?.name || String(id).split('/').pop();
+// Whether this provider takes Anthropic-style cache breakpoints.
+const cachesPrompts = () => mainBackend().kind === 'anthropic' || (S.backend === OPENROUTER && S.model.includes('anthropic/'));
+
+// The expert the consult tool asks, or null when it is off or not usable.
+function consultInfo() {
+  const c = S.consult;
+  if (!c?.enabled || !c.model || !isConnected(c.backend)) return null;
+  const be = backendOf(c.backend, S);
+  if (!be.base) return null;
+  const info = infoFor(c.backend, c.model);
+  return { be, model: c.model, info, name: info?.name || modelName(c.model, c.backend), vision: info ? info.vision !== false : true,
+    max: Math.max(1, Math.min(50, Math.round(+c.maxCalls) || DEFAULT_MAX_CALLS)) };
+}
+// What the tool list and system prompt say about it; fixed for the length of a run so the prompt cache stays put.
+let runSpec = null;
+const consultSpec = () => runSpec || (() => { const i = consultInfo(); return i && { name: i.name, vision: i.vision, max: i.max }; })();
 // ── Icons for tool steps ──
 const icon = (name, args) => fa(toolIcon(name, args));
 const CHEV = '<i class="scaret fa-sharp fa-regular fa-chevron-right" aria-hidden="true"></i>';
@@ -149,11 +235,119 @@ function userBubble(text) {
 
 function fmtMs(ms) { return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s`; }
 const fmtTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
-const fmtCost = (c) => `$${c === 0 ? '0' : c < 0.01 ? c.toFixed(4) : c.toFixed(3)}`;
+const fmtCost = (c, est) => `${est ? '≈' : ''}$${c === 0 ? '0' : c < 0.01 ? c.toFixed(4) : c < 1 ? c.toFixed(3) : c.toFixed(2)}`;
+const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1)}k` : n.toLocaleString());
 function fmtDur(ms) {
   const s = Math.floor(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60);
   const pad = (n) => String(n).padStart(2, '0');
   return h ? `${h}h ${pad(m % 60)}m` : m ? `${m}m ${pad(s % 60)}s` : `${s}s`;
+}
+
+// One combined figure, with the split on hover. p and x are the primary model's and the
+// expert's { cost, tokens, est, calls }; the expert row only shows once it exists or is on.
+function costTip(p, x) {
+  const row = (name, o, extra = '') => `<div class="tip-row"><em>${name}</em><b>${fmtCost(o.cost, o.est)}</b><small>${fmtTok(o.tokens)} tok${extra}</small></div>`;
+  const showX = x && (x.calls > 0 || S.consult?.enabled);
+  return `<div class="tip" role="tooltip">${row('Primary', p)}${showX ? row('Expert', x, ` · ${x.calls || 0} call${x.calls === 1 ? '' : 's'}`) : ''}</div>`;
+}
+// Sets a tooltip's content only when it changed, so hovering it doesn't flicker while totals tick.
+function setTip(el, html) { if (el.dataset.tip !== html) { el.dataset.tip = html; el.innerHTML = html; } }
+
+// ── Lifetime stats (persisted across chats; seeded once from saved history) ──
+// cost and tokens are the primary model's. The expert's calls, tokens and cost (ccalls,
+// ctokens, ccost) are stored apart; the panel shows them together and splits them on hover.
+// input/cached/output/reasoning split the main model's tokens (cached is part of
+// input, reasoning part of output); since is when counting began. Deleting chat
+// history leaves all of this alone.
+const EMPTY_STATS = { tokens: 0, cost: 0, steps: 0, ms: 0, runs: 0, ccalls: 0, ctokens: 0, ccost: 0, cms: 0, input: 0, cached: 0, output: 0, reasoning: 0, since: 0 };
+let stats = { ...EMPTY_STATS };
+function paintStats() {
+  const r = stats.runs || 0;
+  $('#lsRuns').textContent = `${r.toLocaleString()} run${r === 1 ? '' : 's'}`;
+  $('#lsTok').textContent = fmtTok((stats.tokens || 0) + (stats.ctokens || 0));
+  $('#lsCost').textContent = fmtCost((stats.cost || 0) + (stats.ccost || 0));
+  $('#lsSteps').textContent = fmtCount(stats.steps || 0);
+  $('#lsTime').textContent = fmtDur(stats.ms || 0);
+  setTip($('#lsTip'), costTip({ cost: stats.cost || 0, tokens: stats.tokens || 0 }, { cost: stats.ccost || 0, tokens: stats.ctokens || 0, calls: stats.ccalls || 0 }));
+  paintUsage();
+}
+// Settings › Data: the lifetime totals in full.
+function paintUsage() {
+  const box = $('#usageGrid');
+  if (!box) return;
+  const since = stats.since ? new Date(stats.since).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : 'today';
+  const cell = (v, k) => `<div class="life-cell"><b>${v}</b><span>${k}</span></div>`;
+  $('#usageSince').textContent = `Since ${since} · ${(stats.runs || 0).toLocaleString()} run${stats.runs === 1 ? '' : 's'}`;
+  box.innerHTML = cell(fmtTok(stats.input || 0), 'Input') + cell(fmtTok(stats.cached || 0), 'Cached') + cell(fmtTok(stats.output || 0), 'Output') +
+    cell(fmtTok(stats.reasoning || 0), 'Reasoning') + cell(fmtCost(stats.cost || 0), 'Cost') + cell(fmtTok(stats.tokens || 0), 'Total');
+  $('#usageExpert').textContent = stats.ccalls ? `Expert: ${stats.ccalls.toLocaleString()} call${stats.ccalls === 1 ? '' : 's'}, ${fmtTok(stats.ctokens || 0)} tokens, ${fmtCost(stats.ccost || 0)}` : 'Expert: not used yet';
+}
+async function loadStats() {
+  const { stats: saved, chats = [] } = await chrome.storage.local.get(['stats', 'chats']);
+  if (saved && typeof saved.tokens === 'number') {
+    stats = { ...EMPTY_STATS, ...saved };
+    // Totals from before the split by kind began: date them from the oldest chat.
+    if (!stats.since) {
+      stats.since = chats.reduce((m, c) => Math.min(m, c.created || c.updated || Date.now()), Date.now());
+      chrome.storage.local.set({ stats }).catch(() => {});
+    }
+    paintStats();
+    return;
+  }
+  const acc = { ...EMPTY_STATS };
+  if (chats.length) {
+    const got = await chrome.storage.local.get(chats.map((c) => 'chat:' + c.id));
+    for (const c of chats) {
+      const rec = got['chat:' + c.id];
+      const ends = (rec?.log || []).filter((e) => e.type === 'end');
+      if (ends.length) {
+        for (const e of ends) {
+          acc.runs += 1;
+          acc.steps += e.steps || 0;
+          acc.ms += e.ms || 0;
+          acc.cost += e.cost || 0;
+          acc.tokens += e.tokens || 0;
+          acc.ccalls += e.consult?.calls || 0;
+          acc.ctokens += e.consult?.tokens || 0;
+          acc.ccost += e.consult?.cost || 0;
+          acc.cms += e.consult?.ms || 0;
+        }
+      } else if (rec?.messages) {
+        const metas = rec.messages.map((m) => m._meta).filter(Boolean);
+        for (const m of metas) {
+          acc.runs += 1;
+          acc.steps += m.steps || 0;
+          acc.ms += m.ms || 0;
+          acc.cost += m.cost || 0;
+          acc.tokens += m.tokens || 0;
+        }
+      }
+    }
+  }
+  acc.since = chats.reduce((m, c) => Math.min(m, c.created || c.updated || Date.now()), Date.now());
+  stats = acc;
+  chrome.storage.local.set({ stats }).catch(() => {});
+  paintStats();
+}
+function recordStats({ steps = 0, ms = 0, cost = 0, tokens = 0, consult, usage }) {
+  stats = {
+    since: stats.since || Date.now(),
+    input: (stats.input || 0) + (usage?.input || 0),
+    cached: (stats.cached || 0) + (usage?.cached || 0),
+    output: (stats.output || 0) + (usage?.output || 0),
+    reasoning: (stats.reasoning || 0) + (usage?.reasoning || 0),
+    ccalls: (stats.ccalls || 0) + (consult?.calls || 0),
+    ctokens: (stats.ctokens || 0) + (consult?.tokens || 0),
+    ccost: (stats.ccost || 0) + (consult?.cost || 0),
+    cms: (stats.cms || 0) + Math.round(consult?.ms || 0),
+    runs: (stats.runs || 0) + 1,
+    steps: (stats.steps || 0) + steps,
+    ms: (stats.ms || 0) + Math.round(ms),
+    cost: (stats.cost || 0) + cost,
+    tokens: (stats.tokens || 0) + tokens,
+  };
+  chrome.storage.local.set({ stats }).catch(() => {});
+  paintStats();
 }
 
 // ── Chat totals: agent working time (not time waiting on the user), tokens and
@@ -162,17 +356,25 @@ function fmtDur(ms) {
 let live = null;
 let liveTick = 0;
 function paintTotals() {
-  let ms = 0, cost = 0, tokens = 0;
-  for (const e of chatLog) if (e.type === 'end') { ms += e.ms || 0; cost += e.cost || 0; tokens += e.tokens || 0; }
-  if (live) { ms += performance.now() - live.t0; cost += live.cost; tokens += live.tokens; }
+  let ms = 0, cost = 0, tokens = 0, est = false, ccalls = 0, ccost = 0, ctokens = 0, cest = false;
+  for (const e of chatLog) {
+    if (e.type !== 'end') continue;
+    ms += e.ms || 0; cost += e.cost || 0; tokens += e.tokens || 0; est ||= !!e.estimated;
+    ccalls += e.consult?.calls || 0; ccost += e.consult?.cost || 0; ctokens += e.consult?.tokens || 0; cest ||= !!e.consult?.estimated;
+  }
+  if (live) {
+    ms += performance.now() - live.t0; cost += live.cost; tokens += live.tokens;
+    ccalls += live.consult.calls; ccost += live.consult.cost; ctokens += live.consult.tokens; cest ||= !!live.consult.estimated;
+  }
   $('#totals').hidden = !live && !ms;
   $('#totTime').textContent = fmtDur(ms);
-  $('#totTok').textContent = fmtTok(tokens);
-  $('#totCost').textContent = fmtCost(cost);
+  $('#totTok').textContent = fmtTok(tokens + ctokens);
+  $('#totCost').textContent = fmtCost(cost + ccost, est || cest);
+  setTip($('#totTip'), costTip({ cost, tokens, est }, { cost: ccost, tokens: ctokens, est: cest, calls: ccalls }));
 }
 function liveTotals(on) {
   clearInterval(liveTick);
-  live = on ? { t0: performance.now(), cost: 0, tokens: 0 } : null;
+  live = on ? { t0: performance.now(), cost: 0, tokens: 0, consult: { calls: 0, cost: 0, tokens: 0 } } : null;
   if (on) liveTick = setInterval(paintTotals, 1000);
   paintTotals();
 }
@@ -322,29 +524,56 @@ class Turn {
     this.clearWait();
     const s = el('div', 'step running');
     s.innerHTML = `<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${icon(name)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"><i class="ring"></i></span></button><div class="step-body"><div></div></div>`;
-    s.querySelector('.slabel').textContent = label;
+    s.querySelector('.slabel').textContent = plainLabel(label);
     const head = s.querySelector('.step-head');
     head.onclick = () => head.setAttribute('aria-expanded', String(s.classList.toggle('open')));
     this.stepsGroup().appendChild(s);
     follow();
     field.at(s.querySelector('.sicon'), 'step');
+    // Output streamed by a tool that thinks as it goes (the expert): shown live in the open step.
+    let streamed = { reasoning: '', text: '' }, streamRaf = 0, streamEl = null, opened = false;
+    const paintStream = () => {
+      streamRaf = 0;
+      const body = s.querySelector('.step-body > div');
+      if (!streamEl) streamEl = body.appendChild(el('div', 'live', '<span class="k lk-think">Thinking</span><pre class="lv-think"></pre><span class="k lk-text">Answer</span><pre class="lv-text"></pre>'));
+      for (const [k, v] of [['think', streamed.reasoning], ['text', streamed.text]]) {
+        const pre = streamEl.querySelector(`.lv-${k}`);
+        const stick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
+        pre.textContent = v;
+        pre.hidden = streamEl.querySelector(`.lk-${k}`).hidden = !v;
+        if (stick) pre.scrollTop = pre.scrollHeight;
+      }
+      if (!opened && (streamed.reasoning || streamed.text)) {
+        opened = true;
+        s.classList.add('open');
+        head.setAttribute('aria-expanded', 'true');
+      }
+      follow();
+    };
     const api = {
       el: s,
+      stream(p) {
+        streamed = { reasoning: p.reasoning || '', text: p.text || '' };
+        if (!streamRaf) streamRaf = requestAnimationFrame(paintStream);
+      },
       label(l, args) {
-        s.querySelector('.slabel').textContent = l;
+        s.querySelector('.slabel').textContent = plainLabel(l);
         if (args) s.querySelector('.sicon').innerHTML = icon(name, args);
       },
       done(ok, { label, args, result, ms, image }) {
+        if (streamRaf) cancelAnimationFrame(streamRaf), streamRaf = 0;
         s.classList.remove('running');
         s.classList.add(ok ? 'ok' : 'fail');
         if (label || args) api.label(label || s.querySelector('.slabel').textContent, args);
-        s.querySelector('.slabel').title = label || '';
+        s.querySelector('.slabel').title = plainLabel(label) || '';
         s.querySelector('.sstate').innerHTML = ok ? CHEV : XMARK;
         field.at(s.querySelector('.sicon'), ok ? 'ok' : 'fail');
         if (ms != null) s.querySelector('.stime').textContent = fmtMs(ms);
         const body = s.querySelector('.step-body > div');
         const argStr = args && Object.keys(args).length ? JSON.stringify(args, null, 1) : '';
+        streamEl = null;
         body.innerHTML = (argStr ? `<span class="k">Input</span><pre>${esc(argStr)}</pre>` : '') +
+          (streamed.reasoning ? `<span class="k">Thinking</span><pre>${esc(streamed.reasoning)}</pre>` : '') +
           (result ? `<span class="k">${ok ? 'Result' : 'Error'}</span><pre>${esc(result.length > 6000 ? result.slice(0, 6000) + '\n…' : result)}</pre>` : '');
         if (image) {
           body.appendChild(el('span', 'k', 'View'));
@@ -358,12 +587,16 @@ class Turn {
     return api;
   }
 
-  meta({ steps, ms, cost, tokens }) {
+  meta({ steps, ms, cost, tokens, est, consult }) {
     const parts = [];
     if (steps) parts.push(`${steps} step${steps === 1 ? '' : 's'}`);
     parts.push(fmtMs(ms));
-    if (tokens) parts.push(`${fmtTok(tokens)} tok`);
-    if (cost) parts.push(fmtCost(cost));
+    const all = tokens + (consult?.tokens || 0);
+    if (all) parts.push(`${fmtTok(all)} tok`);
+    if (cost || consult?.cost) {
+      const tip = costTip({ cost, tokens, est }, consult ? { ...consult, est: consult.estimated } : null);
+      parts.push(`<span class="has-tip" tabindex="0">${fmtCost(cost + (consult?.cost || 0), est || consult?.estimated)}${tip}</span>`);
+    }
     this.root.appendChild(el('div', 'meta', parts.map((p) => `<span>${p}</span>`).join('')));
     follow();
   }
@@ -392,20 +625,21 @@ class Turn {
 
 // Plain-language help for the errors people can fix themselves (key, credits, model).
 function errorHelp(status, text) {
+  const be = BACKENDS[S.backend] || BACKENDS.openrouter;
   if (status === 401 || /\b401\b|invalid api key|no auth/i.test(text)) {
-    return { title: 'Key rejected', hint: 'OpenRouter didn’t accept your key. It may have been revoked or deleted.', retry: false,
-      actions: [{ label: 'Update key', run: () => showOnboard() }] };
+    return { title: 'Key rejected', hint: `${be.name} didn’t accept your key. It may have been revoked or deleted.`, retry: false,
+      actions: [{ label: 'Update key', run: () => openProviders() }] };
   }
-  if (status === 402 || /\b402\b|insufficient credits|more credits/i.test(text)) {
-    return { title: 'Out of credits', hint: 'Your OpenRouter account needs more credit for this model. Add some, or switch to a free or cheaper model.',
-      actions: [{ label: 'Add credits', href: 'https://openrouter.ai/settings/credits' }, { label: 'Change model', keep: true, run: () => openPicker() }] };
+  if (status === 402 || /\b402\b|insufficient (credits|balance|quota)|more credits|exceeded your current quota/i.test(text)) {
+    return { title: 'Out of credits', hint: `Your ${be.name} account needs more credit for this model. Add some, or switch to a free or cheaper model.`,
+      actions: [...(be.billUrl ? [{ label: 'Add credits', href: be.billUrl }] : []), { label: 'Change model', keep: true, run: () => openPicker() }] };
   }
   if (status === 404 || /no endpoints found|not a valid model|model.{0,20}not (found|available)/i.test(text)) {
     return { title: 'Model unavailable', hint: 'This model can’t take the request right now (or doesn’t support tools). Pick another one.',
       actions: [{ label: 'Change model', keep: true, run: () => openPicker() }] };
   }
   if (status === 429) return { title: 'Rate limited', hint: 'The provider is busy. Wait a moment and retry, or try another model.', actions: [] };
-  if (/Connection to OpenRouter failed/.test(text) && !navigator.onLine) return { title: 'You’re offline', hint: 'Reconnect, then retry.', actions: [] };
+  if (/Connection to .{1,40} failed/.test(text) && !navigator.onLine) return { title: 'You’re offline', hint: 'Reconnect, then retry.', actions: [] };
   return { title: 'Something went wrong', actions: [] };
 }
 
@@ -441,50 +675,20 @@ const activePacks = () => PACKS.filter((p) => chatPacks.has(p.id));
 const isSingleTab = () => agent.lockedTabId != null;
 
 function systemPrompt() {
-  const single = isSingleTab();
-  // Date only: the system prompt opens every request, so it must stay byte-stable for prompt caching.
-  return `You are TuffAgent, a fast browser agent living in the user's ${FIREFOX ? 'Firefox sidebar' : 'Chrome side panel'}. You control ${single ? 'a single locked browser tab' : 'the browser'} through tools.
-Date: ${new Date().toDateString()}. Platform: ${MAC ? 'macOS — shortcuts use Meta (⌘), e.g. Meta+a, Meta+z, Meta+Shift+h' : 'Windows/Linux — shortcuts use Control'}.
-
-How to work:
-- Act, don't narrate. Do the task with tools; only ask when genuinely blocked or before risky actions.${single ? '\n- Single-tab mode is active: you are strictly scoped to one locked tab (which may be in the background while the user browses other tabs). You cannot see, open, switch to, or close other tabs, bookmarks, or browsing history. Stay in this tab and use navigate when you need to go to another URL.' : ''}
-- Speed matters: every response costs a model round trip, so do as much as you can per response. When the next steps are predictable, emit several tool calls in one response (e.g. type + click Submit, select_option + toggle + Save + Submit, or a batch of independent edits) — they run in order.${single ? '' : ' Consecutive tab_open, tabs_list, history_search, bookmarks and downloads calls run at the same time, so open several tabs in one response.'} One tool call per response is the slow path.
-- The run starts with rendered page context, or a labelled screenshot for a dominant canvas app. Use that supplied context instead of a redundant discovery read or screenshot. Snapshots list the page in reading order: text, headings, table rows ("| a | b |") and controls with refs ("[e12] button …"); links inside text appear as [text](e12). ${single ? 'navigate' : 'navigate, tab_open'}, actions that load a page, and actions with a "Page context after major update" section return current context — read it instead of calling read_page. Lines marked ·off are outside the viewport; "not shown" lines were cut for length.
-- Aim with a ref (e12), or with target = the element's visible label ("Add to cart"); when a label repeats, add near = text in the same row or card ("Order #1234") or nth. Never guess coordinates for elements that have a ref or a label. Refs go stale after navigation; labels don't.
-- Action results report what appeared or changed ("New on screen", "Changed", "New text": menus, dialogs, suggestions, errors, toasts) with refs. Act on those directly — no read_page or find needed. Chain through menus in one response when you know the item names.
-- ${single ? 'Links that target a new tab open inside this locked tab instead.' : 'Links that open a new tab switch the current tab to it (the result says so).'} Page alerts and confirms are accepted automatically and reported.
-- Long or formatted text: paste (markdown or HTML) instead of type — headings, lists, tables and links in one call.
-- Menus: use menu with the visible labels (["Format","Paragraph styles","Title"] or ["Insert","Table"]) to traverse nested menus and submenus in one call (handles both hover and click submenus) instead of stepping one hover/click per round.
-- To find a fact on a long page, get_text with query (all terms must match by default; any:true explicitly allows partial matches). For long or virtualized scrollable lists/feeds (marked "scrollable"), use scroll with find:"text" (and the list's ref if shown) to scan and center the matching row with fresh refs in one call instead of writing run_js scroll loops. get_text to read or summarize, find to locate an element, run_js only for bulk extraction or things dedicated tools cannot do.
-- Never alter or mess with the page's DOM, CSS, layout, or browser zoom to inspect or see something — never inject overlay or helper elements, never resize or scale up canvases or elements, never press browser zoom shortcuts (Meta+=/Meta+-), and never return base64 images from run_js. Always use area screenshots instead.
-- Go straight to URLs when you can build them: a site's search results (https://www.google.com/search?q=…, https://en.wikipedia.org/w/index.php?search=…, https://github.com/search?q=…, or the site's own ?q= pattern), a known page, sorted or filtered listings. Clear cookie banners and popups that cover the page.${modelInfo()?.vision === false ? '' : `
-- Use screenshot when visual layout matters or the supplied context is insufficient. detail:"fast" is for checks, normal for aiming, high for tiny details. When text, labels, or details on a map, chart, or canvas are small or unclear, take a cropped area screenshot with screenshot(region:[x,y,w,h]) or screenshot(ref:"e12") — it crops and zooms cleanly without touching the page. Full-viewport screenshots tag clickable elements with refs — click those by ref, never by guessed coordinates. Use x/y only for canvas content. For image-space coordinates, pass space:"image" and the exact measured view_id; a refused stale view needs explicit re-measurement, never the same coordinates against a new id.
-- Use click_points for 1–20 independent known canvas points in one burst (all endpoints validate before one shared settle and final view). Never use bursts for dependent actions or semantic document/design editors. Coordinate click, drag and scroll default to a fresh full view; do not call screenshot after an action that already returned one. Pass view:"full" on DOM controls that update a canvas (e.g. Zoom in/out buttons) so you get the updated image without an extra screenshot round. Use view:"none" only when no structural or visual confirmation is needed. pixel_changed is diagnostic, not proof of success; never blindly retry or re-aim unverified canvas input.`}
-- Text goes in with one type call, never key-by-key. In rich editors (Google Docs etc.), click where the text goes, then type without ref (types at the caret); use key Enter for new paragraphs.
-- key takes repeats ("Shift+ArrowRight*12"). Select ranges with drag, a triple click (clicks: 3), or click then click again with modifiers: "shift".
-- Move cards, list items and files with drag (ref → to_ref); to_position "top"/"bottom" drops before/after an item. Sortable drags return the complete list order. Repeat one ordinary control (such as zoom or steppers) with click repeat:N instead of separate model rounds. Ordinary DOM drags that change nothing fail; visual-surface drags report visual evidence or an honest unknown outcome.
-- Exact numbers beat dragging: when an app has number fields for size and position (W, H, X, Y, rotation, font size), type the values there. Never drag resize handles or tap arrow keys to place or size things.
-- type replaces a field's text and reads it back; an error means the field holds something else, so read it and type the whole value again.
-- ${single ? 'The locked tab is given in <context>; every tool targets it automatically.' : 'The current tab is given in <context>. tab_open (active) and tab_switch change it; omit tab_id on tool calls unless targeting a different tab.'}
-- Tasks with many requirements: call checklist first (one item per requirement), mark items done only after verifying them, and report from it with exact counts.
-- Stay in scope: do what was asked, nothing more. No extra documents, designs, tabs, files or downloads, and no page-wide shortcuts ("Change all", "Apply to all", "Replace all") unless the task asks for them.
-- When the task says what must be on top or behind, set the stacking order explicitly (To front / To back, Bring forward / Send backward) and read it back; never infer it.
-- Recover without destroying: fix forward. Don't delete and recreate content, undo a long run of steps, or reload to escape a bad state; undo only the step that just went wrong.
-- Trust measured tool results. A result without an error means the input was dispatched and any stated checks ran; "outcome unknown" is neither success nor failure. Don't re-check each step with screenshots, read_page or re-reads, and never redo something a result already confirmed. Verify once after a batch of edits and once at the end.
-- Keep thinking short: pick the obvious next actions and emit them. Don't re-plan the whole task every round.
-- If something fails, adapt (re-read the page, try another element, scroll) instead of repeating the same call. When a call fails, the remaining calls in that response are skipped, so re-plan from the error. After two failures on the same approach, switch approach (a dedicated tool, paste, menu search, run_js), or skip the item and come back to it.
-- Finish the job. Don't stop with requirements left because a step is slow or fiddly; skip a stuck item, do the rest, then come back to it. Stop early only when truly blocked (sign-in, permission, missing information), and then say exactly what is left.
-- Before irreversible or sensitive actions — purchases, sending messages or emails, posting publicly, deleting data, entering payment info or passwords — stop and ask the user to confirm, unless they explicitly asked for exactly that.
-- Before answering, check the result against every part of the request (dates, counts, filters, sort order, which item). When asked for information, give the exact values as the page shows them (numbers, names, dates, prices) and where they came from.
-- Finish with a short answer or summary in markdown, built from evidence: say only what tool results showed. Give no reasons or explanations the tools didn't show, and every number must match a value a tool measured (no rounding into a different number). No preamble.${activePacks().map((p) => `\n\n${p.prompt}`).join('')}${S.instructions.trim() ? `\n\nUser's custom instructions:\n${S.instructions.trim()}` : ''}`;
+  return buildPrompt({
+    single: isSingleTab(), firefox: FIREFOX, mac: MAC, vision: modelInfo()?.vision !== false,
+    consult: consultSpec(), packs: activePacks(), instructions: S.instructions, confirm: !!S.confirm,
+  });
 }
 
 // Tool results and screenshots are trimmed in coarse cache-aligned batches so
 // earlier messages stay byte-identical between rounds and provider prompt caches
 // keep hitting. After a context overflow (squeeze 1–3) cutoffs tighten.
 function buildMessages() {
-  const isAnthropic = S.model.includes('anthropic/');
-  const lastUser = messages.findLastIndex(typed);
+  const isAnthropic = cachesPrompts();
+  // A message sent mid-run (steer) doesn't start a new turn: the run's results
+  // before it stay in full.
+  const lastUser = messages.findLastIndex((m) => typed(m) && !m._steer);
   const toolOrd = new Map(), imgOrd = new Map();
   messages.forEach((m, i) => {
     if (m.role === 'tool') toolOrd.set(i, toolOrd.size);
@@ -500,6 +704,11 @@ function buildMessages() {
   const out = messages.map((m, i) => {
     const c = {};
     for (const k in m) if (k[0] !== '_') c[k] = m[k];
+    // Copy content parts (and drop any stale markers) so cache breakpoints set
+    // below never leak into stored history and pile up past Anthropic's limit of 4.
+    if (Array.isArray(c.content)) c.content = c.content.map(({ cache_control, ...p }) => p);
+    // Echoed reasoning is only needed inside the current tool loop.
+    if (c.reasoning_content && (i < lastUser || i < reasonFrom)) delete c.reasoning_content;
     if (c.reasoning_details && i < reasonFrom) {
       const keep = c.reasoning_details.filter(signed);
       if (keep.length) c.reasoning_details = keep; else delete c.reasoning_details;
@@ -532,10 +741,11 @@ function buildMessages() {
 
 function requestBody(effort = S.reasoning) {
   const info = modelInfo();
+  const be = mainBackend();
   const body = {
     model: S.model,
     messages: buildMessages(),
-    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab() }),
+    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec() }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
     // Room for reasoning plus a long paste or a batch of calls: some providers
@@ -546,9 +756,13 @@ function requestBody(effort = S.reasoning) {
   };
   // Agent turns are short (a few tool calls), so time to first token decides the
   // speed, not tokens per second.
-  if (S.fast) body.provider = { sort: 'latency' };
-  if (S.reasoning !== 'auto') body.reasoning = { effort: S.reasoning };
-  else if (effort !== 'auto' && info?.reasoning !== false) body.reasoning = { effort };
+  if (S.fast && be.id === OPENROUTER) body.provider = { sort: 'latency' };
+  // Providers that can't take an effort setting get none. The rest get the
+  // level asked for, fitted to what the model supports (OpenRouter lists it).
+  if (canReason(be, S.model, info)) {
+    const e = fitEffort(S.reasoning !== 'auto' ? S.reasoning : effort, info || {});
+    if (e) body.reasoning = { effort: e === 'off' ? 'none' : e };
+  }
   return body;
 }
 
@@ -594,13 +808,25 @@ function askHostAccess() {
 async function send(text) {
   text = text.trim();
   if (!text || running) return;
+  if (!isConnected(S.backend) || !S.model) {
+    input.value = text; autosize(); updateSend();
+    if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); } else openPicker('main');
+    return;
+  }
   if (S.mode === 'tab' && agent.lockedTabId == null) await setMode('tab', { silent: true });
   askHostAccess();
   remember(text);
   userBubble(text);
   follow(true);
   field.at(sendBtn, 'send');
-  messages.push({ role: 'user', content: text + (await contextLine()), _display: text });
+  runMemory = { given: new Set(), used: 0 };
+  const url = (await currentTabInfo())?.url;
+  const mem = memoryNow(url);
+  if (mem) {
+    log('memory', { host: hostOfUrl(url), ids: mem.ids, chars: mem.used });
+    thread.appendChild(el('div', 'notice', esc(`Memory: ${mem.ids.length} note${mem.ids.length === 1 ? '' : 's'} for ${hostOfUrl(url)}`)));
+  }
+  messages.push({ role: 'user', content: text + rulesBlock(chatRules) + (mem?.text || '') + (await contextLine()), _display: text, ...(mem ? { _memory: mem.ids.length } : {}) });
   saveThread();
   run();
 }
@@ -613,19 +839,37 @@ async function run() {
   activity.set('wait', waitingOn());
   updateSend();
   paintMode();
-  const turn = new Turn();
+  let turn = new Turn();
   ctrl = new AbortController();
   const signal = ctrl.signal;
+  bindRun(signal);
   agent.trusted = S.trusted && CAN_DEBUG;
   agent.overlay = S.overlay;
+  // Ask before irreversible actions: the click waits here for Approve or Deny.
+  agent.approve = S.confirm ? async (req) => {
+    if (watch.running) watch.running.long = true;
+    activity.set('wait', 'Waiting for your approval');
+    const ok = await askApproval(turn, req, signal);
+    log('approval', { action: req.action, site: req.site, ok });
+    activity.set('act', ok ? 'Approved' : 'Denied');
+    return ok;
+  } : null;
   const t0 = performance.now(), logStart = chatLog.length;
   liveTotals(true);
-  let steps = 0, cost = 0, tokens = 0, lastAssistant = null, hitLimit = true, stopped = false;
+  let steps = 0, cost = 0, tokens = 0, estimated = false, lastAssistant = null, hitLimit = true, stopped = false;
+  const usage = { input: 0, cached: 0, output: 0, reasoning: 0 };
+  const be = mainBackend();
+  const price = priceOf(S.backend, S.model);
   // Recoveries left this run: retried model calls, and nudges back to work
   // (cut-off replies, quitting with checklist items open).
   let recoveries = 12, nudges = 3, nudgedFor = '';
   // Recent calls, to notice the model repeating one that keeps giving the same result.
   const recent = [];
+  // Broader stall signals (slow tools, actions that change nothing, a few
+  // calls on repeat, a long stretch failing on one page): advice plus the
+  // "Stuck?" row, never a stop.
+  const watch = new StallWatch();
+  const slowTick = setInterval(() => { const sig = watch.slow(); if (sig) showStuck(sig); }, 5000);
   // Small steps repeated toward one goal (arrow-key nudges, drags that move
   // nothing, probing the page with run_js), counted since the checklist last
   // changed. Past a limit the model is told to change approach.
@@ -637,22 +881,52 @@ async function run() {
   };
   // Site edits since the site's own read tool last ran, for the check before the final answer.
   let seq = 0, lastEdit = 0, lastRead = 0, finalChecked = false;
-  const task = messages.findLast(typed)?._display || '';
+  const task = messages.findLast((m) => typed(m) && !m._steer)?._display || '';
+  // The checklist is rebuilt from the whole chat, so items an earlier, stopped
+  // run left open are still there. They only drive nudges and reminders when
+  // this message continues that work, or this run uses the checklist itself.
+  let checklistLive = isContinuation(task);
+  const openItems = () => (checklistLive ? openChecklist() : []);
   squeeze = 0;
+  // Earlier results are cut short once a new message starts a run, so no
+  // snapshot from before can be a base for a delta.
+  resetSnapshots();
   let initial = { visual: false, text: '' };
-  try { initial = await initialView({ tabId: agent.tabId, vision: modelInfo()?.vision !== false }); }
-  catch (e) { initial = { visual: false, text: `Initial page context unavailable: ${e.message}` }; }
+  try {
+    initial = await Promise.race([
+      initialView({ tabId: agent.tabId, vision: modelInfo()?.vision !== false }),
+      new Promise((_, j) => signal.addEventListener('abort', () => j(new DOMException('Stopped', 'AbortError')), { once: true })),
+    ]);
+  } catch (e) { initial = { visual: false, text: signal.aborted ? '' : `Initial page context unavailable: ${e.message}` }; }
   const typedMessage = messages.findLast(typed);
   if (initial.visual && initial.image) messages.push(initialTurnMessages(task, '', initial)[1]);
   else if (typedMessage && initial.text) typedMessage.content += `\n\n${initial.text}`;
   let lastModelImage = initial.image || null;
+  // The expert for this run: its own key, model, price and running totals.
+  const ci = consultInfo();
+  const consultCfg = ci && {
+    name: ci.name, model: ci.model, backend: ci.be, vision: ci.vision, maxCalls: ci.max, complete,
+    effort: S.consult.effort && S.consult.effort !== 'auto' && canReason(ci.be, ci.model, ci.info) ? S.consult.effort : null,
+    price: priceOf(S.consult.backend, ci.model),
+    lastImage: () => lastModelImage,
+    stats: { calls: 0, cost: 0, tokens: 0, ms: 0 },
+  };
+  agent.consult = consultCfg;
+  runSpec = ci && { name: ci.name, vision: ci.vision, max: ci.max };
+  // Auto: from the prompt, but not back down to minimal right after a run that
+  // was stopped or left unfinished while reasoning hard.
+  const prevRun = chatLog.slice(0, logStart).findLast((e) => e.type === 'end');
   let effort = reasoningEffort(task, S.reasoning, { visual: initial.visual });
+  if (S.reasoning === 'auto' && prevRun) effort = effortAfter({ unfinished: prevRun.stopped || prevRun.hitLimit || prevRun.error, stopped: prevRun.stopped, effort: prevRun.effort }, effort, task);
+  const baseEffort = effort;
+  let errored = false;
   let lastHeading = '', perceptionProbes = 0;
   if (initial.text) log('tool', { name: 'initial_view', auto: true, ok: true, visual: initial.visual, ...initial.metrics,
     result: initial.visual && initial.image ? `Initial visual context, view_id ${initial.view_id}` : initial.text.slice(0, 4000) });
   const limit = S.unlimited ? Infinity : S.maxSteps;
   log('run', {
-    prompt: messages.findLast(typed)?._display, model: S.model, version: chrome.runtime.getManifest().version,
+    prompt: messages.findLast(typed)?._display, model: S.model, backend: S.backend, version: chrome.runtime.getManifest().version,
+    consult: consultCfg ? { backend: S.consult.backend, model: ci.model, effort: consultCfg.effort, maxCalls: ci.max } : null,
     settings: { reasoning: S.reasoning, resolvedReasoning: effort, fast: S.fast, trusted: S.trusted, overlay: S.overlay, mode: S.mode, maxSteps: S.unlimited ? 'unlimited' : S.maxSteps },
   });
   const nudge = (text) => { messages.push({ role: 'user', content: text, _hidden: true }); nudges--; };
@@ -664,6 +938,20 @@ async function run() {
 
   try {
     for (let i = 0; i < limit; i++) {
+      if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
+      // Something the user typed while the agent worked: it goes in now, as
+      // their own message, so the next step already follows it.
+      if (steerQueue.length) {
+        const said = steerQueue.splice(0).join('\n\n');
+        paintQueue();
+        messages.push({ role: 'user', _display: said, _steer: true,
+          content: said + rulesBlock(chatRules) + '\n\n<context>Sent while you were working. Adjust to it from your next action; where it conflicts with the earlier request, it wins.</context>' });
+        log('steer', { round: i, chars: said.length });
+        userBubble(said);
+        turn = new Turn();
+        follow(true);
+        saveThread();
+      }
       turn.waiting(i === 0 ? 'Thinking' : 'Working');
       // Offer a site's tools once its page is open (and keep them for the rest of the chat).
       for (const p of packsForUrl((await currentTabInfo())?.url)) chatPacks.add(p.id);
@@ -699,33 +987,40 @@ async function run() {
           return;
         }
         if (failed) {
-          results[k] = { role: 'tool', tool_call_id: tc.id, content: `Skipped: ${failed} failed earlier in this response, so this call did not run.`, _label: 'Skipped', _ok: false };
+          results[k] = { role: 'tool', tool_call_id: tc.id, content: `Skipped: ${failed}, so this call did not run.`, _label: 'Skipped', _ok: false };
           sv.done(false, { label: 'Skipped' });
           return;
         }
         const args = parseArgs(tc.function.arguments);
         sv.label(preLabel(name, args || {}), args);
+        watch.start(name, args);
         acting++;
         activity.set('act', preLabel(name, args || {}), icon(name, args || {}));
         agent.label = pageLabel(name, args || {});
         const s0 = performance.now();
-        let content, label, ok = true, image, imageText, metrics;
+        let content, label, ok = true, image, imageText, metrics, preview;
         try {
           if (!args) {
             throw new Error(`Invalid JSON arguments: ${tc.function.arguments?.slice(0, 200)}` +
               (cutOff ? ' — your response hit the output token limit mid-call. Send long content in smaller pieces.' : ''));
           }
-          const r = await exec(name, args);
-          content = r.text; label = r.label; image = r.image; imageText = r.imageText; metrics = r.metrics;
+          const r = await exec(name, args, { onProgress: (p) => sv.stream?.(p), view: viewSlot(k) });
+          content = r.text; label = r.label; image = r.image; imageText = r.imageText; metrics = r.metrics; preview = r.preview;
         } catch (e) {
-          ok = false;
-          failed = name;
-          content = `Error: ${e.message}`;
-          label = `${preLabel(name, args || {})} — failed`;
-          image = e.image; imageText = e.imageText; metrics = e.metrics;
+          // A confirm or prompt the action opened: not a failure, but the page is
+          // frozen until it is answered, so the rest of the plan waits too.
+          const dialog = e.code === 'DIALOG_OPEN' && !signal.aborted;
+          ok = dialog;
+          failed = dialog ? 'a page dialog opened earlier in this response' : `${name} failed earlier in this response`;
+          content = signal.aborted ? 'Cancelled: the user stopped the agent.' : dialog ? e.message : `Error: ${e.message}`;
+          label = signal.aborted ? 'Cancelled' : dialog ? `${preLabel(name, args || {})} — page opened a ${e.dialog?.type === 'beforeunload' ? 'leave-page' : e.dialog?.type || ''} dialog` : `${preLabel(name, args || {})} — failed`;
+          image = e.image; imageText = e.imageText; metrics = e.metrics; preview = e.preview;
         }
         const ms = performance.now() - s0;
-        sv.done(ok, { label, args, result: content, ms, image });
+        // The expert's bill, kept apart from the main model's, shows up as soon as it lands.
+        if (name === 'consult' && consultCfg && live) { live.consult = { ...consultCfg.stats }; paintTotals(); }
+        // The step shows the clean capture; the model gets the one with coordinate aids.
+        sv.done(ok, { label, args, result: content, ms, image: preview || image });
         if (!--acting) activity.set('wait', waitingOn());
         // Same call, same result, again: the model is stuck in a loop. Say so (to the
         // model only) so it changes approach instead of burning rounds.
@@ -739,6 +1034,7 @@ async function run() {
             ? `\n\nNote: ${name} failed ${same + 1} times with these exact arguments. Fix the missing/invalid parameter or switch approach instead of repeating the same call.`
             : `\n\nNote: this is call number ${same + 1} of ${name} with these exact arguments and the same result. Repeating it won't help: take a different approach (another element, find, scroll, keyboard, run_js, or another route to the goal).`;
         }
+        if (name === 'checklist' && ok) checklistLive = true;
         if (name === 'checklist' && ok && (args?.set || args?.done?.length || args?.failed?.length)) Object.assign(grind, { keys: 0, drags: 0, js: 0, next: {} });
         if (name === 'key' && args?.keys) grind.keys += globalThis.TuffKeys.parse(String(args.keys)).reduce((n, k) => n + (k.text ? 0 : k.n), 0);
         if (name === 'drag' && /nothing moved|did not move/.test(content)) grind.drags++;
@@ -755,6 +1051,11 @@ async function run() {
         if (pack?.finalCheck === name) lastRead = seq;
         else if (pack && ok) lastEdit = seq;
         const tab = agent.tabId != null ? await chrome.tabs.get(agent.tabId).catch(() => null) : null;
+        const stall = watch.finish({ name, args, ok, text: content, page: tab?.url, heading: lastHeading });
+        if (stall) showStuck(stall);
+        else if (watch.changed) hideStuck();
+        const advice = watch.advice();
+        if (advice) { said += advice; log('stall', { kind: stall?.kind || 'slow', round: steps }); }
         log('tool', {
           name, args: args ?? tc.function.arguments, ok, ms: Math.round(ms), label, url: tab?.url, ...metrics,
           result: content.length > 4000 ? content.slice(0, 4000) + `…[${content.length} chars]` : content,
@@ -764,23 +1065,54 @@ async function run() {
         steps++;
       };
 
+      // Where this round's k-th result will sit among the run's tool results, and
+      // the oldest result a snapshot delta in it may lean on (visual.js deltaFloor).
+      function viewSlot(k) {
+        const lastUser = messages.findLastIndex((m) => typed(m) && !m._steer);
+        let done = 0, before = 0;
+        messages.forEach((m, j) => { if (m.role === 'tool') { done++; if (j < lastUser) before++; } });
+        const ordinal = done + k;
+        return { ordinal, floor: deltaFloor(ordinal, squeeze, before) };
+      }
+
       // One model call, retried on rate limits, provider errors, dropped or stalled
       // streams, empty replies and context overflow (with a tighter history).
       let res, resumed = false;
       for (let attempt = 0; ; attempt++) {
         let err = null;
+        const call = steerCall = new AbortController();
         try {
           res = await complete({
-            apiKey: S.apiKey, body: requestBody(effort), signal,
+            backend: be, body: requestBody(effort), signal: AbortSignal.any ? AbortSignal.any([signal, call.signal]) : signal,
             onText: (s) => view.text(s), onReasoning: (r) => view.reasoning(r), onToolStart: (idx, name) => view.toolStart(idx, name),
             onToolReady: (idx, tc) => { calls[idx] = tc; pump(false); },
           });
           const u = res.usage;
-          if (u) { cost += u.cost || 0; tokens += u.total_tokens || 0; live.cost = cost; live.tokens = tokens; paintTotals(); }
+          if (u) {
+            const c = usageCost(u, price, { anthropic: be.kind === 'anthropic' });
+            cost += c.cost; tokens += u.total_tokens || 0; if (c.estimated) estimated = true;
+            usage.input += u.prompt_tokens || 0; usage.cached += u.cached_tokens || 0; usage.output += u.completion_tokens || 0;
+            usage.reasoning += +(u.completion_tokens_details?.reasoning_tokens ?? u.reasoning_tokens ?? 0) || 0;
+            live.cost = cost; live.tokens = tokens; paintTotals();
+          }
           const m = res.msg;
           if (m.content?.trim() || m.tool_calls?.length || signal.aborted) break;
           err = Object.assign(new Error('The model sent an empty reply'), { retriable: true });
         } catch (e) { err = e; }
+        finally { if (steerCall === call) steerCall = null; }
+        if (call.signal.aborted && !signal.aborted) {
+          // "Send now": drop this reply and start the next round with the
+          // user's message. Actions that already started finish and are kept.
+          if (started) {
+            await chain;
+            const partial = err?.partial || { role: 'assistant', content: '' };
+            partial.tool_calls = calls.slice(0, started);
+            messages.push(partial, ...results.slice(0, started));
+          } else view.discard();
+          log('steer', { round: i, interrupted: true, kept: started });
+          resumed = true;
+          break;
+        }
         if (started) {
           // Some actions already ran: keep history consistent with what happened,
           // then let the model pick up from those results in the next round.
@@ -794,9 +1126,9 @@ async function run() {
           break;
         }
         if (signal.aborted) throw err;
-        const anthropicCache = cacheTail && /^400\b/.test(err.message) && /cache/i.test(err.message) && S.model.includes('anthropic/');
+        const anthropicCache = cacheTail && /^400\b/.test(err.message) && /cache/i.test(err.message) && cachesPrompts();
         if (anthropicCache) cacheTail = false;
-        else if (err.overflow && squeeze < MAX_SQUEEZE) squeeze++;
+        else if (err.overflow && squeeze < MAX_SQUEEZE) { squeeze++; resetSnapshots(); }
         else if (!err.retriable || attempt >= RETRIES || recoveries-- <= 0) throw err;
         const wait = anthropicCache || err.overflow ? 0
           : err.retryAfter ? Math.min(err.retryAfter * 1000, 30000) : Math.min(1000 * 2 ** attempt, 16000) * (0.75 + Math.random() / 2);
@@ -812,7 +1144,7 @@ async function run() {
       const { msg, usage, finish, ttft, ms: llmMs, provider, genId, model: resolvedModel } = res;
       cutOff = finish === 'length';
       log('llm', {
-        round: i, requested_model: S.model, model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze,
+        round: i, backend: S.backend, requested_model: S.model, model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze,
         text: msg.content || '', toolCalls: (msg.tool_calls || []).map((tc) => tc.function.name),
       });
       view.finish(msg);
@@ -827,16 +1159,27 @@ async function run() {
       const heading = headings.at(-1) || lastHeading;
       if (heading && lastHeading && heading !== lastHeading) perceptionProbes = 0;
       const hasSurface = images.length > 0 || /\] (?:canvas|svg)\b/i.test(resultText);
-      const nextEffort = escalateReasoning(effort, S.reasoning, { heading, prevHeading: lastHeading, visual: hasSurface, probes: perceptionProbes });
+      const nextEffort = escalateReasoning(effort, S.reasoning, { heading, prevHeading: lastHeading, visual: hasSurface, probes: perceptionProbes, base: baseEffort });
       if (nextEffort !== effort) {
         log('reasoning', { from: effort, to: nextEffort, heading, probes: perceptionProbes });
         effort = nextEffort;
       }
       lastHeading = heading;
+      // The run moved to a site with notes it hasn't been given yet: add them to
+      // the newest result, where the model reads next.
+      if (results.length) {
+        const url = (await currentTabInfo())?.url;
+        const mem = memoryNow(url);
+        if (mem) {
+          results[results.length - 1].content += mem.text;
+          log('memory', { host: hostOfUrl(url), ids: mem.ids, chars: mem.used, round: i });
+          turn.notice(`Memory: ${mem.ids.length} note${mem.ids.length === 1 ? '' : 's'} for ${hostOfUrl(url)}`);
+        }
+      }
       // Every 20 rounds, the request again, at the end of the newest message (the
       // cached prefix stays put): long runs drift away from what was asked.
       if (i && i % 20 === 0 && results.length) {
-        const open = openChecklist();
+        const open = openItems();
         results[results.length - 1].content += `\n\nReminder of the task: "${task.length > 800 ? task.slice(0, 799) + '…' : task}"` +
           (open.length ? `\nOpen checklist items: ${open.map((x) => `${x.id}: ${x.text}`).join('; ')}` : '');
       }
@@ -850,7 +1193,7 @@ async function run() {
         }
         // Quitting with requirements still open is the usual way long tasks fail.
         // Once per set of open items: a second stop on the same ones is deliberate.
-        const open = openChecklist();
+        const open = openItems();
         const openIds = open.map((x) => x.id).join(',');
         if (open.length && nudges > 0 && openIds !== nudgedFor) {
           nudgedFor = openIds;
@@ -897,17 +1240,24 @@ async function run() {
     turn.clearWait();
     hitLimit = false;
     if (e.name === 'AbortError' || signal.aborted) { stopped = true; turn.notice('Stopped.'); }
-    else { log('error', { message: e.message, status: e.status, stack: e.stack }); turn.error(e.message, () => run(), e.status); }
+    else { errored = true; log('error', { message: e.message, status: e.status, stack: e.stack }); turn.error(e.message, () => run(), e.status); }
   } finally {
-    log('end', { steps, ms: Math.round(performance.now() - t0), cost, tokens, stopped, hitLimit, tasks: summarizeRun(chatLog.slice(logStart)) });
+    const consult = consultCfg && consultCfg.stats.calls ? { ...consultCfg.stats, ms: Math.round(consultCfg.stats.ms), estimated: !!consultCfg.stats.estimated || undefined } : null;
+    log('end', { steps, ms: Math.round(performance.now() - t0), cost, tokens, estimated: estimated || undefined, consult, stopped, hitLimit, error: errored || undefined, effort, tasks: summarizeRun(chatLog.slice(logStart)) });
+    agent.consult = null;
+    agent.approve = null;
+    runSpec = null;
     liveTotals(false);
+    clearInterval(slowTick);
+    hideStuck();
     running = false;
     ctrl = null;
     document.body.classList.remove('running');
     activity.stop();
     updateSend();
-    const meta = { steps, ms: performance.now() - t0, cost, tokens };
+    const meta = { steps, ms: performance.now() - t0, cost, tokens, est: estimated || undefined, consult: consult || undefined };
     turn.meta(meta);
+    recordStats({ ...meta, usage });
     field.at($('#composer'), stopped ? 'ok' : 'done');
     if (lastAssistant) lastAssistant._meta = meta;
     await saveThread();
@@ -925,6 +1275,14 @@ async function run() {
     paintMode();
     refreshTab();
     ended();
+    // Typed while it worked but never delivered: send it as the next request,
+    // or, after a stop, hand it back to the composer.
+    if (steerQueue.length) {
+      const left = steerQueue.splice(0).join('\n\n');
+      paintQueue();
+      if (stopped) { input.value = input.value.trim() ? `${left}\n${input.value}` : left; autosize(); updateSend(); }
+      else send(left);
+    }
   }
 }
 
@@ -936,7 +1294,74 @@ async function halt() { if (running) { stop(); await runEnded; } }
 const input = $('#input');
 const sendBtn = $('#sendBtn');
 function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 180) + 'px'; }
-function updateSend() { sendBtn.disabled = !running && !input.value.trim(); sendBtn.title = running ? 'Stop (Esc)' : 'Send (⏎)'; }
+function updateSend() {
+  const has = !!input.value.trim();
+  const steer = running && has;
+  sendBtn.disabled = !running && !has;
+  sendBtn.classList.toggle('steer', steer);
+  sendBtn.title = steer ? 'Add to the run (⏎)' : running ? 'Stop (Esc)' : 'Send (⏎)';
+  input.placeholder = running ? 'Steer: type to redirect the agent' : 'Tell it what to do';
+}
+// ── Approve / Deny for an irreversible action (Settings › Agent) ──
+function askApproval(turn, { action, site }, signal) {
+  return new Promise((resolve) => {
+    const card = el('div', 'approve-card', `<div class="ap-text"><b>${fa('hand')}Approve this action?</b><span></span><small></small></div>
+      <div class="ap-acts"><button type="button" class="btn ghost sm ap-deny">Deny</button><button type="button" class="btn sm ap-ok">Approve</button></div>`);
+    card.querySelector('span').textContent = action;
+    card.querySelector('small').textContent = site ? `on ${site}` : '';
+    const done = (ok) => {
+      signal.removeEventListener('abort', onAbort);
+      card.classList.add(ok ? 'approved' : 'denied');
+      card.querySelector('.ap-acts').innerHTML = `<span class="ap-state">${ok ? 'Approved' : 'Denied'}</span>`;
+      resolve(ok);
+    };
+    const onAbort = () => done(false);
+    signal.addEventListener('abort', onAbort, { once: true });
+    card.querySelector('.ap-ok').onclick = () => done(true);
+    card.querySelector('.ap-deny').onclick = () => done(false);
+    turn.root.appendChild(card);
+    follow(true);
+    field.at(card, 'step');
+    card.querySelector('.ap-ok').focus();
+  });
+}
+
+// ── "Stuck?" row: a stall signal fired (stall.js) ──
+function showStuck(signal) {
+  const row = $('#stuck');
+  if (!row || !running) return;
+  row.querySelector('.s-text').textContent = signal.text;
+  if (row.hidden) { row.hidden = false; field.at(row, 'fail'); }
+}
+function hideStuck() { const row = $('#stuck'); if (row) row.hidden = true; }
+$('#stuck .s-stop').onclick = () => stop();
+$('#stuck .s-steer').onclick = () => { hideStuck(); input.focus(); };
+$('#stuck .s-drop').onclick = hideStuck;
+
+// ── Steering: messages typed while the agent works ──
+function paintQueue() {
+  const box = $('#queued');
+  if (!box) return;
+  box.hidden = !steerQueue.length;
+  box.querySelector('.q-text').textContent = steerQueue.join(' · ');
+}
+function queueSteer(text) {
+  steerQueue.push(text.trim());
+  paintQueue();
+  field.at($('#queued'), 'send');
+}
+// Deliver the queued message now: stops the model reply being written, if any.
+function steerNow() {
+  if (!steerQueue.length) return;
+  if (steerCall && !steerCall.signal.aborted) steerCall.abort();
+}
+$('#queued .q-now').onclick = steerNow;
+$('#queued .q-drop').onclick = () => {
+  const back = steerQueue.splice(0).join('\n\n');
+  paintQueue();
+  if (!input.value.trim()) { input.value = back; autosize(); updateSend(); }
+  input.focus();
+};
 input.addEventListener('input', () => { autosize(); updateSend(); recall.i = -1; });
 
 // ↑ / ↓ in an empty composer (or at its first / last line) steps through earlier prompts.
@@ -970,17 +1395,20 @@ input.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    if (!running) submit();
+    submit();
   }
 });
 function submit() {
   const v = input.value;
-  if (!v.trim()) return;
+  // Enter on an empty composer with a message queued: deliver it now.
+  if (!v.trim()) { if (running) steerNow(); return; }
+  if (slashCommand(v)) { input.value = ''; autosize(); updateSend(); return; }
+  if (running) { input.value = ''; autosize(); updateSend(); queueSteer(v); return; }
   input.value = '';
   autosize(); updateSend();
   send(v);
 }
-sendBtn.onclick = () => (running ? stop() : submit());
+sendBtn.onclick = () => (running && !input.value.trim() ? stop() : submit());
 document.querySelectorAll('.sugg').forEach((b) => { b.onclick = () => send(b.dataset.prompt); });
 
 document.addEventListener('keydown', (e) => {
@@ -1155,49 +1583,136 @@ function openSheet(id) {
   s.setAttribute('aria-hidden', 'false');
 }
 function closeSheets(silent) {
+  const fromProviders = $('#providers').classList.contains('show');
   document.querySelectorAll('.sheet.show').forEach((s) => { s.classList.remove('show'); s.setAttribute('aria-hidden', 'true'); });
-  if (!silent) { scrim.classList.remove('show'); input.focus(); }
+  if (!silent) {
+    scrim.classList.remove('show');
+    if (fromProviders && !anyConnected()) showOnboard(); else input.focus();
+  }
 }
 scrim.onclick = () => closeSheets();
 
-// Model picker
+// Model picker. One sheet picks two things: the main model (role "main") and the
+// expert the consult tool asks (role "consult"). Each can sit on any connected provider.
 const pickQ = $('#pickQ');
 const pickList = $('#pickList');
 let kbIndex = -1;
-const price = (p) => (p === 0 ? 'free' : p * 1e6 < 0.1 ? `$${(p * 1e6).toFixed(3)}` : `$${(p * 1e6).toFixed(2)}`);
+const pick = { role: 'main', backend: OPENROUTER };
+const roleModel = () => (pick.role === 'consult' ? { backend: S.consult.backend, model: S.consult.model } : { backend: S.backend, model: S.model });
+const price = (p) => (p == null ? '—' : p === 0 ? 'free' : p * 1e6 < 0.1 ? `$${(p * 1e6).toFixed(3)}` : `$${(p * 1e6).toFixed(2)}`);
 const ctxFmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : `${Math.round(n / 1000)}K`);
+const shortName = (id) => BACKENDS[id].name.replace(/ \(.*\)$/, '').replace(/ endpoint$/, '');
 
-function modelRow(m) {
-  const b = el('button', 'pick' + (m.id === S.model ? ' sel' : ''));
-  b.innerHTML = `<span class="pav">${esc(m.provider.slice(0, 2))}</span>
-    <span class="pmain"><div class="pname">${esc(m.name)}</div><div class="pid">${esc(m.id)}</div></span>
-    <span class="pside"><div class="badges">${m.vision ? '<span class="badge">vision</span>' : ''}${m.ctx ? `<span class="badge">${ctxFmt(m.ctx)}</span>` : ''}</div><div>${price(m.pin)} · ${price(m.pout)}</div></span>`;
-  b.onclick = () => chooseModel(m.id);
+// What each direct provider says it offers, fetched when its tab first opens and kept six hours.
+const backendModels = {};
+async function loadBackendModels(id, force = false) {
+  const st = (backendModels[id] ||= {});
+  if (st.loading) return;
+  if (!st.list) {
+    const got = (await chrome.storage.local.get('bm:' + id))['bm:' + id];
+    if (got?.list) { st.list = got.list; st.at = got.at; }
+  }
+  if (st.list && !force && Date.now() - st.at < 6 * 3600e3) return;
+  st.loading = true;
+  st.error = '';
+  const repaint = () => { if (pick.backend === id && $('#picker').classList.contains('show')) renderPicker(); };
+  repaint();
+  try {
+    st.list = await listBackendModels(backendOf(id, S));
+    st.at = Date.now();
+    chrome.storage.local.set({ ['bm:' + id]: { at: st.at, list: st.list } }).catch(() => {});
+  } catch (e) { st.error = e.message; }
+  st.loading = false;
+  repaint();
+}
+
+function modelRow(backend, m) {
+  const cur = roleModel();
+  const info = backend === OPENROUTER ? m : catalogMatch(models, m.id);
+  const p = backend === OPENROUTER ? { in: m.pin, out: m.pout } : priceOf(backend, m.id);
+  const name = backend === OPENROUTER ? m.name : info?.name || m.name || m.id;
+  const b = el('button', 'pick' + (cur.backend === backend && cur.model === m.id ? ' sel' : ''));
+  b.innerHTML = `<span class="pav">${providerIcon(m.id)}</span>
+    <span class="pmain"><div class="pname">${esc(name)}</div><div class="pid">${esc(m.id)}</div></span>
+    <span class="pside"><div class="badges">${info?.vision ? '<span class="badge">vision</span>' : ''}${info?.ctx ? `<span class="badge">${ctxFmt(info.ctx)}</span>` : ''}</div><div>${p ? `${price(p.in)} · ${price(p.out)}` : 'no price'}</div></span>`;
+  b.onclick = () => chooseModel(backend, m.id);
   return b;
 }
 
+function renderBackendTabs() {
+  const box = $('#pickBackends');
+  box.innerHTML = '';
+  for (const id of BACKEND_IDS.filter(isConnected)) {
+    const b = el('button', 'chip' + (id === pick.backend ? ' on' : ''), `<span class="chip-ic">${providerIcon(id)}</span><span>${esc(shortName(id))}</span>`);
+    b.type = 'button';
+    b.onclick = () => {
+      pick.backend = id;
+      pickQ.value = '';
+      renderPicker();
+      pickList.scrollTop = 0;
+      if (id !== OPENROUTER) loadBackendModels(id);
+    };
+    box.appendChild(b);
+  }
+  const add = el('button', 'chip add', `${fa('plus')}<span>Provider</span>`);
+  add.type = 'button';
+  add.title = 'Connect another provider';
+  add.onclick = () => openProviders();
+  box.appendChild(add);
+}
+
 function renderPicker() {
-  const q = pickQ.value.trim().toLowerCase();
+  if (!isConnected(pick.backend)) pick.backend = BACKEND_IDS.find(isConnected) || OPENROUTER;
+  const bid = pick.backend;
+  const q = pickQ.value.trim();
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
   pickList.innerHTML = '';
   kbIndex = -1;
-  if (!models.length) { pickList.appendChild(el('div', 'pick-empty', 'Loading models…')); return; }
-  const terms = q.split(/\s+/).filter(Boolean);
-  const match = (m) => terms.every((t) => (m.id + ' ' + m.name).toLowerCase().includes(t));
+  renderBackendTabs();
+  pickQ.placeholder = bid === OPENROUTER ? 'Search 300+ models…' : 'Search, or type a model id…';
   const sec = (title, list) => {
     if (!list.length) return;
     pickList.appendChild(el('div', 'pick-sec', title));
-    list.forEach((m) => pickList.appendChild(modelRow(m)));
+    list.forEach((m) => pickList.appendChild(modelRow(bid, m)));
   };
+  const match = (m) => terms.every((t) => (m.id + ' ' + (m.name || '')).toLowerCase().includes(t));
+  const st = backendModels[bid] || {};
+  const all = bid === OPENROUTER ? models : st.list || [];
+  if (bid === OPENROUTER && !models.length) { pickList.appendChild(el('div', 'pick-empty', 'Loading models…')); return; }
+  if (bid !== OPENROUTER) {
+    if (st.loading && !all.length) pickList.appendChild(el('div', 'pick-empty', `Loading ${esc(shortName(bid))} models…`));
+    else if (st.error) {
+      const e = pickList.appendChild(el('div', 'pick-empty', `${esc(st.error)}<br>Type a model id above to use it anyway.`));
+      e.style.lineHeight = '1.6';
+    }
+  }
   if (!q) {
-    const recent = S.recent.map((id) => modelInfo(id)).filter(Boolean);
-    const featured = FEATURED.map((id) => modelInfo(id)).filter((m) => m && !S.recent.includes(m.id));
-    sec('Recent', recent);
-    sec('Fast & capable', featured);
-    sec('All models', [...models].sort((a, b) => b.created - a.created));
-  } else {
-    const hits = models.filter(match).sort((a, b) => b.created - a.created);
-    if (!hits.length) pickList.appendChild(el('div', 'pick-empty', `No models match “${esc(q)}”`));
-    sec(`${hits.length} result${hits.length === 1 ? '' : 's'}`, hits);
+    if (bid === OPENROUTER) {
+      const taken = (id) => PINNED.includes(id);
+      const recents = S.recent.map(parseRef).filter((r) => r.backend === OPENROUTER).map((r) => r.model);
+      sec('Pinned', PINNED.map((id) => models.find((m) => m.id === id)).filter(Boolean));
+      sec('Recent', recents.filter((id) => !taken(id)).map((id) => models.find((m) => m.id === id)).filter(Boolean));
+      sec('Fast & capable', FEATURED.map((id) => models.find((m) => m.id === id)).filter((m) => m && !taken(m.id) && !recents.includes(m.id)));
+      sec('All models', [...models].sort((a, b) => b.created - a.created));
+    } else {
+      const byId = new Map(all.map((m) => [m.id, m]));
+      const mk = (id) => byId.get(id) || { id, name: id };
+      const suggested = (BACKENDS[bid].suggest || []).filter((id) => !all.length || byId.has(id));
+      const recents = S.recent.map(parseRef).filter((r) => r.backend === bid).map((r) => r.model).filter((id) => !suggested.includes(id));
+      sec('Suggested', suggested.map(mk));
+      sec('Recent', recents.map(mk));
+      sec('All models', all);
+    }
+    return;
+  }
+  const hits = all.filter(match).sort((a, b) => (b.created || 0) - (a.created || 0));
+  if (bid === OPENROUTER && !hits.length) pickList.appendChild(el('div', 'pick-empty', `No models match “${esc(q)}”`));
+  sec(`${hits.length} result${hits.length === 1 ? '' : 's'}`, hits);
+  // Direct providers: any id the list leaves out can still be typed in.
+  if (bid !== OPENROUTER && !hits.some((m) => m.id.toLowerCase() === q.toLowerCase())) {
+    const b = el('button', 'pick', `<span class="pav">${fa('keyboard')}</span><span class="pmain"><div class="pname">Use “${esc(q)}”</div><div class="pid">Model id on ${esc(BACKENDS[bid].name)}</div></span>`);
+    b.onclick = () => chooseModel(bid, q);
+    pickList.appendChild(b);
   }
 }
 pickQ.addEventListener('input', renderPicker);
@@ -1216,37 +1731,98 @@ pickQ.addEventListener('keydown', (e) => {
   }
 });
 
-function chooseModel(id) {
-  S.model = id;
-  S.recent = [id, ...S.recent.filter((x) => x !== id)].slice(0, 5);
+const EFFORT_LABEL = { auto: 'Auto', off: 'Off', minimal: 'Min', low: 'Low', medium: 'Med', high: 'High', xhigh: 'XHigh', max: 'Max' };
+const EFFORT_NAME = { auto: 'Auto', off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+// The levels a model offers (OpenRouter lists them), Off shown but disabled when
+// it can't stop reasoning. Unknown models, and the expert, get the classic three.
+function effortChoices(info, role = 'main') {
+  if (role === 'consult' || !info?.efforts?.length) return [['auto'], ['low'], ['medium'], ['high']];
+  const list = info.efforts.map((e) => (e === 'none' ? 'off' : e));
+  const off = list.includes('off') && !info.mandatory;
+  return [['auto'], ['off', !off], ...['minimal', 'low', 'medium', 'high', 'xhigh', 'max'].filter((l) => list.includes(l)).map((l) => [l])];
+}
+function paintEffort() {
+  const info = pick.role === 'consult' ? infoFor(S.consult.backend, S.consult.model) : modelInfo();
+  const cur = pick.role === 'consult' ? S.consult.effort : S.reasoning;
+  // A level this model doesn't take is sent as its nearest one; show that one.
+  const shown = cur === 'auto' || pick.role === 'consult' ? cur : fitEffort(cur, info || {}) || cur;
+  const tag = $('#effortTag');
+  if (tag) tag.textContent = EFFORT_LABEL[S.reasoning === 'auto' ? 'auto' : fitEffort(S.reasoning, modelInfo() || {}) || S.reasoning] || 'Auto';
+  const seg = $('#pickEffort');
+  const choices = effortChoices(info, pick.role);
+  seg.style.setProperty('--n', choices.length);
+  seg.innerHTML = '';
+  for (const [level, disabled] of choices) {
+    const b = el('button', level === shown ? 'on' : '', EFFORT_LABEL[level]);
+    b.type = 'button';
+    b.dataset.effort = level;
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', String(level === shown));
+    b.title = disabled ? 'This model always reasons, so it can’t be turned off' : EFFORT_NAME[level];
+    b.disabled = !!disabled;
+    b.onclick = () => {
+      if (pick.role === 'consult') S.consult = { ...S.consult, effort: level };
+      else S.reasoning = level;
+      save(); paintEffort(); paintConsult();
+    };
+    seg.appendChild(b);
+  }
+  const sel = $('#setReasoning');
+  if (sel) {
+    const main = effortChoices(modelInfo());
+    const val = S.reasoning === 'auto' ? 'auto' : fitEffort(S.reasoning, modelInfo() || {}) || S.reasoning;
+    sel.innerHTML = main.map(([l, off]) => `<option value="${l}"${off ? ' disabled' : ''}>${EFFORT_NAME[l]}</option>`).join('');
+    if (!main.some(([l]) => l === val)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(val)}">${esc(EFFORT_NAME[val] || val)}</option>`);
+    sel.value = val;
+  }
+}
+
+function chooseModel(backend, id) {
+  const ref = modelRef(backend, id);
+  if (pick.role === 'consult') S.consult = { ...S.consult, backend, model: id };
+  else { S.backend = backend; S.model = id; }
+  S.recent = [ref, ...S.recent.filter((x) => x !== ref)].slice(0, 8);
   save();
   paintModel();
   closeSheets();
 }
 function paintModel() {
   const m = modelInfo();
+  $('#modelIcon').innerHTML = providerIcon(S.model);
   $('#modelName').textContent = m?.name || S.model.split('/').pop();
-  $('#modelBtn').title = S.model;
-  $('#setModel').textContent = S.model;
+  const where = S.backend === OPENROUTER ? '' : `${BACKENDS[S.backend].name} · `;
+  $('#modelBtn').title = `${where}${S.model} · Reasoning: ${S.reasoning}`;
+  $('#setModel').textContent = `${where}${S.model}`;
+  $('#setModelIcon').innerHTML = providerIcon(S.model);
+  paintEffort();
+  paintConsult();
 }
-function openPicker() {
+function openPicker(role = 'main') {
+  pick.role = role === 'consult' ? 'consult' : 'main';
+  const cur = roleModel();
+  pick.backend = isConnected(cur.backend) ? cur.backend : BACKEND_IDS.find(isConnected) || OPENROUTER;
   openSheet('#picker');
   pickQ.value = '';
+  $('#pickTitle').textContent = pick.role === 'consult' ? 'Expert model for hard questions' : 'Main model';
+  paintEffort();
   renderPicker();
   pickList.scrollTop = 0;
+  if (pick.backend !== OPENROUTER) loadBackendModels(pick.backend);
   setTimeout(() => pickQ.focus(), 60);
 }
-$('#modelBtn').onclick = openPicker;
-$('#setModelBtn').onclick = openPicker;
+$('#modelBtn').onclick = () => openPicker('main');
+$('#setModelBtn').onclick = () => openPicker('main');
 
 async function loadModels() {
   const { modelCache } = await chrome.storage.local.get('modelCache');
+  // v2 added cache-read and cache-write prices, v3 each model's reasoning levels.
   if (modelCache?.list?.length) { models = modelCache.list; paintModel(); }
-  if (!modelCache || Date.now() - modelCache.at > 6 * 3600e3) {
+  if (!modelCache || modelCache.v !== 3 || Date.now() - modelCache.at > 6 * 3600e3) {
     try {
       models = await listModels();
-      chrome.storage.local.set({ modelCache: { at: Date.now(), list: models } });
+      chrome.storage.local.set({ modelCache: { at: Date.now(), v: 3, list: models } });
       paintModel();
+      paintPrices();
       if ($('#picker').classList.contains('show')) renderPicker();
     } catch {}
   }
@@ -1308,7 +1884,7 @@ async function renderHistory() {
     row.innerHTML = `<button class="hmain"><div class="htitle"></div><div class="hsub"></div></button>
       <button class="hact" title="Export log">${DL}</button><button class="hact del" title="Delete">${TRASH}</button>`;
     row.querySelector('.htitle').innerHTML = marked(c.title, terms);
-    row.querySelector('.hsub').textContent = `${when(c.updated)} · ${c.model?.split('/').pop() || ''} · ${c.steps} step${c.steps === 1 ? '' : 's'}`;
+    row.querySelector('.hsub').innerHTML = `<span>${esc(when(c.updated))}</span><span>·</span><span class="hprov">${providerIcon(c.model)}<span>${esc(c.model?.split('/').pop() || '')}</span></span><span>·</span><span>${c.steps} step${c.steps === 1 ? '' : 's'}</span>`;
     row.querySelector('.hmain').onclick = () => openChat(c.id);
     row.querySelector('.hact').onclick = () => exportChats([c.id]);
     const del = row.querySelector('.del');
@@ -1358,7 +1934,8 @@ async function exportChats(ids) {
   const got = await chrome.storage.local.get(keys);
   const chats = keys.map((k) => got[k]).filter(Boolean);
   if (!chats.length) return toast('Nothing to export');
-  const { apiKey, recent, ...settings } = S;
+  // Keys never leave the device: neither the provider keys nor a legacy apiKey go into the export.
+  const { keys: providerKeys, apiKey, recent, ...settings } = S;
   const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-');
   const slug = ids.length === 1 ? chats[0].title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'chat' : `${chats.length}-chats`;
   download(`tuffagent-${slug}-${stamp}.json`, {
@@ -1388,29 +1965,50 @@ $('#exportAll').onclick = async () => {
 
 // Settings
 function openSettings() {
-  $('#setReasoning').value = S.reasoning;
   $('#setFast').checked = S.fast;
   $('#setSingleTab').checked = isSingleTab();
   $('#setOverlay').checked = S.overlay;
+  $('#setTechnical').checked = S.technical;
   $('#setTrusted').checked = S.trusted;
+  $('#setConfirm').checked = !!S.confirm;
   $('#setTrusted').closest('.set-row').style.display = CAN_DEBUG ? '' : 'none';
   $('#setSteps').value = S.maxSteps;
   $('#setUnlimited').checked = S.unlimited;
   $('#stepsRow').classList.toggle('off', S.unlimited);
   $('#setInstr').value = S.instructions;
+  paintMemory();
   $('#setLoader').value = S.loader;
   $('#setTheme').value = S.theme;
   paintStorage();
-  $('#setKey').textContent = S.apiKey ? `${S.apiKey.slice(0, 10)}…${S.apiKey.slice(-4)}` : '—';
+  paintProviderSummary();
   paintModel();
+  let cat = 'model';
+  try { cat = sessionStorage.getItem('setCat') || cat; } catch {}
+  setCat(cat);
   openSheet('#settings');
 }
 $('#settingsBtn').onclick = openSettings;
-$('#setReasoning').onchange = (e) => { S.reasoning = e.target.value; save(); };
+function setCat(cat) {
+  try { sessionStorage.setItem('setCat', cat); } catch {}
+  document.querySelectorAll('#setTabs .chip').forEach((b) => {
+    const on = b.dataset.cat === cat;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on);
+    // Scroll the tab row itself; scrollIntoView would also scroll the (overflow:hidden) app shell
+    // while the sheet is still translated off-screen, leaving the whole window shifted up.
+    if (on) { const t = $('#setTabs'); t.scrollLeft = Math.max(0, b.offsetLeft - (t.clientWidth - b.offsetWidth) / 2); }
+  });
+  document.querySelectorAll('#settings .set-pane').forEach((p) => { p.hidden = p.dataset.cat !== cat; });
+  $('#settings .set-body').scrollTop = 0;
+}
+$('#setTabs').onclick = (e) => { const b = e.target.closest('.chip'); if (b) setCat(b.dataset.cat); };
+$('#setReasoning').onchange = (e) => { S.reasoning = e.target.value; paintEffort(); save(); };
 $('#setFast').onchange = (e) => { S.fast = e.target.checked; save(); };
 $('#setSingleTab').onchange = (e) => { setMode(e.target.checked ? 'tab' : 'full'); };
 $('#setOverlay').onchange = (e) => { S.overlay = e.target.checked; save(); };
+$('#setTechnical').onchange = (e) => { S.technical = e.target.checked; save(); };
 $('#setTrusted').onchange = (e) => { S.trusted = e.target.checked; save(); };
+$('#setConfirm').onchange = (e) => { S.confirm = e.target.checked; save(); };
 $('#setSteps').onchange = (e) => { S.maxSteps = Math.max(1, Math.min(500, +e.target.value || DEFAULTS.maxSteps)); e.target.value = S.maxSteps; save(); };
 $('#setUnlimited').onchange = (e) => { S.unlimited = e.target.checked; $('#stepsRow').classList.toggle('off', S.unlimited); save(); };
 $('#setInstr').oninput = (e) => { S.instructions = e.target.value; save(); };
@@ -1420,6 +2018,224 @@ function paintTheme() {
   document.documentElement.dataset.theme = S.theme;
   field.rebuild();
 }
+
+// ── Memory: site notes ──
+// { id, sites, content, enabled, created } in chrome.storage.local "memory".
+let memory = [];
+// What memory has given the current run: note ids and characters used.
+let runMemory = null;
+const saveMemory = () => chrome.storage.local.set({ memory }).catch(() => {});
+async function loadMemory() {
+  const { memory: saved } = await chrome.storage.local.get('memory');
+  memory = Array.isArray(saved) ? saved : [];
+}
+function paintMemory() {
+  const box = $('#memList');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const m of memory) {
+    const row = el('div', 'mem' + (m.enabled === false ? ' off' : ''), `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div></div>
+      <input type="checkbox" class="switch" aria-label="Use this note"${m.enabled === false ? '' : ' checked'}><button type="button" class="mem-del" title="Delete note" aria-label="Delete note">${fa('trash-can')}</button>`);
+    row.querySelector('.mem-sites').textContent = m.sites.join(', ');
+    row.querySelector('.mem-text').textContent = m.content;
+    row.querySelector('.switch').onchange = (e) => { m.enabled = e.target.checked; row.classList.toggle('off', !m.enabled); saveMemory(); };
+    row.querySelector('.mem-del').onclick = () => { memory = memory.filter((x) => x !== m); saveMemory(); paintMemory(); toast('Note deleted'); };
+    box.appendChild(row);
+  }
+}
+$('#memText').oninput = (e) => { $('#memCount').textContent = `${e.target.value.length}/${MEMORY_MAX_CHARS}`; };
+$('#memForm').onsubmit = (e) => {
+  e.preventDefault();
+  const err = $('#memErr');
+  const r = memory.length >= MEMORY_MAX_ENTRIES ? { error: `At most ${MEMORY_MAX_ENTRIES} notes. Delete one first.` } : validateNote({ content: $('#memText').value, sites: $('#memSites').value });
+  err.textContent = r.error || '';
+  err.hidden = !r.error;
+  if (r.error) return;
+  memory = [...memory, { id: newId(), ...r.entry, enabled: true, created: Date.now() }];
+  saveMemory();
+  paintMemory();
+  $('#memText').value = ''; $('#memCount').textContent = `0/${MEMORY_MAX_CHARS}`;
+  toast('Note saved');
+};
+// Site notes for a URL not yet given to this run, within the run's budget.
+function memoryNow(url) {
+  if (!runMemory) return null;
+  const m = memoryFor(memory, url, { given: runMemory.given, budget: MEMORY_RUN_BUDGET - runMemory.used });
+  if (!m.text) return null;
+  m.ids.forEach((id) => runMemory.given.add(id));
+  runMemory.used += m.used;
+  return m;
+}
+
+// ── Expert consult ──
+function paintConsult() {
+  const c = S.consult;
+  const on = $('#setConsult');
+  if (!on) return;
+  on.checked = !!c.enabled;
+  $('#consultRows').classList.toggle('off', !c.enabled);
+  $('#setConsultIcon').innerHTML = providerIcon(c.model || c.backend);
+  const where = c.backend === OPENROUTER ? '' : `${BACKENDS[c.backend]?.name || c.backend} · `;
+  $('#setConsultModel').textContent = c.model ? `${where}${c.model}` : 'Not chosen';
+  $('#setConsultEffort').value = c.effort;
+  $('#setConsultMax').value = c.maxCalls;
+  const warn = $('#consultWarn');
+  warn.textContent = !c.enabled ? '' : !c.model ? 'Choose an expert model.' : !isConnected(c.backend) ? `${BACKENDS[c.backend]?.name} isn’t connected, so consult is off until it is.` : '';
+  warn.hidden = !warn.textContent;
+  paintPrices();
+}
+$('#setConsult').onchange = (e) => {
+  S.consult = { ...S.consult, enabled: e.target.checked };
+  if (S.consult.enabled && !isConnected(S.consult.backend)) {
+    // Land on the strongest model the connected providers can reach.
+    if (isConnected('anthropic')) S.consult = { ...S.consult, backend: 'anthropic', model: 'claude-sonnet-5-5' };
+    else if (isConnected(OPENROUTER)) S.consult = { ...S.consult, backend: OPENROUTER, model: 'anthropic/claude-sonnet-5.5' };
+    else if (!anyConnected()) { S.consult = { ...S.consult, enabled: false }; toast('Connect a provider first'); openProviders(); }
+  }
+  save();
+  paintConsult();
+};
+$('#setConsultModelBtn').onclick = () => openPicker('consult');
+$('#setConsultEffort').onchange = (e) => { S.consult = { ...S.consult, effort: e.target.value }; save(); paintEffort(); };
+$('#setConsultMax').onchange = (e) => {
+  const n = Math.max(1, Math.min(50, Math.round(+e.target.value) || DEFAULT_MAX_CALLS));
+  e.target.value = n;
+  S.consult = { ...S.consult, maxCalls: n };
+  save();
+};
+
+// Prices for models no catalog knows. OpenRouter reports its own cost, so only
+// direct providers get fields. Typed prices are USD per million tokens.
+function paintPrices() {
+  const box = $('#priceList');
+  if (!box) return;
+  box.innerHTML = '';
+  const rows = [['Main', S.backend, S.model]];
+  if (S.consult.enabled && S.consult.model) rows.push(['Expert', S.consult.backend, S.consult.model]);
+  const direct = rows.filter(([, b]) => b !== OPENROUTER);
+  $('#priceBox').hidden = !direct.length;
+  for (const [role, backend, model] of direct) {
+    const p = priceOf(backend, model);
+    const key = priceKey(backend, model);
+    const ov = S.prices[key];
+    const per = (v) => (v == null ? '' : +(v * 1e6).toFixed(4));
+    const note = ov ? 'Using your price.' : p ? 'From the catalog. Type a price to override.' : 'No price known: cost counts as $0 until you add one.';
+    const row = el('div', 'price-row', `<div class="price-name"><b>${esc(role)}</b><small>${esc(modelName(model, backend))}</small></div>
+      <label>in<input class="num pr-in" type="number" min="0" step="any" inputmode="decimal" placeholder="${p ? per(p.in) : '0.00'}" value="${ov ? ov[0] : ''}"></label>
+      <label>out<input class="num pr-out" type="number" min="0" step="any" inputmode="decimal" placeholder="${p ? per(p.out) : '0.00'}" value="${ov ? ov[1] : ''}"></label>
+      <small class="price-note">${esc(note)} USD per million tokens.</small>`);
+    const [pin, pout] = [row.querySelector('.pr-in'), row.querySelector('.pr-out')];
+    const commit = () => {
+      const a = pin.value.trim(), b = pout.value.trim();
+      const next = { ...S.prices };
+      if (a === '' && b === '') delete next[key];
+      else if (a !== '' && b !== '' && +a >= 0 && +b >= 0) next[key] = [+a, +b];
+      else return;
+      S.prices = next;
+      save();
+    };
+    pin.oninput = commit;
+    pout.oninput = commit;
+    box.appendChild(row);
+  }
+}
+
+// ── Providers ──
+function paintProviderSummary() {
+  const on = BACKEND_IDS.filter(isConnected);
+  $('#setProviders').textContent = on.length ? on.map(shortName).join(', ') : 'None connected';
+}
+function openProviders() {
+  $('#onboard').hidden = true;
+  renderProviders();
+  openSheet('#providers');
+}
+function renderProviders() {
+  const box = $('#provList');
+  const keep = box.scrollTop;
+  box.innerHTML = '';
+  for (const id of BACKEND_IDS) box.appendChild(providerCard(id));
+  box.scrollTop = keep;
+}
+function providerCard(id) {
+  const b = BACKENDS[id];
+  const on = isConnected(id);
+  const saved = S.keys[id];
+  const card = el('div', 'prov-card' + (on ? ' on' : ''));
+  card.innerHTML = `<div class="prov-top"><span class="set-prov">${providerIcon(id)}</span>
+      <div class="prov-id"><b>${esc(b.name)}</b><small>${esc(b.blurb)}</small></div>
+      <span class="prov-state">${on ? 'Connected' : ''}</span></div>
+    <div class="prov-form">
+      <div class="field"><i class="fa-sharp fa-regular fa-key" aria-hidden="true"></i><input class="pk" type="password" autocomplete="off" spellcheck="false" aria-label="${esc(b.name)} API key" placeholder="${saved ? `${esc(saved.slice(0, 6))}…${esc(saved.slice(-4))}  (saved)` : esc(b.keyHint)}"></div>
+      <details class="prov-adv"${b.editableBase ? ' open' : ''}><summary>Base URL${b.editableBase ? '' : ' (optional)'}</summary>
+        <input class="pb" type="text" spellcheck="false" autocomplete="off" aria-label="${esc(b.name)} base URL" placeholder="${esc(b.base || 'https://your-server/v1')}" value="${esc(S.bases[id] || '')}"></details>
+      <div class="prov-acts"></div>
+      <p class="prov-err"></p>
+    </div>`;
+  const acts = card.querySelector('.prov-acts');
+  const err = card.querySelector('.prov-err');
+  const say = (t) => { err.textContent = t; };
+  const connect = el('button', 'btn ghost sm', `<span>${on ? 'Update' : 'Connect'}</span><i class="spin"></i>`);
+  connect.type = 'button';
+  acts.appendChild(connect);
+  if (b.keyUrl) {
+    const get = el('a', 'btn ghost sm', 'Get a key ↗');
+    Object.assign(get, { href: b.keyUrl, target: '_blank', rel: 'noopener' });
+    acts.appendChild(get);
+  }
+  if (on) {
+    const drop = el('button', 'btn ghost sm danger', 'Disconnect');
+    drop.type = 'button';
+    drop.onclick = async () => {
+      if (!drop.classList.contains('confirm')) {
+        drop.classList.add('confirm'); drop.textContent = 'Sure?';
+        setTimeout(() => { if (drop.isConnected) { drop.classList.remove('confirm'); drop.textContent = 'Disconnect'; } }, 2500);
+        return;
+      }
+      const keys = { ...S.keys }, bases = { ...S.bases };
+      delete keys[id]; delete bases[id];
+      S.keys = keys; S.bases = bases;
+      delete backendModels[id];
+      chrome.storage.local.remove('bm:' + id).catch(() => {});
+      save();
+      paintProviderSummary(); paintModel(); renderProviders();
+      toast(`${shortName(id)} disconnected`);
+    };
+    acts.appendChild(drop);
+  }
+  connect.onclick = async () => {
+    const key = card.querySelector('.pk').value.trim() || saved || '';
+    const base = card.querySelector('.pb').value.trim().replace(/\/+$/, '');
+    say('');
+    if (!key && !(id === 'custom' && base)) { say('Paste an API key.'); return; }
+    const trial = backendOf(id, { keys: { [id]: key }, bases: { ...S.bases, [id]: base } });
+    if (!trial.base) { say('Set the base URL.'); return; }
+    connect.classList.add('loading');
+    try { await checkBackend(trial); }
+    catch (e) { say(e.message); field.at(connect, 'fail'); connect.classList.remove('loading'); return; }
+    connect.classList.remove('loading');
+    const bases = { ...S.bases };
+    if (base && base !== b.base) bases[id] = base; else delete bases[id];
+    S.keys = { ...S.keys, [id]: key };
+    S.bases = bases;
+    delete backendModels[id];
+    chrome.storage.local.remove('bm:' + id).catch(() => {});
+    // First provider connected: make it the main one.
+    let pickMain = false;
+    if (!isConnected(S.backend) || S.backend === id && !S.model) {
+      S.backend = id;
+      S.model = b.suggest?.[0] || '';
+      pickMain = !S.model;
+    }
+    save();
+    paintProviderSummary(); paintModel(); renderProviders();
+    field.at(connect, 'done');
+    toast(`${shortName(id)} connected`);
+    if (pickMain) { closeSheets(true); openPicker('main'); }
+  };
+  return card;
+}
+$('#setProvBtn').onclick = () => openProviders();
 
 // How many chats are saved and how much room they take.
 async function paintStorage() {
@@ -1460,10 +2276,12 @@ async function paintKeys() {
     [open, FIREFOX ? 'Show or hide the sidebar' : 'Open the panel'],
     ['⏎', 'Send'], [MAC ? '⇧⏎' : 'Shift+⏎', 'New line'], ['↑ ↓', 'Earlier prompts'],
     ['Esc', 'Stop the agent, or close a sheet'], [keyCombo('Mod', 'Shift', 'O'), 'New chat'],
+    ['/pin', 'Pin a rule for this chat'], ['/unpin', 'Remove one (number, words, or all)'], ['/rules', 'Show the pinned rules'],
   ];
   // "⌘⇧O" → one key cap per symbol; "Ctrl+Shift+O", "↑ ↓" → one per part.
   const kbd = (k) => {
     if (k === 'Not set') return `<span>${k}</span>`;
+    if (k.startsWith('/')) return `<kbd>${esc(k)}</kbd>`;
     const caps = /[+ ]/.test(k) || /^[A-Za-z]{2,}$/.test(k) ? k.split(/\+| /) : [...k];
     return caps.map((c) => `<kbd>${esc(c)}</kbd>`).join('');
   };
@@ -1471,8 +2289,6 @@ async function paintKeys() {
 }
 // Line or text (ASCII meter) loader in the composer while the agent works.
 function paintLoader() { document.body.dataset.loader = S.loader; }
-$('#setKeyBtn').onclick = () => { S.apiKey = ''; save(); closeSheets(); showOnboard(); };
-
 // Onboarding
 function showOnboard() {
   closeSheets(true);
@@ -1490,6 +2306,7 @@ $('#obReveal').onclick = () => {
   b.innerHTML = fa(show ? 'eye-slash' : 'eye');
   k.focus();
 };
+$('#obOther').onclick = () => openProviders();
 $('#obForm').onsubmit = async (e) => {
   e.preventDefault();
   const key = $('#obKey').value.trim();
@@ -1500,9 +2317,11 @@ $('#obForm').onsubmit = async (e) => {
   if (!key) { card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake'); return; }
   btn.classList.add('loading');
   try {
-    await checkKey(key);
-    S.apiKey = key;
+    await checkBackend(backendOf(OPENROUTER, { keys: { [OPENROUTER]: key } }));
+    S.keys = { ...S.keys, [OPENROUTER]: key };
+    if (S.backend !== OPENROUTER) { S.backend = OPENROUTER; S.model = DEFAULTS.model; }
     save();
+    paintModel();
     field.at(btn, 'done');
     const ob = $('#onboard');
     ob.style.transition = 'opacity .3s ease, transform .35s cubic-bezier(.2,.8,.2,1)';
@@ -1524,6 +2343,14 @@ $('#obForm').onsubmit = async (e) => {
     chrome.windows.getCurrent(),
   ]);
   S = { ...DEFAULTS, ...(settings || {}) };
+  // Settings written before providers existed kept one OpenRouter key in apiKey.
+  S.keys = { ...(settings?.keys || {}) };
+  if (settings?.apiKey && !S.keys[OPENROUTER]) S.keys[OPENROUTER] = settings.apiKey;
+  delete S.apiKey;
+  S.bases = { ...(settings?.bases || {}) };
+  S.prices = { ...(settings?.prices || {}) };
+  S.consult = { ...DEFAULTS.consult, ...(settings?.consult || {}) };
+  if (!BACKENDS[S.backend]) S.backend = OPENROUTER;
   paintLoader();
   paintTheme();
   paintKeys();
@@ -1548,8 +2375,10 @@ $('#obForm').onsubmit = async (e) => {
   paintMode();
   refreshTab();
   replay();
+  loadStats();
+  loadMemory();
   loadModels();
-  if (!S.apiKey) showOnboard();
+  if (!anyConnected()) showOnboard();
   else input.focus();
   updateSend();
 })();

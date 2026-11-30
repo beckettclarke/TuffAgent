@@ -2,13 +2,13 @@
 
 _Last updated: November 4, 2026_
 
-TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose through OpenRouter. This policy explains what data it handles, where that data goes, and what stays on your device.
+TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose, through OpenRouter or directly from the provider you connect (Claude, OpenAI, Kimi, Qwen Cloud, DeepSeek, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.
 
 ## The short version
 
 - TuffAgent has no servers, accounts, analytics or tracking. The developer never receives your data.
-- Your OpenRouter key, settings and chats are stored only in your browser.
-- While the agent works on a task you gave it, the content it needs (your request, page text, screenshots, tab titles and URLs) is sent to OpenRouter, which passes it to the model provider you picked.
+- Your API keys, settings and chats are stored only in your browser.
+- While the agent works on a task you gave it, the content it needs (your request, page text, screenshots, tab titles and URLs) is sent to the provider you picked (directly, or through OpenRouter, which passes it on to the model's provider).
 - Nothing is sold, shared for advertising, or used for anything other than doing the task you asked for.
 
 ## What is stored on your device
@@ -17,13 +17,15 @@ All of this lives in the extension's local storage (`chrome.storage.local` / `br
 
 | Data | Why |
 | --- | --- |
-| Your OpenRouter API key | To call the model you chose |
+| Your API keys (OpenRouter and any other provider you connect), and any base URLs you set | To call the models you chose |
 | Settings (model, theme, reasoning effort, custom instructions and so on) | To remember your preferences |
 | Chat history: your messages, the agent's replies, tool calls and results, timings, token counts and cost | So you can reopen or export a chat |
 | Your last 50 prompts | So ↑ in the composer can bring them back |
-| A cached list of OpenRouter models | So the model picker opens instantly |
+| Memory notes you add for specific sites, and rules you pin to a chat | To give them to the agent when they apply |
+| Lifetime usage totals (tokens by kind, cost, number of runs) | To show them under **Settings › Data**; deleting chat history keeps them |
+| Cached model lists (OpenRouter's, and each connected provider's) | So the model picker opens instantly |
 
-You can delete chats one at a time from **History**, or all at once from **Settings › Chat history › Delete all**. Disconnecting your key in **Settings** removes it. Removing the extension deletes everything it stored.
+You can delete chats one at a time from **History**, or all at once from **Settings › Chat history › Delete all**. Disconnecting a provider under **Settings › Providers** removes its key. Removing the extension deletes everything it stored.
 
 ## What is sent, and to whom
 
@@ -31,13 +33,18 @@ You can delete chats one at a time from **History**, or all at once from **Setti
 
 - your message and the conversation so far;
 - information the agent collects to do the task: text and structure of web pages it reads, screenshots of the visible tab when the model asks for one, the titles and URLs of your open tabs, and results from your bookmarks, history or downloads when the task calls for them;
-- your custom instructions, if you set any.
+- your custom instructions, if you set any;
+- rules you pinned to the chat, and your memory notes for the site a run is on (only notes whose site matches the tab's address).
 
 OpenRouter forwards the request to the provider of the model you selected (for example Anthropic, OpenAI or Google). Their handling of that data is covered by [OpenRouter's privacy policy](https://openrouter.ai/privacy) and the provider's own terms. You can control which providers are used, and whether they may store or train on prompts, in your OpenRouter account settings.
 
 TuffAgent only sends this while it is working on a task you started. It does not read or send anything in the background.
 
 TuffAgent also asks OpenRouter for the list of available models and checks your key when you connect it.
+
+**Other providers you connect.** If you connect Claude (api.anthropic.com), OpenAI, Kimi (api.moonshot.ai), Qwen Cloud (dashscope-intl.aliyuncs.com, or the region you set), DeepSeek, xAI, Mistral or a custom endpoint, requests for that model go straight to that provider with the same content as above, using your key for that provider. Each provider's own privacy policy and terms apply. TuffAgent also asks the provider for its model list and uses it to check your key.
+
+**Expert consult (off by default).** If you turn it on, the main model can ask a second, stronger model a question. That model's provider receives only what the main model attaches to the question: the question text, any extra context, and optionally cropped or full screenshots, the latest screenshot it already received, and page text. It is sent to the provider you chose for the expert, which can differ from the main model's. Page text is passed as data and the expert has no tools, so it cannot act on your browser.
 
 **Icon stylesheet.** The side panel loads its icon font stylesheet from `beckettclarke.ca`. That request carries nothing about you or your tasks, but like any web request it shows that server your IP address and browser.
 

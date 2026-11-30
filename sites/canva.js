@@ -746,9 +746,30 @@ export default {
     return d && !d.err ? selText(d) : '';
   },
   // Canva ignores most synthetic input, so these tools always use trusted (DevTools) input.
+  // Every failure says what it left: nothing changed, or possibly a partial edit.
+  // Reading, selecting and downloading never change the design.
   async exec(name, a, api) {
     const prev = api.agent.trusted;
     api.agent.trusted = true;
-    try { return await run(name, a, api); } finally { api.agent.trusted = prev; }
+    let edited = false;
+    const reads = name === 'canva_read' || name === 'canva_select' || name === 'canva_download';
+    const mark = () => { if (!reads) edited = true; };
+    const EDIT_KEYS = /(?:^|\s)(?:Enter|Backspace|Delete|Tab)(?:\*\d+)?(?:\s|$)|(?:Meta|Control)\+(?:Shift\+|Alt\+)?[a-z\d]\b|Arrow\w+/i;
+    const tracked = {
+      ...api,
+      // Core tools the pack drives (menus, clicks, typing); reading and navigating change nothing.
+      exec: (n, ...x) => { if (!/^(read_page|get_text|find|screenshot|navigate|wait)$/.test(n)) mark(); return api.exec(n, ...x); },
+      paste: (...x) => { mark(); return api.paste(...x); },
+      click: (...x) => { mark(); return api.click(...x); },
+      insertText: (...x) => { mark(); return api.insertText(...x); },
+      keys: (...x) => { if (EDIT_KEYS.test(String(x[1]))) mark(); return api.keys(...x); },
+    };
+    try { return await run(name, a, tracked); }
+    catch (e) {
+      if (!/Nothing was changed|may be partly edited/.test(e.message)) {
+        e.message += edited ? ' The design may be partly edited: canva_read it, then fix forward rather than redoing everything.' : ' Nothing was changed in the design.';
+      }
+      throw e;
+    } finally { api.agent.trusted = prev; }
   },
 };

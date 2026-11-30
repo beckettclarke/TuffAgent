@@ -89,7 +89,7 @@ export function mdToHtml(src) {
       const body = [row(l, 'th')];
       i += 2;
       while (i < lines.length && lines[i].includes('|') && lines[i].trim()) body.push(row(lines[i++], 'td'));
-      out.push(`<table border="1" style="border-collapse:collapse">${body.join('')}</table>`);
+      out.push(`<table border="1" width="100%" style="border-collapse:collapse;width:100%">${body.join('')}</table>`);
       continue;
     }
     if (LIST.test(l)) {

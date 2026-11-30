@@ -1,4 +1,5 @@
 // Pure visual-context, coordinate-safety and reasoning helpers.
+import { classifyPrompt, autoEffort, applyInterruptedEffortFloor } from './reasoning.js';
 
 export class ViewRegistry {
   constructor(limit = 8) {
@@ -177,25 +178,141 @@ export function skippedView(points = []) {
   };
 }
 
+// ── Reasoning effort ──
+// Auto starts from the prompt's class (reasoning.js): minimal for trivial,
+// navigate, act and rapid prompts, low for inspect, medium for synthesize.
+// TuffAgent adds its own step-ups on top: visual analysis (counting, reading a
+// canvas) starts at medium, and within a run effort steps up on visual
+// surfaces and repeated probing, and settles back at a new section heading.
+export const EFFORTS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+export const effortRank = (e) => EFFORTS.indexOf(e);
+const maxEffort = (a, b) => (effortRank(a) >= effortRank(b) ? a : b);
+const explicit = (selected) => EFFORTS.includes(selected);
+const ANALYSIS = /\b(count|how many|tally|identify|what (?:do you see|is shown)|describe the (?:image|picture|chart|map|diagram))\b/i;
+const KNOWN_POINTS = /\b(?:click|tap|press)\b[^.\n]*\(\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*\)/i;
+const needsMedium = (text, visual) => ANALYSIS.test(text) || (visual && !KNOWN_POINTS.test(text));
+
 export function reasoningEffort(task, selected = 'auto', { visual = false } = {}) {
-  if (['low', 'medium', 'high'].includes(selected)) return selected;
-  const t = String(task || '').toLowerCase();
-  const analysis = /\b(count|how many|analy[sz]e|inspect|read|extract|compare|summari[sz]e|synthesi[sz]e|write|draft|generate|explain|identify|what (?:do you see|is shown)|describe)\b/;
-  const knownCoordinates = /\b(?:click|tap|press)\b[^.\n]*\(\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*\)/;
-  if (analysis.test(t) || (visual && !knownCoordinates.test(t))) return 'medium';
-  return 'low';
+  if (explicit(selected)) return selected;
+  const t = String(task || '');
+  const auto = autoEffort(classifyPrompt(t));
+  return needsMedium(t, visual) ? maxEffort(auto, 'medium') : auto;
 }
 
-export function escalateReasoning(current, selected = 'auto', { heading = '', prevHeading = '', visual = false, probes = 0 } = {}) {
-  if (['low', 'medium', 'high'].includes(selected)) return selected;
-  // Re-evaluate cleanly at section/page heading boundaries so one visual or
-  // analytical step does not permanently lock later ordinary DOM work to Medium.
+// Within a run. base is the effort the run started at: a new section heading
+// goes back to it (or medium for visual or analysis work, or after repeated
+// probing), so one hard step doesn't hold later ordinary work at medium.
+// Headings are not prompts, so they only ever raise effort to medium.
+export function escalateReasoning(current, selected = 'auto', { heading = '', prevHeading = '', visual = false, probes = 0, base = 'low' } = {}) {
+  if (explicit(selected)) return selected;
   if (heading && prevHeading && heading !== prevHeading) {
-    return probes >= 3 ? 'medium' : reasoningEffort(heading, 'auto', { visual });
+    return probes >= 3 || needsMedium(heading, visual) ? maxEffort(base, 'medium') : base;
   }
-  if (current !== 'low') return current;
-  if (probes >= 3) return 'medium';
-  return reasoningEffort(heading, 'auto', { visual });
+  if (effortRank(current) >= effortRank('medium')) return current;
+  if (probes >= 3 || needsMedium(heading, visual)) return 'medium';
+  return current;
+}
+
+// After a run that was stopped or ended unfinished at medium or above, the
+// next Auto run doesn't start at minimal (see applyInterruptedEffortFloor).
+export function effortAfter(previous, effort, task) {
+  if (!previous || !previous.unfinished || effortRank(previous.effort) < effortRank('medium')) return effort;
+  return applyInterruptedEffortFloor(effort, classifyPrompt(task), previous.effort, task, previous.stopped ? 'aborted' : 'partial');
+}
+
+// The effort to send for a wanted level on a model that lists what it supports
+// (OpenRouter: reasoning.supported_efforts, "none" = off). Unsupported levels go
+// to the nearest supported one, rounding up on a tie; off only where the model
+// can turn reasoning off. Returns null to send nothing.
+export function fitEffort(want, { efforts, mandatory } = {}) {
+  if (!want || want === 'auto') return null;
+  const list = Array.isArray(efforts) && efforts.length ? efforts.map((e) => (e === 'none' ? 'off' : e)).filter((e) => EFFORTS.includes(e)) : null;
+  if (!list) {
+    if (want === 'off') return mandatory ? 'minimal' : 'off';
+    return want === 'xhigh' || want === 'max' ? 'high' : want;
+  }
+  if (list.includes(want) && !(want === 'off' && mandatory)) return want;
+  const on = list.filter((e) => e !== 'off');
+  if (!on.length) return null;
+  const r = effortRank(want === 'off' ? 'minimal' : want);
+  return on.reduce((best, e) => {
+    const d = Math.abs(effortRank(e) - r), db = Math.abs(effortRank(best) - r);
+    return d < db || (d === db && effortRank(e) > effortRank(best)) ? e : best;
+  });
+}
+
+// ── Snapshot deltas ──
+// Snapshots of the same page repeat most of their lines from one view to the
+// next. After a full snapshot, later ones of the same page (same tab, URL and
+// kind) print only their header, the lines that are new or changed, and a
+// count of the lines unchanged since that full view, plus the refs that left.
+// A full one is printed again: every 20 views, on navigation, after history
+// was trimmed for an overflow (the panel resets), when more than 65% of lines
+// changed, and whenever the last full one is about to fall behind the point
+// where old tool results are cut to 300 characters (floor, from the panel), so
+// a delta never points at text the model can no longer see.
+export const DELTA = { every: 20, churn: 0.65, minLines: 12 };
+const offless = (l) => l.replace(/ ·off\b/g, '');
+// Google Docs moves its #heading= fragment with the caret; the page is the same.
+export function viewPageUrl(url) {
+  const u = String(url || '');
+  return /^https:\/\/docs\.google\.com\/document\//.test(u) ? u.split('#')[0] : u;
+}
+export function splitSnapshot(text) {
+  const s = String(text ?? '');
+  const i = s.indexOf('\n\n');
+  const head = i < 0 ? [] : s.slice(0, i).split('\n');
+  // The header is a few short lines (title — url, viewport, focused, dialog).
+  if (i < 0 || head.length > 5) return { header: [], body: s.split('\n') };
+  return { header: head, body: s.slice(i + 2).split('\n') };
+}
+export class SnapshotDeltas {
+  constructor(limits = DELTA) { this.L = limits; this.reset(); }
+  reset() { this.bases = new Map(); this.seq = 0; }
+  // text: a snapshot. ordinal: where its tool result sits among the run's tool
+  // results (Infinity for the run's opening message, never trimmed). floor: the
+  // lowest ordinal still shown in full in the next request. full: force a full one.
+  apply(key, text, { ordinal, floor = 0, full = false } = {}) {
+    const { header, body } = splitSnapshot(text);
+    if (body.length < this.L.minLines) return text;
+    const id = ++this.seq;
+    const base = this.bases.get(key);
+    if (!full && base && ordinal != null && base.ordinal != null && base.ordinal >= floor && base.views < this.L.every - 1) {
+      const left = new Map();
+      for (const l of base.body) { const k = offless(l); left.set(k, (left.get(k) || 0) + 1); }
+      const added = [];
+      let same = 0;
+      for (const l of body) {
+        const k = offless(l);
+        if (left.get(k) > 0) { left.set(k, left.get(k) - 1); same++; } else added.push(l);
+      }
+      if (added.length <= this.L.churn * body.length) {
+        base.views++;
+        const goneRefs = [...left].filter(([, n]) => n > 0).map(([l]) => l.match(/^\s*\[((?:f\d+)?e\d+)\]/)?.[1]).filter(Boolean);
+        const gone = [...left.values()].reduce((a, n) => a + n, 0);
+        const note = `[view #${id}: ${same} line${same === 1 ? '' : 's'} unchanged since view #${base.id}, not repeated` +
+          (gone ? `; ${gone} gone${goneRefs.length ? ` (${goneRefs.slice(0, 30).join(', ')}${goneRefs.length > 30 ? ', …' : ''})` : ''}` : '') +
+          `${added.length ? '; new or changed lines follow' : '; nothing new'}]`;
+        return [...header, note, ...added].join('\n');
+      }
+    }
+    this.bases.set(key, { id, body, ordinal, views: 0 });
+    return header.length ? [...header, `[view #${id}]`, '', ...body].join('\n') : [`[view #${id}]`, ...body].join('\n');
+  }
+}
+
+// Whether a new message carries on from the last run ("continue", "keep going",
+// or a short instruction with no question in it), as opposed to a fresh
+// question. Checklist items left open by an earlier run only matter for a
+// continuation; an unrelated follow-up must not be nudged about them.
+const CONTINUE = /^(?:(?:ok(?:ay)?|yes|yeah|yep|sure|please|now|so|and|then|alright)[\s,.!]+)*(?:continue|keep going|go on|go ahead|carry on|resume|proceed|finish(?: it| up| the rest| the job)?|do the rest|try again|retry|one more time|keep at it|don'?t stop|you'?re not done|not done)\b/i;
+const QUESTION = /^(?:what|which|who|whom|whose|why|when|where|how|is|are|was|were|do|does|did|can|could|would|should|will|tell me|explain|summari[sz]e)\b/i;
+export function isContinuation(text) {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  if (CONTINUE.test(t)) return true;
+  const words = t.split(/\s+/).length;
+  return words <= 8 && !t.includes('?') && !QUESTION.test(t);
 }
 
 export function summarizeRun(events = []) {
@@ -234,6 +351,15 @@ const KEEP_MID = [60, 25, 10, 4], MID_STEP = [20, 20, 10, 4];
 const MID_CAP = [1200, 900, 600, 300];
 const KEEP_IMG = [4, 2, 0, 0], IMG_STEP = [12, 4, 2, 1];
 export const MAX_SQUEEZE = KEEP_FULL.length - 1;
+// The cut-off for full tool results moves in blocks of this many results, so a
+// snapshot delta and its full base stay readable together only within one block.
+export const trimStep = (squeeze = 0) => FULL_STEP[Math.max(0, Math.min(3, squeeze | 0))];
+// Where a tool result sits, and the lowest ordinal a delta's base may have:
+// the start of the result's trim block, and never before the user's message.
+export function deltaFloor(ordinal, squeeze = 0, userFloor = 0) {
+  const step = trimStep(squeeze);
+  return Math.max(userFloor, Math.floor(ordinal / step) * step);
+}
 export function trimCutoffs(toolCount, imgCount, squeeze = 0) {
   const s = Math.max(0, Math.min(3, squeeze | 0));
   const fullFrom = Math.max(0, Math.floor((toolCount - KEEP_FULL[s]) / FULL_STEP[s]) * FULL_STEP[s]);

@@ -1,8 +1,11 @@
-// Minimal OpenRouter streaming client (OpenAI-compatible chat completions).
+// Streaming model client. Speaks the OpenAI chat-completions protocol (OpenRouter
+// and every OpenAI-compatible provider) and Anthropic's Messages protocol, and
+// hands the rest of the panel one message shape either way.
+import { BACKENDS, OPENROUTER, backendOf, normUsage } from './backends.js';
+import { toAnthropic, anthropicParser } from './anthropic.js';
 
-const BASE = 'https://openrouter.ai/api/v1';
-const HEADERS = { 'HTTP-Referer': 'https://github.com/beckettclarke/TuffAgent', 'X-Title': 'TuffAgent' };
-// OpenRouter sends keep-alive comments while a model thinks, so this long a
+const OR_HEADERS = { 'HTTP-Referer': 'https://github.com/beckettclarke/TuffAgent', 'X-Title': 'TuffAgent' };
+// Providers send keep-alive comments while a model thinks, so this long a
 // silence means the stream is dead, not slow.
 const IDLE_MS = 120000;
 
@@ -20,16 +23,94 @@ export function apiError(message, { status = 0, retryAfter = 0, partial } = {}) 
   return e;
 }
 
+const orBackend = (apiKey) => backendOf(OPENROUTER, { keys: { [OPENROUTER]: apiKey } });
+
+// ── Requests ──
+function authHeaders(be) {
+  if (be.kind === 'anthropic') {
+    return { 'x-api-key': be.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' };
+  }
+  return { ...(be.key ? { Authorization: `Bearer ${be.key}` } : {}), ...(be.id === OPENROUTER ? OR_HEADERS : {}) };
+}
+
+// The panel builds one OpenRouter-flavoured body; direct providers get only
+// the parts they accept.
+function openaiBody(be, body) {
+  const b = { ...body, stream: true };
+  if (be.id === OPENROUTER) {
+    // reasoning_content belongs to other providers' histories; OpenRouter has reasoning_details.
+    if (b.messages?.some((m) => m.reasoning_content != null)) b.messages = b.messages.map(({ reasoning_content, ...m }) => m);
+    return b;
+  }
+  delete b.usage;
+  delete b.provider;
+  b.stream_options = { include_usage: true };
+  const effort = b.reasoning?.effort;
+  delete b.reasoning;
+  // OpenAI takes none…xhigh; "max" is OpenRouter's top level.
+  if (effort && effort !== 'auto' && be.effort === 'reasoning_effort') b.reasoning_effort = effort === 'max' ? 'xhigh' : effort;
+  if (be.noParallel) delete b.parallel_tool_calls;
+  if (be.maxParam && be.maxParam !== 'max_tokens' && b.max_tokens != null) { b[be.maxParam] = b.max_tokens; delete b.max_tokens; }
+  b.messages = (b.messages || []).map((m) => {
+    if (m.role !== 'assistant') return m;
+    const { reasoning_details, reasoning_content, ...rest } = m;
+    // Thinking models that need their reasoning back on tool-call turns.
+    return be.echoReasoning && reasoning_content && m.tool_calls?.length ? { ...rest, reasoning_content } : rest;
+  });
+  return b;
+}
+
+function request(be, body) {
+  if (be.kind === 'anthropic') return { url: `${be.base}/messages`, payload: toAnthropic(body) };
+  return { url: `${be.base}/chat/completions`, payload: openaiBody(be, body) };
+}
+
+// ── Model lists and key checks ──
+const NOT_CHAT = /embed|whisper|tts|dall-e|moderation|transcri|rerank|image|audio|realtime|speech|ocr/i;
+
+async function readError(r, be) {
+  const t = await r.text().catch(() => '');
+  let msg = t;
+  try { const j = JSON.parse(t); msg = j.error?.metadata?.raw || j.error?.message || j.message || t; } catch {}
+  return apiError(`${r.status} · ${String(msg).slice(0, 400)}`, { status: r.status, retryAfter: +r.headers.get('retry-after') || 0 });
+}
+
+// Models a direct provider offers (ids only; names, prices and vision flags are matched from OpenRouter's catalog).
+export async function listBackendModels(be) {
+  const url = be.kind === 'anthropic' ? `${be.base}/models?limit=1000` : `${be.base}/models`;
+  let r;
+  try { r = await fetch(url, { headers: authHeaders(be) }); }
+  catch (e) { throw apiError(`Connection to ${be.name} failed: ${e?.message || e}`); }
+  if (!r.ok) {
+    const err = await readError(r, be);
+    if (r.status === 401 || r.status === 403) err.message = `That key was rejected by ${be.name}.`;
+    throw err;
+  }
+  const { data = [] } = await r.json();
+  return data
+    .map((m) => ({ id: m.id, name: m.display_name || m.id, created: m.created || (m.created_at ? Date.parse(m.created_at) / 1000 : 0) || 0 }))
+    .filter((m) => m.id && !NOT_CHAT.test(m.id))
+    .sort((a, b) => b.created - a.created);
+}
+
+export async function checkBackend(be) {
+  if (be.id === OPENROUTER) return checkKey(be.key);
+  if (!be.base) throw new Error('Set the base URL first.');
+  const list = await listBackendModels(be);
+  return { models: list.length };
+}
+
 export async function checkKey(apiKey) {
-  const r = await fetch(`${BASE}/key`, { headers: { Authorization: `Bearer ${apiKey}`, ...HEADERS } });
+  const r = await fetch(`${BACKENDS.openrouter.base}/key`, { headers: authHeaders(orBackend(apiKey)) });
   if (!r.ok) throw new Error(r.status === 401 ? 'That key was rejected by OpenRouter.' : `OpenRouter returned ${r.status}`);
   return (await r.json()).data;
 }
 
 export async function listModels() {
-  const r = await fetch(`${BASE}/models`);
+  const r = await fetch(`${BACKENDS.openrouter.base}/models`);
   if (!r.ok) throw new Error(`Could not load models (${r.status})`);
   const { data } = await r.json();
+  const opt = (v) => (v != null && v !== '' && Number.isFinite(+v) ? +v : undefined);
   return data
     .filter((m) => !m.id.endsWith(':batch') && (m.supported_parameters || []).includes('tools'))
     .map((m) => ({
@@ -39,13 +120,19 @@ export async function listModels() {
       ctx: m.context_length,
       vision: (m.architecture?.input_modalities || []).includes('image'),
       reasoning: (m.supported_parameters || []).includes('reasoning'),
+      // Levels this model takes ("none" = reasoning off) and whether it always reasons.
+      efforts: Array.isArray(m.reasoning?.supported_efforts) ? m.reasoning.supported_efforts : undefined,
+      mandatory: m.reasoning?.mandatory === true || undefined,
       pin: +m.pricing?.prompt || 0,
       pout: +m.pricing?.completion || 0,
+      pcr: opt(m.pricing?.input_cache_read),
+      pcw: opt(m.pricing?.input_cache_write),
       maxOut: m.top_provider?.max_completion_tokens || 0,
       created: m.created || 0,
     }));
 }
 
+// ── Stream parsing ──
 // Merge streamed reasoning_details fragments by index so they can be sent
 // back verbatim (Gemini/Anthropic need signatures preserved across turns).
 function mergeDetails(acc, items) {
@@ -61,58 +148,117 @@ function mergeDetails(acc, items) {
   }
 }
 
+// OpenAI-style chunks → one assistant message. onToolReady(i, call) fires once a
+// tool call's arguments are complete (they parse, or the next call began).
+export function openaiParser(h = {}, be = BACKENDS.openrouter, fail = (m, o) => apiError(m, o)) {
+  const msg = { role: 'assistant', content: '', tool_calls: [] };
+  const details = [];
+  let reasoning = '', usage = null, finish = null, provider = null, genId = null, responseModel = null, ready = 0;
+  return {
+    event(j) {
+      if (j.error) throw fail(`Provider error: ${j.error.metadata?.raw || j.error.message || 'unknown'}`.slice(0, 400), { status: +j.error.code || 0 });
+      if (j.usage) usage = j.usage;
+      if (j.provider) provider = j.provider;
+      if (j.id) genId = j.id;
+      if (j.model) responseModel = j.model;
+      const ch = j.choices?.[0];
+      if (!ch) return;
+      if (ch.finish_reason) finish = ch.finish_reason;
+      const d = ch.delta || {};
+      const think = d.reasoning ?? d.reasoning_content;
+      if (think) { reasoning += think; h.onReasoning?.(reasoning); }
+      if (d.reasoning_details?.length) mergeDetails(details, d.reasoning_details);
+      if (d.content) { msg.content += d.content; h.onText?.(msg.content); }
+      for (const tc of d.tool_calls || []) {
+        const i = tc.index ?? msg.tool_calls.length;
+        let cur = msg.tool_calls[i];
+        if (!cur) {
+          cur = msg.tool_calls[i] = { id: tc.id || `call_${Date.now()}_${i}`, type: 'function', function: { name: '', arguments: '' } };
+          for (; ready < i; ready++) if (msg.tool_calls[ready]) h.onToolReady?.(ready, msg.tool_calls[ready]);
+        }
+        if (tc.id) cur.id = tc.id;
+        if (tc.extra_content) cur.extra_content = tc.extra_content;
+        if (tc.function?.name) { const fresh = !cur.function.name; cur.function.name += tc.function.name; if (fresh) h.onToolStart?.(i, cur.function.name); }
+        if (tc.function?.arguments) {
+          cur.function.arguments += tc.function.arguments;
+          // A complete JSON object can't grow, so the call is ready now.
+          if (i === ready && cur.function.arguments.trimEnd().endsWith('}')) {
+            try { JSON.parse(cur.function.arguments); h.onToolReady?.(ready, cur); ready++; } catch {}
+          }
+        }
+      }
+    },
+    partial() { return { ...msg, tool_calls: msg.tool_calls.filter(Boolean) }; },
+    result() {
+      // A provider that gives up mid-answer says so in finish_reason only.
+      if (finish === 'error') throw fail('The provider ended the response with an error');
+      const out = { role: 'assistant', content: msg.content };
+      const calls = msg.tool_calls.filter(Boolean);
+      if (calls.length) out.tool_calls = calls;
+      if (details.length) out.reasoning_details = details.filter(Boolean);
+      if (be.echoReasoning && reasoning) out.reasoning_content = reasoning;
+      return { msg: out, reasoning, usage: normUsage(usage), finish, provider, id: genId, model: responseModel };
+    },
+  };
+}
+
 /**
  * Streams one completion. Calls handlers as data arrives and resolves with the
  * assembled assistant message plus usage. onToolReady(i, call) fires once a
- * tool call's arguments are complete (they parse, or the next call began), so it can run
- * while the rest of the response streams. Errors come from apiError(): a
- * mid-stream one carries the partial message as err.partial. Stopping through
- * `signal` rejects with an AbortError.
+ * tool call's arguments are complete, so it can run while the rest of the
+ * response streams. Errors come from apiError(): a mid-stream one carries the
+ * partial message as err.partial. Stopping through `signal` rejects with an
+ * AbortError. `backend` (from backendOf, with its key) picks the provider;
+ * without it the call goes to OpenRouter with `apiKey`.
  */
-export async function complete({ apiKey, body, signal, onText, onReasoning, onToolStart, onToolReady }) {
+export async function complete({ backend, apiKey, body, signal, onText, onReasoning, onToolStart, onToolReady }) {
+  const be = backend || orBackend(apiKey);
   const started = performance.now();
   // Our own controller, so a stalled stream can be cut without the caller's signal.
   const ac = new AbortController();
   const stop = () => ac.abort();
   signal?.addEventListener('abort', stop, { once: true });
-  let idle = 0, stalled = false;
+  if (signal?.aborted) ac.abort();
+  let idle = 0, stalled = false, ttft = 0;
   const poke = () => { clearTimeout(idle); idle = setTimeout(() => { stalled = true; ac.abort(); }, IDLE_MS); };
+  const first = () => { if (!ttft) ttft = performance.now() - started; };
+  let parser = null;
   const fail = (e, partial) => {
     if (signal?.aborted) { if (partial && e && typeof e === 'object') e.partial = partial; return e; }
     if (stalled) return apiError(`No data from the model for ${IDLE_MS / 1000}s (stream stalled)`, { partial });
     if (e?.status != null) { if (partial) e.partial = partial; return e; }
     // fetch/read TypeErrors: the connection dropped.
-    return apiError(`Connection to OpenRouter failed: ${e?.message || e}`, { partial });
+    return apiError(`Connection to ${be.name} failed: ${e?.message || e}`, { partial });
+  };
+  const handlers = {
+    onText: (s) => { first(); onText?.(s); },
+    onReasoning: (r) => { first(); onReasoning?.(r); },
+    onToolStart: (i, n) => { first(); onToolStart?.(i, n); },
+    onToolReady,
   };
 
   poke();
   let res;
   try {
-    res = await fetch(`${BASE}/chat/completions`, {
+    const { url, payload } = request(be, body);
+    res = await fetch(url, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', ...HEADERS },
-      body: JSON.stringify({ ...body, stream: true }),
+      headers: { 'Content-Type': 'application/json', ...authHeaders(be) },
+      body: JSON.stringify(payload),
       signal: ac.signal,
     });
-    if (!res.ok) {
-      const t = await res.text();
-      let msg = t;
-      try { const j = JSON.parse(t); msg = j.error?.metadata?.raw || j.error?.message || t; } catch {}
-      throw apiError(`${res.status} · ${String(msg).slice(0, 400)}`, { status: res.status, retryAfter: +res.headers.get('retry-after') || 0 });
-    }
+    if (!res.ok) throw await readError(res, be);
   } catch (e) {
     clearTimeout(idle);
     signal?.removeEventListener('abort', stop);
     throw fail(e);
   }
 
-  const msg = { role: 'assistant', content: '', tool_calls: [] };
-  const details = [];
-  let reasoning = '';
-  let usage = null, finish = null, ttft = 0, provider = null, genId = null, responseModel = null;
+  const mkError = (m, o = {}) => apiError(m, typeof o === 'number' ? { status: o } : o);
+  parser = be.kind === 'anthropic' ? anthropicParser(handlers, mkError) : openaiParser(handlers, be, mkError);
   const reader = res.body.getReader();
   const dec = new TextDecoder();
-  let buf = '', ready = 0;
+  let buf = '';
 
   try {
     for (;;) {
@@ -129,50 +275,17 @@ export async function complete({ apiKey, body, signal, onText, onReasoning, onTo
         if (data === '[DONE]') continue;
         let j;
         try { j = JSON.parse(data); } catch { continue; }
-        if (j.error) throw apiError(`Provider error: ${j.error.metadata?.raw || j.error.message || 'unknown'}`.slice(0, 400), { status: +j.error.code || 0 });
-        if (j.usage) usage = j.usage;
-        if (j.provider) provider = j.provider;
-        if (j.id) genId = j.id;
-        if (j.model) responseModel = j.model;
-        const ch = j.choices?.[0];
-        if (!ch) continue;
-        if (ch.finish_reason) finish = ch.finish_reason;
-        const d = ch.delta || {};
-        if (!ttft && (d.content || d.reasoning || d.tool_calls)) ttft = performance.now() - started;
-        if (d.reasoning) { reasoning += d.reasoning; onReasoning?.(reasoning); }
-        if (d.reasoning_details?.length) mergeDetails(details, d.reasoning_details);
-        if (d.content) { msg.content += d.content; onText?.(msg.content); }
-        for (const tc of d.tool_calls || []) {
-          const i = tc.index ?? msg.tool_calls.length;
-          let cur = msg.tool_calls[i];
-          if (!cur) {
-            cur = msg.tool_calls[i] = { id: tc.id || `call_${Date.now()}_${i}`, type: 'function', function: { name: '', arguments: '' } };
-            for (; ready < i; ready++) if (msg.tool_calls[ready]) onToolReady?.(ready, msg.tool_calls[ready]);
-          }
-          if (tc.id) cur.id = tc.id;
-          if (tc.function?.name) { const fresh = !cur.function.name; cur.function.name += tc.function.name; if (fresh) onToolStart?.(i, cur.function.name); }
-          if (tc.function?.arguments) {
-            cur.function.arguments += tc.function.arguments;
-            // A complete JSON object can't grow, so the call is ready now.
-            if (i === ready && cur.function.arguments.trimEnd().endsWith('}')) {
-              try { JSON.parse(cur.function.arguments); onToolReady?.(ready, cur); ready++; } catch {}
-            }
-          }
-        }
+        parser.event(j);
       }
     }
-    // A provider that gives up mid-answer says so in finish_reason only.
-    if (finish === 'error') throw apiError('The provider ended the response with an error');
   } catch (e) {
-    msg.tool_calls = msg.tool_calls.filter(Boolean);
-    throw fail(e, msg);
+    throw fail(e, parser.partial());
   } finally {
     clearTimeout(idle);
     signal?.removeEventListener('abort', stop);
   }
 
-  msg.tool_calls = msg.tool_calls.filter(Boolean);
-  if (!msg.tool_calls.length) delete msg.tool_calls;
-  if (details.length) msg.reasoning_details = details.filter(Boolean);
-  return { msg, reasoning, usage, finish, ttft, provider, genId, model: responseModel, ms: performance.now() - started };
+  let out;
+  try { out = parser.result(); } catch (e) { throw fail(e, parser.partial()); }
+  return { ...out, provider: out.provider || (be.id === OPENROUTER ? null : be.name), genId: out.id, ttft, ms: performance.now() - started };
 }

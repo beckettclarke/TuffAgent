@@ -1,0 +1,171 @@
+// Where model calls can go. Every backend speaks either the OpenAI chat-completions
+// protocol (OpenRouter, OpenAI, Kimi, Qwen, DeepSeek, xAI, Mistral, or any custom
+// base URL) or Anthropic's Messages protocol. Pure data and helpers, no browser APIs.
+
+export const OPENROUTER = 'openrouter';
+
+// kind: wire protocol.
+// effort: how a reasoning-effort choice is sent ('reasoning' = OpenRouter's object,
+//   'reasoning_effort' = OpenAI's string, 'anthropic' = output_config.effort, null = not sent).
+// maxParam: name of the output-token limit field.
+// echoReasoning: send the model's reasoning_content back on tool-call turns (required there).
+// noParallel: the provider rejects or ignores parallel_tool_calls, so it is left out.
+export const BACKENDS = {
+  openrouter: {
+    id: 'openrouter', name: 'OpenRouter', kind: 'openai', base: 'https://openrouter.ai/api/v1',
+    keyUrl: 'https://openrouter.ai/keys', billUrl: 'https://openrouter.ai/settings/credits', keyHint: 'sk-or-v1-…',
+    effort: 'reasoning', maxParam: 'max_tokens', hosted: true,
+    blurb: 'One key for Claude, GPT, Gemini, Grok, Qwen, Kimi and hundreds more.',
+  },
+  anthropic: {
+    id: 'anthropic', name: 'Claude (Anthropic)', kind: 'anthropic', base: 'https://api.anthropic.com/v1',
+    keyUrl: 'https://platform.claude.com/settings/keys', billUrl: 'https://platform.claude.com/settings/billing', keyHint: 'sk-ant-…',
+    effort: 'anthropic', maxParam: 'max_tokens',
+    suggest: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2'],
+    blurb: 'Direct Claude API. An API key is separate from a Claude Pro or Max subscription.',
+  },
+  openai: {
+    id: 'openai', name: 'OpenAI', kind: 'openai', base: 'https://api.openai.com/v1',
+    keyUrl: 'https://platform.openai.com/api-keys', billUrl: 'https://platform.openai.com/settings/organization/billing', keyHint: 'sk-…',
+    effort: 'reasoning_effort', maxParam: 'max_completion_tokens',
+    suggest: ['gpt-6.1-terra', 'gpt-6.1-sol'],
+    blurb: 'GPT models straight from OpenAI.',
+  },
+  moonshot: {
+    id: 'moonshot', name: 'Kimi (Moonshot)', kind: 'openai', base: 'https://api.moonshot.ai/v1',
+    keyUrl: 'https://platform.moonshot.ai', billUrl: 'https://platform.moonshot.ai', keyHint: 'sk-…',
+    effort: null, maxParam: 'max_tokens', echoReasoning: true, noParallel: true,
+    suggest: ['kimi-k3'],
+    blurb: 'Kimi models from Moonshot AI (global endpoint).',
+  },
+  qwen: {
+    id: 'qwen', name: 'Qwen Cloud', kind: 'openai', base: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    keyUrl: 'https://www.alibabacloud.com/help/en/model-studio/get-api-key', billUrl: 'https://www.alibabacloud.com/help/en/model-studio/get-api-key', keyHint: 'sk-…',
+    effort: null, maxParam: 'max_tokens',
+    suggest: ['qwen3.8-flash'],
+    blurb: 'Qwen through Alibaba Cloud Model Studio. Keys are tied to a region: change the base URL if yours is not Singapore.',
+  },
+  deepseek: {
+    id: 'deepseek', name: 'DeepSeek', kind: 'openai', base: 'https://api.deepseek.com/v1',
+    keyUrl: 'https://platform.deepseek.com/api_keys', billUrl: 'https://platform.deepseek.com/top_up', keyHint: 'sk-…',
+    effort: null, maxParam: 'max_tokens', echoReasoning: true, noParallel: true,
+    suggest: ['deepseek-v4.1-flash'],
+    blurb: 'DeepSeek models from the official API.',
+  },
+  xai: {
+    id: 'xai', name: 'xAI (Grok)', kind: 'openai', base: 'https://api.x.ai/v1',
+    keyUrl: 'https://console.x.ai', billUrl: 'https://console.x.ai', keyHint: 'xai-…',
+    effort: null, maxParam: 'max_tokens',
+    blurb: 'Grok models from xAI.',
+  },
+  mistral: {
+    id: 'mistral', name: 'Mistral', kind: 'openai', base: 'https://api.mistral.ai/v1',
+    keyUrl: 'https://console.mistral.ai/api-keys', billUrl: 'https://console.mistral.ai/billing', keyHint: '…',
+    effort: null, maxParam: 'max_tokens',
+    blurb: 'Mistral models from La Plateforme.',
+  },
+  custom: {
+    id: 'custom', name: 'Custom endpoint', kind: 'openai', base: '',
+    keyUrl: '', billUrl: '', keyHint: 'API key',
+    effort: null, maxParam: 'max_tokens', noParallel: true, editableBase: true,
+    blurb: 'Any OpenAI-compatible server: Ollama, LM Studio, vLLM, Together, Groq, Gemini’s compatibility endpoint and so on. Set its base URL.',
+  },
+};
+export const BACKEND_IDS = Object.keys(BACKENDS);
+
+// A backend as the transport needs it: static facts, the user's base-URL override and key.
+export function backendOf(id, settings = {}) {
+  const b = BACKENDS[id] || BACKENDS[OPENROUTER];
+  const base = String(settings.bases?.[b.id] || b.base || '').trim().replace(/\/+$/, '');
+  return { ...b, base, key: String(settings.keys?.[b.id] || '').trim() };
+}
+
+// A model reference as stored in settings and recents: OpenRouter ids stay bare
+// (they already carry a vendor prefix); everything else is "backend::model".
+export const modelRef = (backend, model) => (backend === OPENROUTER ? model : `${backend}::${model}`);
+export function parseRef(ref = '') {
+  const i = String(ref).indexOf('::');
+  return i < 0 ? { backend: OPENROUTER, model: String(ref) } : { backend: ref.slice(0, i), model: ref.slice(i + 2) };
+}
+
+// ── Matching a provider's own model id to the OpenRouter catalog ──
+// "claude-sonnet-5-5", "claude-sonnet-5.5" and "anthropic/claude-sonnet-5.5" all
+// normalize alike, so a direct model borrows OpenRouter's capability and price data.
+export const normId = (id = '') => String(id).toLowerCase().replace(/^[^/]*\//, '').replace(/^~/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+export function catalogMatch(catalog, model) {
+  if (!Array.isArray(catalog) || !model) return null;
+  const want = normId(model);
+  return catalog.find((m) => normId(m.id) === want) || null;
+}
+
+// ── Prices (USD per token) ──
+// First-party Claude rates, so costs are right even before the catalog loads.
+// cr = cache read per token when it differs from the default of a tenth of input.
+const per = (n) => n / 1e6;
+export const KNOWN_PRICES = {
+  'claude-fable-5-2': { in: per(8), out: per(40), cr: per(0.2) },
+  'claude-fable-5-1': { in: per(10), out: per(50) },
+  'claude-fable-5': { in: per(10), out: per(50) },
+  'claude-opus-5-5': { in: per(4), out: per(20), cr: per(0.2) },
+  'claude-opus-5': { in: per(5), out: per(25) },
+  'claude-opus-4-8': { in: per(5), out: per(25) },
+  'claude-opus-4-7': { in: per(5), out: per(25) },
+  'claude-opus-4-6': { in: per(5), out: per(25) },
+  'claude-sonnet-5-5': { in: per(2), out: per(10), cr: per(0.1) },
+  'claude-sonnet-5': { in: per(2), out: per(10) },
+  'claude-sonnet-4-6': { in: per(3), out: per(15) },
+  'claude-haiku-5-5': { in: per(0.1), out: per(0.5) },
+  'claude-haiku-4-5': { in: per(1), out: per(5) },
+};
+
+export const priceKey = (backend, model) => `${backend}:${model}`;
+
+// The price to bill a model at, and where it came from: 'override' (typed in
+// settings), 'reported' (OpenRouter bills the real cost itself), 'known',
+// 'catalog' or null when nothing is known.
+export function priceFor(backend, model, { catalog = [], overrides = {} } = {}) {
+  const o = overrides[priceKey(backend, model)];
+  if (Array.isArray(o) && o.length === 2 && o.every((n) => Number.isFinite(+n) && +n >= 0)) {
+    return { in: per(+o[0]), out: per(+o[1]), source: 'override' };
+  }
+  if (backend === OPENROUTER) {
+    const m = catalog.find((x) => x.id === model);
+    return m ? { in: m.pin || 0, out: m.pout || 0, cr: m.pcr, cw: m.pcw, source: 'reported' } : null;
+  }
+  const known = KNOWN_PRICES[normId(model)];
+  if (known) return { ...known, source: 'known' };
+  const m = catalogMatch(catalog, model);
+  return m ? { in: m.pin || 0, out: m.pout || 0, cr: m.pcr, cw: m.pcw, source: 'catalog' } : null;
+}
+
+// Token counts in one shape, whatever the provider called them.
+export function normUsage(u) {
+  if (!u || typeof u !== 'object') return null;
+  const num = (v) => (Number.isFinite(+v) ? +v : 0);
+  const cached = num(u.cached_tokens ?? u.prompt_tokens_details?.cached_tokens ?? u.prompt_cache_hit_tokens ?? u.cache_read_input_tokens);
+  const written = num(u.cache_write_tokens ?? u.prompt_tokens_details?.cache_write_tokens ?? u.cache_creation_input_tokens);
+  const prompt = num(u.prompt_tokens ?? u.input_tokens);
+  const completion = num(u.completion_tokens ?? u.output_tokens);
+  return { ...u, prompt_tokens: prompt, completion_tokens: completion, total_tokens: num(u.total_tokens) || prompt + completion, cached_tokens: cached, cache_write_tokens: written };
+}
+
+// What a call cost. A cost the provider reported (OpenRouter) wins; otherwise it is
+// worked out from token counts and the model's price. Returns { cost, estimated }.
+export function usageCost(usage, price, { anthropic = false } = {}) {
+  if (!usage) return { cost: 0, estimated: false };
+  if (Number.isFinite(usage.cost)) return { cost: usage.cost, estimated: false };
+  if (!price) return { cost: 0, estimated: true, unpriced: true };
+  const cr = usage.cached_tokens || 0, cw = usage.cache_write_tokens || 0;
+  const fresh = Math.max(0, (usage.prompt_tokens || 0) - cr - cw);
+  const cost = fresh * price.in + cr * (price.cr ?? price.in * 0.1) + cw * (price.cw ?? price.in * (anthropic ? 1.25 : 1)) + (usage.completion_tokens || 0) * price.out;
+  return { cost, estimated: true };
+}
+
+// Whether to send a reasoning-effort setting for this model. Unknown models on a
+// direct API get none, because a model without reasoning rejects the field.
+export function canReason(backend, model, info) {
+  if (backend.kind === 'anthropic') return /claude-(opus|sonnet|haiku|fable|mythos)-(5|4-[6-9])/.test(String(model));
+  if (!backend.effort) return false;
+  if (backend.id === OPENROUTER) return info?.reasoning !== false;
+  return info?.reasoning === true || /^(o[1-9]|gpt-[5-9])/.test(String(model));
+}
