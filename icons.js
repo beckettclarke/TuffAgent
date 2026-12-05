@@ -85,6 +85,7 @@ export function toolIcon(name, a = {}) {
     case 'find': return 'magnifying-glass';
     case 'click': return a.x != null && !(a.ref || a.target) ? 'crosshairs' : a.clicks > 1 ? 'computer-mouse' : 'arrow-pointer';
     case 'click_points': return 'crosshairs';
+    case 'batch': return 'list-ol';
     case 'type': return a.submit ? 'paper-plane' : 'keyboard';
     case 'key': return forKey(a.keys);
     case 'paste': return a.html || a.markdown ? 'clipboard-list' : 'paste';

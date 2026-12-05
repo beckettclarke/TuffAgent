@@ -96,11 +96,13 @@ function pageMoreToolbar() {
 }
 // Error/warning banner Docs shows (e.g. broken image URL fetch).
 function pageToast() {
-  const els = document.querySelectorAll('.jfk-butterBar-shown, .docs-butterbar-container [role=alert], [role=alert].jfk-butterBar');
+  const els = document.querySelectorAll('.jfk-butterBar-shown, .docs-butterbar-container [role=alert], [role=alert].jfk-butterBar, [role=alert], .docs-butterbar-container div');
   for (const el of els) {
     if (!el.getClientRects().length) continue;
     const t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-    if (t && /problem|error|unable|failed|could not|invalid/i.test(t)) return t.slice(0, 200);
+    if (!t || t.length > 300) continue;
+    if (el.matches('.jfk-butterBar-shown, [role=alert]') && /problem|error|unable|failed|could not|invalid/i.test(t)) return t.slice(0, 200);
+    if (/problem retrieving|unable to load|could not (?:load|fetch|retrieve)|failed to (?:load|insert)/i.test(t)) return t.slice(0, 200);
   }
   return '';
 }
@@ -109,7 +111,7 @@ function pageCommentDraft() {
   const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   const at = (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
   const post = [...document.querySelectorAll('[aria-label="Post Comment"], .docos-input-post, .docos-anchoreddocoview [role=button], .docos-anchoreddocoview button')]
-    .find((b) => vis(b) && (b.getAttribute('aria-label') === 'Post Comment' || b.classList.contains('docos-input-post') || /^(?:post )?comment$/i.test((b.innerText || '').trim())));
+    .find((b) => vis(b) && !b.closest('.docos-replyview-input') && (b.getAttribute('aria-label') === 'Post Comment' || b.classList.contains('docos-input-post') || /^(?:post )?comment$/i.test((b.innerText || '').trim())));
   const box = [...document.querySelectorAll('[aria-label="Comment draft"], .docos-anchoreddocoview .docos-input-textarea')]
     .find((b) => vis(b) && !b.closest('.docos-replyview-input'));
   if (!post && !box) return { open: false };
@@ -129,7 +131,10 @@ function pageCard(text) {
   // words around mentions rather than the raw typed text.
   const parts = want.split(/@\S*/).map((s) => s.trim()).filter((s) => s.length >= 4);
   const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
-  const isDraft = (c) => !![...c.querySelectorAll('[aria-label="Post Comment"], .docos-input-post, [aria-label="Comment draft"]')].find(vis);
+  // A posted card's Reply composer (.docos-replyview-input) also uses .docos-input-post;
+  // only top-level composer controls outside .docos-replyview-input mean an unposted draft.
+  const isDraft = (c) => !c.querySelector('[aria-label^="Mark as resolved"], .docos-docoview-rootreplyview')
+    && !![...c.querySelectorAll('[aria-label="Post Comment"], .docos-input-post, [aria-label="Comment draft"]')].find((b) => vis(b) && !b.closest('.docos-replyview-input'));
   const cards = [...document.querySelectorAll('.docos-anchoreddocoview')].filter((c) => c.getClientRects().length);
   const posted = cards.filter((c) => !isDraft(c));
   const match = (c) => {
@@ -173,6 +178,21 @@ function pageTitleBox() {
   const el = [...document.querySelectorAll('input.docs-title-input, input[aria-label="Rename"]')].find((e) => e.getClientRects().length);
   const r = el?.getBoundingClientRect();
   return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+}
+// Open insert/edit-link popover: on an existing link Docs focuses "Anchor Text" instead of "Link".
+function pageLinkDialog() {
+  const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const at = (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const link = [...document.querySelectorAll('input[aria-label="Link"], [role=combobox][aria-label="Link"], input.docs-link-urlinput-url')].find(vis);
+  if (!link) return { open: false };
+  const apply = [...document.querySelectorAll('button, [role=button]')].find((b) => vis(b) && /^apply$/i.test((b.getAttribute('aria-label') || b.innerText || '').trim()));
+  return {
+    open: true,
+    link: at(link),
+    linkFocused: document.activeElement === link,
+    apply: apply ? at(apply) : null,
+    applyDisabled: apply ? (apply.disabled || apply.getAttribute('aria-disabled') === 'true') : false,
+  };
 }
 function pagePressed(label) {
   const ids = { 'Numbered list': 'addNumberedBulletButton', 'Bulleted list': 'addBulletButton', 'Checklist': 'addChecklistButton' };
@@ -561,27 +581,45 @@ async function until(api, id, func, want, ms = 1500, args = []) {
     await sleep(40);
   }
 }
+// Export the document, backing off briefly on HTTP 429 instead of immediately
+// firing a second request from the sidepanel (which makes Docs rate-limiting worse).
+async function exportDoc(api, id, fmt) {
+  let r;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    r = await api.page(id, pageExport, [fmt]);
+    if (r?.body) return r;
+    if (r?.err === 'HTTP 429') {
+      if (attempt < 2) { await sleep((attempt + 1) * 1500); continue; }
+      return r;
+    }
+    if (r?.url) {
+      // The panel can fetch it too (host permission), e.g. if the export redirects cross-origin.
+      try { const x = await fetch(r.url, { credentials: 'include' }); if (x.ok) return { body: await x.text() }; } catch {}
+    }
+    return r;
+  }
+  return r;
+}
 // Export the doc and summarize it, after recent edits reach Drive: a short beat for
 // "Saving…" to show up, then wait it out.
-async function readDoc(api, id, full = false) {
+async function readDoc(api, id, opts = false) {
+  const { full = false, checks: wantChecks = true } = typeof opts === 'object' && opts ? opts : { full: !!opts };
   const wait = 400 - (Date.now() - lastEdit);
   if (wait > 0) await sleep(wait);
   let st = null;
   for (let t = 0; t < 40; t++) { st = await api.page(id, pageState); if (!st?.saving) break; await sleep(120); }
-  let r = await api.page(id, pageExport, ['html']);
-  if (!r?.body && r?.url) {
-    // The panel can fetch it too (host permission), e.g. if the export redirects cross-origin.
-    try { const x = await fetch(r.url, { credentials: 'include' }); if (x.ok) r = { body: await x.text() }; } catch {}
-  }
+  const r = await exportDoc(api, id, 'html');
   if (!r?.body) throw new Error(`Could not export the document (${r?.err || 'no response'}).`);
   // Lists present: the Markdown export tells checklists from bullets (the HTML one can't).
-  let checks = null;
-  if (/<ul[\s>]/i.test(r.body)) {
-    let m = await api.page(id, pageExport, ['md']).catch(() => null);
-    if (!m?.body && m?.url) { try { const x = await fetch(m.url, { credentials: 'include' }); if (x.ok) m = { body: await x.text() }; } catch {} }
+  let checks = null, mdErr = '';
+  if (wantChecks && /<ul[\s>]/i.test(r.body)) {
+    const m = await exportDoc(api, id, 'md').catch(() => null);
     if (m?.body && !/^\s*</.test(m.body)) checks = markdownChecks(m.body);
+    else mdErr = m?.err || 'unavailable';
   }
-  return { text: summarize(r.body, st || {}, { full, checks }), st };
+  let text = summarize(r.body, st || {}, { full, checks });
+  if (mdErr) text = text.replace(/\n\n/, `\nNote: Markdown export failed (${mdErr}), so checklists may appear as • bullets below.\n\n`);
+  return { text, st };
 }
 async function focusDoc(api, id) {
   if (!(await api.page(id, pageFocusDoc))) throw new Error('Could not find the Docs editor — is the document fully loaded?');
@@ -839,6 +877,7 @@ const toPx = (v) => { const m = String(v ?? '').trim().match(/^([\d.]+)\s*(px|pt
 export async function sizeImages(html, natural) {
   const tags = [...String(html).matchAll(/<img\b[^>]*>/gi)];
   const wanted = [];
+  const broken = [];
   let out = '', at = 0;
   for (const t of tags) {
     const tag = t[0];
@@ -847,10 +886,13 @@ export async function sizeImages(html, natural) {
     const css = (n) => style.match(new RegExp(`(?:^|;)\\s*${n}\\s*:\\s*([^;]+)`, 'i'))?.[1];
     let w = toPx(css('width') || attr('width')), h = toPx(css('height') || attr('height'));
     let next = tag;
+    const src = attr('src')?.replace(/&amp;/g, '&');
+    let failed = false;
     if (w || h) {
       if (!w || !h) {
-        const n = await natural(attr('src')?.replace(/&amp;/g, '&')).catch(() => null);
-        if (n?.w && n?.h) { if (!h) h = (w * n.h) / n.w; else w = (h * n.w) / n.h; }
+        const n = await natural(src).catch(() => null);
+        if (n?.err) { broken.push({ src, err: n.err }); failed = true; }
+        else if (n?.w && n?.h) { if (!h) h = (w * n.h) / n.w; else w = (h * n.w) / n.h; }
       }
       if (w && h) {
         w = Math.round(w); h = Math.round(h);
@@ -860,21 +902,30 @@ export async function sizeImages(html, natural) {
         next = next.replace(/\b(width|height)\s*=\s*["']?[^"'\s>]+["']?/gi, (m, k) => `${k}="${k === 'width' ? w : h}"`);
         if (!/\bwidth\s*=/i.test(next)) next = next.replace(/^<img\b/i, `<img width="${w}" height="${h}"`);
       }
-      wanted.push({ w: Math.round(w), h: Math.round(h) });
-    } else wanted.push(null);
+      wanted.push(failed ? null : { w: Math.round(w), h: Math.round(h) });
+    } else {
+      if (src && /^https?:/i.test(src)) {
+        const n = await natural(src).catch(() => null);
+        if (n?.err) broken.push({ src, err: n.err });
+      }
+      wanted.push(null);
+    }
     out += html.slice(at, t.index) + next;
     at = t.index + tag.length;
   }
-  return { html: out + String(html).slice(at), wanted };
+  return { html: out + String(html).slice(at), wanted, broken };
 }
 async function naturalSize(src) {
   if (!src || !/^(https?:|data:)/i.test(src)) return null;
-  const r = await fetch(src);
-  if (!r.ok) return null;
-  const b = await createImageBitmap(await r.blob());
-  const n = { w: b.width, h: b.height };
-  b.close?.();
-  return n;
+  let r;
+  try { r = await fetch(src); } catch (e) { return { err: String(e?.message || 'fetch failed') }; }
+  if (!r.ok) return { err: `HTTP ${r.status}` };
+  try {
+    const b = await createImageBitmap(await r.blob());
+    const n = { w: b.width, h: b.height };
+    b.close?.();
+    return n;
+  } catch { return { err: 'unreadable image' }; }
 }
 
 const STYLE_HINT = 'title, subtitle, normal, heading1…heading6';
@@ -897,6 +948,7 @@ async function run(name, a, api) {
     case 'gdocs_header': {
       if (a.header == null && a.footer == null && !a.page_numbers) throw new Error('gdocs_header needs header, footer and/or page_numbers.');
       const out = [];
+      const written = [];
       const headerLine = (s, which) => (s.match(new RegExp(`^${which}: (.*)$`, 'm')) || [])[1] || '';
       for (const which of ['Header', 'Footer']) {
         const text = a[which.toLowerCase()];
@@ -905,36 +957,43 @@ async function run(name, a, api) {
         await focusDoc(api, id);
         await api.exec('menu', { path: ['Insert', 'Page elements', which, which], tab_id: id });
         await api.cs(id, 'settle', 60, 500);
-        // Inserting a header/footer puts the caret in it; type there, then Escape back to the body.
+        // Inserting/re-opening a header/footer puts the caret in it; select all first so retries overwrite rather than append.
         await focusDoc(api, id);
+        await api.keys(id, `${M}+a Backspace`);
         await api.insertText(id, String(text));
         await sleep(120);
         await api.keys(id, 'Escape');
         lastEdit = Date.now();
-        const { text: doc } = await readDoc(api, id);
-        const line = headerLine(doc, which);
-        if (!line.toLowerCase().includes(String(text).toLowerCase().slice(0, 40))) {
-          // The text went to the body instead of the header/footer: take it back out.
-          const body = doc.split('\n\n').slice(1).join('\n');
-          if (body.includes(String(text).slice(0, 40))) await api.keys(id, `${M}+z`);
-          throw new Error(`The ${which.toLowerCase()} does not show "${clip(text, 40)}" (${which}: ${line || 'none'})${body.includes(String(text).slice(0, 40)) ? '; the text landed in the body and was undone' : ''}. Click inside the ${which.toLowerCase()} area, then type the text.${out.length ? ' Already done: ' + out.join(', ') : ''}`);
-        }
-        out.push(`${which.toLowerCase()} "${clip(text, 40)}" (checked)`);
+        written.push([which, String(text)]);
       }
+      let pageNumWhere = null;
       if (a.page_numbers) {
-        const where = /head/i.test(a.page_numbers) ? 'header' : 'footer';
+        pageNumWhere = /head/i.test(a.page_numbers) ? 'header' : 'footer';
         await closeMenus(api, id);
         await focusDoc(api, id);
         await api.exec('menu', { path: ['Insert', 'Page elements', 'Page numbers'], tab_id: id });
-        const pick = await findLabel(api, id, `Page number in ${where} starting on the first page`, ['menuitem', 'menuitemradio', 'option', 'button'], { wait: 1200 });
-        if (!pick) { await closeMenus(api, id); throw new Error(`The page-number choices did not show (Insert › Page elements › Page numbers).${out.length ? ' Already done: ' + out.join(', ') : ''}`); }
+        const pick = await findLabel(api, id, `Page number in ${pageNumWhere} starting on the first page`, ['menuitem', 'menuitemradio', 'option', 'button'], { wait: 1200 });
+        if (!pick) { await closeMenus(api, id); throw new Error(`The page-number choices did not show (Insert › Page elements › Page numbers).${written.length ? ' Typed: ' + written.map(([w]) => w.toLowerCase()).join(', ') : ''}`); }
         await clickFound(api, id, pick);
         await api.cs(id, 'settle', 60, 600);
         await api.keys(id, 'Escape');
         lastEdit = Date.now();
-        const { text: doc } = await readDoc(api, id);
-        if (where === 'footer' && !/^Footer: /m.test(doc)) throw new Error(`Clicked the footer page-number option but the export shows no footer.${out.length ? ' Already done: ' + out.join(', ') : ''}`);
-        out.push(`page numbers in the ${where}${where === 'footer' ? ' (footer present in export)' : ''}`);
+      }
+      // Verify header, footer and page numbers in ONE HTML-only export (avoids Docs' /export 429 limit).
+      const { text: doc } = await readDoc(api, id, { checks: false });
+      for (const [which, text] of written) {
+        const line = headerLine(doc, which);
+        if (!line.toLowerCase().includes(text.toLowerCase().slice(0, 40))) {
+          const body = doc.split('\n\n').slice(1).join('\n');
+          const inBody = body.includes(text.slice(0, 40));
+          if (inBody && written.length === 1 && !pageNumWhere) await api.keys(id, `${M}+z`);
+          throw new Error(`The ${which.toLowerCase()} does not show "${clip(text, 40)}" (${which}: ${line || 'none'})${inBody && written.length === 1 && !pageNumWhere ? '; the text landed in the body and was undone' : ''}. Click inside the ${which.toLowerCase()} area, then type the text.${out.length ? ' Already done: ' + out.join(', ') : ''}`);
+        }
+        out.push(`${which.toLowerCase()} "${clip(text, 40)}" (checked)`);
+      }
+      if (pageNumWhere) {
+        if (pageNumWhere === 'footer' && !/^Footer: /m.test(doc)) throw new Error(`Clicked the footer page-number option but the export shows no footer.${out.length ? ' Already done: ' + out.join(', ') : ''}`);
+        out.push(`page numbers in the ${pageNumWhere}${pageNumWhere === 'footer' ? ' (footer present in export)' : ''}`);
       }
       return { text: `Done: ${out.join(', ')}.`, label: 'Header/footer' };
     }
@@ -1000,8 +1059,8 @@ async function run(name, a, api) {
         else if (a.at === 'start') { await api.keys(id, MAC ? 'Meta+ArrowUp' : 'Control+Home'); where = 'at the start'; }
       }
       let html = a.html != null ? ensureTableBorders(String(a.html)) : a.markdown != null ? ensureTableBorders(api.mdToHtml(a.markdown)) : null;
-      let wanted = [];
-      if (html != null && /<img\b/i.test(html)) ({ html, wanted } = await sizeImages(html, api.naturalSize || naturalSize));
+      let wanted = [], broken = [];
+      if (html != null && /<img\b/i.test(html)) ({ html, wanted, broken } = await sizeImages(html, api.naturalSize || naturalSize));
       if (html == null && a.text == null) throw new Error('gdocs_write needs markdown, html or text');
       const chunks = html != null ? html.split(/<!--\s*pagebreak\s*-->/i) : String(a.text).split(/^\s*\\pagebreak\s*$/m);
       let last = '';
@@ -1024,19 +1083,22 @@ async function run(name, a, api) {
       const imgCount = count(/<img\s/gi);
       let warn = '';
       if (imgCount) {
-        await sleep(350);
+        await sleep(450);
         const toast = await api.page(id, pageToast);
         if (toast) warn = ` Warning: Docs showed "${toast}" — try a different public image URL.`;
-        // Sizes asked for: check the export, since Docs may still keep the natural size.
-        if (!toast && wanted.some(Boolean)) {
+        else if (broken.length) warn = ` Warning: image URL failed to load (${broken.map((b) => `${clip(b.src, 80)} → ${b.err}`).join(', ')}) — Docs will not display it; replace it with a working public image URL.`;
+        // Sizes asked for: check the export (HTML only), since Docs may still keep the natural size.
+        if (!toast && !broken.length && wanted.some(Boolean)) {
           try {
             await sleep(600);
-            const { text } = await readDoc(api, id);
+            const { text } = await readDoc(api, id, { checks: false });
             const got = [...text.matchAll(/\[image (\d+)×(\d+)px/g)].map((m) => +m[1]);
             const off = wanted.map((w) => w?.w).filter(Boolean).filter((w) => !got.some((g) => Math.abs(g - w) <= Math.max(4, w * 0.05)));
-            warn += off.length
-              ? ` Image size did not take (asked ${off.map((w) => w + 'px').join(', ')}; export shows ${got.map((g) => g + 'px').join(', ') || 'none'} wide) — fix it with gdocs_image width.`
-              : ` Image size checked (${wanted.filter(Boolean).map((w) => `${w.w}×${w.h}px`).join(', ')}).`;
+            warn += !got.length
+              ? ` Warning: pasted image has no dimensions in the export (Docs likely could not fetch the URL) — replace it with a working public image URL.`
+              : off.length
+                ? ` Image size did not take (asked ${off.map((w) => w + 'px').join(', ')}; export shows ${got.map((g) => g + 'px').join(', ')} wide) — fix it with gdocs_image width.`
+                : ` Image size checked (${wanted.filter(Boolean).map((w) => `${w.w}×${w.h}px`).join(', ')}).`;
           } catch {}
         }
       }
@@ -1057,8 +1119,9 @@ async function run(name, a, api) {
       }
       if (!a.text) throw new Error('gdocs_select needs text (or cursor "doc_start" / "doc_end").');
       const m = await select(api, id, a.text, a.occurrence, a.cursor || 'select');
+      const style = await api.page(id, pageToolbar, ['Styles']).catch(() => null);
       const what = a.cursor === 'start' ? 'Cursor before' : a.cursor === 'end' ? 'Cursor after' : 'Selected';
-      return { text: `${what} “${clip(a.text, 60)}” (${m}).`, label: `${what} “${clip(a.text, 30)}”` };
+      return { text: `${what} “${clip(a.text, 60)}” (${m}${style ? `, style: ${style}` : ''}).`, label: `${what} “${clip(a.text, 30)}”` };
     }
 
     case 'gdocs_format': {
@@ -1113,8 +1176,28 @@ async function run(name, a, api) {
       if (a.link) {
         await api.keys(id, `${M}+k`);
         await fieldOpened(api, id, 'The link box');
+        const dlg = await until(api, id, pageLinkDialog, (d) => d?.open, 500);
+        if (dlg?.open) {
+          // Editing an existing link focuses "Anchor Text" instead of "Link"; move to the Link box and clear it.
+          if (!dlg.linkFocused) { await api.click(id, dlg.link.x, dlg.link.y); await sleep(60); }
+          await api.keys(id, `${M}+a Backspace`);
+        }
         await api.insertText(id, String(a.link));
         await api.keys(id, 'Enter');
+        if (dlg?.open) {
+          let closed = await until(api, id, pageLinkDialog, (d) => !d?.open, 500);
+          if (!closed) {
+            const d = await api.page(id, pageLinkDialog);
+            if (d?.open && d.apply && !d.applyDisabled) {
+              await clickFound(api, id, d.apply);
+              closed = await until(api, id, pageLinkDialog, (d2) => !d2?.open, 800);
+            }
+          }
+          if (!closed) {
+            await api.keys(id, 'Escape');
+            throw new Error(`The link dialog did not apply "${clip(a.link, 60)}".${done.length ? ` Already done: ${done.join(', ')}.` : ''}`);
+          }
+        }
         done.push(`link → ${clip(a.link, 60)}`);
       }
       // Toolbar settings last: keyboard shortcuts above need the caret in the document.
@@ -1194,7 +1277,7 @@ async function run(name, a, api) {
         const card = async () => { const c = await api.page(id, pageCard, [thread]); if (c?.err) throw new Error(c.err); return c; };
         // Docs only draws cards near the visible page: go to the anchored passage first when given.
         if (!a.comment && a.text) { await select(api, id, a.text, a.occurrence); await api.cs(id, 'settle', 60, 400); }
-        let c = await api.page(id, pageCard, [thread]);
+        let c = (a.comment ? await until(api, id, pageCard, (v) => v && !v.err, 1500, [thread]) : null) || await api.page(id, pageCard, [thread]);
         if (c?.err) {
           if (/^No comment card/.test(c.err) && !a.text) throw new Error(`${c.err} Cards are drawn only near the visible part of the document: pass text = the passage the comment is on, so the tool goes there first.`);
           throw new Error(c.err);
@@ -1286,8 +1369,7 @@ async function run(name, a, api) {
       const action = a.action || (a.cells ? 'set' : '');
       const cells = Array.isArray(a.cells) ? a.cells : [];
       const exported = async () => {
-        let r = await api.page(id, pageExport, ['html']);
-        if (!r?.body && r?.url) { try { const x = await fetch(r.url, { credentials: 'include' }); if (x.ok) r = { body: await x.text() }; } catch {} }
+        const r = await exportDoc(api, id, 'html');
         if (!r?.body) throw new Error(`Could not export the document (${r?.err || 'no response'}).`);
         return docBlocks(r.body);
       };
@@ -1394,8 +1476,8 @@ export default {
 - Rename: gdocs_rename. Equation: gdocs_equation (e.g. "E=mc^2"). Comments: gdocs_comment posts, replies to (reply + thread) and resolves (resolve + thread) — no clicking on comment cards. To resolve or reply to the comment you are adding, do it in the SAME call (text + comment + resolve). For a later reply/resolve, also pass text = the passage it is on (cards are only drawn near the visible page). @mentions in comment text are picked from the people list automatically.
 - Inserts happen at the cursor: place it first with gdocs_select (cursor start/end; occurrence is 1-based from the top of the document). Fast exact commands (gdocs_command) and menus (batch predictable follow-up steps in one response):
   Header / footer / page numbers: ONE gdocs_header call (header:"…", footer:"…", page_numbers:"footer") — it inserts, types, and checks the export. Don't use menus or clicks for these.
-  Table of contents: gdocs_select cursor end on subtitle/title, then gdocs_command query:"Table of contents" pick:"Insert table of contents with page numbers".
-  Bookmark: gdocs_select cursor end on the target heading + gdocs_command query:"Bookmark" pick:"Insert bookmark" + key Escape (in one response). Link to it: gdocs_format link = this document's URL + "#bookmark=<id>" or "#heading=<id>" (ids are in gdocs_read).
+  Table of contents: insert AFTER page breaks so page numbers are right (gdocs_select cursor end on subtitle/title, then gdocs_command query:"Table of contents" pick:"Insert table of contents with page numbers"). Note: a TOC adds a 1st occurrence of every heading.
+  Bookmark: gdocs_select cursor end on the target heading (check its reported style is Heading 1, not Normal text) + gdocs_command query:"Bookmark" pick:"Insert bookmark" + key Escape (in one response). Link to it: gdocs_format link = this document's URL + "#bookmark=<id>" or "#heading=<id>" (ids are in gdocs_read).
   Named version: gdocs_command "Name current version", then type name + click Save + click Close.
   Page setup: gdocs_command "Page setup" (skip if gdocs_read already shows the required paper size/margins).
   Image: put <img src width alt> in gdocs_write (width in px, 96px = 1in; height is worked out from the image) with a caption paragraph right after it (if Docs warns it couldn't fetch the URL, switch URL). The result says whether the size took. For wrapping (or a size that didn't take): ONE gdocs_image call, before = the caption's first words, width (inches), wrap ("wrap"). It selects the image itself, no screenshots or clicks. Alt text from the HTML alt carries over (gdocs_read shows alt=).

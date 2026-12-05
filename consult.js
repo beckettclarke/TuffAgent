@@ -30,7 +30,7 @@ export function consultTool({ name = 'the expert', vision = true, max = DEFAULT_
   if (vision) {
     properties.screenshots = {
       type: 'array', maxItems: MAX_SHOTS,
-      description: 'Images to attach, each captured fresh and sent only to the expert. An area crop is sharper and cheaper than the full view.',
+      description: 'Images to attach, each captured fresh and sent only to the expert. Pass at most one of region, ref, target, or selector per entry (or use last_view:true if you already took the screenshot).',
       items: {
         type: 'object',
         properties: {
@@ -68,8 +68,16 @@ export function validateConsultArgs(a = {}, { vision = true } = {}) {
   if (questions.length > MAX_QUESTIONS) throw new Error(`consult takes at most ${MAX_QUESTIONS} questions per call.`);
   const shots = a.screenshots == null ? [] : Array.isArray(a.screenshots) ? a.screenshots : [a.screenshots];
   if (shots.length > MAX_SHOTS) throw new Error(`consult takes at most ${MAX_SHOTS} screenshots per call.`);
-  const clean = shots.map((s) => {
-    if (!s || typeof s !== 'object' || Array.isArray(s)) throw new Error('Each screenshot is an object like {region:[x,y,w,h]}, {ref:"e12"} or {}.');
+  const clean = shots.map((raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Each screenshot is an object like {region:[x,y,w,h]}, {ref:"e12"} or {}.');
+    const s = { ...raw };
+    for (const k of ['ref', 'target', 'selector']) {
+      if (typeof s[k] === 'string' && !s[k].trim()) delete s[k];
+    }
+    if (s.ref == null && typeof s.target === 'string' && /^e\d+$/.test(s.target.trim())) {
+      s.ref = s.target.trim();
+      delete s.target;
+    }
     const region = validateRegion(s.region);
     const hasEl = ['ref', 'target', 'selector'].some((k) => s[k] != null);
     if (region && hasEl) throw new Error('A screenshot takes either region or ref/target/selector, not both.');
@@ -158,7 +166,8 @@ export async function runConsult(a, env) {
   for (const spec of args.shots) images.push(await env.capture(spec));
   if (args.lastView) {
     const last = cfg.lastImage?.();
-    if (last) images.push({ url: last, caption: 'the latest screenshot the agent received' });
+    if (typeof last === 'string') images.push({ url: last, caption: 'the latest screenshot the agent received' });
+    else if (last?.url) images.push({ url: last.url, caption: last.caption || 'the latest screenshot the agent received' });
   }
   let page = { text: '', title: '', url: '' };
   if (args.pageText) page = await env.pageText({ selector: args.textSelector, maxChars: MAX_PAGE_TEXT });
@@ -190,7 +199,7 @@ export async function runConsult(a, env) {
   };
   if (!answer) throw new Error(`${cfg.name} returned an empty answer${res.finish === 'length' ? ' (it ran out of output tokens while thinking; try a lower effort)' : ''}.`);
   return {
-    text: `${cfg.name} answered:\n${answer}`,
+    text: `${cfg.name} answered:\n${answer}\n\n(Act on this answer directly — do not re-count, re-derive, or re-consult unless the page rejects it.)`,
     label: `Consulted ${cfg.name}${unpriced ? '' : ` · ${estimated ? '≈' : ''}${money(cost)}`}`,
     preview: images[0]?.url,
     consult, metrics,

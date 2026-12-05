@@ -5,6 +5,7 @@ import './keys.js';
 import { mdToHtml, htmlToText } from './docmd.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { consultTool, runConsult } from './consult.js';
+import { planBatch, batchRefs, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from './batch.js';
 import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, skippedView, validateRegion, captureOutputSize } from './visual.js';
 
 // Mirrors RISKY in content.js, for labels the panel sees directly (menu paths).
@@ -19,6 +20,11 @@ export const agent = {
   // (even while it sits in the background as the user browses other tabs).
   lockedTabId: null,
   lockedAt: 0,
+  // Monitored mode: whenever the agent moves to work in another tab, that tab
+  // is brought to the front so the user always sees what it is doing.
+  follow: false,
+  // The tab the user was last brought to (reset at the start of each run).
+  shown: null,
   // What the page pill says while a tool runs (set by the panel per step).
   label: '',
   touched: new Set(),
@@ -53,6 +59,18 @@ export async function setLockedTab(tabId) {
     agent.tabId = tabId;
     chrome.tabs.update?.(tabId, { autoDiscardable: false })?.catch?.(() => {});
   }
+}
+
+// Monitored mode: bring the user's view to the tab the agent now works in.
+// Only when the agent changes tabs, so a user who looks away mid-run is not
+// pulled back while the agent keeps working in the same tab.
+async function bringUser(id) {
+  if (!agent.follow || agent.lockedTabId != null || agent.shown === id) return;
+  agent.shown = id;
+  const t = await chrome.tabs.get(id).catch(() => null);
+  if (!t || t.active) return;
+  await chrome.tabs.update(id, { active: true }).catch(() => {});
+  if (agent.windowId != null && t.windowId !== agent.windowId) await chrome.windows.update(t.windowId, { focused: true }).catch(() => {});
 }
 
 // The current run's stop signal. Once it fires, every tool call stops at its
@@ -171,16 +189,29 @@ function friendly(e) {
 const CS_TIMEOUT = 15000;
 // Longest a wait may run (e.g. a video question that unlocks when the clip ends).
 const WAIT_MAX = 300000;
+// Fixed waits longer than this must say what they are waiting out.
+const FIXED_WAIT_FREE = 8000;
 function within(p, ms) {
   let t;
   const late = new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error('timeout'), { late: true })), ms); });
   return Promise.race([p, late]).finally(() => clearTimeout(t));
 }
 
+// Compact intermediate batch steps: strip obsolete "Page context after major
+// update" blocks before they pollute SnapshotDeltas, and emit one final view.
+let batchSuppressMajor = false;
+let batchSawMajor = false;
+function stripBatchMajor(text) {
+  const i = typeof text === 'string' ? text.indexOf(MAJOR) : -1;
+  if (i < 0) return text;
+  batchSawMajor = true;
+  return text.slice(0, i);
+}
+
 async function cs(tabId, method, ...args) {
   if (halted()) throw stoppedError();
   const target = { tabId };
-  const ov = agent.overlay && !['viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'changedContext', 'menuHas', 'elementRect'].includes(method) ? agent.label || 'Working' : null;
+  const ov = agent.overlay && !['viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect'].includes(method) ? agent.label || 'Working' : null;
   // Calls that wait on purpose get their own wait on top.
   const ms = CS_TIMEOUT + (method === 'waitFor' ? Math.min(+args[0]?.timeout || 5000, WAIT_MAX) : 0);
   const fx = !CAN_DEBUG;
@@ -216,6 +247,11 @@ async function cs(tabId, method, ...args) {
   if (res == null) return null;
   if (res.err) throw new Error(res.err);
   const v = res.v;
+  if (batchSuppressMajor) {
+    if (typeof v === 'string' && v.includes(MAJOR)) return stripBatchMajor(v);
+    if (v && typeof v.text === 'string' && v.text.includes(MAJOR)) return { ...v, text: stripBatchMajor(v.text) };
+    return v;
+  }
   if (typeof v === 'string' && v.includes(MAJOR)) return deltaTail(tabId, v);
   if (v && typeof v.text === 'string' && v.text.includes(MAJOR)) return { ...v, text: await deltaTail(tabId, v.text) };
   return v;
@@ -914,12 +950,31 @@ export function normalize(name, a) {
   }
   if (name === 'drag' || name === 'drag_paths') {
     if (a.hold == null && a.hold_ms != null) a.hold = a.hold_ms;
+    if (a.x == null && (a.start_x != null || a.from_x != null)) a.x = a.start_x ?? a.from_x;
+    if (a.y == null && (a.start_y != null || a.from_y != null)) a.y = a.start_y ?? a.from_y;
+    delete a.start_x; delete a.start_y; delete a.from_x; delete a.from_y;
+    if (a.dx == null && a.to_dx != null) a.dx = a.to_dx;
+    if (a.dy == null && a.to_dy != null) a.dy = a.to_dy;
+    delete a.to_dx; delete a.to_dy;
     if (a.from && typeof a.from === 'object' && a.x == null && a.y == null) { a.x = a.from.x; a.y = a.from.y; delete a.from; }
     if (a.to && typeof a.to === 'object' && a.to_x == null && a.to_y == null) { a.to_x = a.to.x; a.to_y = a.to.y; delete a.to; }
     if (Array.isArray(a.paths)) {
       a.paths = a.paths.map((p) => (p && typeof p === 'object' && !Array.isArray(p)
         ? { ...p, ...(p.ref != null ? { ref: normRef(p.ref) } : {}), ...(p.to_ref != null ? { to_ref: normRef(p.to_ref) } : {}) }
         : p));
+    }
+  }
+  if (name === 'scroll') {
+    if (a.find == null && (a.text != null || a.query != null)) a.find = a.text ?? a.query;
+    delete a.text; delete a.query;
+  }
+  if (name === 'screenshot') {
+    for (const k of ['ref', 'target', 'selector']) {
+      if (typeof a[k] === 'string' && !a[k].trim()) delete a[k];
+    }
+    if (a.ref == null && typeof a.target === 'string' && /^e\d+$/.test(a.target.trim())) {
+      a.ref = a.target.trim();
+      delete a.target;
     }
   }
   if (name === 'type') a.text ??= a.value ?? a.content ?? a.input;
@@ -941,7 +996,7 @@ async function resolveTab(a = {}) {
       throw new Error(`Single-tab mode is active: TuffAgent can only access its locked tab [${id}].`);
     }
     await chrome.tabs.get(id).catch(() => {
-      throw new Error('The locked tab was closed. Pin another tab or switch to Full browser mode.');
+      throw new Error('The locked tab was closed. Pin another tab or switch to Full Access mode.');
     });
     agent.tabId = id;
     return id;
@@ -949,15 +1004,17 @@ async function resolveTab(a = {}) {
   if (a.tab_id != null) {
     const id = +a.tab_id;
     await chrome.tabs.get(id).catch(() => { throw new Error(`No tab ${id}. Call tabs_list.`); });
+    await bringUser(id);
     return id;
   }
   if (agent.tabId != null) {
     const ok = await chrome.tabs.get(agent.tabId).catch(() => null);
-    if (ok) return agent.tabId;
+    if (ok) { await bringUser(agent.tabId); return agent.tabId; }
   }
   const [t] = await chrome.tabs.query({ active: true, windowId: agent.windowId ?? undefined });
   if (!t) throw new Error('No active tab.');
   agent.tabId = t.id;
+  agent.shown ??= t.id;
   return t.id;
 }
 
@@ -1030,6 +1087,7 @@ async function afterAction(tabId, t0, text, state = null) {
     if (t) {
       if (!t.active) { if (state) state.backgroundTab = o.id; return `${text}\nOpened a background tab [${t.id}] ${t.title || ''} — ${t.url || t.pendingUrl || ''} (tab_switch to use it).`; }
       agent.tabId = t.id;
+      agent.shown = t.id;
       if (state) state.tabId = t.id;
       return `${text}\nOpened a new tab [${t.id}] ${t.title || ''} — ${t.url || t.pendingUrl || ''} (now the current tab; the old one is [${tabId}]).` +
         (await quickSnapshot(t.id));
@@ -1170,16 +1228,16 @@ export async function captureView(tabId, a = {}) {
   bmp.close();
   const clean = await blobToDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: spec.encode }));
   const scale = { x: origin.w / w, y: origin.h / h };
-  // Aids for the model: the last coordinate click (same page and scroll), and a
-  // grid on full views of pages with few refs or a dominant canvas.
+  // Aids for the model: ring the last coordinate click on the next capture (same
+  // page and scroll). Skip CSS grid lines — models misread tiny CSS edge labels
+  // against scaled images, whereas space:"image" + view_id maps image pixels directly.
   const last = lastClicks.get(id);
   const url = prep.url || tab.url || '';
   const points = last && last.url === url && Math.abs((last.scroll?.x || 0) - prep.scroll.x) < 1 && Math.abs((last.scroll?.y || 0) - prep.scroll.y) < 1 ? last.points : [];
   if (last) lastClicks.delete(id);
-  const grid = !crop && a.labels !== false && (prep.canvas || (prep.refs ?? GRID_REFS) < GRID_REFS);
   let image = clean;
-  if (grid || points.length) {
-    drawAids(ctx, { w, h, scale, origin: { x: origin.x, y: origin.y }, grid, points });
+  if (points.length) {
+    drawAids(ctx, { w, h, scale, origin: { x: origin.x, y: origin.y }, grid: false, points });
     image = await blobToDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: spec.encode }));
     cleanOf.set(image, clean);
     if (cleanOf.size > 8) cleanOf.delete(cleanOf.keys().next().value);
@@ -1187,11 +1245,10 @@ export async function captureView(tabId, a = {}) {
   const encodeMs = performance.now() - e0;
   const entry = views.add({ tabId: id, url, documentId: prep.documentId, layout: prep.layout,
     viewport: vp, scroll: prep.scroll, width: w, height: h, scale, origin: crop ? { x: origin.x, y: origin.y } : null }, clean);
-  const cropText = crop ? ` Crop origin (${crop.x}, ${crop.y}), ${crop.w}×${crop.h} CSS pixels; after scaling add that origin to obtain viewport coordinates.` : '';
+  const cropText = crop ? ` Crop origin (${crop.x}, ${crop.y}), ${crop.w}×${crop.h} CSS pixels.` : '';
   const head = `${a.initial ? 'Initial visual page context' : crop ? 'Area screenshot' : 'Screenshot'} of ${tab.title} — view_id ${entry.view_id}; ${w}×${h} image, ${vp.w}×${vp.h} CSS viewport, DPR ${vp.dpr}; scroll (${Math.round(prep.scroll.x)}, ${Math.round(prep.scroll.y)}).${cropText} ` +
-    `For image-space input use view_id ${entry.view_id}; multiply image x/y by (${scale.x.toFixed(4)}, ${scale.y.toFixed(4)})${crop ? ' and add the crop origin' : ''} to obtain CSS viewport coordinates.`;
-  const aids = (grid ? ` Grid lines every ${w * scale.x > 1600 ? 200 : 100} CSS px, labelled in CSS viewport coordinates.` : '') +
-    (points.length ? ` Red ring${points.length > 1 ? 's mark your last clicks' : ' marks your last click'} at ${points.slice(0, 4).map((p) => `(${Math.round(p.x)}, ${Math.round(p.y)})`).join(', ')}${points.length > 4 ? ', …' : ''}.` : '');
+    `Pass space:"image", view_id:${entry.view_id} to aim by pixel x/y directly on this image (no manual scaling).`;
+  const aids = points.length ? ` Red ring${points.length > 1 ? 's mark your last clicks' : ' marks your last click'} at ${points.slice(0, 4).map((p) => `(${Math.round(p.x)}, ${Math.round(p.y)})`).join(', ')}${points.length > 4 ? ', …' : ''}.` : '';
   return {
     text: `${head}${aids}${prep.legend ? `\nTagged elements:\n${await deltaSnapshot(id, 'legend', prep.legend)}` : ''}`,
     image, imageText: head, view: entry, view_id: entry.view_id,
@@ -1222,7 +1279,7 @@ async function pixelEvidence(before, after, regions) {
   if (!before?.image || !after?.image || !sameView(before, after) || before.width !== after.width || before.height !== after.height) return null;
   try {
     const [a, b] = await Promise.all([bitmap(before.image), bitmap(after.image)]);
-    const w = Math.max(1, Math.min(after.width, 320));
+    const w = Math.max(1, Math.min(after.width, 480));
     const h = Math.max(1, Math.round(after.height * (w / after.width)));
     const sx = w / after.width, sy = h / after.height;
     const canvas = new OffscreenCanvas(w, h);
@@ -1246,7 +1303,9 @@ async function pixelEvidence(before, after, regions) {
     }
     if (!samples) return null;
     const mean = delta / samples, fraction = changed / samples;
-    return { changed: fraction > 0.02 || (fraction > 0.005 && mean > 2), mean_delta: +mean.toFixed(2), changed_fraction: +fraction.toFixed(4) };
+    // Thin SVG/canvas strokes (e.g. connector lines) touch ~0.4–1.2% of a local box
+    // with mean delta ~0.5–1.5, whereas real no-ops sit near 0.
+    return { changed: fraction > 0.004 || (fraction > 0.0015 && mean > 0.45), mean_delta: +mean.toFixed(2), changed_fraction: +fraction.toFixed(4) };
   } catch { return null; }
 }
 
@@ -1447,17 +1506,32 @@ const ago = (ms) => {
 };
 
 // ── Tool schema (kept terse: every token here is latency) ──
-const ref = { type: 'string', description: 'Element ref from read_page/find, e.g. "e12"' };
-const tabId = { type: 'integer', description: 'Only when targeting another tab; omit for the current tab' };
+// One batch step: the union of the batchable tools' arguments.
+// Key names respect alphabetical order (`action` first, `to_dx`/`to_dy` and `text`
+// after `ref`/`target`) so providers whose constrained-decoding grammar enforces
+// strict sorted property order never drop or mangle later fields.
+const BATCH_STEP = {
+  action: { type: 'string', enum: BATCH_TOOLS },
+  ref: { type: 'string' }, target: { type: 'string' }, near: { type: 'string' }, nth: { type: 'integer' }, selector: { type: 'string' },
+  value: { type: 'string', description: 'select_option' }, text: { type: 'string', description: 'type; wait; scroll to text' },
+  clear: { type: 'boolean' }, submit: { type: 'boolean' }, keys: { type: 'string', description: 'key' },
+  to_ref: { type: 'string' }, to_target: { type: 'string' }, to_near: { type: 'string' },
+  to_position: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'] }, to_dx: { type: 'number' }, to_dy: { type: 'number' },
+  direction: { type: 'string', enum: ['down', 'up', 'top', 'bottom', 'left', 'right'] }, amount: { type: 'integer' },
+  repeat: { type: 'integer' }, clicks: { type: 'integer' }, modifiers: { type: 'string' },
+  ms: { type: 'integer' }, timeout_ms: { type: 'integer' }, gone: { type: 'boolean' }, reason: { type: 'string' },
+};
+const ref = { type: 'string', description: 'Ref e.g. "e12"' };
+const tabId = { type: 'integer', description: 'Other tab id (omit for current)' };
 // Every element tool can aim by label instead of ref.
-const target = { type: 'string', description: 'Instead of ref: the element\'s visible label, e.g. "Add to cart"' };
-const near = { type: 'string', description: 'With target: pick the match nearest this text (same row, card or list item), e.g. a product or person name' };
-const nth = { type: 'integer', description: 'With target: which of several equal matches, in page order (1 = first)' };
+const target = { type: 'string', description: 'Visible label instead of ref' };
+const near = { type: 'string', description: 'With target: text in same row/card' };
+const nth = { type: 'integer', description: 'With target: 1-based match index' };
 const aimBy = { ref, target, near, nth };
 const spatialView = {
-  space: { type: 'string', enum: ['css', 'image'], description: 'Coordinate basis (default css); image requires view_id' },
-  view_id: { type: 'integer', description: 'Positive id of the measured viewport capture' },
-  view: { type: 'string', enum: ['auto', 'full', 'compact', 'none'], description: 'Fresh view after the action (default auto; pass "full" on DOM controls that update a canvas)' },
+  space: { type: 'string', enum: ['css', 'image'], description: 'css or image (default image when view_id is set)' },
+  view_id: { type: 'integer', description: 'Measured screenshot view_id' },
+  view: { type: 'string', enum: ['auto', 'full', 'compact', 'none'], description: 'Post-action view (default auto; "full" after canvas buttons)' },
 };
 const fn = (name, description, properties = {}, required = []) => ({
   type: 'function',
@@ -1503,6 +1577,13 @@ export const TOOLS = [
     clicks: { type: 'integer', description: '2 = double-click, 3 = triple-click (selects a paragraph)' },
     modifiers: { type: 'string', description: 'Held keys, e.g. "shift" to extend a selection, "meta" to open a link in a background tab' }, tab_id: tabId,
   }),
+  fn('batch', `Run 2–${BATCH_MAX} actions in order in ONE call, with one result at the end. Use it whenever the next steps aim at controls already in the latest view: fill fields + Submit, pick a start and end date + guests + Submit, toggle settings + Save, move several list items. Each action is {action, ...that tool's usual args}; actions: ${BATCH_TOOLS.join(', ')}. Aim by ref or label, never coordinates. Every ref is checked before anything runs. Stops at the first failure and says how many ran (those stay done); also stops if the page navigates or a dialog opens. Leave out anything whose target only appears after an earlier step (a menu item, a dialog's buttons, the next page).`, {
+    actions: { type: 'array', minItems: 1, maxItems: BATCH_MAX, description: 'e.g. [{"action":"select_option","ref":"e80","value":"Daily"},{"action":"click","ref":"e81"},{"action":"click","target":"Save changes"}]',
+      // Every valid argument is declared and additionalProperties is false so
+      // providers with strict-order constrained decoding stay on real schema keys.
+      items: { type: 'object', additionalProperties: false, required: ['action'], properties: BATCH_STEP } },
+    tab_id: tabId,
+  }, ['actions']),
   fn('click_points', 'Click 1–20 independent known canvas points in one burst (one validation, settle, and final view). Never use for dependent actions or semantic editors.', {
     points: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] } },
     ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400 }, clicks: { type: 'integer' }, modifiers: { type: 'string' }, tab_id: tabId,
@@ -1521,11 +1602,12 @@ export const TOOLS = [
   fn('menu', 'Click through a menu path by visible labels in one call, e.g. ["Format","Paragraph styles","Title"]. Opens menus and submenus in order; returns what is on screen after the last click.', {
     path: { type: 'array', items: { type: 'string' } }, tab_id: tabId,
   }, ['path']),
-  fn('drag', 'Drag from a required start (ref/target, or x/y) to a destination (to_ref/to_target, to_x/to_y, or dx/dy for sliders, resizing, panning). Sortable results include the full order.', {
-    ...aimBy, x: { type: 'number' }, y: { type: 'number' },
+  fn('drag', 'Drag from a required start (ref/target, or start_x/start_y) to a destination (to_ref/to_target, to_x/to_y, or to_dx/to_dy for sliders, resizing, panning). Sortable results include the full order.', {
+    ...aimBy, start_x: { type: 'number', description: 'Start x coordinate' }, start_y: { type: 'number', description: 'Start y coordinate' },
     to_ref: { type: 'string' }, to_target: { type: 'string', description: 'Destination\'s visible label (a column title, list item, drop zone)' },
     to_near: { type: 'string', description: 'With to_target: the match nearest this text' },
-    to_x: { type: 'number' }, to_y: { type: 'number' }, dx: { type: 'number' }, dy: { type: 'number' }, ...spatialView,
+    to_x: { type: 'number' }, to_y: { type: 'number' },
+    to_dx: { type: 'number', description: 'Horizontal drag offset in px' }, to_dy: { type: 'number', description: 'Vertical drag offset in px' }, ...spatialView,
     settle_ms: { type: 'integer', minimum: 0, maximum: 400 },
     to_position: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'], description: 'Where on the destination to drop (default center). top/bottom drops before/after an item in a list.' },
     hold: { type: 'integer', description: 'Ms to hold the press before moving, for long-press-to-drag UIs' },
@@ -1538,17 +1620,17 @@ export const TOOLS = [
   fn('reorder', 'Reorder one visible sortable list with sequential drags. Pass every direct child ref in the desired final order. Validates the complete plan first, stops on failure, and returns the actual full order.', {
     order: { type: 'array', minItems: 2, maxItems: 20, items: { type: 'string' } }, tab_id: tabId,
   }, ['order']),
-  fn('scroll', 'Scroll the page or a scrollable container; pass find:"text" to scan a long or virtualized list/feed until that text appears and return its visible controls with refs. x/y set the wheel centre in CSS coordinates. Spatial views include a fresh screenshot.', {
+  fn('scroll', 'Scroll the page or a scrollable container; pass text:"..." to scan a long or virtualized list/feed until that text appears and return its visible controls with refs. x/y set the wheel centre in CSS coordinates. Spatial views include a fresh screenshot.', {
     direction: { type: 'string', enum: ['down', 'up', 'top', 'bottom', 'left', 'right'] },
     amount: { type: 'integer', description: 'Pixels (default ~1 screen)' },
-    find: { type: 'string', description: 'Scroll through the page or scrollable container until this text appears (fast for virtualized lists/feeds)' },
+    text: { type: 'string', description: 'Scroll through the page or scrollable container until this text appears (fast for virtualized lists/feeds)' },
     x: { type: 'number' }, y: { type: 'number' },
     ...aimBy, ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400 }, tab_id: tabId,
   }),
   fn('hover', 'Hover an element (menus, tooltips).', { ...aimBy, x: { type: 'number' }, y: { type: 'number' }, tab_id: tabId }),
   fn('select_option', 'Choose an option in a native <select> (ref/target is the select or its label).', { ...aimBy, value: { type: 'string', description: 'Option value or label' }, tab_id: tabId }, ['value']),
   fn('screenshot', 'Capture the viewport or a zoomed-in area screenshot (without modifying the page). Pass region:[x,y,w,h] (CSS viewport box) or ref/target/selector to crop and zoom cleanly into a small region, map label, or canvas detail. detail fast = 640px/JPEG-50 for checks, normal = 1440px for aiming (default), high = up to 2048px for tiny details. Do not repeat after an action that returned a full view.', {
-    labels: { type: 'boolean', description: 'Ref tags and rulers (default true for full viewport, false for cropped area)' },
+    labels: { type: 'boolean', description: 'Ref tags (default true for full viewport, false for cropped area)' },
     detail: { type: 'string', enum: ['fast', 'normal', 'high'] },
     region: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4, description: 'Optional [x, y, w, h] CSS viewport box to crop and zoom into' },
     ...aimBy, selector: { type: 'string' }, tab_id: tabId,
@@ -1584,7 +1666,8 @@ export const TOOLS = [
   }),
   fn('wait', 'Wait for text/selector to appear (or disappear with gone=true, e.g. a spinner or "Loading"), or a fixed time.', {
     text: { type: 'string' }, selector: { type: 'string' }, gone: { type: 'boolean' }, ms: { type: 'integer', description: 'Fixed wait in ms, max 300000 (5 min)' },
-    timeout_ms: { type: 'integer', description: 'How long to wait for text/selector, default 5000, max 300000. Use a long one for things like a video that must finish before the next question appears.' }, tab_id: tabId,
+    timeout_ms: { type: 'integer', description: 'How long to wait for text/selector, default 5000, max 300000. Use a long one for things like a video that must finish before the next question appears.' },
+    reason: { type: 'string', description: 'Required for a fixed ms over 8000: the duration the page shows, e.g. "video at 1:10, next question at 2:34"' }, tab_id: tabId,
   }),
   fn('dialog', 'Answer the confirm, prompt or leave-page dialog the page has open (a result says when one opened).', {
     action: { type: 'string', enum: ['accept', 'dismiss'] }, text: { type: 'string', description: 'Answer for a prompt dialog' }, tab_id: tabId,
@@ -1643,6 +1726,7 @@ export function preLabel(name, a = {}) {
     case 'find': return `Finding ${q(a.query)}`;
     case 'click': return `Clicking${at}`;
     case 'click_points': return `Clicking ${a.points?.length || ''} canvas points`;
+    case 'batch': return `Running ${Array.isArray(a.actions) ? a.actions.length + ' ' : ''}actions`;
     case 'type': return `Typing ${q(a.text)}`;
     case 'drag': return a.paths ? `Dragging ${a.paths.length} surface paths` : `Dragging${at}${a.to_target ? ` to ${q(a.to_target)}` : ''}`;
     case 'drag_paths': return `Dragging ${a.paths?.length || ''} surface paths`;
@@ -1716,7 +1800,7 @@ async function run(name, a, hooks = {}) {
       if (fresh.status === 'complete') wait.cancel();
       await wait;
       const active = a.active !== false && seq === opens;
-      if (active) agent.tabId = tab.id;
+      if (active) { agent.tabId = tab.id; agent.shown = tab.id; }
       const t = await chrome.tabs.get(tab.id);
       return {
         text: `Opened tab [${tab.id}] ${t.title || ''} — ${t.url || url}${active ? ' (now current)' : ''}` + (active ? await quickSnapshot(tab.id) : ''),
@@ -1729,6 +1813,7 @@ async function run(name, a, hooks = {}) {
       const t = await chrome.tabs.update(id, { active: true });
       await chrome.windows.update(t.windowId, { focused: true }).catch(() => {});
       agent.tabId = id;
+      agent.shown = id;
       return { text: `Current tab is now [${id}] ${t.title} — ${t.url}`, label: `Switched to “${clip(t.title, 32)}”` };
     }
 
@@ -1847,6 +1932,66 @@ async function run(name, a, hooks = {}) {
         label: firstLine(text).replace(/ \((warning|\d+ matches|no exact match|closed an open).*$/, '') };
     }
 
+    case 'batch': {
+      const plan = planBatch(a, normalize);
+      const id = await resolveTab(a);
+      // Refs that aren't on the page yet came from a guess about what an
+      // earlier step will reveal: refuse before anything runs.
+      const refs = batchRefs(plan);
+      if (refs.length) {
+        const gone = await cs(id, 'refsGone', refs);
+        if (gone == null) throw new Error('Page is navigating; no actions ran.');
+        if (gone.length) throw new Error(`No actions ran: ${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} not on the page right now. A batch can only aim at what the latest view shows; act on anything an earlier step reveals in a separate call.`);
+      }
+      const lines = [], labels = [];
+      let last = null;
+      batchSawMajor = false;
+      for (let k = 0; k < plan.length; k++) {
+        const [name, step] = plan[k];
+        if (halted()) throw stoppedError();
+        const end = k === plan.length - 1;
+        let r;
+        // Only the last step may return a view or major-update snapshot; earlier
+        // steps report compact deltas so intermediate pages/lists don't bloat context.
+        batchSuppressMajor = !end;
+        try { r = await run(name, { ...step, tab_id: a.tab_id, view: end ? undefined : 'compact' }, hooks); }
+        catch (e) {
+          if (e?.name === 'AbortError') throw e;
+          const before = lines.length ? `\nDone before it (not undone):\n${lines.join('\n')}` : '';
+          throw Object.assign(new Error(`Batch stopped at step ${k + 1} of ${plan.length} (${preLabel(name, step)}): ${e.message}\n${k} of ${plan.length} ran.${before}\nRead the page before redoing anything.`),
+            { image: e.image, imageText: e.imageText, metrics: e.metrics });
+        } finally { batchSuppressMajor = false; }
+        last = r;
+        lines.push(`${k + 1}. ${String(r.text || r.label || 'Done').trim()}`);
+        labels.push(r.label || preLabel(name, step));
+        if (end) break;
+        // The rest of the plan was written for the page as it was.
+        const why = BATCH_BREAK.test(r.text || '') ? 'the page navigated or opened a tab' : pendingDialog(id) ? 'a dialog opened' : '';
+        if (why) {
+          lines.push(`Stopped after step ${k + 1} of ${plan.length}: ${why}. Steps ${k + 2}–${plan.length} did not run; check the new state and send what is still needed.`);
+          break;
+        }
+      }
+      // Keep only the final sortable list order when several drags ran in one batch.
+      const listOrderIdx = lines.map((l, i) => (l.includes('\nList order (top to bottom):') ? i : -1)).filter((i) => i >= 0);
+      for (const idx of listOrderIdx.slice(0, -1)) {
+        lines[idx] = lines[idx].replace(/\nList order \(top to bottom\):[\s\S]*?(?=\n\n|$)/, '');
+      }
+      // If an earlier step caused a major DOM swap and the last step didn't already
+      // include a fresh snapshot or navigate away, emit one up-to-date snapshot now.
+      let tail = '';
+      if (batchSawMajor && !String(last?.text || '').includes(MAJOR) && !BATCH_BREAK.test(last?.text || '') && !pendingDialog(id)) {
+        const s = await cs(id, 'snapshot', { mode: 'all', viewportOnly: true, maxChars: 5000 }).catch(() => null);
+        if (s) tail = MAJOR + await deltaSnapshot(id, 'viewport', s);
+      }
+      batchSawMajor = false;
+      const ran = labels.length;
+      const label = ran === plan.length
+        ? `${ran} actions: ${labels.map((l) => clip(l, 40)).join(' · ')}`
+        : `Ran ${ran} of ${plan.length} actions`;
+      return { text: `Ran ${ran} of ${plan.length} actions in order:\n${lines.join('\n')}${tail}`, image: last?.image, imageText: last?.imageText, metrics: last?.metrics, label: clip(label, 160) };
+    }
+
     case 'click_points': {
       const burst = validateBurstArgs(a);
       if (!burst.points) throw visualError('INVALID_ARGUMENT', 'click_points requires points (1–20 coordinates).');
@@ -1944,6 +2089,11 @@ async function run(name, a, hooks = {}) {
             // Short text in a plain field goes in key by key, so autocompletes and
             // masks that listen for key events react as they would to a person.
             await cdpType(id, s);
+          } else if (f.plain && s && !s.includes('\n')) {
+            // Long single-line values (e.g. URLs): insert bulk, then type the last
+            // character as a real key event so keyup/keydown validators enable Submit.
+            await cdp(id, 'Input.insertText', { text: s.slice(0, -1) });
+            await cdpType(id, s.slice(-1));
           } else if (s) {
             // insertText replaces the selection, so Backspace is only for clearing to empty.
             await cdp(id, 'Input.insertText', { text: s });
@@ -2064,8 +2214,11 @@ async function run(name, a, hooks = {}) {
           if (!crop) throw new Error('Page is navigating; no screenshot was taken.');
         }
         const shot = await captureView(id, { detail: s.detail || (crop ? 'high' : 'normal'), labels: false, crop });
-        const what = s.region ? `area ${crop.w}×${crop.h} at (${crop.x}, ${crop.y})` : s.ref ? `element ${s.ref}` : s.target ? `element “${clip(s.target, 40)}”` : s.selector ? `element ${clip(s.selector, 40)}` : 'the visible viewport';
-        return { url: shot.image, caption: `${crop ? 'area screenshot of' : 'screenshot of'} ${what}` };
+        const what = s.region ? `area ${crop.w}×${crop.h} CSS px at origin (${crop.x}, ${crop.y})`
+          : s.ref ? `element ${s.ref}${crop ? ` (${crop.w}×${crop.h} CSS px at origin (${crop.x}, ${crop.y}))` : ''}`
+          : s.target ? `element “${clip(s.target, 40)}”` : s.selector ? `element ${clip(s.selector, 40)}` : 'the visible viewport';
+        const dim = shot.view ? ` (${shot.view.width}×${shot.view.height} image)` : '';
+        return { url: shot.image, caption: `${crop ? 'area screenshot of' : 'screenshot of'} ${what}${dim}` };
       };
       const pageText = async ({ selector, maxChars, meta } = {}) => {
         const id = await resolveTab({});
@@ -2295,6 +2448,11 @@ async function run(name, a, hooks = {}) {
         return { text: s, label: s };
       }
       const ms = Math.min(+a.ms || 500, WAIT_MAX);
+      // Long "just in case" waits (after a share, a save, a failed read) cost
+      // a run 10–25s each. A known duration (a video's next stop) is fine.
+      if (ms > FIXED_WAIT_FREE && !String(a.reason ?? '').trim()) {
+        throw new Error(`No wait happened: fixed waits over ${FIXED_WAIT_FREE / 1000}s need reason, naming the duration the page shows (e.g. "video at 1:10, next question at 2:34" → ms 84000). To wait for something to appear or finish, use wait with text or selector (gone:true for a spinner) and timeout_ms; it returns as soon as that happens.`);
+      }
       await sleep(ms);
       return { text: `Waited ${ms}ms`, label: `Waited ${ms}ms` };
     }

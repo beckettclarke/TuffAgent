@@ -151,7 +151,7 @@
     const field = role === 'textbox' || role === 'searchbox' || role === 'combobox' || role === 'spinbutton' || role === 'slider';
     if (!n && el.labels?.length) n = [...el.labels].map((l) => l.textContent).join(' ');
     if (!n) n = el.getAttribute('alt') || '';
-    if (!n && !field && tag(el) !== 'select') n = el.innerText || '';
+    if (!n && !field && tag(el) !== 'select') n = el.innerText || (el.namespaceURI === 'http://www.w3.org/2000/svg' ? el.textContent : '') || '';
     if (!n && tag(el) === 'input' && /^(submit|button|reset)$/.test(el.type)) n = el.value;
     if (!n) n = el.getAttribute('title') || el.getAttribute('placeholder') || '';
     if (!n && field) n = nearLabel(el);
@@ -248,6 +248,14 @@
       }
       if (t === 'SVG' || t === 'svg') {
         if (node.getAttribute('role') === 'img') yield node;
+        // Expose interactive/ARIA-labeled controls inside standalone SVGs (diagram
+        // nodes/ports, interactive charts, SVG buttons), capped to avoid dense plots.
+        if (!node.closest(CONTROL_SEL)) {
+          const kids = node.querySelectorAll('[aria-label], [role], [tabindex], a[href]');
+          if (kids.length && kids.length <= 80) {
+            for (const k of kids) if (k.getAttribute('aria-hidden') !== 'true') yield k;
+          }
+        }
         node = nextSkipping(walker, node); continue;
       }
       yield node;
@@ -448,6 +456,9 @@
             const nm = nameOf(el, 'img');
             s = `[${refOf(el, 'svg', nm)}] svg${nm ? ` "${nm}"` : ''} (${Math.round(r.w)}×${Math.round(r.h)})`;
           }
+        } else if (el.namespaceURI === 'http://www.w3.org/2000/svg' && t !== 'svg' && t !== 'SVG' && visible(el)) {
+          const nm = nameOf(el, role);
+          if (nm) s = line(el, role || tag(el), nm);
         } else if (all) {
           if (t === 'TR' || ROW_ROLES.has(el.getAttribute('role'))) {
             if (visible(el)) { s = rowText(el); if (s) doneText.add(el); }
@@ -462,7 +473,7 @@
               const txt = clean(ownText(el, links));
               // A lone link is a control, not prose: it keeps its own line (with its URL).
               const lone = links.length === 1 && txt === `[${nameOf(links[0], 'link')}](${refOf(links[0])})`;
-              if (txt.length > 1 && !lone && visible(el)) {
+              if ((txt.length > 1 || /^[0-9A-Za-z]$/.test(txt)) && !lone && visible(el)) {
                 s = (t === 'LI' ? '- ' : '') + clip(txt, 700);
                 // Links cut off by the clip keep their own lines.
                 for (const a of links) if (s.includes(`(${refOf(a)})`)) inlined.add(a);
@@ -709,6 +720,9 @@
     }
     return out;
   }
+
+  // Refs that no longer (or never did) point at an element on the page.
+  const refsGone = (list = []) => list.filter((r) => !byRef(r));
 
   // ref, a label (target, or a non-ref string passed as ref), or a CSS selector.
   let lastNote = '';
@@ -1468,9 +1482,12 @@
     setTimeout(() => { try { if (host.isConnected && host.getAttribute('target') === '_self') host.setAttribute('target', prev); } catch {} }, 800);
   }
 
+  const isDisabled = (el) => !!(el && (el.disabled || el.getAttribute?.('aria-disabled') === 'true' || el.matches?.(':disabled')));
+
   // Synthetic click: the event sequence a mouse makes, dispatched on the element.
   async function click(t = {}) {
     const a = await clearPopup(t, aim(t));
+    if (t.x == null && isDisabled(a.el)) throw new Error(`${a.desc} is disabled and cannot be clicked.`);
     begin();
     let { el } = a;
     if (t.singleTab) keepInTab(el);
@@ -1502,6 +1519,7 @@
   // Coordinates for trusted (CDP) input; the panel dispatches the real events.
   function point(t = {}) {
     const a = aim(t);
+    if (!t.hover && t.x == null && isDisabled(a.el)) throw new Error(`${a.desc} is disabled and cannot be clicked.`);
     if (t.singleTab && !t.hover) keepInTab(a.el);
     begin();
     if (!t.hover) fx.ripple(a.x, a.y);
@@ -1518,10 +1536,12 @@
       surfaces.sort((a, b) => { const ra = rectOf(a), rb = rectOf(b); return rb.w * rb.h - ra.w * ra.h; });
       const s = surfaces[0];
       const sr = s && viewRect(s);
-      const hint = sr ? `. To drag the visible ${tag(s)}, pass x: ${Math.round(sr.cx)}, y: ${Math.round(sr.cy)} (or ref: "${refOf(s, roleOf(s) || tag(s), nameOf(s))}") alongside dx/dy.` : '.';
-      throw new Error(`drag requires a start point: pass ref, target (visible label), selector, or start coordinates x and y${hint}`);
+      const hint = sr ? `. To drag the visible ${tag(s)}, pass start_x: ${Math.round(sr.cx)}, start_y: ${Math.round(sr.cy)} (or ref: "${refOf(s, roleOf(s) || tag(s), nameOf(s))}") alongside to_dx/to_dy.` : '.';
+      throw new Error(`drag requires a start point: pass ref, target (visible label), selector, or start coordinates start_x and start_y${hint}`);
     }
-    const from = aim(t);
+    // Explicit start coordinates win over a surface ref (e.g. ref of a whole canvas/SVG
+    // passed alongside exact start_x/start_y would otherwise drag from the surface center).
+    const from = t.x != null && t.y != null ? aim({ ...t, ref: undefined, target: undefined, selector: undefined }) : aim(t);
     let to;
     const toEl = t.to_ref || t.to_target ? resolve({ ref: t.to_ref, target: t.to_target, near: t.to_near }) : null;
     if (toEl) {
@@ -1541,7 +1561,7 @@
       // Relative moves: sliders, resize handles, panning.
       const x = from.x + (+t.dx || 0), y = from.y + (+t.dy || 0);
       to = { x, y, desc: `(${Math.round(x)}, ${Math.round(y)}), ${+t.dx || 0}/${+t.dy || 0}px away` };
-    } else throw new Error('drag needs a destination: to_ref, to_target, to_x/to_y, or dx/dy');
+    } else throw new Error('drag needs a destination: to_ref, to_target, to_x/to_y, or to_dx/to_dy');
     const r = rectOf(from.el);
     dragged = { el: from.el, ref: refOf(from.el), x: r.x, y: r.y, parent: from.el.parentElement, index: [...(from.el.parentElement?.children || [])].indexOf(from.el),
       sel: String(from.el.ownerDocument.getSelection() || ''), value: valueNow(from.el) };
@@ -2139,12 +2159,18 @@
   async function scroll(t = {}) {
     const el = t.ref || t.target || t.selector ? resolve(t) : null;
     if (t.find != null && String(t.find).trim()) return scrollFind(t, el);
+    // If both ref and a different target string were passed (with no direction),
+    // treat target as the text to search inside that container rather than dropping it.
+    if (el && t.ref && t.target && !t.direction && clean(t.target).toLowerCase() !== clean(nameOf(el)).toLowerCase()) {
+      return scrollFind({ ...t, find: t.target }, el);
+    }
     if (el && !t.direction) {
       begin();
       el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       focusTarget(el);
       const q0 = performance.now();
-      const text = `Scrolled ${describe(el)}${lastNote} into view` + await finish(60, 300);
+      const hint = scrollable(el) ? ' (scrollable container; pass direction or text:"..." to scroll inside it)' : '';
+      const text = `Scrolled ${describe(el)}${lastNote} into view${hint}` + await finish(60, 300);
       return t.wheelProbe ? { text, moved: true, surface: !!opaqueSurface(el), settleMs: Math.round(performance.now() - q0) } : text;
     }
     const dir = t.direction || 'down';
@@ -2171,6 +2197,7 @@
     if (!surface) { await settle(120, 900); settleMs = Math.round(performance.now() - q0); }
     const max = Math.max(0, sc.scrollHeight - sc.clientHeight);
     let moved = sc.scrollTop !== y0 || sc.scrollLeft !== x0;
+    const canvasScroll = !!(surface && (!moved || t.x != null || t.y != null));
     let wheel = null;
     if (!moved && surface && t.wheelFallback) {
       const deltaX = dir === 'left' ? -amt : dir === 'right' ? amt : 0;
@@ -2178,7 +2205,7 @@
       hit.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, composed: true, clientX: cx, clientY: cy, deltaX, deltaY }));
       wheel = 'synthetic';
     }
-    if (surface && !t.deferSurface) settleMs = await paintSettle(t.settle_ms);
+    if (canvasScroll && !t.deferSurface) settleMs = await paintSettle(t.settle_ms);
     moved = sc.scrollTop !== y0 || sc.scrollLeft !== x0;
     const where = page ? 'the page' : describe(sc);
     const head = `Scrolled ${where} ${dir}; position ${Math.round(sc.scrollTop)}/${max}${sc.scrollTop >= max - 2 ? ' (at bottom)' : ''}` +
@@ -2187,7 +2214,7 @@
     // What is on screen now, so the model can read on without a read_page.
     const view = await snapshot({ mode: 'all', viewportOnly: true, maxChars: 5000 });
     const text = `${head}\n\nOn screen now:\n${view.split('\n').slice(2).join('\n').trim()}`;
-    return t.wheelProbe ? { text, moved, surface: !!surface, x: cx, y: cy, wheel, settleMs } : text;
+    return t.wheelProbe ? { text, moved, surface: canvasScroll, x: cx, y: cy, wheel, settleMs } : text;
   }
 
   let lastHover = null;
@@ -2684,7 +2711,7 @@
   }
 
   window.__tuff = {
-    snapshot, find, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, scroll, hover, selectOption, drag, dragPoints, dragCheck, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, menuFind, menuHas, elementRect,
+    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, scroll, hover, selectOption, drag, dragPoints, dragCheck, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, menuFind, menuHas, elementRect,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf,
     dragDone: (desc, diff) => { const c = dragCheck(); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },

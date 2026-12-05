@@ -62,7 +62,7 @@
             <span id="lsRuns">0 runs</span>
           </div>
           <div class="life-grid">
-            <div class="life-cell"><b id="lsTok">0</b><span>Tokens</span></div>
+            <div class="life-cell" id="lsTokCell" tabindex="0"><b id="lsTok">0</b><span>Tokens</span><div class="tip" id="lsPerfTip"></div></div>
             <div class="life-cell has-tip" tabindex="0"><b id="lsCost">$0</b><span>Cost</span><div class="tip" id="lsTip"></div></div>
             <div class="life-cell"><b id="lsSteps">0</b><span>Actions</span></div>
             <div class="life-cell"><b id="lsTime">0s</b><span>Active</span></div>
@@ -79,18 +79,13 @@
       </button>
       <div class="dockbar" id="dockbar">
         <div id="rules" class="rules" hidden aria-label="Pinned rules for this chat"></div>
-        <div id="stuck" class="stuck" hidden role="status">
-          <i class="fa-sharp fa-regular fa-triangle-exclamation" aria-hidden="true"></i>
-          <div class="s-main"><b>Stuck?</b><span class="s-text"></span></div>
-          <button type="button" class="btn ghost sm s-steer" title="Type a message to redirect it; it goes in at the next step">Steer</button>
-          <button type="button" class="btn ghost sm s-stop">Stop</button>
-          <button type="button" class="s-drop" title="Dismiss" aria-label="Dismiss"><i class="fa-sharp fa-regular fa-xmark" aria-hidden="true"></i></button>
-        </div>
         <div id="queued" class="queued" hidden role="status">
-          <i class="fa-sharp fa-regular fa-message-arrow-up" aria-hidden="true"></i>
-          <div class="q-main"><small>Queued for the next step · ⏎ on an empty box sends it now</small><span class="q-text"></span></div>
-          <button type="button" class="btn ghost sm q-now">Send now</button>
-          <button type="button" class="q-drop" title="Take it back" aria-label="Take the queued message back"><i class="fa-sharp fa-regular fa-xmark" aria-hidden="true"></i></button>
+          <div class="q-head">
+            <i class="fa-sharp fa-regular fa-message-arrow-up" aria-hidden="true"></i>
+            <small>Queued for the next step</small>
+            <button type="button" class="btn ghost sm q-now" title="Send it now (⏎ on an empty box)">Send now</button>
+          </div>
+          <ol class="q-list" aria-label="Queued messages"></ol>
         </div>
       </div>
       <div class="composer" id="composer">
@@ -106,14 +101,21 @@
         <div class="bouncer" aria-hidden="true"><i></i><i></i></div>
         <div class="input-row">
           <span class="prompt" aria-hidden="true">›</span>
-          <textarea id="input" rows="1" placeholder="Tell it what to do" spellcheck="false" aria-label="Message TuffAgent"></textarea>
+          <textarea id="input" rows="1" placeholder="Tell it what to do" spellcheck="false" aria-label="Message TuffAgent"
+            role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="slashList"></textarea>
+        </div>
+        <div id="slashMenu" class="slash-menu" hidden>
+          <div id="slashList" class="slash-list" role="listbox" aria-label="Commands"></div>
+          <div class="slash-hint" aria-hidden="true">↑↓ choose · ⏎ run · esc close</div>
         </div>
         <div class="composer-row">
           <div class="tab-scope" id="tabScope">
-            <button id="modeBtn" class="mode-btn" type="button" title="Full browser mode — click to lock to one tab" aria-label="Toggle single-tab mode" aria-pressed="false">
-              <i class="fa-sharp fa-regular fa-browsers" aria-hidden="true"></i>
-              <span id="modeLabel">All</span>
+            <button id="modeBtn" class="mode-btn" type="button" title="Tab access" aria-label="Tab access: Full Access" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu">
+              <i class="mode-ic fa-sharp fa-regular fa-browsers" aria-hidden="true"></i>
+              <span id="modeLabel">Full</span>
+              <i class="mode-caret fa-sharp fa-regular fa-chevron-down" aria-hidden="true"></i>
             </button>
+            <div id="modeMenu" class="mode-menu" role="menu" aria-label="Tab access" hidden></div>
             <button id="tabChip" class="tab-chip" type="button" title="Current tab">
               <i class="tab-fallback fa-sharp fa-regular fa-globe" aria-hidden="true"></i>
               <img id="tabIcon" alt="">
@@ -137,7 +139,7 @@
       </div>
       <div id="totals" class="totals" hidden>
         <span class="tt-time"><i class="fa-sharp fa-regular fa-stopwatch" aria-hidden="true"></i><b id="totTime">0s</b></span>
-        <span><b id="totTok">0</b> tok</span>
+        <span id="totTokWrap" tabindex="0"><b id="totTok">0</b> tok<div class="tip" id="totPerfTip"></div></span>
         <span class="has-tip" tabindex="0"><b id="totCost">$0</b><div class="tip" id="totTip"></div></span>
       </div>
     </footer>
@@ -267,8 +269,12 @@
         </div>
         <div class="set-pane" data-cat="agent" role="tabpanel" hidden>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-lock" aria-hidden="true"></i><div><b>Single-tab mode</b><small>Lock TuffAgent to one tab so it keeps working in the background while you use other tabs</small></div>
-          <input type="checkbox" class="switch" id="setSingleTab">
+          <i class="set-ic fa-sharp fa-regular fa-browsers" aria-hidden="true"></i><div><b>Tab access</b><small>Full Access works across all your tabs. Monitored also brings you to whichever tab it's working in. Confined locks it to one tab that keeps running while you use others.</small></div>
+          <select id="setMode">
+            <option value="full">Full Access</option>
+            <option value="monitor">Monitored</option>
+            <option value="tab">Confined</option>
+          </select>
         </label>
         <label class="set-row">
           <i class="set-ic fa-sharp fa-regular fa-shield-check" aria-hidden="true"></i><div><b>Trusted input</b><small>Real mouse/keyboard events via DevTools protocol. Works on stubborn sites; Chrome shows a debugging bar.</small></div>

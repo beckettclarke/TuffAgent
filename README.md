@@ -113,8 +113,10 @@ git clone https://github.com/beckettclarke/TuffAgent.git
 | <kbd>↑</kbd> <kbd>↓</kbd> | Step through earlier prompts (in an empty composer) |
 | <kbd>Esc</kbd> | Stop the agent, or close a sheet |
 | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>O</kbd> | New chat |
-| <kbd>⏎</kbd> while it works | Queue a message for its next step (steer); <kbd>⏎</kbd> on an empty composer sends it at once |
+| <kbd>⏎</kbd> while it works | Queue a message for its next step (steer). Each queued message gets its own row to edit or remove; they all go in together. <kbd>⏎</kbd> on an empty composer sends them at once |
+| <kbd>/</kbd> | Open the command palette (<kbd>↑</kbd> <kbd>↓</kbd> choose, <kbd>⏎</kbd> or <kbd>Tab</kbd> run, <kbd>Esc</kbd> close) |
 | `/pin` text · `/unpin` n · `/rules` | Pin a rule to this chat (up to 8, 240 characters each), remove one (by number, words, or `all`), list them |
+| `/new` · `/model` · `/mode` · `/history` · `/export` · `/settings` | New chat, model picker, tab access, past chats, export this chat's log, settings |
 
 On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the shortcuts with the keys your browser actually has bound.
 
@@ -125,7 +127,7 @@ On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the
 | **Tabs** | list, open, switch, close, group |
 | **Navigation** | go to a URL, back, forward, reload |
 | **Reading** | page snapshots with element refs, strict all-term `get_text` queries (optional partial matches), `find` |
-| **Acting** | click/repeat, drag/path bursts, full-list reorder, type, keys, paste (text, markdown or HTML), menu paths, scroll, hover, native selects |
+| **Acting** | click/repeat, drag/path bursts, full-list reorder, type, keys, paste (text, markdown or HTML), menu paths, scroll, hover, native selects, `batch` (2–20 known actions in one call, refs checked first, stops at the first failure) |
 | **Vision** | automatic canvas views; structured canvas/SVG inspection; cropped surface captures; fast/normal/high screenshots with ref tags, rulers, view ids and image-to-CSS scale; fresh views from spatial actions |
 | **Scripting** | JavaScript in the page or any iframe, run through the DevTools protocol so strict CSP pages work (Chrome) |
 | **Browser data** | bookmarks (search, tree, create, remove), history search, downloads |
@@ -324,7 +326,7 @@ Writes `dist/tuffagent-<version>-chrome.zip` and `dist/tuffagent-<version>-firef
 node test/unit.mjs
 ```
 
-That runs the unit tests for the streaming client (including resolved model identity), tool-argument repair, reasoning classification and escalation (plus the classifier's own suite in `test/reasoning.test.mjs`), run metrics, view identity/crop origins, click and drag bursts, bounded repeat validation, initial messages, exact-only image deduplication, page dialogs, rich-editor typing, pinned rules, memory, stall signals, snapshot deltas, approvals, Docs tables, and a size budget for the system prompt (17,100 characters for the heaviest setup).
+That runs the unit tests for the streaming client (including resolved model identity), tool-argument repair, reasoning classification and escalation (plus the classifier's own suite in `test/reasoning.test.mjs`), run metrics, view identity/crop origins, click and drag bursts, bounded repeat validation, initial messages, exact-only image deduplication, page dialogs, rich-editor typing, pinned rules, the slash palette, batches, leaked tool-call markup, fixed-wait reasons, memory, stall signals, snapshot deltas, approvals, Docs tables, and a size budget for the system prompt (17,100 characters for the heaviest setup).
 
 To see where a run's prompt tokens go (snapshots, screenshots, tool definitions, reasoning…) and how many snapshot lines repeat between views, export a chat from History and run:
 

@@ -1,8 +1,8 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, currentTabInfo, restoreChecklist, openChecklist, parseArgs, TOOLS, initialView } from './tools.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
-import { complete, checkBackend, listModels, listBackendModels } from './llm.js';
-import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, priceFor, priceKey, usageCost, canReason } from './backends.js';
+import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit } from './llm.js';
+import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, priceFor, priceKey, usageCost, canReason, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
 import { DEFAULT_MAX_CALLS } from './consult.js';
 import { md } from './md.js';
 import { field } from './field.js';
@@ -10,6 +10,7 @@ import { fa, toolIcon, providerIcon } from './icons.js';
 import { activity } from './activity.js';
 import { systemPrompt as buildPrompt } from './prompt.js';
 import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from './rules.js';
+import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
 import { StallWatch } from './stall.js';
 import { validateNote, memoryFor, hostOfUrl, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
 import { reasoningEffort, escalateReasoning, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, trimCutoffs, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
@@ -55,6 +56,9 @@ let cacheTail = true;
 // How hard buildMessages trims history: raised when a request overflows the
 // model's context window, reset when a new run starts.
 let squeeze = 0;
+let imgFloor = 0;
+// This build's version, stamped on every run's log and its line in the chat.
+const VERSION = chrome.runtime.getManifest().version;
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);
 // Shortcut text for this platform: ⌘⇧O on macOS, Ctrl+Shift+O elsewhere.
 const keyCombo = (...k) => (MAC ? k.map((x) => ({ Mod: '⌘', Shift: '⇧', Alt: '⌥' })[x] || x).join('') : k.map((x) => (x === 'Mod' ? 'Ctrl' : x)).join('+'));
@@ -66,10 +70,13 @@ let chatLog = [];
 let chatPacks = new Set();
 // Rules pinned with /pin, sent along with each of this chat's messages.
 let chatRules = [];
-// Messages typed while a run works ("steer"), delivered before its next model
-// call; steerCall aborts the model call in flight when the user sends one now.
+// Messages typed while a run works ("steer"), as { id, text }, delivered
+// together before its next model call; steerCall aborts the model call in
+// flight when the user sends them now.
 let steerQueue = [];
 let steerCall = null;
+let steerUrgent = false;
+let steerWake = null;
 
 const save = () => chrome.storage.local.set({ settings: S });
 // Step labels name elements as `[e12] button "Save"`. Unless technical details are on,
@@ -245,11 +252,27 @@ function fmtDur(ms) {
 
 // One combined figure, with the split on hover. p and x are the primary model's and the
 // expert's { cost, tokens, est, calls }; the expert row only shows once it exists or is on.
-function costTip(p, x) {
-  const row = (name, o, extra = '') => `<div class="tip-row"><em>${name}</em><b>${fmtCost(o.cost, o.est)}</b><small>${fmtTok(o.tokens)} tok${extra}</small></div>`;
+// pv is the primary model's spend per OpenRouter provider (what each one charged).
+function costTip(p, x, pv) {
+  const row = (name, o, extra = '') => `<div class="tip-row"><em>${esc(name)}</em><b>${fmtCost(o.cost, o.est)}</b><small>${fmtTok(o.tokens)} tok${extra}</small></div>`;
   const showX = x && (x.calls > 0 || S.consult?.enabled);
-  return `<div class="tip" role="tooltip">${row('Primary', p)}${showX ? row('Expert', x, ` · ${x.calls || 0} call${x.calls === 1 ? '' : 's'}`) : ''}</div>`;
+  const via = Object.entries(pv || {}).sort((a, b) => b[1].cost - a[1].cost)
+    .map(([name, o]) => row(name, o, ` · ${o.calls} call${o.calls === 1 ? '' : 's'}`)).join('');
+  return `<div class="tip" role="tooltip">${row('Primary', p)}${showX ? row('Expert', x, ` · ${x.calls || 0} call${x.calls === 1 ? '' : 's'}`) : ''}${via ? `<div class="tip-sub">via provider</div>${via}` : ''}</div>`;
 }
+// How the provider performed: generation speed from its first streamed piece to its last,
+// and latency to that first piece. Speed averages are weighted by tokens.
+const fmtRate = (r) => (r >= 100 ? String(Math.round(r)) : r.toFixed(1));
+function perfTip(p) {
+  if (!p) return '';
+  const cells = (...v) => v.map((c) => `<b>${c}</b>`).join('');
+  const speed = p.n ? `<em>Speed</em>${cells(fmtRate(avgTps(p)), fmtRate(p.min), fmtRate(p.max))}<small>tok/s</small>` : '';
+  const lat = p.ln ? `<em>Latency</em>${cells(fmtMs(avgLatency(p)), fmtMs(p.latMin), fmtMs(p.latMax))}<small>first token</small>` : '';
+  const n = Math.max(p.n || 0, p.ln || 0);
+  return `<div class="tip" role="tooltip"><div class="tip-grid"><span></span><i>avg</i><i>min</i><i>max</i><span></span>${speed}${lat}</div><div class="tip-foot">${n} call${n === 1 ? '' : 's'} · ${p.n || 0} timed for speed</div></div>`;
+}
+// A token count that shows provider speed and latency on hover (plain when nothing was timed).
+const tokHtml = (text, pf) => (pf ? `<span class="has-tip" tabindex="0">${text}${perfTip(pf)}</span>` : text);
 // Sets a tooltip's content only when it changed, so hovering it doesn't flicker while totals tick.
 function setTip(el, html) { if (el.dataset.tip !== html) { el.dataset.tip = html; el.innerHTML = html; } }
 
@@ -259,12 +282,14 @@ function setTip(el, html) { if (el.dataset.tip !== html) { el.dataset.tip = html
 // input/cached/output/reasoning split the main model's tokens (cached is part of
 // input, reasoning part of output); since is when counting began. Deleting chat
 // history leaves all of this alone.
-const EMPTY_STATS = { tokens: 0, cost: 0, steps: 0, ms: 0, runs: 0, ccalls: 0, ctokens: 0, ccost: 0, cms: 0, input: 0, cached: 0, output: 0, reasoning: 0, since: 0 };
+const EMPTY_STATS = { tokens: 0, cost: 0, steps: 0, ms: 0, runs: 0, ccalls: 0, ctokens: 0, ccost: 0, cms: 0, input: 0, cached: 0, output: 0, reasoning: 0, since: 0, perf: undefined };
 let stats = { ...EMPTY_STATS };
 function paintStats() {
   const r = stats.runs || 0;
   $('#lsRuns').textContent = `${r.toLocaleString()} run${r === 1 ? '' : 's'}`;
   $('#lsTok').textContent = fmtTok((stats.tokens || 0) + (stats.ctokens || 0));
+  setTip($('#lsPerfTip'), perfTip(stats.perf));
+  $('#lsTokCell').classList.toggle('has-tip', !!stats.perf);
   $('#lsCost').textContent = fmtCost((stats.cost || 0) + (stats.ccost || 0));
   $('#lsSteps').textContent = fmtCount(stats.steps || 0);
   $('#lsTime').textContent = fmtDur(stats.ms || 0);
@@ -311,6 +336,7 @@ async function loadStats() {
           acc.ctokens += e.consult?.tokens || 0;
           acc.ccost += e.consult?.cost || 0;
           acc.cms += e.consult?.ms || 0;
+          acc.perf = mergePerf(acc.perf, e.perf);
         }
       } else if (rec?.messages) {
         const metas = rec.messages.map((m) => m._meta).filter(Boolean);
@@ -320,6 +346,7 @@ async function loadStats() {
           acc.ms += m.ms || 0;
           acc.cost += m.cost || 0;
           acc.tokens += m.tokens || 0;
+          acc.perf = mergePerf(acc.perf, m.perf);
         }
       }
     }
@@ -329,8 +356,9 @@ async function loadStats() {
   chrome.storage.local.set({ stats }).catch(() => {});
   paintStats();
 }
-function recordStats({ steps = 0, ms = 0, cost = 0, tokens = 0, consult, usage }) {
+function recordStats({ steps = 0, ms = 0, cost = 0, tokens = 0, consult, usage, perf }) {
   stats = {
+    perf: mergePerf(stats.perf, perf),
     since: stats.since || Date.now(),
     input: (stats.input || 0) + (usage?.input || 0),
     cached: (stats.cached || 0) + (usage?.cached || 0),
@@ -356,25 +384,29 @@ function recordStats({ steps = 0, ms = 0, cost = 0, tokens = 0, consult, usage }
 let live = null;
 let liveTick = 0;
 function paintTotals() {
-  let ms = 0, cost = 0, tokens = 0, est = false, ccalls = 0, ccost = 0, ctokens = 0, cest = false;
+  let ms = 0, cost = 0, tokens = 0, est = false, ccalls = 0, ccost = 0, ctokens = 0, cest = false, perf, via = {};
   for (const e of chatLog) {
     if (e.type !== 'end') continue;
     ms += e.ms || 0; cost += e.cost || 0; tokens += e.tokens || 0; est ||= !!e.estimated;
+    perf = mergePerf(perf, e.perf); via = mergeProviders(via, e.providers);
     ccalls += e.consult?.calls || 0; ccost += e.consult?.cost || 0; ctokens += e.consult?.tokens || 0; cest ||= !!e.consult?.estimated;
   }
   if (live) {
     ms += performance.now() - live.t0; cost += live.cost; tokens += live.tokens;
+    perf = mergePerf(perf, live.perf); via = mergeProviders(via, live.providers);
     ccalls += live.consult.calls; ccost += live.consult.cost; ctokens += live.consult.tokens; cest ||= !!live.consult.estimated;
   }
   $('#totals').hidden = !live && !ms;
   $('#totTime').textContent = fmtDur(ms);
   $('#totTok').textContent = fmtTok(tokens + ctokens);
+  setTip($('#totPerfTip'), perfTip(perf));
+  $('#totTokWrap').classList.toggle('has-tip', !!perf);
   $('#totCost').textContent = fmtCost(cost + ccost, est || cest);
-  setTip($('#totTip'), costTip({ cost, tokens, est }, { cost: ccost, tokens: ctokens, est: cest, calls: ccalls }));
+  setTip($('#totTip'), costTip({ cost, tokens, est }, { cost: ccost, tokens: ctokens, est: cest, calls: ccalls }, via));
 }
 function liveTotals(on) {
   clearInterval(liveTick);
-  live = on ? { t0: performance.now(), cost: 0, tokens: 0, consult: { calls: 0, cost: 0, tokens: 0 } } : null;
+  live = on ? { t0: performance.now(), cost: 0, tokens: 0, perf: undefined, providers: {}, consult: { calls: 0, cost: 0, tokens: 0 } } : null;
   if (on) liveTick = setInterval(paintTotals, 1000);
   paintTotals();
 }
@@ -587,16 +619,18 @@ class Turn {
     return api;
   }
 
-  meta({ steps, ms, cost, tokens, est, consult }) {
+  meta({ steps, ms, cost, tokens, est, consult, perf, providers, version }) {
     const parts = [];
     if (steps) parts.push(`${steps} step${steps === 1 ? '' : 's'}`);
     parts.push(fmtMs(ms));
     const all = tokens + (consult?.tokens || 0);
-    if (all) parts.push(`${fmtTok(all)} tok`);
+    if (all) parts.push(tokHtml(`${fmtTok(all)} tok`, perf));
     if (cost || consult?.cost) {
-      const tip = costTip({ cost, tokens, est }, consult ? { ...consult, est: consult.estimated } : null);
+      const tip = costTip({ cost, tokens, est }, consult ? { ...consult, est: consult.estimated } : null, providers);
       parts.push(`<span class="has-tip" tabindex="0">${fmtCost(cost + (consult?.cost || 0), est || consult?.estimated)}${tip}</span>`);
     }
+    // The build that ran it (runs saved before 1.8.2 don't have one).
+    if (version) parts.push(`<span class="meta-ver" title="TuffAgent version that ran this">v${esc(version)}</span>`);
     this.root.appendChild(el('div', 'meta', parts.map((p) => `<span>${p}</span>`).join('')));
     follow();
   }
@@ -676,7 +710,7 @@ const isSingleTab = () => agent.lockedTabId != null;
 
 function systemPrompt() {
   return buildPrompt({
-    single: isSingleTab(), firefox: FIREFOX, mac: MAC, vision: modelInfo()?.vision !== false,
+    single: isSingleTab(), follow: S.mode === 'monitor', firefox: FIREFOX, mac: MAC, vision: modelInfo()?.vision !== false,
     consult: consultSpec(), packs: activePacks(), instructions: S.instructions, confirm: !!S.confirm,
   });
 }
@@ -694,7 +728,7 @@ function buildMessages() {
     if (m.role === 'tool') toolOrd.set(i, toolOrd.size);
     if (m._img) imgOrd.set(i, imgOrd.size);
   });
-  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze);
+  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, imgFloor);
   // Old reasoning is most of the context on long runs (and invites the model to
   // re-argue settled steps). Drop plain reasoning text before the same cut-off as
   // tool results so the cache breaks at the same moment; signed or encrypted
@@ -814,6 +848,7 @@ async function send(text) {
     return;
   }
   if (S.mode === 'tab' && agent.lockedTabId == null) await setMode('tab', { silent: true });
+  agent.shown = null;
   askHostAccess();
   remember(text);
   userBubble(text);
@@ -858,18 +893,21 @@ async function run() {
   liveTotals(true);
   let steps = 0, cost = 0, tokens = 0, estimated = false, lastAssistant = null, hitLimit = true, stopped = false;
   const runUsage = { input: 0, cached: 0, output: 0, reasoning: 0 };
+  let perf;
+  const providers = {};
   const be = mainBackend();
   const price = priceOf(S.backend, S.model);
   // Recoveries left this run: retried model calls, and nudges back to work
   // (cut-off replies, quitting with checklist items open).
   let recoveries = 12, nudges = 3, nudgedFor = '';
+  // First-token waits of this run's replies, for spotting one stuck in a queue.
+  const ttfts = [];
   // Recent calls, to notice the model repeating one that keeps giving the same result.
   const recent = [];
   // Broader stall signals (slow tools, actions that change nothing, a few
-  // calls on repeat, a long stretch failing on one page): advice plus the
-  // "Stuck?" row, never a stop.
+  // calls on repeat, a long stretch failing on one page): model-only advice,
+  // never a stop or popup banner.
   const watch = new StallWatch();
-  const slowTick = setInterval(() => { const sig = watch.slow(); if (sig) showStuck(sig); }, 5000);
   // Small steps repeated toward one goal (arrow-key nudges, drags that move
   // nothing, probing the page with run_js), counted since the checklist last
   // changed. Past a limit the model is told to change approach.
@@ -888,6 +926,7 @@ async function run() {
   let checklistLive = isContinuation(task);
   const openItems = () => (checklistLive ? openChecklist() : []);
   squeeze = 0;
+  imgFloor = 0;
   // Earlier results are cut short once a new message starts a run, so no
   // snapshot from before can be a base for a delta.
   resetSnapshots();
@@ -902,13 +941,14 @@ async function run() {
   if (initial.visual && initial.image) messages.push(initialTurnMessages(task, '', initial)[1]);
   else if (typedMessage && initial.text) typedMessage.content += `\n\n${initial.text}`;
   let lastModelImage = initial.image || null;
+  let lastModelImageText = initial.imageText || '';
   // The expert for this run: its own key, model, price and running totals.
   const ci = consultInfo();
   const consultCfg = ci && {
     name: ci.name, model: ci.model, backend: ci.be, vision: ci.vision, maxCalls: ci.max, complete,
     effort: S.consult.effort && S.consult.effort !== 'auto' && canReason(ci.be, ci.model, ci.info) ? S.consult.effort : null,
     price: priceOf(S.consult.backend, ci.model),
-    lastImage: () => lastModelImage,
+    lastImage: () => (lastModelImage ? { url: lastModelImage, caption: lastModelImageText } : null),
     stats: { calls: 0, cost: 0, tokens: 0, ms: 0 },
   };
   agent.consult = consultCfg;
@@ -925,15 +965,17 @@ async function run() {
     result: initial.visual && initial.image ? `Initial visual context, view_id ${initial.view_id}` : initial.text.slice(0, 4000) });
   const limit = S.unlimited ? Infinity : S.maxSteps;
   log('run', {
-    prompt: messages.findLast(typed)?._display, model: S.model, backend: S.backend, version: chrome.runtime.getManifest().version,
+    prompt: messages.findLast(typed)?._display, model: S.model, backend: S.backend, version: VERSION,
     consult: consultCfg ? { backend: S.consult.backend, model: ci.model, effort: consultCfg.effort, maxCalls: ci.max } : null,
     settings: { reasoning: S.reasoning, resolvedReasoning: effort, fast: S.fast, trusted: S.trusted, overlay: S.overlay, mode: S.mode, maxSteps: S.unlimited ? 'unlimited' : S.maxSteps },
   });
   const nudge = (text) => { messages.push({ role: 'user', content: text, _hidden: true }); nudges--; };
-  // Abortable pause between retries.
+  // Abortable pause between retries (also wakes immediately on "Send now").
   const pause = (ms) => new Promise((r) => {
-    const t = setTimeout(r, ms);
-    signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true });
+    const done = () => { clearTimeout(t); signal.removeEventListener('abort', done); if (steerWake === done) steerWake = null; r(); };
+    const t = setTimeout(done, ms);
+    steerWake = done;
+    signal.addEventListener('abort', done, { once: true });
   });
 
   try {
@@ -942,11 +984,13 @@ async function run() {
       // Something the user typed while the agent worked: it goes in now, as
       // their own message, so the next step already follows it.
       if (steerQueue.length) {
-        const said = steerQueue.splice(0).join('\n\n');
+        const count = steerQueue.length;
+        const said = takeQueue();
+        steerUrgent = false;
         paintQueue();
         messages.push({ role: 'user', _display: said, _steer: true,
           content: said + rulesBlock(chatRules) + '\n\n<context>Sent while you were working. Adjust to it from your next action; where it conflicts with the earlier request, it wins.</context>' });
-        log('steer', { round: i, chars: said.length });
+        log('steer', { round: i, chars: said.length, messages: count });
         userBubble(said);
         turn = new Turn();
         follow(true);
@@ -989,6 +1033,11 @@ async function run() {
         if (failed) {
           results[k] = { role: 'tool', tool_call_id: tc.id, content: `Skipped: ${failed}, so this call did not run.`, _label: 'Skipped', _ok: false };
           sv.done(false, { label: 'Skipped' });
+          return;
+        }
+        if (steerUrgent && steerQueue.length) {
+          results[k] = { role: 'tool', tool_call_id: tc.id, content: 'Skipped: the user sent a steering message, so remaining queued calls were skipped.', _label: 'Skipped (steered)', _ok: false };
+          sv.done(false, { label: 'Skipped (steered)' });
           return;
         }
         const args = parseArgs(tc.function.arguments);
@@ -1052,8 +1101,6 @@ async function run() {
         else if (pack && ok) lastEdit = seq;
         const tab = agent.tabId != null ? await chrome.tabs.get(agent.tabId).catch(() => null) : null;
         const stall = watch.finish({ name, args, ok, text: content, page: tab?.url, heading: lastHeading });
-        if (stall) showStuck(stall);
-        else if (watch.changed) hideStuck();
         const advice = watch.advice();
         if (advice) { said += advice; log('stall', { kind: stall?.kind || 'slow', round: steps }); }
         log('tool', {
@@ -1078,12 +1125,16 @@ async function run() {
       // One model call, retried on rate limits, provider errors, dropped or stalled
       // streams, empty replies and context overflow (with a tighter history).
       let res, resumed = false;
+      // A reply that is far slower than usual to start is resent (twice at most,
+      // waiting twice as long each time; the last try has no limit).
+      let slowResends = 0;
       for (let attempt = 0; ; attempt++) {
         let err = null;
         const call = steerCall = new AbortController();
+        const firstTokenMs = slowResends < 2 ? firstTokenLimit(ttfts) * 2 ** slowResends : 0;
         try {
           res = await complete({
-            backend: be, body: requestBody(effort), signal: AbortSignal.any ? AbortSignal.any([signal, call.signal]) : signal,
+            backend: be, body: requestBody(effort), firstTokenMs, signal: AbortSignal.any ? AbortSignal.any([signal, call.signal]) : signal,
             onText: (s) => view.text(s), onReasoning: (r) => view.reasoning(r), onToolStart: (idx, name) => view.toolStart(idx, name),
             onToolReady: (idx, tc) => { calls[idx] = tc; pump(false); },
           });
@@ -1093,21 +1144,35 @@ async function run() {
             cost += c.cost; tokens += u.total_tokens || 0; if (c.estimated) estimated = true;
             runUsage.input += u.prompt_tokens || 0; runUsage.cached += u.cached_tokens || 0; runUsage.output += u.completion_tokens || 0;
             runUsage.reasoning += +(u.completion_tokens_details?.reasoning_tokens ?? u.reasoning_tokens ?? 0) || 0;
-            live.cost = cost; live.tokens = tokens; paintTotals();
+            perf = mergePerf(perf, { ...res.speed, ttft: res.ttft });
+            if (res.ttft > 0) ttfts.push(res.ttft);
+            // Only OpenRouter routes between providers, each with its own price.
+            if (be.id === OPENROUTER) addProvider(providers, res.provider, c.cost, u.total_tokens);
+            live.cost = cost; live.tokens = tokens; live.perf = perf; live.providers = providers; paintTotals();
           }
           const m = res.msg;
           if (m.content?.trim() || m.tool_calls?.length || signal.aborted) break;
           err = Object.assign(new Error('The model sent an empty reply'), { retriable: true });
         } catch (e) { err = e; }
         finally { if (steerCall === call) steerCall = null; }
-        if (call.signal.aborted && !signal.aborted) {
+        if ((call.signal.aborted || steerUrgent) && !signal.aborted && steerQueue.length) {
           // "Send now": drop this reply and start the next round with the
           // user's message. Actions that already started finish and are kept.
           if (started) {
             await chain;
             const partial = err?.partial || { role: 'assistant', content: '' };
             partial.tool_calls = calls.slice(0, started);
+            view.finish(partial);
             messages.push(partial, ...results.slice(0, started));
+            if (images.length) {
+              const admitted = admitImages(images, lastModelImage);
+              lastModelImage = admitted.previous;
+              if (admitted.admitted.length) lastModelImageText = admitted.admitted.at(-1).text || '';
+              const content = [];
+              for (const item of admitted.admitted) content.push({ type: 'text', text: item.text }, { type: 'image_url', image_url: { url: item.url } });
+              for (const note of admitted.notes) content.push({ type: 'text', text: note });
+              messages.push(admitted.admitted.length ? { role: 'user', _img: true, content } : { role: 'user', _hidden: true, content: content.map((c) => c.text).join('\n\n') });
+            }
           } else view.discard();
           log('steer', { round: i, interrupted: true, kept: started });
           resumed = true;
@@ -1129,15 +1194,20 @@ async function run() {
         const anthropicCache = cacheTail && /^400\b/.test(err.message) && /cache/i.test(err.message) && cachesPrompts();
         if (anthropicCache) cacheTail = false;
         else if (err.overflow && squeeze < MAX_SQUEEZE) { squeeze++; resetSnapshots(); }
-        else if (!err.retriable || attempt >= RETRIES || recoveries-- <= 0) throw err;
-        const wait = anthropicCache || err.overflow ? 0
-          : err.retryAfter ? Math.min(err.retryAfter * 1000, 30000) : Math.min(1000 * 2 ** attempt, 16000) * (0.75 + Math.random() / 2);
-        log('retry', { round: i, attempt: attempt + 1, message: err.message, overflow: !!err.overflow, squeeze, wait: Math.round(wait) });
+        // A slow start is the provider queueing, not failing: resend right away
+        // without spending the run's recoveries.
+        else if (err.slowStart) slowResends++;
+        else if (!err.retriable || attempt - slowResends >= RETRIES || recoveries-- <= 0) throw err;
+        const tries = attempt - slowResends;
+        const wait = anthropicCache || err.overflow || err.slowStart ? 0
+          : err.retryAfter ? Math.min(err.retryAfter * 1000, 30000) : Math.min(1000 * 2 ** tries, 16000) * (0.75 + Math.random() / 2);
+        log('retry', { round: i, attempt: attempt + 1, message: err.message, overflow: !!err.overflow, slow: !!err.slowStart, squeeze, wait: Math.round(wait) });
         view.discard();
         calls.length = 0;
-        turn.waiting(err.overflow ? 'Trimming context' : `Retrying (${attempt + 1}/${RETRIES})`);
+        turn.waiting(err.overflow ? 'Trimming context' : err.slowStart ? 'Slow to start, resending' : `Retrying (${tries + 1}/${RETRIES})`);
         if (wait) await pause(wait);
         if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
+        if (steerUrgent && steerQueue.length) { resumed = true; break; }
         view = turn.response();
       }
       if (resumed) continue;
@@ -1159,6 +1229,11 @@ async function run() {
       const heading = headings.at(-1) || lastHeading;
       if (heading && lastHeading && heading !== lastHeading) perceptionProbes = 0;
       const hasSurface = images.length > 0 || /\] (?:canvas|svg)\b/i.test(resultText);
+      // Moving to a new non-visual section makes earlier screenshots dead weight:
+      // drop them so later DOM rounds don't pay vision-encoding latency on every call.
+      if (heading && lastHeading && heading !== lastHeading && !hasSurface) {
+        imgFloor = Math.max(imgFloor, messages.filter((m) => m._img).length);
+      }
       const nextEffort = escalateReasoning(effort, S.reasoning, { heading, prevHeading: lastHeading, visual: hasSurface, probes: perceptionProbes, base: baseEffort });
       if (nextEffort !== effort) {
         log('reasoning', { from: effort, to: nextEffort, heading, probes: perceptionProbes });
@@ -1186,6 +1261,7 @@ async function run() {
       messages.push(msg, ...results);
       if (!msg.tool_calls?.length) {
         if (signal.aborted) { hitLimit = false; stopped = true; turn.notice('Stopped.'); break; }
+        if (steerQueue.length) continue;
         // A reply cut off by the output limit isn't an answer.
         if (cutOff && nudges > 0) {
           nudge('Your last reply was cut off by the output token limit. Continue from where it stopped, in shorter pieces.');
@@ -1225,6 +1301,7 @@ async function run() {
       if (images.length) {
         const admitted = admitImages(images, lastModelImage);
         lastModelImage = admitted.previous;
+        if (admitted.admitted.length) lastModelImageText = admitted.admitted.at(-1).text || '';
         const content = [];
         for (const item of admitted.admitted) {
           content.push({ type: 'text', text: item.text }, { type: 'image_url', image_url: { url: item.url } });
@@ -1243,19 +1320,19 @@ async function run() {
     else { errored = true; log('error', { message: e.message, status: e.status, stack: e.stack }); turn.error(e.message, () => run(), e.status); }
   } finally {
     const consult = consultCfg && consultCfg.stats.calls ? { ...consultCfg.stats, ms: Math.round(consultCfg.stats.ms), estimated: !!consultCfg.stats.estimated || undefined } : null;
-    log('end', { steps, ms: Math.round(performance.now() - t0), cost, tokens, estimated: estimated || undefined, consult, stopped, hitLimit, error: errored || undefined, effort, tasks: summarizeRun(chatLog.slice(logStart)) });
+    log('end', { version: VERSION, steps, ms: Math.round(performance.now() - t0), cost, tokens, estimated: estimated || undefined, perf, providers: Object.keys(providers).length ? providers : undefined, consult, stopped, hitLimit, error: errored || undefined, effort, tasks: summarizeRun(chatLog.slice(logStart)) });
     agent.consult = null;
     agent.approve = null;
     runSpec = null;
     liveTotals(false);
-    clearInterval(slowTick);
-    hideStuck();
+    steerUrgent = false;
+    steerWake = null;
     running = false;
     ctrl = null;
     document.body.classList.remove('running');
     activity.stop();
     updateSend();
-    const meta = { steps, ms: performance.now() - t0, cost, tokens, est: estimated || undefined, consult: consult || undefined };
+    const meta = { version: VERSION, steps, ms: performance.now() - t0, cost, tokens, est: estimated || undefined, consult: consult || undefined, perf, providers: Object.keys(providers).length ? providers : undefined };
     turn.meta(meta);
     recordStats({ ...meta, usage: runUsage });
     field.at($('#composer'), stopped ? 'ok' : 'done');
@@ -1278,8 +1355,7 @@ async function run() {
     // Typed while it worked but never delivered: send it as the next request,
     // or, after a stop, hand it back to the composer.
     if (steerQueue.length) {
-      const left = steerQueue.splice(0).join('\n\n');
-      paintQueue();
+      const left = takeQueue();
       if (stopped) { input.value = input.value.trim() ? `${left}\n${input.value}` : left; autosize(); updateSend(); }
       else send(left);
     }
@@ -1326,43 +1402,128 @@ function askApproval(turn, { action, site }, signal) {
   });
 }
 
-// ── "Stuck?" row: a stall signal fired (stall.js) ──
-function showStuck(signal) {
-  const row = $('#stuck');
-  if (!row || !running) return;
-  row.querySelector('.s-text').textContent = signal.text;
-  if (row.hidden) { row.hidden = false; field.at(row, 'fail'); }
-}
-function hideStuck() { const row = $('#stuck'); if (row) row.hidden = true; }
-$('#stuck .s-stop').onclick = () => stop();
-$('#stuck .s-steer').onclick = () => { hideStuck(); input.focus(); };
-$('#stuck .s-drop').onclick = hideStuck;
-
 // ── Steering: messages typed while the agent works ──
+// One row per message; they all go in together at the next step.
+const queueBox = $('#queued');
+const queueList = queueBox.querySelector('.q-list');
 function paintQueue() {
-  const box = $('#queued');
-  if (!box) return;
-  box.hidden = !steerQueue.length;
-  box.querySelector('.q-text').textContent = steerQueue.join(' · ');
+  const n = steerQueue.length;
+  queueBox.hidden = !n;
+  queueBox.querySelector('.q-head small').textContent = n > 1 ? `${n} queued for the next step` : 'Queued for the next step';
+  const nowBtn = queueBox.querySelector('.q-now');
+  nowBtn.disabled = !n || steerUrgent;
+  nowBtn.textContent = steerUrgent ? 'Sending…' : 'Send now';
+  queueList.innerHTML = '';
+  for (const q of steerQueue) {
+    const row = el('li', 'q-item', `<span class="q-text"></span>
+      <button type="button" class="q-edit" title="Edit" aria-label="Edit this queued message">${fa('pen')}</button>
+      <button type="button" class="q-drop" title="Remove" aria-label="Remove this queued message">${fa('xmark')}</button>`);
+    row.querySelector('.q-text').textContent = q.text;
+    row.title = q.text;
+    // Once it's on its way it can't be taken back.
+    for (const b of row.querySelectorAll('button')) b.disabled = steerUrgent;
+    row.querySelector('.q-edit').onclick = () => editQueued(q.id);
+    row.querySelector('.q-drop').onclick = () => { dropQueued(q.id); input.focus(); };
+    queueList.appendChild(row);
+  }
+}
+// Empties the queue and returns its messages as one.
+function takeQueue() {
+  const text = steerQueue.map((q) => q.text).join('\n\n');
+  steerQueue = [];
+  paintQueue();
+  return text;
 }
 function queueSteer(text) {
-  steerQueue.push(text.trim());
+  steerQueue.push({ id: newId(), text: text.trim() });
   paintQueue();
-  field.at($('#queued'), 'send');
+  field.at(queueList.lastElementChild || queueBox, 'send');
 }
-// Deliver the queued message now: stops the model reply being written, if any.
+function dropQueued(id) {
+  steerQueue = steerQueue.filter((q) => q.id !== id);
+  paintQueue();
+}
+// Back into the composer, ahead of anything already typed there.
+function editQueued(id) {
+  const q = steerQueue.find((x) => x.id === id);
+  if (!q) return;
+  dropQueued(id);
+  input.value = input.value.trim() ? `${q.text}\n\n${input.value}` : q.text;
+  autosize(); updateSend();
+  input.focus();
+  input.setSelectionRange(q.text.length, q.text.length);
+}
+// Deliver the queue now: stops the model reply being written, skips remaining
+// queued calls in the current batch, or wakes a retry pause.
 function steerNow() {
   if (!steerQueue.length) return;
-  if (steerCall && !steerCall.signal.aborted) steerCall.abort();
-}
-$('#queued .q-now').onclick = steerNow;
-$('#queued .q-drop').onclick = () => {
-  const back = steerQueue.splice(0).join('\n\n');
+  steerUrgent = true;
   paintQueue();
-  if (!input.value.trim()) { input.value = back; autosize(); updateSend(); }
-  input.focus();
-};
-input.addEventListener('input', () => { autosize(); updateSend(); recall.i = -1; });
+  if (steerCall && !steerCall.signal.aborted) steerCall.abort();
+  steerWake?.();
+}
+queueBox.querySelector('.q-now').onclick = steerNow;
+
+// ── Slash palette: "/" at the start of the composer (slash.js) ──
+const slashMenu = $('#slashMenu');
+const slashList = slashMenu.querySelector('.slash-list');
+const slash = { open: false, items: [], i: 0, q: null };
+function closeSlash() {
+  if (!slash.open) return;
+  Object.assign(slash, { open: false, items: [], i: 0, q: null });
+  slashMenu.hidden = true;
+  input.setAttribute('aria-expanded', 'false');
+  input.removeAttribute('aria-activedescendant');
+}
+function paintSlash() {
+  const q = slashQuery(input.value);
+  const items = q == null ? [] : matchSlash(q);
+  if (!items.length) return closeSlash();
+  if (!slash.open || q !== slash.q) slash.i = 0;
+  Object.assign(slash, { open: true, items, q, i: Math.min(slash.i, items.length - 1) });
+  slashList.innerHTML = '';
+  items.forEach((c, k) => {
+    const o = el('div', 'slash-opt', `${fa(c.icon)}<b>/${c.id}${c.arg ? ` <em>${esc(c.arg)}</em>` : ''}</b><span>${esc(c.desc)}</span>`);
+    o.id = 'slash-' + c.id;
+    o.setAttribute('role', 'option');
+    // Keep focus in the composer, and keep the click from reaching the
+    // document's outside-click handlers (it would close /mode's menu at once).
+    o.onpointerdown = (e) => e.preventDefault();
+    o.onclick = (e) => { e.stopPropagation(); runSlash(c); };
+    o.onpointermove = () => { if (slash.i !== k) { slash.i = k; markSlash(); } };
+    slashList.appendChild(o);
+  });
+  slashMenu.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+  markSlash();
+}
+function markSlash() {
+  [...slashList.children].forEach((o, k) => o.setAttribute('aria-selected', String(k === slash.i)));
+  const cur = slashList.children[slash.i];
+  if (cur) { input.setAttribute('aria-activedescendant', cur.id); cur.scrollIntoView({ block: 'nearest' }); }
+}
+// Commands that take text fill the composer for the rest; the others run now.
+function runSlash(c) {
+  closeSlash();
+  if (c.arg) {
+    input.value = `/${c.id} `;
+    autosize(); updateSend();
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+    return;
+  }
+  input.value = '';
+  autosize(); updateSend();
+  if (c.id === 'new') newChat();
+  else if (c.id === 'model') openPicker('main');
+  else if (c.id === 'rules') slashCommand('/rules');
+  else if (c.id === 'mode') openModeMenu(true);
+  else if (c.id === 'history') $('#historyBtn').click();
+  else if (c.id === 'settings') openSettings();
+  else if (c.id === 'export') { if (chatId) exportChats([chatId]); else toast('Nothing to export yet'); }
+}
+input.addEventListener('blur', closeSlash);
+input.addEventListener('input', () => { autosize(); updateSend(); recall.i = -1; paintSlash(); });
 
 // ↑ / ↓ in an empty composer (or at its first / last line) steps through earlier prompts.
 const recall = { list: [], i: -1, draft: '' };
@@ -1384,6 +1545,17 @@ function stepRecall(dir) {
   return true;
 }
 input.addEventListener('keydown', (e) => {
+  if (slash.open && !e.isComposing) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      slash.i = wrapIndex(slash.i, slash.items.length, e.key === 'ArrowDown' ? 1 : -1);
+      markSlash();
+      return;
+    }
+    if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { e.preventDefault(); runSlash(slash.items[slash.i]); return; }
+    // Esc closes the menu, not the run.
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSlash(); return; }
+  }
   if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing) {
     const v = input.value, at = input.selectionStart, to = input.selectionEnd;
     const edge = at === to && (e.key === 'ArrowUp' ? !v.slice(0, at).includes('\n') : !v.slice(at).includes('\n'));
@@ -1402,6 +1574,11 @@ function submit() {
   const v = input.value;
   // Enter on an empty composer with a message queued: deliver it now.
   if (!v.trim()) { if (running) steerNow(); return; }
+  closeSlash();
+  // A command typed out in full and sent with the menu closed still runs.
+  // ("/pin " with the space is already filled in: rules.js answers it.)
+  const c = exactSlash(v);
+  if (c && (!c.arg || v === v.trimEnd())) { runSlash(c); return; }
   if (slashCommand(v)) { input.value = ''; autosize(); updateSend(); return; }
   if (running) { input.value = ''; autosize(); updateSend(); queueSteer(v); return; }
   input.value = '';
@@ -1434,12 +1611,28 @@ async function newChat() {
 }
 $('#newBtn').onclick = newChat;
 
-// ── Control scope (Full browser vs. Single-tab lock) & current tab chip ──
+// ── Tab access mode (Full Access / Monitored / Confined) & current tab chip ──
+// S.mode keeps its stored values: 'full', 'monitor', and 'tab' (Confined).
 let activeTabId = null;
+
+const MODES = {
+  full: { icon: 'browsers', label: 'Full', name: 'Full Access', desc: 'Works across all your tabs, opening and switching as it needs.' },
+  monitor: { icon: 'eye', label: 'Monitored', name: 'Monitored', desc: 'Full access, and brings you along to whichever tab it is working in.' },
+  tab: { icon: 'lock', label: 'Confined', name: 'Confined', desc: 'Locked to one tab. Keeps working there if you switch away.' },
+};
 
 const SUGGESTIONS = {
   full: {
     sub: 'Reads pages, clicks, types, works your tabs and bookmarks, runs JavaScript.',
+    items: [
+      ['Summarize this page', 'Summarize this page in a few bullet points.', 'file-lines'],
+      ['Open the top 3 Hacker News stories', 'Open the top 3 stories on Hacker News in new background tabs and tell me what each is about.', 'newspaper'],
+      ['Group my tabs by topic', 'Look at all my open tabs and group them by topic with short, clear names.', 'object-group'],
+      ['Bookmark something interesting here', "Find links on this page I haven't visited before and bookmark the most interesting one into a folder called TuffAgent.", 'bookmark'],
+    ],
+  },
+  monitor: {
+    sub: 'Works across your tabs and brings you along, so you always see the tab it is working in.',
     items: [
       ['Summarize this page', 'Summarize this page in a few bullet points.', 'file-lines'],
       ['Open the top 3 Hacker News stories', 'Open the top 3 stories on Hacker News in new background tabs and tell me what each is about.', 'newspaper'],
@@ -1461,22 +1654,24 @@ const SUGGESTIONS = {
 function paintMode() {
   const locked = isSingleTab();
   const inBg = locked && activeTabId != null && activeTabId !== agent.lockedTabId;
+  const mode = MODES[S.mode] ? S.mode : 'full';
+  const m = MODES[mode];
   const btn = $('#modeBtn');
   btn.classList.toggle('locked', locked);
-  btn.setAttribute('aria-pressed', String(locked));
-  btn.querySelector('i').className = `fa-sharp fa-regular fa-${locked ? 'lock' : 'browsers'}`;
-  $('#modeLabel').textContent = locked ? '1 tab' : 'All';
-  btn.title = locked
-    ? 'Single-tab mode — locked to this tab (runs even in the background). Click for full browser mode.'
-    : 'Full browser mode — follows active tab and can open/switch tabs. Click to lock to one tab.';
+  btn.classList.toggle('monitor', mode === 'monitor');
+  btn.querySelector('.mode-ic').className = `mode-ic fa-sharp fa-regular fa-${m.icon}`;
+  $('#modeLabel').textContent = m.label;
+  btn.title = `${m.name}: ${m.desc} Click to change.`;
+  btn.setAttribute('aria-label', `Tab access: ${m.name}`);
+  document.querySelectorAll('#modeMenu .mode-opt').forEach((o) => o.setAttribute('aria-checked', String(o.dataset.mode === mode)));
   const chip = $('#tabChip');
   chip.classList.toggle('locked', locked);
   chip.classList.toggle('bg', inBg);
   $('#tabBg').hidden = !inBg;
   $('#pinBtn').hidden = !inBg || running;
-  const set = $('#setSingleTab');
-  if (set) set.checked = locked;
-  const copy = SUGGESTIONS[locked ? 'tab' : 'full'];
+  const set = $('#setMode');
+  if (set) set.value = mode;
+  const copy = SUGGESTIONS[mode];
   const sub = $('#empty .sub');
   if (sub && sub.textContent !== copy.sub) {
     sub.textContent = copy.sub;
@@ -1499,20 +1694,25 @@ async function setMode(mode, { tabId, silent = false } = {}) {
     }
     if (target == null) { if (!silent) toast('No tab to lock'); return; }
     await setLockedTab(target);
+    agent.follow = false;
     S.mode = 'tab';
     save();
     paintMode();
     refreshTab();
-    if (!silent) { toast('Locked to this tab'); field.at($('#modeBtn'), 'ok'); }
+    if (!silent) { toast('Confined to this tab'); field.at($('#modeBtn'), 'ok'); }
     return;
   }
+  mode = mode === 'monitor' ? 'monitor' : 'full';
   await setLockedTab(null);
   if (!running && activeTabId != null) agent.tabId = activeTabId;
-  S.mode = 'full';
+  agent.follow = mode === 'monitor';
+  // Starting to monitor mid-run: show the tab the agent is in on its next step.
+  agent.shown = null;
+  S.mode = mode;
   save();
   paintMode();
   refreshTab();
-  if (!silent) { toast('Full browser mode'); field.at($('#modeBtn'), 'ok'); }
+  if (!silent) { toast(mode === 'monitor' ? 'Monitored: you\'ll follow the agent\'s tab' : 'Full Access'); field.at($('#modeBtn'), 'ok'); }
 }
 
 async function pinActiveTab() {
@@ -1524,7 +1724,39 @@ async function pinActiveTab() {
   field.at($('#tabChip'), 'ok');
 }
 
-$('#modeBtn').onclick = () => setMode(isSingleTab() ? 'full' : 'tab');
+// Mode selector: a small menu above the composer.
+const modeMenu = $('#modeMenu');
+modeMenu.innerHTML = Object.entries(MODES).map(([id, m]) =>
+  `<button type="button" class="mode-opt" role="menuitemradio" aria-checked="false" data-mode="${id}">${fa(m.icon)}<span><b>${esc(m.name)}</b><small>${esc(m.desc)}</small></span><i class="ck fa-sharp fa-regular fa-check" aria-hidden="true"></i></button>`).join('');
+const modeOpts = () => [...modeMenu.querySelectorAll('.mode-opt')];
+function openModeMenu(open = modeMenu.hidden) {
+  modeMenu.hidden = !open;
+  $('#modeBtn').setAttribute('aria-expanded', String(open));
+  if (open) (modeOpts().find((o) => o.getAttribute('aria-checked') === 'true') || modeOpts()[0]).focus();
+}
+$('#modeBtn').onclick = (e) => { e.stopPropagation(); openModeMenu(); };
+modeMenu.onclick = async (e) => {
+  const o = e.target.closest('.mode-opt');
+  if (!o) return;
+  openModeMenu(false);
+  $('#modeBtn').focus();
+  if (o.dataset.mode !== S.mode) await setMode(o.dataset.mode);
+};
+modeMenu.onkeydown = (e) => {
+  const opts = modeOpts();
+  const i = opts.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    opts[(i + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length].focus();
+  } else if (e.key === 'Escape') {
+    e.stopPropagation();
+    openModeMenu(false);
+    $('#modeBtn').focus();
+  } else if (e.key === 'Tab') openModeMenu(false);
+};
+document.addEventListener('click', (e) => {
+  if (!modeMenu.hidden && !e.target.closest('#modeMenu')) openModeMenu(false);
+});
 $('#pinBtn').onclick = () => pinActiveTab();
 $('#tabChip').onclick = () => {
   if (isSingleTab() && activeTabId !== agent.lockedTabId && agent.lockedTabId != null) {
@@ -1940,7 +2172,7 @@ async function exportChats(ids) {
   const slug = ids.length === 1 ? chats[0].title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'chat' : `${chats.length}-chats`;
   download(`tuffagent-${slug}-${stamp}.json`, {
     app: 'TuffAgent',
-    version: chrome.runtime.getManifest().version,
+    version: VERSION,
     exportedAt: new Date().toISOString(),
     browser: navigator.userAgent,
     settings,
@@ -1966,7 +2198,7 @@ $('#exportAll').onclick = async () => {
 // Settings
 function openSettings() {
   $('#setFast').checked = S.fast;
-  $('#setSingleTab').checked = isSingleTab();
+  $('#setMode').value = MODES[S.mode] ? S.mode : 'full';
   $('#setOverlay').checked = S.overlay;
   $('#setTechnical').checked = S.technical;
   $('#setTrusted').checked = S.trusted;
@@ -2004,7 +2236,7 @@ function setCat(cat) {
 $('#setTabs').onclick = (e) => { const b = e.target.closest('.chip'); if (b) setCat(b.dataset.cat); };
 $('#setReasoning').onchange = (e) => { S.reasoning = e.target.value; paintEffort(); save(); };
 $('#setFast').onchange = (e) => { S.fast = e.target.checked; save(); };
-$('#setSingleTab').onchange = (e) => { setMode(e.target.checked ? 'tab' : 'full'); };
+$('#setMode').onchange = (e) => { setMode(e.target.value); };
 $('#setOverlay').onchange = (e) => { S.overlay = e.target.checked; save(); };
 $('#setTechnical').onchange = (e) => { S.technical = e.target.checked; save(); };
 $('#setTrusted').onchange = (e) => { S.trusted = e.target.checked; save(); };
@@ -2276,6 +2508,7 @@ async function paintKeys() {
     [open, FIREFOX ? 'Show or hide the sidebar' : 'Open the panel'],
     ['⏎', 'Send'], [MAC ? '⇧⏎' : 'Shift+⏎', 'New line'], ['↑ ↓', 'Earlier prompts'],
     ['Esc', 'Stop the agent, or close a sheet'], [keyCombo('Mod', 'Shift', 'O'), 'New chat'],
+    ['/', 'Commands: new chat, model, tab access, history, export, settings'],
     ['/pin', 'Pin a rule for this chat'], ['/unpin', 'Remove one (number, words, or all)'], ['/rules', 'Show the pinned rules'],
   ];
   // "⌘⇧O" → one key cap per symbol; "Ctrl+Shift+O", "↑ ↓" → one per part.
@@ -2354,7 +2587,7 @@ $('#obForm').onsubmit = async (e) => {
   paintLoader();
   paintTheme();
   paintKeys();
-  $('#ver').textContent = 'v' + chrome.runtime.getManifest().version;
+  $('#ver').textContent = 'v' + VERSION;
   $('#newBtn').title = `New chat (${keyCombo('Mod', 'Shift', 'O')})`;
   if ((settings?.v || 1) < 2) S.trusted = true;
   // 40 rounds was the old default and cut long tasks off mid-way.
@@ -2364,6 +2597,8 @@ $('#obForm').onsubmit = async (e) => {
   const [active] = await chrome.tabs.query({ active: true, windowId: win.id });
   activeTabId = active?.id ?? null;
   agent.tabId = activeTabId;
+  if (!MODES[S.mode]) S.mode = 'full';
+  agent.follow = S.mode === 'monitor';
   if (S.mode === 'tab' && activeTabId != null) await setLockedTab(activeTabId);
   if (currentChat) loadChat((await chrome.storage.local.get('chat:' + currentChat))['chat:' + currentChat]);
   else if (Array.isArray(legacy) && legacy.length) {

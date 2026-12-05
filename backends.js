@@ -149,6 +149,49 @@ export function normUsage(u) {
   return { ...u, prompt_tokens: prompt, completion_tokens: completion, total_tokens: num(u.total_tokens) || prompt + completion, cached_tokens: cached, cache_write_tokens: written };
 }
 
+// Provider performance over many calls. A call is { tok, ms, ttft }: output tokens over
+// the milliseconds the provider spent streaming them, and the wait for the first piece.
+// Either half may be missing (a reply too short to time still has a latency). A summary
+// is { tok, ms, min, max, n, lat, latMin, latMax, ln }: tok/ms are summed, so the average
+// speed is weighted by tokens rather than by call; min/max are tok/s; lat is summed ms.
+// Either side may be a call, a summary or missing.
+export function mergePerf(a, b) {
+  const one = (s) => {
+    if (!s) return null;
+    if (s.n != null || s.ln != null) return s;
+    const rate = s.tok > 0 && s.ms > 0 ? (s.tok / s.ms) * 1000 : 0;
+    const lat = s.ttft > 0 ? s.ttft : 0;
+    if (!rate && !lat) return null;
+    return { tok: rate ? s.tok : 0, ms: rate ? s.ms : 0, min: rate || undefined, max: rate || undefined, n: rate ? 1 : 0, lat, latMin: lat || undefined, latMax: lat || undefined, ln: lat ? 1 : 0 };
+  };
+  const lo = (x, y) => (x == null ? y : y == null ? x : Math.min(x, y));
+  const hi = (x, y) => (x == null ? y : y == null ? x : Math.max(x, y));
+  const x = one(a), y = one(b);
+  if (!x || !y) return x || y || undefined;
+  return {
+    tok: (x.tok || 0) + (y.tok || 0), ms: (x.ms || 0) + (y.ms || 0), min: lo(x.min, y.min), max: hi(x.max, y.max), n: (x.n || 0) + (y.n || 0),
+    lat: (x.lat || 0) + (y.lat || 0), latMin: lo(x.latMin, y.latMin), latMax: hi(x.latMax, y.latMax), ln: (x.ln || 0) + (y.ln || 0),
+  };
+}
+export const avgTps = (p) => (p && p.ms > 0 ? (p.tok / p.ms) * 1000 : 0);
+export const avgLatency = (p) => (p && p.ln > 0 ? p.lat / p.ln : 0);
+
+// Per-provider spend within a run: { [provider]: { calls, cost, tokens } }.
+export function addProvider(acc, name, cost, tokens) {
+  if (!name) return acc;
+  const cur = acc[name] || { calls: 0, cost: 0, tokens: 0 };
+  acc[name] = { calls: cur.calls + 1, cost: cur.cost + (cost || 0), tokens: cur.tokens + (tokens || 0) };
+  return acc;
+}
+export function mergeProviders(a = {}, b = {}) {
+  const out = {};
+  for (const src of [a, b]) for (const [k, v] of Object.entries(src || {})) {
+    const cur = out[k] || { calls: 0, cost: 0, tokens: 0 };
+    out[k] = { calls: cur.calls + (v.calls || 0), cost: cur.cost + (v.cost || 0), tokens: cur.tokens + (v.tokens || 0) };
+  }
+  return out;
+}
+
 // What a call cost. A cost the provider reported (OpenRouter) wins; otherwise it is
 // worked out from token counts and the model's price. Returns { cost, estimated }.
 export function usageCost(usage, price, { anthropic = false } = {}) {

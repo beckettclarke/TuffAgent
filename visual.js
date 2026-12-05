@@ -43,7 +43,8 @@ export function visualError(code, message) {
 }
 
 export function validateViewArgs(a = {}) {
-  const space = a.space || 'css';
+  const hasCoord = a.x != null || a.y != null || a.to_x != null || a.to_y != null || a.dx != null || a.dy != null || a.points != null || a.paths != null;
+  const space = a.space || (a.view_id != null && hasCoord ? 'image' : 'css');
   const view = a.view || 'auto';
   if (!['css', 'image'].includes(space)) throw visualError('INVALID_ARGUMENT', 'space must be "css" or "image".');
   if (!['auto', 'full', 'compact', 'none'].includes(view)) throw visualError('INVALID_ARGUMENT', 'view must be auto, full, compact or none.');
@@ -136,7 +137,12 @@ export function mapPoint(point, view, space = 'css', meta) {
   }
   const vp = meta?.viewport || view?.viewport;
   if (!(vp?.w > 0 && vp?.h > 0)) throw visualError('NO_VIEW', 'The current CSS viewport is unknown; take a fresh screenshot.');
-  if (x < 0 || y < 0 || x > vp.w || y > vp.h) throw visualError('OFF_SCREEN', `(${x}, ${y}) is outside the current ${vp.w}×${vp.h} CSS viewport.`);
+  if (x < 0 || y < 0 || x > vp.w || y > vp.h) {
+    const imgHint = space === 'css' && view?.view_id && view.width > 0 && view.height > 0 && x >= 0 && y >= 0 && x <= view.width && y <= view.height
+      ? ` If these are pixel coordinates from view_id ${view.view_id} (${view.width}×${view.height}), pass space:"image" and view_id:${view.view_id}.`
+      : '';
+    throw visualError('OFF_SCREEN', `(${x}, ${y}) is outside the current ${vp.w}×${vp.h} CSS viewport.${imgHint}`);
+  }
   return { x, y };
 }
 
@@ -349,7 +355,10 @@ export function summarizeRun(events = []) {
 const KEEP_FULL = [12, 6, 2, 1], FULL_STEP = [20, 10, 5, 1];
 const KEEP_MID = [60, 25, 10, 4], MID_STEP = [20, 20, 10, 4];
 const MID_CAP = [1200, 900, 600, 300];
-const KEEP_IMG = [4, 2, 0, 0], IMG_STEP = [12, 4, 2, 1];
+// Screenshots: 2–4 kept at squeeze 0. Every image in history is reprocessed on
+// each call by some providers even on a cache hit, so holding 7 of them (or
+// keeping old shots after leaving a visual section) slows TTFT by 3–5×.
+const KEEP_IMG = [2, 1, 0, 0], IMG_STEP = [3, 2, 2, 1];
 export const MAX_SQUEEZE = KEEP_FULL.length - 1;
 // The cut-off for full tool results moves in blocks of this many results, so a
 // snapshot delta and its full base stay readable together only within one block.
@@ -360,11 +369,12 @@ export function deltaFloor(ordinal, squeeze = 0, userFloor = 0) {
   const step = trimStep(squeeze);
   return Math.max(userFloor, Math.floor(ordinal / step) * step);
 }
-export function trimCutoffs(toolCount, imgCount, squeeze = 0) {
+export function trimCutoffs(toolCount, imgCount, squeeze = 0, minImgFrom = 0) {
   const s = Math.max(0, Math.min(3, squeeze | 0));
   const fullFrom = Math.max(0, Math.floor((toolCount - KEEP_FULL[s]) / FULL_STEP[s]) * FULL_STEP[s]);
   const briefFrom = Math.max(0, Math.floor((toolCount - KEEP_MID[s]) / MID_STEP[s]) * MID_STEP[s]);
-  const imgFrom = s >= 2 ? imgCount : Math.max(0, Math.floor((imgCount - KEEP_IMG[s]) / IMG_STEP[s]) * IMG_STEP[s]);
+  const baseImg = s >= 2 ? imgCount : Math.max(0, Math.floor((imgCount - KEEP_IMG[s]) / IMG_STEP[s]) * IMG_STEP[s]);
+  const imgFrom = Math.min(imgCount, Math.max(baseImg, minImgFrom | 0));
   return { fullFrom, briefFrom, midCap: MID_CAP[s], imgFrom };
 }
 

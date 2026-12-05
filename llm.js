@@ -8,14 +8,69 @@ const OR_HEADERS = { 'HTTP-Referer': 'https://github.com/beckettclarke/TuffAgent
 // Providers send keep-alive comments while a model thinks, so this long a
 // silence means the stream is dead, not slow.
 const IDLE_MS = 120000;
+// Generation speed is only trusted over a stretch long enough to time: a reply that
+// arrives in one burst, or a handful of tokens, says nothing about the provider.
+const MIN_GEN_MS = 150, MIN_GEN_TOKENS = 8;
+// A provider that queues a request can sit for many times its usual wait before the
+// first token while still sending keep-alives, so the idle timer never fires.
+// Past this many times the run's typical wait (within these bounds) the request
+// is resent: a fresh one is usually served at normal speed.
+const SLOW_FACTOR = 3, SLOW_FLOOR_MS = 6000, SLOW_CAP_MS = 60000, SLOW_MIN_SAMPLES = 3, SLOW_WINDOW = 12;
+
+/**
+ * How long to wait for a reply's first token before resending, from the run's
+ * recent first-token times. 0 (no limit) until there are enough samples to know
+ * what normal looks like, since a cold or slow-thinking model can take a while.
+ */
+export function firstTokenLimit(samples = []) {
+  const recent = samples.filter((v) => v > 0).slice(-SLOW_WINDOW).sort((a, b) => a - b);
+  if (recent.length < SLOW_MIN_SAMPLES) return 0;
+  const mid = recent.length >> 1;
+  const median = recent.length % 2 ? recent[mid] : (recent[mid - 1] + recent[mid]) / 2;
+  return Math.round(Math.min(SLOW_CAP_MS, Math.max(SLOW_FLOOR_MS, median * SLOW_FACTOR)));
+}
+
+// Does this stream event carry model output (text, reasoning or tool arguments)?
+// The final usage chunk and keep-alives do not.
+function carriesOutput(j) {
+  if (j.type === 'content_block_delta') return true;
+  const d = j.choices?.[0]?.delta;
+  return !!d && !!(d.content || d.reasoning || d.reasoning_content || d.tool_calls?.length || d.reasoning_details?.length);
+}
+
+/**
+ * How fast the provider produced a reply: output tokens over the time between its
+ * first and last streamed piece, so waiting for the first token (queueing, prompt
+ * processing) and anything after the stream ends are left out. Reasoning that never
+ * streamed is taken off the count, because its time was spent before the first
+ * visible piece. Returns { tok, ms } or null when the call was too short to time.
+ */
+export function genSpeed(usage, { first, last, reasoned = true } = {}) {
+  if (!usage || !first || !last) return null;
+  const ms = last - first;
+  const hidden = reasoned ? 0 : +(usage.completion_tokens_details?.reasoning_tokens ?? usage.reasoning_tokens ?? 0) || 0;
+  // The first token marks the start of the window, so n tokens span n - 1 intervals.
+  const tok = (usage.completion_tokens || 0) - hidden - 1;
+  return ms >= MIN_GEN_MS && tok >= MIN_GEN_TOKENS ? { tok, ms } : null;
+}
+
+// A tool call the model wrote out as text instead of making it. DeepSeek models
+// sometimes emit their DSML call markup as the reply; taken as the answer, the
+// run would end without the action. Fullwidth-bar tags never occur in prose;
+// the ASCII form counts only at the very start (crazyAgent's rule).
+export const leakedToolCall = (text) => typeof text === 'string'
+  && (/<\/?｜\s*DSML\s*｜\s*(?:calls|invoke|function_calls|parameter)\b/.test(text) || /^\s*<\/?\|\s*DSML\s*\|/.test(text)
+    || /<｜tool▁calls?▁begin｜>|<｜tool▁call▁begin｜>/.test(text));
 
 // Rate limits, overloaded providers, dropped connections and stalled streams
 // are worth retrying. A prompt over the context window is flagged separately:
 // the caller has to shrink it, not resend it.
 const OVERFLOW = /context.{0,24}(length|window|limit|size)|maximum context|too many (input )?tokens|prompt is too long|reduce the length|input.{0,24}too (long|large)/i;
-export function apiError(message, { status = 0, retryAfter = 0, partial } = {}) {
+export function apiError(message, { status = 0, retryAfter = 0, partial, slowStart = false, leaked = false } = {}) {
   const e = new Error(message);
   e.status = status;
+  if (slowStart) e.slowStart = true;
+  if (leaked) e.leaked = true;
   e.overflow = OVERFLOW.test(message);
   e.retriable = !e.overflow && (!status || [408, 409, 425, 429].includes(status) || status >= 500);
   e.retryAfter = retryAfter;
@@ -209,9 +264,11 @@ export function openaiParser(h = {}, be = BACKENDS.openrouter, fail = (m, o) => 
  * response streams. Errors come from apiError(): a mid-stream one carries the
  * partial message as err.partial. Stopping through `signal` rejects with an
  * AbortError. `backend` (from backendOf, with its key) picks the provider;
- * without it the call goes to OpenRouter with `apiKey`.
+ * without it the call goes to OpenRouter with `apiKey`. With `firstTokenMs`, a reply
+ * whose first token hasn't arrived by then is cut and rejected with a retriable
+ * error flagged `slowStart`.
  */
-export async function complete({ backend, apiKey, body, signal, onText, onReasoning, onToolStart, onToolReady }) {
+export async function complete({ backend, apiKey, body, signal, onText, onReasoning, onToolStart, onToolReady, firstTokenMs = 0 }) {
   const be = backend || orBackend(apiKey);
   const started = performance.now();
   // Our own controller, so a stalled stream can be cut without the caller's signal.
@@ -219,20 +276,25 @@ export async function complete({ backend, apiKey, body, signal, onText, onReason
   const stop = () => ac.abort();
   signal?.addEventListener('abort', stop, { once: true });
   if (signal?.aborted) ac.abort();
-  let idle = 0, stalled = false, ttft = 0;
+  let idle = 0, stalled = false, ttft = 0, genFirst = 0, genLast = 0, reasoned = false;
+  let slow = false;
+  const slowTimer = firstTokenMs > 0 ? setTimeout(() => { if (!ttft) { slow = true; ac.abort(); } }, firstTokenMs) : 0;
   const poke = () => { clearTimeout(idle); idle = setTimeout(() => { stalled = true; ac.abort(); }, IDLE_MS); };
-  const first = () => { if (!ttft) ttft = performance.now() - started; };
+  const first = () => { if (!ttft) { ttft = performance.now() - started; clearTimeout(slowTimer); } };
   let parser = null;
   const fail = (e, partial) => {
     if (signal?.aborted) { if (partial && e && typeof e === 'object') e.partial = partial; return e; }
+    if (slow) return apiError(`No reply from the model after ${(firstTokenMs / 1000).toFixed(1)}s (slow start)`, { partial, slowStart: true });
     if (stalled) return apiError(`No data from the model for ${IDLE_MS / 1000}s (stream stalled)`, { partial });
     if (e?.status != null) { if (partial) e.partial = partial; return e; }
     // fetch/read TypeErrors: the connection dropped.
     return apiError(`Connection to ${be.name} failed: ${e?.message || e}`, { partial });
   };
+  // Once the reply (passed whole, not as a delta) turns out to be call markup, stop showing it.
+  let leaked = false;
   const handlers = {
-    onText: (s) => { first(); onText?.(s); },
-    onReasoning: (r) => { first(); onReasoning?.(r); },
+    onText: (s) => { first(); if (!leaked && leakedToolCall(s)) leaked = true; if (!leaked) onText?.(s); },
+    onReasoning: (r) => { first(); reasoned = true; onReasoning?.(r); },
     onToolStart: (i, n) => { first(); onToolStart?.(i, n); },
     onToolReady,
   };
@@ -250,6 +312,7 @@ export async function complete({ backend, apiKey, body, signal, onText, onReason
     if (!res.ok) throw await readError(res, be);
   } catch (e) {
     clearTimeout(idle);
+    clearTimeout(slowTimer);
     signal?.removeEventListener('abort', stop);
     throw fail(e);
   }
@@ -276,16 +339,23 @@ export async function complete({ backend, apiKey, body, signal, onText, onReason
         let j;
         try { j = JSON.parse(data); } catch { continue; }
         parser.event(j);
+        if (carriesOutput(j)) { genLast = performance.now(); genFirst ||= genLast; }
       }
     }
   } catch (e) {
     throw fail(e, parser.partial());
   } finally {
     clearTimeout(idle);
+    clearTimeout(slowTimer);
     signal?.removeEventListener('abort', stop);
   }
 
   let out;
   try { out = parser.result(); } catch (e) { throw fail(e, parser.partial()); }
-  return { ...out, provider: out.provider || (be.id === OPENROUTER ? null : be.name), genId: out.id, ttft, ms: performance.now() - started };
+  // Retriable: a fresh reply almost always makes the call properly.
+  if (!out.msg?.tool_calls?.length && leakedToolCall(out.msg?.content)) {
+    throw apiError('The model wrote its tool call as text instead of making it', { leaked: true });
+  }
+  const speed = genSpeed(out.usage, { first: genFirst, last: genLast, reasoned });
+  return { ...out, provider: out.provider || (be.id === OPENROUTER ? null : be.name), genId: out.id, ttft, ms: performance.now() - started, speed };
 }
