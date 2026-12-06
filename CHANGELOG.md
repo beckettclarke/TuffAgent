@@ -2,6 +2,24 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.17.0 (2026-12-06)
+
+Second improvement pass (`IMPROVEMENT-PLAN-2.md`), the parts that don't need a live benchmark to decide. Not benchmarked yet: watch tool time per action on animated pages, `prompt_tokens` on chats that have visited Docs, and the extra final-check round on edit tasks.
+
+### Agent behaviour
+- **Site tools last for the run, not the chat** (`chatPacks` is rebuilt at run start in `sidepanel.js`). Once a chat had opened a Google Doc, every later request on any site carried the Docs tools and prompt (about 13.6k characters). Now a run keeps only the packs whose site is open; a run that returns to the site gets them back within a round (one cache miss, as the first visit already cost).
+- **Final check on every editing run**, not only on Docs/Canva. After `type`, `paste`, `select_option`, `key`, `batch`, `menu`, `dialog`, `run_js`, `drag` or `reorder` with no read after it, the viewport (3,000 characters) is read once more before the final answer is accepted, with the same "compare every requirement" message the site packs get. A plain `click` doesn't trigger it (its result already reports what changed); `read_page`, `get_text`, `find`, `screenshot`, `navigate`, `tab_switch` and `tab_open` count as reads. At most `FINAL_CHECKS` (2) per run. Costs one round on edit tasks that end without a read.
+- **Settle ignores animation after 250 ms** (`noise()` in `content.js`). A page with a spinner, script-driven animation or style churn that never stops used to hold every action to the 700 ms cap. After the grace period only mutations that change what is shown reset the quiet timer: text that appears, a node that brings text or a control, a style/class change that flips visibility, anything removed. Settles shorter than 250 ms are unchanged.
+- **Read-only tools run in parallel**: `PARALLEL` adds `read_page`, `get_text` and `find`, so a research round no longer runs them one after another. `read_page` takes its own trim position (`hooks.view`) so concurrent reads can't pick up each other's snapshot-delta base.
+- **Typing sends key events in short pipelined runs** (`cdpType`: six characters' events, then one wait). One at a time, a 60-character string was 120 round trips; the events still reach the page in the same order.
+- **A download that starts during an action is reported with its result** (`chrome.downloads.onCreated`, "Download started: …"), so the model doesn't spend a `downloads` round to confirm a file.
+- **Screenshot legend capped at 3,000 characters** (was 6,000): the tags are on the image and the refs are in the latest snapshot. About 800 fewer tokens per request that carries a labelled capture.
+- `get_text query` splits paragraphs over 500 characters at sentence ends before matching, so a match deep inside one unbroken paragraph isn't clipped out of its context line.
+- A re-rendered ref is found again when several controls share its role and name (`refind`): only the one still at the same spot, in a row that still says the same thing. After a reorder the ref stays stale, as before.
+
+### Added
+- Tests: page checks for the settle filter (an animated spinner; a dialog that appears by a style change), the paragraph split in `get_text query`, and positional ref recovery; unit tests for pipelined typing and the download note.
+
 ## 1.16.0 (2026-12-06)
 
 Context files: give the agent a document to work from, such as a guide to how you write. Not benchmarked; runs without attached files send the same prompt and tools as 1.15.1.
