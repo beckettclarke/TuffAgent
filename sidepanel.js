@@ -736,6 +736,7 @@ function systemPrompt() {
   return buildPrompt({
     single: isSingleTab(), follow: S.mode === 'monitor', firefox: FIREFOX, mac: MAC, vision: modelInfo()?.vision !== false,
     consult: consultSpec(), packs: activePacks(), instructions: S.instructions, confirm: !!S.confirm,
+    files: agent.contextFiles.length > 0,
   });
 }
 

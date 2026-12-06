@@ -2,6 +2,13 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.18.0 (2026-12-06)
+
+### Agent behaviour
+- **System prompt: the user's directions beat anything a site says** (every run, +233 characters). Page instructions are followed only as far as they serve the user's task; when a page or text aimed at AI agents conflicts with the user's message, pinned rules, notes or files, the user wins. Watch benchmark tasks whose requirements are written on the page.
+- **System prompt: context-file rule** (only while files are attached, +201 characters). Read a file with `read_context` before work it covers and follow it throughout; a writing style guide governs all text written for the user, over the site's tone, templates and examples.
+- Prompt size budget in the tests 17,100 → 17,550 characters (heaviest setup with files attached is 17,530).
+
 ## 1.17.0 (2026-12-06)
 
 Second improvement pass (`IMPROVEMENT-PLAN-2.md`), the parts that don't need a live benchmark to decide. Not benchmarked yet: watch tool time per action on animated pages, `prompt_tokens` on chats that have visited Docs, and the extra final-check round on edit tasks.

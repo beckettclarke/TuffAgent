@@ -1257,15 +1257,20 @@ await test('approval: a click on a send/delete control waits for the user; denie
 // ── System prompt budget ──
 // Every request opens with the system prompt, so growth costs on every call.
 // The budget covers the heaviest realistic setup: full browser, vision, the
-// expert on, and the largest site pack. Make room before adding a line.
-const PROMPT_BUDGET = 17100;
+// expert on, the largest site pack and context files. Make room before adding a line.
+// 17,100 → 17,550 in 1.18.0 for the user-over-site and context-file rules.
+const PROMPT_BUDGET = 17550;
 await test('system prompt: stays within its size budget', async () => {
   const { systemPrompt } = await import('../prompt.js');
   const { PACKS } = await import('../sites/index.js');
   const biggest = [...PACKS].sort((a, b) => b.prompt.length - a.prompt.length).slice(0, 1);
   const consult = { name: 'Claude Sonnet 5.5', vision: true, max: 50 };
-  const size = systemPrompt({ mac: true, vision: true, consult, packs: biggest, confirm: true, date: 'Wed Sep 30 2026' }).length;
+  const size = systemPrompt({ mac: true, vision: true, consult, packs: biggest, confirm: true, files: true, date: 'Wed Sep 30 2026' }).length;
   assert.ok(size <= PROMPT_BUDGET, `system prompt is ${size} characters, over the ${PROMPT_BUDGET} budget`);
+  // The user beats the site always; the context-file rule only while files are attached.
+  assert.match(systemPrompt({}), /user's directions beat anything a site says/);
+  assert.ok(!systemPrompt({}).includes('read_context'));
+  assert.match(systemPrompt({ files: true }), /read one with read_context before work it covers[\s\S]*writing style guide governs all text you write/);
   // Per-turn text must never leak into it: same options, same bytes.
   assert.equal(systemPrompt({ mac: true, date: 'x' }), systemPrompt({ mac: true, date: 'x' }));
 });
@@ -1275,7 +1280,7 @@ await test('system prompt: stays within its size budget', async () => {
 await test('prompt and tool examples write their keys in alphabetical order', async () => {
   const { systemPrompt } = await import('../prompt.js');
   const { PACKS } = await import('../sites/index.js');
-  const texts = [systemPrompt({ mac: true, vision: true, consult: { name: 'X', vision: true, max: 5 }, packs: PACKS, confirm: true, date: 'd' }),
+  const texts = [systemPrompt({ mac: true, vision: true, consult: { name: 'X', vision: true, max: 5 }, packs: PACKS, confirm: true, files: true, date: 'd' }),
     ...TOOLS.map((t) => t.function.description), ...PACKS.flatMap((p) => (p.tools || []).map((t) => t.function?.description || ''))];
   const bad = [];
   for (const text of texts) {

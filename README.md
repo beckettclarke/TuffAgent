@@ -327,7 +327,7 @@ Writes `dist/tuffagent-<version>-chrome.zip` and `dist/tuffagent-<version>-firef
 node test/unit.mjs
 ```
 
-That runs the unit tests for the streaming client (including resolved model identity), tool-argument repair, reasoning classification and escalation (plus the classifier's own suite in `test/reasoning.test.mjs`), run metrics, view identity/crop origins, click and drag bursts, bounded repeat validation, initial messages, exact-only image deduplication, page dialogs, rich-editor typing, pinned rules, context files, the slash palette, batches, leaked tool-call markup, fixed-wait reasons, memory, stall signals, snapshot deltas, approvals, Docs tables, and a size budget for the system prompt (17,100 characters for the heaviest setup).
+That runs the unit tests for the streaming client (including resolved model identity), tool-argument repair, reasoning classification and escalation (plus the classifier's own suite in `test/reasoning.test.mjs`), run metrics, view identity/crop origins, click and drag bursts, bounded repeat validation, initial messages, exact-only image deduplication, page dialogs, rich-editor typing, pinned rules, context files, the slash palette, batches, leaked tool-call markup, fixed-wait reasons, memory, stall signals, snapshot deltas, approvals, Docs tables, and a size budget for the system prompt (17,550 characters for the heaviest setup).
 
 To see where a run's prompt tokens go (snapshots, screenshots, tool definitions, reasoning…) and how many snapshot lines repeat between views, export a chat from History and run:
 
