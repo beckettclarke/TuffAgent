@@ -17,6 +17,10 @@
     return r;
   };
   const isRef = (s) => /^e\d+$/.test(s);
+  // Where an element was, and the text around it (its row, card or section):
+  // what a re-rendered replacement must still match. textContent, not innerText:
+  // this runs for every control of every snapshot.
+  const ctxOf = (el) => { const g = el.closest(GROUP_SEL) || el.parentElement; return g ? clip(clean(g.textContent), 120) : ''; };
   const byRef = (r) => {
     const id = String(r).trim().replace(/^\[|\]$/g, '');
     const e = refs.get(id);
@@ -25,16 +29,25 @@
     return e?.name ? refind(id, e) : null;
   };
   // Frameworks swap nodes on re-render: take the one visible element with the same role and name.
+  // Several share a role and name (a list's "Delete" buttons): only the one still
+  // sitting where the old one was, in a row that still says the same thing, is
+  // it. Anything else stays stale: after a reorder the same position is another row.
   function refind(id, e) {
-    let hit = null;
+    const hits = [];
     for (const el of elements(document.body || document.documentElement)) {
       if ((roleOf(el) || tag(el)) !== e.role || nameOf(el, e.role) !== e.name || !visible(el)) continue;
-      if (hit) return null;
-      hit = el;
+      hits.push(el);
+      if (hits.length > 1 && !e.rect) return null;
     }
-    if (hit) { ids.set(hit, id); e.w = new WeakRef(hit); }
+    const hit = hits.length === 1 ? hits[0] : hits.length > 1 && e.rect ? hits.find((el) => sameSpot(el, e.rect) && ctxOf(el) === e.ctx) : null;
+    if (!hit) return null;
+    ids.set(hit, id); e.w = new WeakRef(hit);
     return hit;
   }
+  const sameSpot = (el, was) => {
+    const r = rectOf(el);
+    return Math.abs(r.x - was.x) <= 6 && Math.abs(r.y - was.y) <= 6 && Math.abs(r.w - was.w) <= 6 && Math.abs(r.h - was.h) <= 6;
+  };
 
   const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
   const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
@@ -504,6 +517,10 @@
       }
       if (!s) continue;
       const r = rectOf(el);
+      // A control's ref remembers where it was and what surrounds it, so a
+      // re-rendered replacement can be told from a different row's control.
+      const rid = /^\[(e\d+)\]/.exec(s)?.[1];
+      if (rid) Object.assign(refs.get(rid), { rect: r, ctx: ctxOf(el) });
       const off = r.y + r.h < 0 ? 'above' : r.y > vh ? 'below' : (r.x + r.w < 0 || r.x > vw) ? 'side' : '';
       if (off === 'above') above++;
       if (off === 'below') below++;
@@ -768,12 +785,52 @@
     return !!r && (r.width < 4 || r.height < 4);
   }
 
+  // Pages that never go quiet (scripts animating styles, spinners, clocks,
+  // streaming text) would hold every action to the cap. After a short grace
+  // period a mutation only counts when it changes what is shown: text that
+  // appears, a node that shows something, a style or class change that flips
+  // visibility, anything removed. The rest is animation, however often it repeats.
+  const SETTLE_GRACE_MS = 250;
+  const GEOMETRY = new Set(['d', 'transform', 'points', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height']);
+  const shownBefore = new WeakMap();
+  function noise(m, t0) {
+    if (performance.now() - t0 < SETTLE_GRACE_MS) return trivial(m);
+    const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+    if (!el) return true;
+    if (el.id === HOST_ID || within(document.getElementById(HOST_ID), el)) return true;
+    if (m.type === 'attributes') {
+      const a = m.attributeName;
+      const look = a === 'style' || a === 'class' || (el.namespaceURI === 'http://www.w3.org/2000/svg' && GEOMETRY.has(a));
+      if (!look) return false;
+      const r = el.getBoundingClientRect();
+      const now = shown(el) && r.width >= 4 && r.height >= 4;
+      const was = shownBefore.get(el) ?? !now;
+      shownBefore.set(el, now);
+      return now === was;
+    }
+    if (m.type === 'childList') {
+      if (m.removedNodes.length) return false;
+      for (const n of m.addedNodes) {
+        if (n.nodeType === 3) { if (n.data.trim() && shown(m.target)) return false; continue; }
+        if (n.nodeType === 1 && showsSomething(n)) return false;
+      }
+      return true;
+    }
+    return !shown(el);
+  }
+  // A node that brings visible words or a control with it (not a script, style or icon).
+  function showsSomething(n) {
+    if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META|TITLE|TEMPLATE)$/.test(n.tagName) || !shown(n)) return false;
+    return !!n.textContent.trim() || !!n.querySelector?.('button,a[href],input,select,textarea,[role],[tabindex]');
+  }
+
   // Wait until the DOM goes quiet (or a cap). Keeps actions fast but stable.
   function settle(quiet = 80, cap = 700) {
+    const t0 = performance.now();
     return new Promise((res) => {
       let timer = setTimeout(done, quiet);
       const mo = new MutationObserver((muts) => {
-        if (muts.length < 12 && muts.every(trivial)) return;
+        if (muts.every((m) => noise(m, t0))) return;
         clearTimeout(timer); timer = setTimeout(done, quiet);
       });
       const capT = setTimeout(done, cap);
@@ -2405,8 +2462,10 @@
     return `${head}\n\n${t}`;
   }
   // Lines that mention the query, best first, each with a line of context.
+  // A paragraph without line breaks is one "line" to search and would be clipped
+  // around the match, so long lines are cut at sentence ends first.
   function grep(t, query, maxChars, any = false) {
-    const lines = t.split('\n').map((l) => l.trim());
+    const lines = t.split('\n').flatMap((l) => (l.length <= 500 ? [l] : l.split(/(?<=[.!?。！？])\s+/))).map((l) => l.trim());
     const terms = norm(query).split(' ').filter((w) => w.length > 1 || /\d/.test(w));
     if (!terms.length) throw new Error('Empty query');
     const score = (l) => { const x = l.toLowerCase(); return terms.filter((w) => x.includes(w)).length; };
@@ -2578,6 +2637,8 @@
 
   async function capturePrep({ labels = true } = {}) {
     const meta = viewMeta();
+    // The tags are drawn on the image and the refs are in the latest snapshot;
+    // the legend names the first of them and stops at this size.
     let legend = '', refs = 0;
     if (labels) {
       const list = markable();
@@ -2585,7 +2646,7 @@
       fx.marks(list.map((m) => ({ r: m.r, ref: refOf(m.el) })));
       for (const m of list) {
         const l = line(m.el, m.role || tag(m.el), nameOf(m.el, m.role));
-        if (legend.length + l.length > 6000) { legend += '\n…'; break; }
+        if (legend.length + l.length > 3000) { legend += '\n…'; break; }
         legend += (legend ? '\n' : '') + l;
       }
     }

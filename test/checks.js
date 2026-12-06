@@ -421,6 +421,59 @@ window.runChecks = async () => {
     catch (e) { return has(e.message, 'drag requires a start point', 'canvas'); }
   });
 
+  await check('settle: a spinner that never stops animating no longer holds every action to the cap', async () => {
+    const s = document.createElement('div');
+    s.style.cssText = 'position:fixed;top:0;left:0;width:20px;height:20px;z-index:99;background:#c00';
+    document.body.appendChild(s);
+    const tick = setInterval(() => s.classList.toggle('on'), 16);
+    try {
+      await sleep(50);
+      const t0 = performance.now();
+      await T.quiet(80, 700);
+      const ms = performance.now() - t0;
+      return ms < 480 || { pass: false, detail: `settle took ${Math.round(ms)}ms (the cap is 700)` };
+    } finally { clearInterval(tick); s.remove(); }
+  });
+  await check('settle: a dialog that appears by a style change after the grace period is still waited for', async () => {
+    const d = document.createElement('div');
+    d.style.cssText = 'display:none;position:fixed;top:0;left:0;width:200px;height:100px;z-index:99;background:#00c';
+    d.textContent = 'Late dialog';
+    document.body.appendChild(d);
+    setTimeout(() => { d.style.display = 'block'; }, 320);
+    try {
+      const t0 = performance.now();
+      await T.quiet(80, 700);
+      const ms = performance.now() - t0;
+      return ms >= 390 || { pass: false, detail: `settle returned after ${Math.round(ms)}ms, before the dialog showed` };
+    } finally { d.remove(); }
+  });
+  await check('get_text query: a match deep inside one long paragraph is not clipped away', () => {
+    const p = document.createElement('p');
+    p.id = 'greptest';
+    p.textContent = 'Filler sentence number one. '.repeat(20) + 'The secret word is zanzibar here. ' + 'Tail sentence. '.repeat(20);
+    document.body.appendChild(p);
+    try { return has(T.text({ query: 'zanzibar', selector: '#greptest' }), '» The secret word is zanzibar here.'); }
+    finally { p.remove(); }
+  });
+  await check('refs: a re-rendered control is found again by its spot and row text, but not after a reorder', async () => {
+    const box = document.createElement('ul');
+    box.style.cssText = 'position:fixed;top:60px;left:40px;z-index:99;background:#fff;margin:0;padding:0;list-style:none';
+    box.innerHTML = '<li>Alpha row <button>Rm</button></li><li>Beta row <button>Rm</button></li>';
+    document.body.appendChild(box);
+    const rerender = () => [...box.querySelectorAll('button')].forEach((b) => b.replaceWith(b.cloneNode(true)));
+    try {
+      const s = await T.snapshot({ mode: 'all', viewportOnly: true, maxChars: 20000 });
+      const ref = /\[(e\d+)\] button "Rm"/.exec(s)[1];
+      rerender();
+      const p = T.point({ ref });
+      if (document.elementFromPoint(p.x, p.y) !== box.querySelector('button')) return { pass: false, detail: `not found at its spot: ${p.desc}` };
+      box.prepend(box.children[1]);
+      rerender();
+      try { T.point({ ref }); return { pass: false, detail: 'the ref resolved to another row\'s button after a reorder' }; }
+      catch (e) { return has(e.message, 'stale'); }
+    } finally { box.remove(); }
+  });
+
   await sleep(0);
   return out.sort((a, b) => a.pass - b.pass);
 };
