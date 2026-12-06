@@ -447,6 +447,20 @@ window.runChecks = async () => {
       return ms >= 390 || { pass: false, detail: `settle returned after ${Math.round(ms)}ms, before the dialog showed` };
     } finally { d.remove(); }
   });
+  await check('settle: a connector (a text-less SVG path) added after the grace period is still waited for', async () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '300'); svg.setAttribute('height', '100');
+    svg.style.cssText = 'position:fixed;top:0;left:0;z-index:99;background:#fff';
+    svg.innerHTML = '<circle cx="40" cy="50" r="12" fill="#333"/><circle cx="260" cy="50" r="12" fill="#333"/>';
+    document.body.appendChild(svg);
+    setTimeout(() => svg.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'path')).setAttribute('d', 'M52 50 L248 50'), 320);
+    try {
+      const t0 = performance.now();
+      await T.quiet(80, 700);
+      const ms = performance.now() - t0;
+      return ms >= 390 || { pass: false, detail: `settle returned after ${Math.round(ms)}ms, before the connector was drawn` };
+    } finally { svg.remove(); }
+  });
   await check('get_text query: a match deep inside one long paragraph is not clipped away', () => {
     const p = document.createElement('p');
     p.id = 'greptest';

@@ -2,6 +2,17 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.18.1 (2026-12-06)
+
+Fixes a regression from 1.17.0, found in the 1.17.0 Medium export: 01:57, 40 rounds, 7/7, of which the flowchart took 13 rounds.
+
+### Agent behaviour
+- **Settle waits again for nodes the page adds after the grace period** (`noise()` in `content.js`). 1.17.0 also ignored text-less additions, and the fresh view after a batch of 7 flowchart drags showed 4 of the 7 connectors it had made (the page draws each one a beat after the mouse-up). The model then read the page, saw 7, doubted the batch, cleared the connections and redid them one by one; each single drag's view lagged the same way (1, 1, 1, 2, 3, 3, 4). Now only style and class churn is filtered after 250 ms; an added or removed node, a text change and every other attribute reset the quiet timer as before 1.17.0.
+- **The final check doesn't run when the last action's result already carried a fresh read** (a "Page context after major update" section or a "Fresh view"). In the same export it re-read the results page the model had just answered from, and the model answered again.
+
+### Added
+- Page check: a text-less SVG path added after the grace period is waited for.
+
 ## 1.18.0 (2026-12-06)
 
 ### Agent behaviour

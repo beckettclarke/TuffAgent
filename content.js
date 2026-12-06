@@ -785,43 +785,26 @@
     return !!r && (r.width < 4 || r.height < 4);
   }
 
-  // Pages that never go quiet (scripts animating styles, spinners, clocks,
-  // streaming text) would hold every action to the cap. After a short grace
-  // period a mutation only counts when it changes what is shown: text that
-  // appears, a node that shows something, a style or class change that flips
-  // visibility, anything removed. The rest is animation, however often it repeats.
+  // Pages that never go quiet (scripts animating styles, spinners toggling
+  // classes) would hold every action to the cap. After a short grace period a
+  // style or class change only counts when it flips what is shown. Anything
+  // else still resets the quiet timer as before: text that appears, any node
+  // that is added (a connector the page draws a beat after the mouse-up) or
+  // removed, every other attribute. 1.17.0 also ignored text-less additions,
+  // and the view after a batch of drags showed 4 of 7 connectors it had made.
   const SETTLE_GRACE_MS = 250;
-  const GEOMETRY = new Set(['d', 'transform', 'points', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height']);
   const shownBefore = new WeakMap();
   function noise(m, t0) {
+    if (m.type !== 'attributes' || (m.attributeName !== 'style' && m.attributeName !== 'class')) return false;
     if (performance.now() - t0 < SETTLE_GRACE_MS) return trivial(m);
     const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
     if (!el) return true;
     if (el.id === HOST_ID || within(document.getElementById(HOST_ID), el)) return true;
-    if (m.type === 'attributes') {
-      const a = m.attributeName;
-      const look = a === 'style' || a === 'class' || (el.namespaceURI === 'http://www.w3.org/2000/svg' && GEOMETRY.has(a));
-      if (!look) return false;
-      const r = el.getBoundingClientRect();
-      const now = shown(el) && r.width >= 4 && r.height >= 4;
-      const was = shownBefore.get(el) ?? !now;
-      shownBefore.set(el, now);
-      return now === was;
-    }
-    if (m.type === 'childList') {
-      if (m.removedNodes.length) return false;
-      for (const n of m.addedNodes) {
-        if (n.nodeType === 3) { if (n.data.trim() && shown(m.target)) return false; continue; }
-        if (n.nodeType === 1 && showsSomething(n)) return false;
-      }
-      return true;
-    }
-    return !shown(el);
-  }
-  // A node that brings visible words or a control with it (not a script, style or icon).
-  function showsSomething(n) {
-    if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META|TITLE|TEMPLATE)$/.test(n.tagName) || !shown(n)) return false;
-    return !!n.textContent.trim() || !!n.querySelector?.('button,a[href],input,select,textarea,[role],[tabindex]');
+    const r = el.getBoundingClientRect();
+    const now = shown(el) && r.width >= 4 && r.height >= 4;
+    const was = shownBefore.get(el) ?? !now;
+    shownBefore.set(el, now);
+    return now === was;
   }
 
   // Wait until the DOM goes quiet (or a cap). Keeps actions fast but stable.

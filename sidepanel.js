@@ -1182,7 +1182,10 @@ async function run() {
         }
         seq++;
         const pack = packOf(name);
-        if (pack?.finalCheck === name || (ok && READ_TOOLS.has(name))) lastRead = seq;
+        // A result that ends with a fresh read of the page (the context after a
+        // major update, a fresh view) already showed the model what is there.
+        const read = ok && (READ_TOOLS.has(name) || /Page context after major update|Fresh view:/.test(content));
+        if (pack?.finalCheck === name || read) lastRead = seq;
         else if (ok && (pack || EDIT_TOOLS.has(name))) lastEdit = seq;
         const tab = agent.tabId != null ? await chrome.tabs.get(agent.tabId).catch(() => null) : null;
         const stall = watch.finish({ name, args, ok, text: content, page: tab?.url, heading: lastHeading });
