@@ -699,6 +699,66 @@ await test('type: rich editors are cleared and filled with trusted keys, Shift+E
   }
 });
 
+await test('type: a plain field\'s key events go out in short pipelined runs, in key order', async () => {
+  const oldChrome = globalThis.chrome;
+  const sent = [];
+  let inFlight = 0, peak = 0;
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 1, windowId: 1, active: true, title: 'Form', url: 'https://form.test/' }) },
+    scripting: { executeScript: async ({ args }) => {
+      const [method] = args || [];
+      if (method === 'prepField') return [{ result: { v: { kind: 'plain', plain: true, replace: false, cleared: false, desc: '[e3] textbox "Name"' } } }];
+      if (method === 'fieldState') return [{ result: { v: { ok: true } } }];
+      return [{ result: { v: method === 'quiet' ? true : '' } }];
+    } },
+    debugger: {
+      attach: async () => {}, detach: async () => {},
+      sendCommand: async (src, method, params) => {
+        if (method.startsWith('Input.')) {
+          sent.push(`${params.type}:${params.key ?? params.text}`);
+          inFlight++; peak = Math.max(peak, inFlight);
+          await new Promise((r) => setTimeout(r, 3));
+          inFlight--;
+        }
+        return {};
+      },
+    },
+  };
+  agent.tabId = 1; agent.trusted = true; agent.overlay = false;
+  try {
+    const r = await exec('type', { ref: 'e3', text: 'abcdefghij' });
+    assert.match(r.text, /Typed "abcdefghij"/);
+    assert.equal(sent.join(' '), [...'abcdefghij'].flatMap((c) => [`keyDown:${c}`, `keyUp:${c}`]).join(' '));
+    assert.ok(peak >= 4, `key events were awaited one at a time (peak ${peak} in flight)`);
+  } finally {
+    await detachAll();
+    globalThis.chrome = oldChrome; agent.tabId = null; agent.trusted = false;
+  }
+});
+
+await test('downloads: one that starts while an action runs is reported with its result', async () => {
+  const oldChrome = globalThis.chrome;
+  const fire = listeners['downloads.onCreated']?.[0];
+  let fired = false;
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 1, windowId: 1, active: true, title: 'Files', url: 'https://files.test/' }) },
+    scripting: { executeScript: async ({ args }) => {
+      if (args?.[0] === 'text' && !fired) {
+        fired = true;
+        fire?.({ id: 7, filename: '/Users/me/Downloads/report.pdf', mime: 'application/pdf', state: 'in_progress', startTime: new Date().toISOString(), url: 'https://files.test/report.pdf', fileSize: 0 });
+      }
+      return [{ result: { v: 'Invoice total: $42' } }];
+    } },
+  };
+  agent.tabId = 1; agent.trusted = false; agent.overlay = false;
+  try {
+    const r = await exec('get_text', {});
+    assert.match(r.text, /^Invoice total: \$42\n\nDownload started: \[7\] report\.pdf — application\/pdf, \? bytes, in_progress, .*from files\.test$/);
+    // Nothing new started: the next result doesn't repeat it.
+    assert.equal((await exec('get_text', {})).text, 'Invoice total: $42');
+  } finally { globalThis.chrome = oldChrome; agent.tabId = null; }
+});
+
 await test('debugger: a stale attachment of our own is replaced, someone else\'s fails clearly', async () => {
   const oldChrome = globalThis.chrome;
   let owner = 'self', attached = true, attaches = 0, detaches = 0;

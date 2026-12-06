@@ -151,6 +151,18 @@ chrome.tabs.onCreated.addListener((t) => {
   opened.push({ id: t.id, opener: t.openerTabId, windowId: t.windowId, at: performance.now() });
   if (opened.length > 20) opened.shift();
 });
+// Downloads that began while an action ran (an export link, a "download" button):
+// reported with that action's result, so the model doesn't spend a downloads
+// round to learn whether the file came.
+const downloadNotes = [];
+chrome.downloads?.onCreated.addListener((d) => {
+  downloadNotes.push({ at: performance.now(), d });
+  if (downloadNotes.length > 20) downloadNotes.shift();
+});
+function downloadsStartedSince(t0) {
+  const mine = downloadNotes.filter((x) => x.at >= t0);
+  return mine.length ? '\n\n' + mine.map(({ d }) => `Download started: ${fmtDownload(d)}`).join('\n') : '';
+}
 // Track each window's current and previous active tab so single-tab mode can
 // restore the user's focus if a background page triggers a popup/new tab.
 const activeByWin = new Map();
@@ -582,13 +594,23 @@ async function cdpKeys(tabId, keys) {
 // Type like a person, one key event per character, for fields whose scripts
 // listen to keydown/keyup (autocompletes, input masks, live validation). A
 // character with no key on a US layout is inserted directly.
+// Commands on one session run in order, so a few characters' events go out back
+// to back and their replies are waited for together: one at a time, a
+// 60-character string was 120 round trips.
+const TYPE_BATCH = 6;
 async function cdpType(tabId, text) {
-  for (const ch of text) {
-    const k = globalThis.TuffKeys.charKey(ch);
-    if (!k.keyCode) { await cdp(tabId, 'Input.insertText', { text: ch }); continue; }
-    const base = { key: ch, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode, modifiers: k.shift ? 8 : 0 };
-    await cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyDown', text: ch, unmodifiedText: ch });
-    await cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyUp' });
+  if (!dbg.has(tabId)) await ready(tabId);
+  const chars = [...text];
+  for (let i = 0; i < chars.length; i += TYPE_BATCH) {
+    const sent = [];
+    for (const ch of chars.slice(i, i + TYPE_BATCH)) {
+      const k = globalThis.TuffKeys.charKey(ch);
+      if (!k.keyCode) { sent.push(cdp(tabId, 'Input.insertText', { text: ch })); continue; }
+      const base = { key: ch, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode, modifiers: k.shift ? 8 : 0 };
+      sent.push(cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyDown', text: ch, unmodifiedText: ch }));
+      sent.push(cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyUp' }));
+    }
+    await Promise.all(sent);
   }
 }
 
@@ -1874,6 +1896,7 @@ export async function exec(name, a = {}, hooks = {}) {
   [name, a] = normalize(name, a);
   if (halted()) throw stoppedError();
   viewCtx = hooks.view || null;
+  const since = performance.now();
   // A stop ends the call at once; whatever it was waiting on is abandoned.
   // The user sees captures without the model's coordinate aids.
   const clean = (o) => { if (o?.image && cleanOf.has(o.image)) { o.preview = cleanOf.get(o.image); cleanOf.delete(o.image); } return o; };
@@ -1884,8 +1907,8 @@ export async function exec(name, a = {}, hooks = {}) {
     if (AUTO_SHOT_TOOLS.has(name) && a.view !== 'none' && a.view !== 'compact') await surfaceShot(r);
     r = clean(r);
   } catch (e) { throw clean(e); }
-  // Dialogs the page raised along the way.
-  const said = takeNotes();
+  // Dialogs the page raised along the way, and downloads it started.
+  const said = takeNotes() + downloadsStartedSince(since);
   if (said) r.text = (r.text || '') + said;
   return r;
 }
@@ -2005,10 +2028,11 @@ async function run(name, a, hooks = {}) {
 
     case 'read_page': {
       const id = await resolveTab(a);
-      const s = await cs(id, 'snapshot', { mode: a.mode || 'all', viewportOnly: !!a.viewport_only, wait: true });
+      const s = await cs(id, 'snapshot', { mode: a.mode || 'all', viewportOnly: !!a.viewport_only, maxChars: a.max_chars, wait: true });
       const tab = await chrome.tabs.get(id);
       const kind = a.viewport_only ? 'viewport' : `page:${a.mode === 'interactive' ? 'interactive' : 'all'}`;
-      return { text: s == null ? 'Page is navigating; try again.' : await deltaSnapshot(id, kind, s), label: `Read ${hostOf(tab.url)}` };
+      // Its own trim position (reads run in parallel, and viewCtx may be another's by now).
+      return { text: s == null ? 'Page is navigating; try again.' : await deltaSnapshot(id, kind, s, { ordinal: hooks.view?.ordinal, floor: hooks.view?.floor }), label: `Read ${hostOf(tab.url)}` };
     }
 
     case 'get_text': {

@@ -40,8 +40,11 @@ function pageLabel(name, args) {
 }
 // Retries per model call (rate limits, overloaded providers, dropped streams).
 const RETRIES = 5;
-// Tools that don't touch a page or each other; a run of these in one response starts together.
-const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'read_context']);
+// Calls that don't touch the page's state start together when the model sends
+// several in a row: browser lookups, and reads of the page (a research round
+// that reads, greps and finds would otherwise run them one after another).
+// Captures stay in order: a capture draws its ref tags on the page first.
+const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'read_context', 'read_page', 'get_text', 'find']);
 // Always listed first in the model picker.
 const PINNED = ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-1017', 'anthropic/claude-haiku-5.5', 'openai/gpt-6-luna'];
 const FEATURED = ['anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'openai/gpt-5.6-terra', 'google/gemini-3.8-flash', 'x-ai/grok-4.7', 'moonshotai/kimi-k3', 'qwen/qwen3.8-flash'];
@@ -805,6 +808,11 @@ function headingsIn(text) {
   return main.length ? main : [...text.matchAll(/\] h3 "([^"]+)"/g)].map((m) => m[1]);
 }
 const FINAL_CHECKS = 2;
+// Core tools that read the page as it is (a later edit makes the page stale
+// again), and those that put content into it (the final summary is checked
+// against a fresh read after them, as it is after a site pack's edits).
+const READ_TOOLS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'navigate', 'tab_switch', 'tab_open']);
+const EDIT_TOOLS = new Set(['type', 'paste', 'select_option', 'key', 'batch', 'menu', 'dialog', 'run_js', 'drag', 'drag_paths', 'reorder', 'click_points']);
 // Screenshots a request carries (they slow its first token).
 const countImages = (msgs = []) => msgs.reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((p) => p?.type === 'image_url' || p?.type === 'image').length : 0), 0);
 function requestBody(effort = S.reasoning) {
@@ -976,8 +984,9 @@ async function run() {
     drags: [5, 'drags that moved nothing', 'Dragging is not working here: use the app\'s size and position fields, or a site tool.'],
     js: [10, 'run_js calls', 'Probing the page with run_js is not converging: use read_page, find, screenshot, a site tool, or act on what you already know.'],
   };
-  // Site edits since the site's own read tool last ran, for the check before the final answer.
-  // Site-pack edits vs reads, for the automatic final check. It runs again if the
+  // Edits and reads, for the check before the final answer: a site pack's own
+  // tools, and the core tools that put content into the page. A plain click is
+  // left out: its result already reports what it changed. It runs again if the
   // model edits after it (at most FINAL_CHECKS times a run, so it can't loop).
   let seq = 0, lastEdit = 0, lastRead = 0, finalChecks = 0;
   const task = messages.findLast((m) => typed(m) && !m._steer)?._display || '';
@@ -993,6 +1002,12 @@ async function run() {
   // Earlier results are cut short once a new message starts a run, so no
   // snapshot from before can be a base for a delta.
   resetSnapshots();
+  // A site's tools stay for the run that needed them (the tool list is part of
+  // the cached prefix, so it doesn't change mid-run), not for the rest of the
+  // chat: a chat that once opened a document would otherwise send those tools
+  // on every later request, on any site. A run that returns to the site gets
+  // them back within a round (packsForUrl, at the top of each round).
+  chatPacks = new Set(packsForUrl((await currentTabInfo())?.url).map((p) => p.id));
   let initial = { visual: false, text: '' };
   try {
     initial = await Promise.race([
@@ -1166,8 +1181,8 @@ async function run() {
         }
         seq++;
         const pack = packOf(name);
-        if (pack?.finalCheck === name) lastRead = seq;
-        else if (pack && ok) lastEdit = seq;
+        if (pack?.finalCheck === name || (ok && READ_TOOLS.has(name))) lastRead = seq;
+        else if (ok && (pack || EDIT_TOOLS.has(name))) lastEdit = seq;
         const tab = agent.tabId != null ? await chrome.tabs.get(agent.tabId).catch(() => null) : null;
         const stall = watch.finish({ name, args, ok, text: content, page: tab?.url, heading: lastHeading });
         const advice = watch.advice();
@@ -1372,22 +1387,24 @@ async function run() {
             'Keep working on them. If one truly cannot be done, mark it failed with a note saying why. If you need the user to decide or provide something, say so and stop.');
           continue;
         }
-        // Site edits since the last read: read the result once with the site's own
-        // tool before accepting the answer, so the summary is checked against the page.
+        // Edits since the last read: read the page once more before accepting the
+        // answer, so the summary is checked against what is there. A site with a
+        // pack is read with its own tool; any other page with a viewport snapshot.
         const url = lastEdit > lastRead && finalChecks < FINAL_CHECKS ? (await currentTabInfo())?.url || '' : '';
-        const checker = url && activePacks().find((p) => p.finalCheck && p.match(url));
-        if (checker && !signal.aborted) {
+        const site = url && activePacks().find((p) => p.match(url));
+        const checkTool = site ? site.finalCheck : 'read_page';
+        if (url && checkTool && !signal.aborted) {
           finalChecks++;
           lastRead = ++seq;
-          const sv = turn.step(checker.finalCheck, 'Final check');
+          const sv = turn.step(checkTool, 'Final check');
           const s0 = performance.now();
           let out, ok = true;
-          try { out = (await exec(checker.finalCheck, {})).text; } catch (e) { ok = false; out = `Error: ${e.message}`; }
+          try { out = (await exec(checkTool, site ? {} : { viewport_only: true, max_chars: 3000 })).text; } catch (e) { ok = false; out = `Error: ${e.message}`; }
           sv.done(ok, { label: ok ? 'Final check' : 'Final check — failed', result: out, ms: performance.now() - s0 });
-          log('tool', { name: checker.finalCheck, auto: true, ok, ms: Math.round(performance.now() - s0), result: out.length > 4000 ? out.slice(0, 4000) + '…' : out });
+          log('tool', { name: checkTool, auto: true, ok, ms: Math.round(performance.now() - s0), result: out.length > 4000 ? out.slice(0, 4000) + '…' : out });
           messages.push({
             role: 'user', _hidden: true,
-            content: `Automatic final check (${checker.finalCheck}):\n${out}\n\nCompare every requirement with this. If something is off, fix it. Otherwise give the final summary, with every number taken from this read or another tool result.`,
+            content: `Automatic final check (${checkTool}${site ? '' : ', what is on screen now'}):\n${out}\n\nCompare every requirement with this. If something is off, fix it. Otherwise give the final summary, with every number taken from this read or another tool result.`,
           });
           continue;
         }
