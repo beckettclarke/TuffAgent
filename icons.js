@@ -103,6 +103,7 @@ export function toolIcon(name, a = {}) {
     case 'downloads': return 'download';
     case 'history_search': return 'clock-rotate-left';
     case 'consult': return 'user-graduate';
+    case 'read_context': return 'file-lines';
     case 'checklist': return a.failed ? 'square-xmark' : a.done ? 'square-check' : a.note ? 'note-sticky' : 'list-check';
     case 'dialog': return a.action === 'dismiss' ? 'message-xmark' : 'message-check';
     case 'wait': return a.gone ? 'hourglass-end' : a.text || a.selector ? 'hourglass-half' : 'hourglass-start';

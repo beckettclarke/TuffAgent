@@ -79,6 +79,7 @@
       </button>
       <div class="dockbar" id="dockbar">
         <div id="rules" class="rules" hidden aria-label="Pinned rules for this chat"></div>
+        <div id="files" class="rules" hidden aria-label="Files the agent can read in this chat"></div>
         <div id="queued" class="queued" hidden role="status">
           <div class="q-head">
             <i class="fa-sharp fa-regular fa-message-arrow-up" aria-hidden="true"></i>
@@ -125,6 +126,13 @@
             <button id="pinBtn" class="pin-btn" type="button" title="Lock to the tab you're viewing instead" aria-label="Lock to active tab" hidden>
               <i class="fa-sharp fa-regular fa-thumbtack" aria-hidden="true"></i>
             </button>
+          </div>
+          <div class="attach-wrap">
+            <button id="attachBtn" class="attach-btn" type="button" title="Attach a file for the agent to work from (style guide, notes)" aria-label="Attach a context file" aria-haspopup="menu" aria-expanded="false" aria-controls="attachMenu">
+              <i class="fa-sharp fa-regular fa-paperclip" aria-hidden="true"></i>
+            </button>
+            <div id="attachMenu" class="mode-menu attach-menu" role="menu" aria-label="Context files" hidden></div>
+            <input id="ctxFile" type="file" multiple hidden>
           </div>
           <button id="modelBtn" class="model-chip" title="Choose model &amp; reasoning" aria-label="Choose model">
             <span id="modelIcon" class="model-prov"></span>
@@ -236,6 +244,10 @@
           <i class="set-ic fa-sharp fa-regular fa-bolt" aria-hidden="true"></i><div><b>Fastest providers</b><small>Route to the lowest-latency host</small></div>
           <input type="checkbox" class="switch" id="setFast">
         </label>
+        <label class="set-row">
+          <i class="set-ic fa-sharp fa-regular fa-piggy-bank" aria-hidden="true"></i><div><b>Block pricey providers</b><small>Skip hosts charging well above the usual price</small></div>
+          <input type="checkbox" class="switch" id="setCapPrice">
+        </label>
         <div class="set-row">
           <i class="set-ic fa-sharp fa-regular fa-key" aria-hidden="true"></i><div><b>Providers</b><small id="setProviders">—</small></div>
           <button class="btn ghost sm" id="setProvBtn" type="button">Manage</button>
@@ -309,6 +321,13 @@
             <div class="mem-acts"><small id="memCount">0/500</small><button class="btn ghost sm" type="submit">Add note</button></div>
             <p class="set-warn" id="memErr" hidden></p>
           </form>
+        </div>
+        <div class="set-col">
+          <b><i class="set-ic fa-sharp fa-regular fa-file-lines" aria-hidden="true"></i>Files</b>
+          <small class="set-note">Markdown or text the agent can read in full when a task needs it, like a guide to how you write. Only the name and first line go with each message, so they cost almost nothing until used. Turn on <em>Every chat</em>, or attach a file to one chat with the paperclip.</small>
+          <div id="ctxList" class="mem-list"></div>
+          <div class="mem-acts"><small id="ctxCount"></small><button class="btn ghost sm" id="ctxAdd" type="button">Add file</button></div>
+          <p class="set-warn" id="ctxErr" hidden></p>
         </div>
         </div>
         <div class="set-pane" data-cat="expert" role="tabpanel" hidden>

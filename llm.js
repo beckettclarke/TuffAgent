@@ -16,18 +16,29 @@ const MIN_GEN_MS = 150, MIN_GEN_TOKENS = 8;
 // Past this many times the run's typical wait (within these bounds) the request
 // is resent: a fresh one is usually served at normal speed.
 const SLOW_FACTOR = 3, SLOW_FLOOR_MS = 6000, SLOW_CAP_MS = 60000, SLOW_MIN_SAMPLES = 3, SLOW_WINDOW = 12;
+// Images take the provider longer to encode before the first token: a higher floor.
+const SLOW_IMAGE_FLOOR_MS = 15000, SLOW_PER_IMAGE_MS = 3000;
+
+// Which first-token times a request is compared with: one with screenshots, or
+// at a higher effort, starts slower than a text-only Minimal call, so a baseline
+// from the fast ones would cut healthy slow ones.
+export const requestClass = ({ images = 0, effort = '' } = {}) => `${images > 0 ? 'img' : 'txt'}:${effort || 'auto'}`;
 
 /**
  * How long to wait for a reply's first token before resending, from the run's
- * recent first-token times. 0 (no limit) until there are enough samples to know
+ * recent first-token times of the same request class (samples are numbers, or
+ * { ms, cls }). 0 (no limit) until there are enough samples of the class to know
  * what normal looks like, since a cold or slow-thinking model can take a while.
  */
-export function firstTokenLimit(samples = []) {
-  const recent = samples.filter((v) => v > 0).slice(-SLOW_WINDOW).sort((a, b) => a - b);
+export function firstTokenLimit(samples = [], req = null) {
+  const cls = req ? requestClass(req) : null;
+  const recent = samples.map((v) => (typeof v === 'number' ? { ms: v, cls: null } : v))
+    .filter((v) => v.ms > 0 && (!cls || v.cls === cls)).map((v) => v.ms).slice(-SLOW_WINDOW).sort((a, b) => a - b);
   if (recent.length < SLOW_MIN_SAMPLES) return 0;
   const mid = recent.length >> 1;
   const median = recent.length % 2 ? recent[mid] : (recent[mid - 1] + recent[mid]) / 2;
-  return Math.round(Math.min(SLOW_CAP_MS, Math.max(SLOW_FLOOR_MS, median * SLOW_FACTOR)));
+  const floor = req?.images > 0 ? Math.max(SLOW_FLOOR_MS, SLOW_IMAGE_FLOOR_MS + SLOW_PER_IMAGE_MS * req.images) : SLOW_FLOOR_MS;
+  return Math.round(Math.min(SLOW_CAP_MS, Math.max(floor, median * SLOW_FACTOR)));
 }
 
 // Does this stream event carry model output (text, reasoning or tool arguments)?
@@ -128,6 +139,17 @@ async function readError(r, be) {
   let msg = t;
   try { const j = JSON.parse(t); msg = j.error?.metadata?.raw || j.error?.message || j.message || t; } catch {}
   return apiError(`${r.status} · ${String(msg).slice(0, 400)}`, { status: r.status, retryAfter: +r.headers.get('retry-after') || 0 });
+}
+
+// What each host charges for an OpenRouter model (public, no key): [{ pin, pout, up }]
+// per token with uptime %. Empty when it can't be fetched.
+export async function fetchHosts(model) {
+  try {
+    const r = await fetch(`${BACKENDS.openrouter.base}/models/${model}/endpoints`);
+    if (!r.ok) return [];
+    const { data } = await r.json();
+    return (data?.endpoints || []).map((e) => ({ pin: +e.pricing?.prompt || 0, pout: +e.pricing?.completion || 0, up: e.uptime_last_30m ?? null }));
+  } catch { return []; }
 }
 
 // Models a direct provider offers (ids only; names, prices and vision flags are matched from OpenRouter's catalog).
@@ -339,7 +361,8 @@ export async function complete({ backend, apiKey, body, signal, onText, onReason
         let j;
         try { j = JSON.parse(data); } catch { continue; }
         parser.event(j);
-        if (carriesOutput(j)) { genLast = performance.now(); genFirst ||= genLast; }
+        // Any output counts as started, including reasoning sent only as reasoning_details.
+        if (carriesOutput(j)) { first(); genLast = performance.now(); genFirst ||= genLast; }
       }
     }
   } catch (e) {
@@ -354,7 +377,8 @@ export async function complete({ backend, apiKey, body, signal, onText, onReason
   try { out = parser.result(); } catch (e) { throw fail(e, parser.partial()); }
   // Retriable: a fresh reply almost always makes the call properly.
   if (!out.msg?.tool_calls?.length && leakedToolCall(out.msg?.content)) {
-    throw apiError('The model wrote its tool call as text instead of making it', { leaked: true });
+    // The reply was still generated and billed: its usage goes with the error.
+    throw Object.assign(apiError('The model wrote its tool call as text instead of making it', { leaked: true }), { usage: out.usage, provider: out.provider });
   }
   const speed = genSpeed(out.usage, { first: genFirst, last: genLast, reasoned });
   return { ...out, provider: out.provider || (be.id === OPENROUTER ? null : be.name), genId: out.id, ttft, ms: performance.now() - started, speed };

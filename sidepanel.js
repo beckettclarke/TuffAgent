@@ -1,8 +1,8 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, currentTabInfo, restoreChecklist, openChecklist, parseArgs, TOOLS, initialView } from './tools.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
-import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit } from './llm.js';
-import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, priceFor, priceKey, usageCost, canReason, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
+import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, requestClass, fetchHosts } from './llm.js';
+import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, priceFor, priceKey, priceCap, usageCost, canReason, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
 import { DEFAULT_MAX_CALLS } from './consult.js';
 import { md } from './md.js';
 import { field } from './field.js';
@@ -12,6 +12,7 @@ import { systemPrompt as buildPrompt } from './prompt.js';
 import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from './rules.js';
 import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
 import { StallWatch } from './stall.js';
+import { validateFile, activeFiles, filesBlock, fileSummary, readStub, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from './context.js';
 import { validateNote, memoryFor, hostOfUrl, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
 import { reasoningEffort, escalateReasoning, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, trimCutoffs, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
 
@@ -21,12 +22,12 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 const DEFAULTS = {
   // Where the main model runs, and the keys and base-URL overrides for every provider.
-  backend: OPENROUTER, model: 'anthropic/claude-haiku-5.5', keys: {}, bases: {},
+  backend: OPENROUTER, model: 'deepseek/deepseek-v4.1-flash-1017', keys: {}, bases: {},
   // Prices typed in for models no catalog knows, as [input, output] USD per million tokens.
   prices: {},
   // A stronger model the agent can ask, on any provider.
   consult: { enabled: false, backend: OPENROUTER, model: 'anthropic/claude-sonnet-5.5', effort: 'medium', maxCalls: DEFAULT_MAX_CALLS },
-  reasoning: 'auto', fast: true, overlay: true, technical: false,
+  reasoning: 'auto', fast: true, capPrice: true, overlay: true, technical: false,
   trusted: true, confirm: false, mode: 'full', maxSteps: 100, unlimited: false, instructions: '', loader: 'line', theme: 'system', recent: [], v: 4,
 };
 // What the pill on the page says during a step. Typed text stays off the page,
@@ -40,7 +41,7 @@ function pageLabel(name, args) {
 // Retries per model call (rate limits, overloaded providers, dropped streams).
 const RETRIES = 5;
 // Tools that don't touch a page or each other; a run of these in one response starts together.
-const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads']);
+const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'read_context']);
 // Always listed first in the model picker.
 const PINNED = ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-1017', 'anthropic/claude-haiku-5.5', 'openai/gpt-6-luna'];
 const FEATURED = ['anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'openai/gpt-5.6-terra', 'google/gemini-3.8-flash', 'x-ai/grok-4.7', 'moonshotai/kimi-k3', 'qwen/qwen3.8-flash'];
@@ -53,6 +54,14 @@ let ctrl = null;
 let runEnded = Promise.resolve();
 // Cache breakpoint on the newest (tool) message; switched off if a provider rejects it.
 let cacheTail = true;
+// Cleared for the rest of a run if OpenRouter finds no host under the price cap.
+let capActive = true;
+// model → { prompt, completion } max_price (or null), looked up once per model.
+const capCache = new Map();
+async function loadCap() {
+  if (!S.capPrice || mainBackend().id !== OPENROUTER || capCache.has(S.model)) return;
+  capCache.set(S.model, priceCap(await fetchHosts(S.model)));
+}
 // How hard buildMessages trims history: raised when a request overflows the
 // model's context window, reset when a new run starts.
 let squeeze = 0;
@@ -70,6 +79,8 @@ let chatLog = [];
 let chatPacks = new Set();
 // Rules pinned with /pin, sent along with each of this chat's messages.
 let chatRules = [];
+// Context files attached to this chat (ids in the contextFiles library).
+let chatFiles = [];
 // Messages typed while a run works ("steer"), as { id, text }, delivered
 // together before its next model call; steerCall aborts the model call in
 // flight when the user sends them now.
@@ -100,7 +111,7 @@ async function saveThread() {
   const { chats = [] } = await chrome.storage.local.get('chats');
   await chrome.storage.local.set({
     chats: [meta, ...chats.filter((c) => c.id !== chatId)],
-    ['chat:' + chatId]: { ...meta, messages: slim, log: chatLog, packs: [...chatPacks], rules: chatRules },
+    ['chat:' + chatId]: { ...meta, messages: slim, log: chatLog, packs: [...chatPacks], rules: chatRules, files: chatFiles },
     currentChat: chatId,
   }).catch(() => {});
 }
@@ -123,8 +134,10 @@ function loadChat(c) {
   messages = repair(Array.isArray(c?.messages) ? c.messages : []);
   chatPacks = new Set(c?.packs || []);
   chatRules = Array.isArray(c?.rules) ? c.rules.slice(0, MAX_RULES) : [];
+  chatFiles = Array.isArray(c?.files) ? c.files.filter((id) => typeof id === 'string') : [];
   restoreChecklist(messages);
   paintRules();
+  paintFiles();
 }
 
 // ── Pinned rules (/pin, /unpin, /rules) ──
@@ -434,7 +447,15 @@ class Turn {
   response() {
     const t = this;
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let thinkEl, thinkBody, textEl, rafT = 0, thinkOpenRaf = 0, thinkScrollRaf = 0;
+    let thinkEl, thinkBody, textEl, rafT = 0, thinkOpenRaf = 0, thinkScrollRaf = 0, thinkRaf = 0, pendingThink = '';
+    // Reasoning streams in many small deltas: write it to the page once a frame.
+    const paintThink = () => {
+      thinkRaf = 0;
+      if (!thinkBody) return;
+      thinkBody.textContent = pendingThink;
+      if (thinkStick && !thinkScrollRaf) thinkScrollRaf = requestAnimationFrame(scrollThink);
+      follow();
+    };
     let pendingText = '', thinkStart = 0, thinkStick = true, lastThinkTop = 0;
     const pending = new Map();
     const setThinkOpen = (open) => {
@@ -486,9 +507,8 @@ class Turn {
             if (!thinkScrollRaf) thinkScrollRaf = requestAnimationFrame(scrollThink);
           });
         }
-        thinkBody.textContent = r;
-        if (thinkStick && !thinkScrollRaf) thinkScrollRaf = requestAnimationFrame(scrollThink);
-        follow();
+        pendingThink = r;
+        if (!thinkRaf) thinkRaf = requestAnimationFrame(paintThink);
       },
       text(s) {
         if (!s.trim()) return;
@@ -500,6 +520,7 @@ class Turn {
         if (!rafT) rafT = requestAnimationFrame(() => { rafT = 0; textEl.innerHTML = md(pendingText); follow(); });
       },
       endThinking() {
+        if (thinkRaf) { cancelAnimationFrame(thinkRaf); paintThink(); }
         if (thinkOpenRaf) cancelAnimationFrame(thinkOpenRaf), thinkOpenRaf = 0;
         if (thinkScrollRaf) cancelAnimationFrame(thinkScrollRaf), thinkScrollRaf = 0;
         if (thinkEl && !thinkEl.dataset.done) {
@@ -743,11 +764,16 @@ function buildMessages() {
     if (Array.isArray(c.content)) c.content = c.content.map(({ cache_control, ...p }) => p);
     // Echoed reasoning is only needed inside the current tool loop.
     if (c.reasoning_content && (i < lastUser || i < reasonFrom)) delete c.reasoning_content;
-    if (c.reasoning_details && i < reasonFrom) {
+    // Plain reasoning_details go at the same cut-off as reasoning_content.
+    if (c.reasoning_details && (i < lastUser || i < reasonFrom)) {
       const keep = c.reasoning_details.filter(signed);
       if (keep.length) c.reasoning_details = keep; else delete c.reasoning_details;
     }
-    if (m.role === 'tool' && typeof c.content === 'string') {
+    // A context file stays whole for the run that read it (it is what the agent
+    // writes by); an earlier turn keeps only a pointer to read it again.
+    if (m._ctx && m.role === 'tool') {
+      if (i < lastUser) c.content = readStub(m._ctx);
+    } else if (m.role === 'tool' && typeof c.content === 'string') {
       const n = toolOrd.get(i);
       const cap = i < lastUser || n < briefFrom ? 300 : n < fullFrom ? midCap : Infinity;
       if (c.content.length > cap) c.content = c.content.slice(0, cap) + '\n…[trimmed]';
@@ -773,13 +799,21 @@ function buildMessages() {
   return [sys, ...out];
 }
 
+// Section headings in snapshot text: h1/h2, or h3 when there are none.
+function headingsIn(text) {
+  const main = [...text.matchAll(/\] h[12] "([^"]+)"/g)].map((m) => m[1]);
+  return main.length ? main : [...text.matchAll(/\] h3 "([^"]+)"/g)].map((m) => m[1]);
+}
+const FINAL_CHECKS = 2;
+// Screenshots a request carries (they slow its first token).
+const countImages = (msgs = []) => msgs.reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((p) => p?.type === 'image_url' || p?.type === 'image').length : 0), 0);
 function requestBody(effort = S.reasoning) {
   const info = modelInfo();
   const be = mainBackend();
   const body = {
     model: S.model,
     messages: buildMessages(),
-    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec() }),
+    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name) }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
     // Room for reasoning plus a long paste or a batch of calls: some providers
@@ -790,7 +824,15 @@ function requestBody(effort = S.reasoning) {
   };
   // Agent turns are short (a few tool calls), so time to first token decides the
   // speed, not tokens per second.
-  if (S.fast && be.id === OPENROUTER) body.provider = { sort: 'latency' };
+  // Sorting by latency can land on a fast host that charges many times the usual
+  // price, so hosts above PRICE_CAP_FACTOR x the model's median host price are skipped.
+  if (be.id === OPENROUTER) {
+    const provider = {};
+    if (S.fast) provider.sort = 'latency';
+    const cap = S.capPrice && capActive ? capCache.get(S.model) : null;
+    if (cap) provider.max_price = cap;
+    if (Object.keys(provider).length) body.provider = provider;
+  }
   // Providers that can't take an effort setting get none. The rest get the
   // level asked for, fitted to what the model supports (OpenRouter lists it).
   if (canReason(be, S.model, info)) {
@@ -839,17 +881,28 @@ function askHostAccess() {
 }
 
 // ── Agent loop ──
+// Set from the moment a send is accepted until run() takes over, so a second
+// Enter during the awaits below can't start an overlapping run.
+let starting = false;
 async function send(text) {
   text = text.trim();
-  if (!text || running) return;
+  if (!text || running || starting) return;
   if (!isConnected(S.backend) || !S.model) {
     input.value = text; autosize(); updateSend();
     if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); } else openPicker('main');
     return;
   }
+  // Firefox only grants permission prompts from inside the user's input handler: before any await.
+  askHostAccess();
+  starting = true;
+  try { await prepareSend(text); }
+  finally { starting = false; }
+}
+async function prepareSend(text) {
+  // The last run's cleanup (debugger detach, overlay) lands before this one attaches.
+  await runEnded;
   if (S.mode === 'tab' && agent.lockedTabId == null) await setMode('tab', { silent: true });
   agent.shown = null;
-  askHostAccess();
   remember(text);
   userBubble(text);
   follow(true);
@@ -861,7 +914,9 @@ async function send(text) {
     log('memory', { host: hostOfUrl(url), ids: mem.ids, chars: mem.used });
     thread.appendChild(el('div', 'notice', esc(`Memory: ${mem.ids.length} note${mem.ids.length === 1 ? '' : 's'} for ${hostOfUrl(url)}`)));
   }
-  messages.push({ role: 'user', content: text + rulesBlock(chatRules) + (mem?.text || '') + (await contextLine()), _display: text, ...(mem ? { _memory: mem.ids.length } : {}) });
+  const files = activeFiles(contextFiles, chatFiles);
+  if (files.length) log('files', { names: files.map((f) => f.name), chars: files.reduce((n, f) => n + f.content.length, 0) });
+  messages.push({ role: 'user', content: text + rulesBlock(chatRules) + filesBlock(files) + (mem?.text || '') + (await contextLine()), _display: text, ...(mem ? { _memory: mem.ids.length } : {}) });
   saveThread();
   run();
 }
@@ -880,9 +935,10 @@ async function run() {
   bindRun(signal);
   agent.trusted = S.trusted && CAN_DEBUG;
   agent.overlay = S.overlay;
+  agent.vision = modelInfo()?.vision !== false;
   // Ask before irreversible actions: the click waits here for Approve or Deny.
   agent.approve = S.confirm ? async (req) => {
-    if (watch.running) watch.running.long = true;
+    watch.hold();
     activity.set('wait', 'Waiting for your approval');
     const ok = await askApproval(turn, req, signal);
     log('approval', { action: req.action, site: req.site, ok });
@@ -900,14 +956,17 @@ async function run() {
   // Recoveries left this run: retried model calls, and nudges back to work
   // (cut-off replies, quitting with checklist items open).
   let recoveries = 12, nudges = 3, nudgedFor = '';
-  // First-token waits of this run's replies, for spotting one stuck in a queue.
+  // First-token waits of this run's replies ({ ms, cls }), for spotting one stuck
+  // in a queue; slow-start resends and the time they cost. Once a resend turns
+  // out no faster than the wait it cut, the run stops resending.
   const ttfts = [];
+  const slowStats = { resends: 0, lostMs: 0, off: false };
   // Recent calls, to notice the model repeating one that keeps giving the same result.
   const recent = [];
   // Broader stall signals (slow tools, actions that change nothing, a few
   // calls on repeat, a long stretch failing on one page): model-only advice,
   // never a stop or popup banner.
-  const watch = new StallWatch();
+  const watch = new StallWatch({ consult: !!consultInfo() });
   // Small steps repeated toward one goal (arrow-key nudges, drags that move
   // nothing, probing the page with run_js), counted since the checklist last
   // changed. Past a limit the model is told to change approach.
@@ -918,7 +977,9 @@ async function run() {
     js: [10, 'run_js calls', 'Probing the page with run_js is not converging: use read_page, find, screenshot, a site tool, or act on what you already know.'],
   };
   // Site edits since the site's own read tool last ran, for the check before the final answer.
-  let seq = 0, lastEdit = 0, lastRead = 0, finalChecked = false;
+  // Site-pack edits vs reads, for the automatic final check. It runs again if the
+  // model edits after it (at most FINAL_CHECKS times a run, so it can't loop).
+  let seq = 0, lastEdit = 0, lastRead = 0, finalChecks = 0;
   const task = messages.findLast((m) => typed(m) && !m._steer)?._display || '';
   // The checklist is rebuilt from the whole chat, so items an earlier, stopped
   // run left open are still there. They only drive nudges and reminders when
@@ -926,6 +987,8 @@ async function run() {
   let checklistLive = isContinuation(task);
   const openItems = () => (checklistLive ? openChecklist() : []);
   squeeze = 0;
+  capActive = true;
+  await loadCap();
   imgFloor = 0;
   // Earlier results are cut short once a new message starts a run, so no
   // snapshot from before can be a base for a delta.
@@ -946,12 +1009,17 @@ async function run() {
   const ci = consultInfo();
   const consultCfg = ci && {
     name: ci.name, model: ci.model, backend: ci.be, vision: ci.vision, maxCalls: ci.max, complete,
+    canReason: !!canReason(ci.be, ci.model, ci.info), maxOut: ci.info?.maxOut || 0,
     effort: S.consult.effort && S.consult.effort !== 'auto' && canReason(ci.be, ci.model, ci.info) ? S.consult.effort : null,
     price: priceOf(S.consult.backend, ci.model),
     lastImage: () => (lastModelImage ? { url: lastModelImage, caption: lastModelImageText } : null),
     stats: { calls: 0, cost: 0, tokens: 0, ms: 0 },
   };
   agent.consult = consultCfg;
+  // The files read_context offers this run. Fixed for the run so the tool list
+  // (and the prompt cache) doesn't change if a file is attached mid-run.
+  agent.contextFiles = activeFiles(contextFiles, chatFiles).map(({ id, name, content }) => ({ id, name, content }));
+  agent.contextRead = new Set();
   runSpec = ci && { name: ci.name, vision: ci.vision, max: ci.max };
   // Auto: from the prompt, but not back down to minimal right after a run that
   // was stopped or left unfinished while reasoning hard.
@@ -960,14 +1028,15 @@ async function run() {
   if (S.reasoning === 'auto' && prevRun) effort = effortAfter({ unfinished: prevRun.stopped || prevRun.hitLimit || prevRun.error, stopped: prevRun.stopped, effort: prevRun.effort }, effort, task);
   const baseEffort = effort;
   let errored = false;
-  let lastHeading = '', perceptionProbes = 0;
+  // Seeded from the initial view, so the first task's heading change is seen.
+  let lastHeading = headingsIn(initial.text || '').at(-1) || '', perceptionProbes = 0;
   if (initial.text) log('tool', { name: 'initial_view', auto: true, ok: true, visual: initial.visual, ...initial.metrics,
     result: initial.visual && initial.image ? `Initial visual context, view_id ${initial.view_id}` : initial.text.slice(0, 4000) });
   const limit = S.unlimited ? Infinity : S.maxSteps;
   log('run', {
     prompt: messages.findLast(typed)?._display, model: S.model, backend: S.backend, version: VERSION,
     consult: consultCfg ? { backend: S.consult.backend, model: ci.model, effort: consultCfg.effort, maxCalls: ci.max } : null,
-    settings: { reasoning: S.reasoning, resolvedReasoning: effort, fast: S.fast, trusted: S.trusted, overlay: S.overlay, mode: S.mode, maxSteps: S.unlimited ? 'unlimited' : S.maxSteps },
+    settings: { reasoning: S.reasoning, resolvedReasoning: effort, fast: S.fast, capPrice: S.capPrice, trusted: S.trusted, overlay: S.overlay, mode: S.mode, maxSteps: S.unlimited ? 'unlimited' : S.maxSteps },
   });
   const nudge = (text) => { messages.push({ role: 'user', content: text, _hidden: true }); nudges--; };
   // Abortable pause between retries (also wakes immediately on "Send now").
@@ -1047,14 +1116,14 @@ async function run() {
         activity.set('act', preLabel(name, args || {}), icon(name, args || {}));
         agent.label = pageLabel(name, args || {});
         const s0 = performance.now();
-        let content, label, ok = true, image, imageText, metrics, preview;
+        let content, label, ok = true, image, imageText, metrics, preview, ctxName;
         try {
           if (!args) {
             throw new Error(`Invalid JSON arguments: ${tc.function.arguments?.slice(0, 200)}` +
               (cutOff ? ' — your response hit the output token limit mid-call. Send long content in smaller pieces.' : ''));
           }
           const r = await exec(name, args, { onProgress: (p) => sv.stream?.(p), view: viewSlot(k) });
-          content = r.text; label = r.label; image = r.image; imageText = r.imageText; metrics = r.metrics; preview = r.preview;
+          content = r.text; label = r.label; image = r.image; imageText = r.imageText; metrics = r.metrics; preview = r.preview; ctxName = r.context;
         } catch (e) {
           // A confirm or prompt the action opened: not a failure, but the page is
           // frozen until it is answered, so the rest of the plan waits too.
@@ -1105,10 +1174,11 @@ async function run() {
         if (advice) { said += advice; log('stall', { kind: stall?.kind || 'slow', round: steps }); }
         log('tool', {
           name, args: args ?? tc.function.arguments, ok, ms: Math.round(ms), label, url: tab?.url, ...metrics,
-          result: content.length > 4000 ? content.slice(0, 4000) + `…[${content.length} chars]` : content,
+          // A context file is the user's own writing: the log notes it, not its text.
+          result: ctxName ? `[context file "${ctxName}", ${content.length} chars]` : content.length > 4000 ? content.slice(0, 4000) + `…[${content.length} chars]` : content,
         });
         if (image) images.push({ url: image, text: imageText || `${name} returned a viewport image.`, view_id: metrics?.view_id });
-        results[k] = { role: 'tool', tool_call_id: tc.id, content: said, _label: label, _ok: ok, _ms: Math.round(ms) };
+        results[k] = { role: 'tool', tool_call_id: tc.id, content: said, _label: label, _ok: ok, _ms: Math.round(ms), ...(ctxName ? { _ctx: ctxName } : {}) };
         steps++;
       };
 
@@ -1122,19 +1192,43 @@ async function run() {
         return { ordinal, floor: deltaFloor(ordinal, squeeze, before) };
       }
 
+      // The round's tool screenshots as one user turn (exact repeats left out).
+      const imageTurn = () => {
+        const admitted = admitImages(images, lastModelImage);
+        lastModelImage = admitted.previous;
+        if (admitted.admitted.length) lastModelImageText = admitted.admitted.at(-1).text || '';
+        const content = [];
+        for (const item of admitted.admitted) content.push({ type: 'text', text: item.text }, { type: 'image_url', image_url: { url: item.url } });
+        for (const note of admitted.notes) content.push({ type: 'text', text: note });
+        return admitted.admitted.length ? { role: 'user', _img: true, content } : { role: 'user', _hidden: true, content: content.map((c) => c.text).join('\n\n') };
+      };
+      // A reply cut short after some of its actions ran: keep those calls, their
+      // results and any screenshots they returned, as a finished reply would.
+      const commitPartial = async (err) => {
+        await chain;
+        const partial = err?.partial || { role: 'assistant', content: '' };
+        partial.tool_calls = calls.slice(0, started);
+        view.finish(partial);
+        messages.push(partial, ...results.slice(0, started));
+        if (images.length) messages.push(imageTurn());
+      };
+
       // One model call, retried on rate limits, provider errors, dropped or stalled
       // streams, empty replies and context overflow (with a tighter history).
       let res, resumed = false;
       // A reply that is far slower than usual to start is resent (twice at most,
       // waiting twice as long each time; the last try has no limit).
-      let slowResends = 0;
+      let slowResends = 0, lastSlowLimit = 0, lastImages = 0;
       for (let attempt = 0; ; attempt++) {
         let err = null;
         const call = steerCall = new AbortController();
-        const firstTokenMs = slowResends < 2 ? firstTokenLimit(ttfts) * 2 ** slowResends : 0;
+        const body = requestBody(effort);
+        const reqClass = { images: countImages(body.messages), effort };
+        lastImages = reqClass.images;
+        const firstTokenMs = slowResends < 2 && !slowStats.off ? firstTokenLimit(ttfts, reqClass) * 2 ** slowResends : 0;
         try {
           res = await complete({
-            backend: be, body: requestBody(effort), firstTokenMs, signal: AbortSignal.any ? AbortSignal.any([signal, call.signal]) : signal,
+            backend: be, body, firstTokenMs, signal: AbortSignal.any ? AbortSignal.any([signal, call.signal]) : signal,
             onText: (s) => view.text(s), onReasoning: (r) => view.reasoning(r), onToolStart: (idx, name) => view.toolStart(idx, name),
             onToolReady: (idx, tc) => { calls[idx] = tc; pump(false); },
           });
@@ -1145,7 +1239,9 @@ async function run() {
             runUsage.input += u.prompt_tokens || 0; runUsage.cached += u.cached_tokens || 0; runUsage.output += u.completion_tokens || 0;
             runUsage.reasoning += +(u.completion_tokens_details?.reasoning_tokens ?? u.reasoning_tokens ?? 0) || 0;
             perf = mergePerf(perf, { ...res.speed, ttft: res.ttft });
-            if (res.ttft > 0) ttfts.push(res.ttft);
+            if (res.ttft > 0) ttfts.push({ ms: res.ttft, cls: requestClass(reqClass) });
+            // The resend took as long to start as the wait it cut: resending doesn't help here.
+            if (slowResends && res.ttft >= lastSlowLimit) slowStats.off = true;
             // Only OpenRouter routes between providers, each with its own price.
             if (be.id === OPENROUTER) addProvider(providers, res.provider, c.cost, u.total_tokens);
             live.cost = cost; live.tokens = tokens; live.perf = perf; live.providers = providers; paintTotals();
@@ -1153,38 +1249,30 @@ async function run() {
           const m = res.msg;
           if (m.content?.trim() || m.tool_calls?.length || signal.aborted) break;
           err = Object.assign(new Error('The model sent an empty reply'), { retriable: true });
-        } catch (e) { err = e; }
+        } catch (e) {
+          err = e;
+          // A reply thrown away (call markup as text) still cost its tokens.
+          if (e?.usage) {
+            const c = usageCost(e.usage, price, { anthropic: be.kind === 'anthropic' });
+            cost += c.cost; tokens += e.usage.total_tokens || 0; if (c.estimated) estimated = true;
+            runUsage.input += e.usage.prompt_tokens || 0; runUsage.cached += e.usage.cached_tokens || 0; runUsage.output += e.usage.completion_tokens || 0;
+            live.cost = cost; live.tokens = tokens; paintTotals();
+          }
+        }
         finally { if (steerCall === call) steerCall = null; }
         if ((call.signal.aborted || steerUrgent) && !signal.aborted && steerQueue.length) {
           // "Send now": drop this reply and start the next round with the
           // user's message. Actions that already started finish and are kept.
-          if (started) {
-            await chain;
-            const partial = err?.partial || { role: 'assistant', content: '' };
-            partial.tool_calls = calls.slice(0, started);
-            view.finish(partial);
-            messages.push(partial, ...results.slice(0, started));
-            if (images.length) {
-              const admitted = admitImages(images, lastModelImage);
-              lastModelImage = admitted.previous;
-              if (admitted.admitted.length) lastModelImageText = admitted.admitted.at(-1).text || '';
-              const content = [];
-              for (const item of admitted.admitted) content.push({ type: 'text', text: item.text }, { type: 'image_url', image_url: { url: item.url } });
-              for (const note of admitted.notes) content.push({ type: 'text', text: note });
-              messages.push(admitted.admitted.length ? { role: 'user', _img: true, content } : { role: 'user', _hidden: true, content: content.map((c) => c.text).join('\n\n') });
-            }
-          } else view.discard();
+          if (started) await commitPartial(err);
+          else view.discard();
           log('steer', { round: i, interrupted: true, kept: started });
           resumed = true;
           break;
         }
         if (started) {
-          // Some actions already ran: keep history consistent with what happened,
-          // then let the model pick up from those results in the next round.
-          await chain;
-          const partial = err.partial || { role: 'assistant', content: '' };
-          partial.tool_calls = calls.slice(0, started);
-          messages.push(partial, ...results.slice(0, started));
+          // Some actions already ran: keep history consistent with what happened
+          // (screenshots included), then let the model pick up from those results.
+          await commitPartial(err);
           if (!err.retriable || recoveries-- <= 0) throw err;
           log('retry', { round: i, message: err.message, resumed: true });
           resumed = true;
@@ -1192,14 +1280,19 @@ async function run() {
         }
         if (signal.aborted) throw err;
         const anthropicCache = cacheTail && /^400\b/.test(err.message) && /cache/i.test(err.message) && cachesPrompts();
+        // No host is within the price cap: run on without it rather than fail.
+        // Also after two failed tries, in case the cap is what keeps the call from working.
+        const noCapHost = capActive && be.id === OPENROUTER && S.capPrice && !!requestBody().provider?.max_price && (/no endpoints|max.?price/i.test(err.message) || attempt >= 1);
+        if (noCapHost) { capActive = false; toast('No cheap provider available, price cap off for this run'); }
         if (anthropicCache) cacheTail = false;
+        else if (noCapHost) { /* resend below */ }
         else if (err.overflow && squeeze < MAX_SQUEEZE) { squeeze++; resetSnapshots(); }
         // A slow start is the provider queueing, not failing: resend right away
         // without spending the run's recoveries.
-        else if (err.slowStart) slowResends++;
+        else if (err.slowStart) { slowResends++; slowStats.resends++; slowStats.lostMs += firstTokenMs; lastSlowLimit = firstTokenMs; }
         else if (!err.retriable || attempt - slowResends >= RETRIES || recoveries-- <= 0) throw err;
         const tries = attempt - slowResends;
-        const wait = anthropicCache || err.overflow || err.slowStart ? 0
+        const wait = anthropicCache || noCapHost || err.overflow || err.slowStart || err.leaked ? 0
           : err.retryAfter ? Math.min(err.retryAfter * 1000, 30000) : Math.min(1000 * 2 ** tries, 16000) * (0.75 + Math.random() / 2);
         log('retry', { round: i, attempt: attempt + 1, message: err.message, overflow: !!err.overflow, slow: !!err.slowStart, squeeze, wait: Math.round(wait) });
         view.discard();
@@ -1215,6 +1308,7 @@ async function run() {
       cutOff = finish === 'length';
       log('llm', {
         round: i, backend: S.backend, requested_model: S.model, model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze,
+        images: lastImages, slow_resends: slowResends || undefined,
         text: msg.content || '', toolCalls: (msg.tool_calls || []).map((tc) => tc.function.name),
       });
       view.finish(msg);
@@ -1225,13 +1319,14 @@ async function run() {
       await chain;
       const resultText = results.filter(Boolean).map((r) => r.content).join('\n');
       const mainHeadings = [...resultText.matchAll(/\] h[12] "([^"]+)"/g)].map((m) => m[1]);
-      const headings = mainHeadings.length ? mainHeadings : [...resultText.matchAll(/\] h3 "([^"]+)"/g)].map((m) => m[1]);
+      const headings = headingsIn(resultText);
       const heading = headings.at(-1) || lastHeading;
       if (heading && lastHeading && heading !== lastHeading) perceptionProbes = 0;
       const hasSurface = images.length > 0 || /\] (?:canvas|svg)\b/i.test(resultText);
       // Moving to a new non-visual section makes earlier screenshots dead weight:
       // drop them so later DOM rounds don't pay vision-encoding latency on every call.
-      if (heading && lastHeading && heading !== lastHeading && !hasSurface) {
+      // Only a new h1/h2 counts: an h3 (a toast, a card title) is not a new task.
+      if (mainHeadings.length && heading && lastHeading && heading !== lastHeading && !hasSurface) {
         imgFloor = Math.max(imgFloor, messages.filter((m) => m._img).length);
       }
       const nextEffort = escalateReasoning(effort, S.reasoning, { heading, prevHeading: lastHeading, visual: hasSurface, probes: perceptionProbes, base: baseEffort });
@@ -1279,10 +1374,11 @@ async function run() {
         }
         // Site edits since the last read: read the result once with the site's own
         // tool before accepting the answer, so the summary is checked against the page.
-        const url = lastEdit > lastRead && !finalChecked ? (await currentTabInfo())?.url || '' : '';
+        const url = lastEdit > lastRead && finalChecks < FINAL_CHECKS ? (await currentTabInfo())?.url || '' : '';
         const checker = url && activePacks().find((p) => p.finalCheck && p.match(url));
         if (checker && !signal.aborted) {
-          finalChecked = true;
+          finalChecks++;
+          lastRead = ++seq;
           const sv = turn.step(checker.finalCheck, 'Final check');
           const s0 = performance.now();
           let out, ok = true;
@@ -1298,17 +1394,7 @@ async function run() {
         hitLimit = false;
         break;
       }
-      if (images.length) {
-        const admitted = admitImages(images, lastModelImage);
-        lastModelImage = admitted.previous;
-        if (admitted.admitted.length) lastModelImageText = admitted.admitted.at(-1).text || '';
-        const content = [];
-        for (const item of admitted.admitted) {
-          content.push({ type: 'text', text: item.text }, { type: 'image_url', image_url: { url: item.url } });
-        }
-        for (const note of admitted.notes) content.push({ type: 'text', text: note });
-        messages.push(admitted.admitted.length ? { role: 'user', _img: true, content } : { role: 'user', _hidden: true, content: content.map((c) => c.text).join('\n\n') });
-      }
+      if (images.length) messages.push(imageTurn());
       refreshTab();
       if (signal.aborted) { hitLimit = false; stopped = true; turn.notice('Stopped.'); break; }
     }
@@ -1317,11 +1403,13 @@ async function run() {
     turn.clearWait();
     hitLimit = false;
     if (e.name === 'AbortError' || signal.aborted) { stopped = true; turn.notice('Stopped.'); }
-    else { errored = true; log('error', { message: e.message, status: e.status, stack: e.stack }); turn.error(e.message, () => run(), e.status); }
+    else { errored = true; log('error', { message: e.message, status: e.status, stack: e.stack }); turn.error(e.message, retryRun, e.status); }
   } finally {
     const consult = consultCfg && consultCfg.stats.calls ? { ...consultCfg.stats, ms: Math.round(consultCfg.stats.ms), estimated: !!consultCfg.stats.estimated || undefined } : null;
-    log('end', { version: VERSION, steps, ms: Math.round(performance.now() - t0), cost, tokens, estimated: estimated || undefined, perf, providers: Object.keys(providers).length ? providers : undefined, consult, stopped, hitLimit, error: errored || undefined, effort, tasks: summarizeRun(chatLog.slice(logStart)) });
+    log('end', { version: VERSION, steps, ms: Math.round(performance.now() - t0), cost, tokens, estimated: estimated || undefined, perf, providers: Object.keys(providers).length ? providers : undefined, consult, stopped, hitLimit, error: errored || undefined, effort,
+      slow_resends: slowStats.resends || undefined, slow_lost_ms: slowStats.lostMs ? Math.round(slowStats.lostMs) : undefined, tasks: summarizeRun(chatLog.slice(logStart)) });
     agent.consult = null;
+    agent.contextFiles = [];
     agent.approve = null;
     runSpec = null;
     liveTotals(false);
@@ -1338,8 +1426,7 @@ async function run() {
     field.at($('#composer'), stopped ? 'ok' : 'done');
     if (lastAssistant) lastAssistant._meta = meta;
     await saveThread();
-    overlayOff();
-    detachAll();
+    await Promise.all([overlayOff(), detachAll()]).catch(() => {});
     if (S.mode === 'tab') {
       const alive = agent.lockedTabId != null ? await chrome.tabs.get(agent.lockedTabId).catch(() => null) : null;
       if (!alive) {
@@ -1361,6 +1448,17 @@ async function run() {
     }
   }
 }
+
+// Retry after an error, once the failed run has finished cleaning up.
+async function retryRun() {
+  if (running || starting) return;
+  starting = true;
+  try { await runEnded; } finally { starting = false; }
+  if (!running) run();
+}
+// Closing the panel mid-run: stop, and don't leave the debugger attached or
+// the overlay up (detaching also lets go of a held mouse button).
+addEventListener('pagehide', () => { stop(); overlayOff(); detachAll(); });
 
 function stop() { ctrl?.abort(); }
 // Abort and let the run finish writing to its own chat before switching.
@@ -1517,6 +1615,7 @@ function runSlash(c) {
   if (c.id === 'new') newChat();
   else if (c.id === 'model') openPicker('main');
   else if (c.id === 'rules') slashCommand('/rules');
+  else if (c.id === 'attach') openAttach();
   else if (c.id === 'mode') openModeMenu(true);
   else if (c.id === 'history') $('#historyBtn').click();
   else if (c.id === 'settings') openSettings();
@@ -1580,7 +1679,7 @@ function submit() {
   const c = exactSlash(v);
   if (c && (!c.arg || v === v.trimEnd())) { runSlash(c); return; }
   if (slashCommand(v)) { input.value = ''; autosize(); updateSend(); return; }
-  if (running) { input.value = ''; autosize(); updateSend(); queueSteer(v); return; }
+  if (running || starting) { input.value = ''; autosize(); updateSend(); queueSteer(v); return; }
   input.value = '';
   autosize(); updateSend();
   send(v);
@@ -2198,6 +2297,7 @@ $('#exportAll').onclick = async () => {
 // Settings
 function openSettings() {
   $('#setFast').checked = S.fast;
+  $('#setCapPrice').checked = S.capPrice;
   $('#setMode').value = MODES[S.mode] ? S.mode : 'full';
   $('#setOverlay').checked = S.overlay;
   $('#setTechnical').checked = S.technical;
@@ -2209,6 +2309,7 @@ function openSettings() {
   $('#stepsRow').classList.toggle('off', S.unlimited);
   $('#setInstr').value = S.instructions;
   paintMemory();
+  paintFiles();
   $('#setLoader').value = S.loader;
   $('#setTheme').value = S.theme;
   paintStorage();
@@ -2236,6 +2337,7 @@ function setCat(cat) {
 $('#setTabs').onclick = (e) => { const b = e.target.closest('.chip'); if (b) setCat(b.dataset.cat); };
 $('#setReasoning').onchange = (e) => { S.reasoning = e.target.value; paintEffort(); save(); };
 $('#setFast').onchange = (e) => { S.fast = e.target.checked; save(); };
+$('#setCapPrice').onchange = (e) => { S.capPrice = e.target.checked; save(); };
 $('#setMode').onchange = (e) => { setMode(e.target.value); };
 $('#setOverlay').onchange = (e) => { S.overlay = e.target.checked; save(); };
 $('#setTechnical').onchange = (e) => { S.technical = e.target.checked; save(); };
@@ -2297,6 +2399,159 @@ function memoryNow(url) {
   m.ids.forEach((id) => runMemory.given.add(id));
   runMemory.used += m.used;
   return m;
+}
+
+// ── Context files ──
+// { id, name, content, chars, always, created } in chrome.storage.local
+// "contextFiles". context.js has the rules; this draws the paperclip menu, the
+// pills above the composer and the list in Settings › Memory.
+let contextFiles = [];
+const saveContextFiles = () => chrome.storage.local.set({ contextFiles }).catch(() => {});
+async function loadContextFiles() {
+  const { contextFiles: saved } = await chrome.storage.local.get('contextFiles');
+  contextFiles = Array.isArray(saved) ? saved.filter((f) => f && f.id && f.name && typeof f.content === 'string') : [];
+  paintFiles();
+}
+const charCount = (n) => (n < 1000 ? `${n} chars` : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k chars`);
+function setChatFiles(next) {
+  chatFiles = next;
+  paintFiles();
+  if (messages.length) saveThread();
+}
+function paintFiles() {
+  const box = $('#files');
+  if (box) {
+    box.innerHTML = '';
+    const on = activeFiles(contextFiles, chatFiles);
+    box.hidden = !on.length;
+    for (const f of on) {
+      const pill = el('div', 'rule file', `${fa(f.always ? 'file-check' : 'file-lines')}<span></span>${f.always ? '' : `<button type="button" aria-label="Detach this file" title="Detach">${fa('xmark')}</button>`}`);
+      pill.querySelector('span').textContent = f.name;
+      pill.title = f.always ? `${f.name}: on for every chat (Settings › Memory)` : `${f.name}: attached to this chat`;
+      pill.querySelector('button')?.addEventListener('click', () => { setChatFiles(chatFiles.filter((id) => id !== f.id)); toast(`Detached ${f.name}`); });
+      box.appendChild(pill);
+    }
+    $('#attachBtn')?.classList.toggle('on', on.length > 0);
+  }
+  const list = $('#ctxList');
+  if (!list) return;
+  list.innerHTML = '';
+  for (const f of contextFiles) {
+    const row = el('div', 'mem ctx', `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"><b></b><span></span></div></div>
+      <label class="ctx-every" title="Give it to every chat"><small>Every chat</small><input type="checkbox" class="switch" aria-label="Use in every chat"${f.always ? ' checked' : ''}></label>
+      <button type="button" class="mem-del" title="Delete file" aria-label="Delete file">${fa('trash-can')}</button>`);
+    row.querySelector('.mem-sites').textContent = charCount(f.content.length);
+    row.querySelector('.mem-text b').textContent = f.name;
+    row.querySelector('.mem-text span').textContent = fileSummary(f.content) ? ` · ${fileSummary(f.content)}` : '';
+    row.querySelector('.switch').onchange = (e) => { f.always = e.target.checked; saveContextFiles(); paintFiles(); };
+    row.querySelector('.mem-del').onclick = () => {
+      contextFiles = contextFiles.filter((x) => x !== f);
+      saveContextFiles();
+      if (chatFiles.includes(f.id)) setChatFiles(chatFiles.filter((id) => id !== f.id)); else paintFiles();
+      toast(`Deleted ${f.name}`);
+    };
+    list.appendChild(row);
+  }
+  $('#ctxCount').textContent = contextFiles.length ? `${contextFiles.length}/${CONTEXT_MAX_FILES}` : '';
+}
+// Reads picked or dropped files into the library. From the composer they are
+// attached to this chat; from Settings they are on for every chat.
+async function addContextFiles(list, { everyChat = false } = {}) {
+  const errs = [], done = [];
+  for (const file of list) {
+    const content = file.size > CONTEXT_MAX_BYTES ? '' : await file.text().catch(() => '');
+    const r = validateFile({ name: file.name, content, size: file.size }, contextFiles);
+    if (r.error) { errs.push(r.error); continue; }
+    let f = r.replaces && contextFiles.find((x) => x.id === r.replaces);
+    if (f) Object.assign(f, r.entry, { updated: Date.now() }, everyChat ? { always: true } : {});
+    else contextFiles = [...contextFiles, f = { id: newId(), ...r.entry, always: everyChat, created: Date.now() }];
+    if (!everyChat && !f.always && !chatFiles.includes(f.id)) chatFiles = [...chatFiles, f.id];
+    done.push(f.name);
+  }
+  if (done.length) {
+    saveContextFiles();
+    setChatFiles(chatFiles);
+    toast(`${everyChat ? 'Added' : 'Attached'} ${done.length === 1 ? done[0] : `${done.length} files`}`);
+  }
+  if (everyChat) { const e = $('#ctxErr'); e.textContent = errs.join(' '); e.hidden = !errs.length; }
+  else if (errs.length) toast(errs[0]);
+}
+const ctxInput = $('#ctxFile');
+ctxInput.accept = CONTEXT_ACCEPT;
+let ctxEveryChat = false;
+function pickFiles(everyChat) { ctxEveryChat = everyChat; ctxInput.value = ''; ctxInput.click(); }
+ctxInput.onchange = () => { if (ctxInput.files?.length) addContextFiles([...ctxInput.files], { everyChat: ctxEveryChat }); };
+$('#ctxAdd').onclick = () => pickFiles(true);
+
+// The paperclip: with nothing saved yet it opens the file picker; otherwise a
+// menu to attach saved files to this chat, or upload another.
+const attachMenu = $('#attachMenu');
+const attachOpts = () => [...attachMenu.querySelectorAll('.mode-opt:not([aria-disabled="true"])')];
+function openAttach(open = attachMenu.hidden) {
+  if (open && !contextFiles.length) { pickFiles(false); return; }
+  attachMenu.hidden = !open;
+  $('#attachBtn').setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  attachMenu.innerHTML = '';
+  for (const f of contextFiles) {
+    const on = f.always || chatFiles.includes(f.id);
+    const o = el('button', 'mode-opt', `${fa('file-lines')}<span><b></b><small></small></span><i class="ck fa-sharp fa-regular fa-check" aria-hidden="true"></i>`);
+    o.type = 'button';
+    o.setAttribute('role', 'menuitemcheckbox');
+    o.setAttribute('aria-checked', String(on));
+    o.querySelector('b').textContent = f.name;
+    o.querySelector('small').textContent = f.always ? 'On for every chat' : `${charCount(f.content.length)}${fileSummary(f.content) ? ` · ${fileSummary(f.content)}` : ''}`;
+    if (f.always) o.setAttribute('aria-disabled', 'true');
+    o.dataset.id = f.id;
+    attachMenu.appendChild(o);
+  }
+  const up = el('button', 'mode-opt', `${fa('arrow-up-from-bracket')}<span><b>Upload a file…</b><small>Markdown or text, e.g. a guide to how you write</small></span>`);
+  up.type = 'button';
+  up.setAttribute('role', 'menuitem');
+  up.dataset.upload = '1';
+  attachMenu.appendChild(up);
+  attachOpts()[0]?.focus();
+}
+$('#attachBtn').onclick = (e) => { e.stopPropagation(); openAttach(); };
+attachMenu.onclick = (e) => {
+  e.stopPropagation();
+  const o = e.target.closest('.mode-opt');
+  if (!o || o.getAttribute('aria-disabled') === 'true') return;
+  if (o.dataset.upload) { openAttach(false); pickFiles(false); return; }
+  const f = contextFiles.find((x) => x.id === o.dataset.id);
+  if (!f) return;
+  const on = !chatFiles.includes(f.id);
+  setChatFiles(on ? [...chatFiles, f.id] : chatFiles.filter((id) => id !== f.id));
+  o.setAttribute('aria-checked', String(on));
+};
+attachMenu.onkeydown = (e) => {
+  const opts = attachOpts();
+  const i = opts.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    opts[(i + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length].focus();
+  } else if (e.key === 'Escape') {
+    e.stopPropagation();
+    openAttach(false);
+    $('#attachBtn').focus();
+  } else if (e.key === 'Tab') openAttach(false);
+};
+document.addEventListener('click', (e) => {
+  if (!attachMenu.hidden && !e.target.closest('#attachMenu')) openAttach(false);
+});
+// A file dropped anywhere on the panel is attached to this chat (in Settings:
+// added for every chat), rather than the panel navigating away to show it.
+{
+  const box = $('#composer');
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  document.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); box.classList.add('drop'); });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) box.classList.remove('drop'); });
+  document.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    box.classList.remove('drop');
+    addContextFiles([...e.dataTransfer.files], { everyChat: !!e.target.closest?.('#settings') });
+  });
 }
 
 // ── Expert consult ──
@@ -2510,6 +2765,7 @@ async function paintKeys() {
     ['Esc', 'Stop the agent, or close a sheet'], [keyCombo('Mod', 'Shift', 'O'), 'New chat'],
     ['/', 'Commands: new chat, model, tab access, history, export, settings'],
     ['/pin', 'Pin a rule for this chat'], ['/unpin', 'Remove one (number, words, or all)'], ['/rules', 'Show the pinned rules'],
+    ['/attach', 'Attach a file (style guide, notes) to this chat'],
   ];
   // "⌘⇧O" → one key cap per symbol; "Ctrl+Shift+O", "↑ ↓" → one per part.
   const kbd = (k) => {
@@ -2612,6 +2868,7 @@ $('#obForm').onsubmit = async (e) => {
   replay();
   loadStats();
   loadMemory();
+  loadContextFiles();
   loadModels();
   if (!anyConnected()) showOnboard();
   else input.focus();

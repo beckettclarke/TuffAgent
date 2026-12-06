@@ -6,7 +6,8 @@
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);
 const M = MAC ? 'Meta' : 'Control';
 const DOC_RE = /^https:\/\/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/[\w-]+/;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Replaced by the panel's sleep on each call, which ends at once when the run is stopped.
+let sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
 const fn = (name, description, properties = {}, required = []) => ({
   type: 'function', function: { name, description, parameters: { type: 'object', properties, required } },
@@ -1589,6 +1590,7 @@ export default {
   // Docs ignores synthetic input, so these tools always use trusted (DevTools) input.
   // Every failure says what it left: nothing changed, or possibly a partial edit.
   async exec(name, a, api) {
+    if (api.sleep) sleep = api.sleep;
     const prev = api.agent.trusted;
     api.agent.trusted = true;
     edited = false;

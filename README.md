@@ -116,6 +116,7 @@ git clone https://github.com/beckettclarke/TuffAgent.git
 | <kbd>⏎</kbd> while it works | Queue a message for its next step (steer). Each queued message gets its own row to edit or remove; they all go in together. <kbd>⏎</kbd> on an empty composer sends them at once |
 | <kbd>/</kbd> | Open the command palette (<kbd>↑</kbd> <kbd>↓</kbd> choose, <kbd>⏎</kbd> or <kbd>Tab</kbd> run, <kbd>Esc</kbd> close) |
 | `/pin` text · `/unpin` n · `/rules` | Pin a rule to this chat (up to 8, 240 characters each), remove one (by number, words, or `all`), list them |
+| `/attach` | Attach a context file (a writing style guide, notes) to this chat. Same as the paperclip, or dropping a file on the panel |
 | `/new` · `/model` · `/mode` · `/history` · `/export` · `/settings` | New chat, model picker, tab access, past chats, export this chat's log, settings |
 
 On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the shortcuts with the keys your browser actually has bound.
@@ -128,7 +129,7 @@ On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the
 | **Navigation** | go to a URL, back, forward, reload |
 | **Reading** | page snapshots with element refs, strict all-term `get_text` queries (optional partial matches), `find` |
 | **Acting** | click/repeat, drag/path bursts, full-list reorder, type, keys, paste (text, markdown or HTML), menu paths, scroll, hover, native selects, `batch` (2–20 known actions in one call, refs checked first, stops at the first failure) |
-| **Vision** | automatic canvas views; structured canvas/SVG inspection; cropped surface captures; fast/normal/high screenshots with ref tags, rulers, view ids and image-to-CSS scale; fresh views from spatial actions |
+| **Vision** | automatic canvas views; structured canvas/SVG inspection; cropped surface captures; fast/normal/high screenshots with ref tags, view ids and image-to-CSS scale; fresh views from spatial actions |
 | **Scripting** | JavaScript in the page or any iframe, run through the DevTools protocol so strict CSP pages work (Chrome) |
 | **Browser data** | bookmarks (search, tree, create, remove), history search, downloads |
 | **Planning** | a requirements checklist for long tasks |
@@ -235,7 +236,7 @@ After a click in a Canva design, the result says what got selected, for example 
 
 **Fewer calls per task**
 
-- Screenshots tag every clickable element with its ref and add 100px edge rulers, so the model clicks by ref instead of guessing coordinates. `fast` captures are 640px/JPEG-50 for checks, `normal` is 1280px for aiming, and `high` uses up to 2048px for tiny details. Every capture has a `view_id`; image-space coordinates must name it, and stale navigation, viewport, scroll or layout state fails before input.
+- Screenshots tag every clickable element with its ref, so the model clicks by ref instead of guessing coordinates; anything else is aimed in the image's own pixels (`space:"image"` + `view_id`). `fast` captures are 640px/JPEG-50 for checks, `normal` is 1280px for aiming, and `high` uses up to 2048px for tiny details. Every capture has a `view_id`; image-space coordinates must name it, and stale navigation, viewport, scroll or layout state fails before input.
 - `surface_inspect` returns exact canvas/SVG coordinate mappings, SVG labels/shapes/paths, and bounded canvas color/component/scan measurements without repeated exploratory `run_js`. It can attach a cropped surface image whose `view_id` includes the crop origin, so image-space actions still map to the correct viewport coordinates.
 - Auto reasoning starts Low for direct actions and escalates upward to Medium at analysis/complex visual task boundaries or after repeated perception probes. It never oscillates downward, and explicit Low/Medium/High settings are never overridden.
 - Text goes in with one `type` call. Without a ref it types at the caret, which is what rich editors like Google Docs need. `key` takes repeats (`Shift+ArrowRight*5`) and handles punctuation, shifted characters and macOS editing shortcuts (⌘A/C/V/X/Z).
@@ -290,7 +291,7 @@ The clock button opens your chat history. Search by title or model, click a chat
 | Trusted input | On | Real mouse and keyboard events through the DevTools protocol. Chrome shows a debugging bar while the agent acts. Hidden in Firefox, which doesn't have it. A leftover attachment of TuffAgent's own is replaced; DevTools or another extension attached to the tab gives a clear error. |
 | Ask before irreversible actions | Off | Before clicking a send, pay, submit or delete control (or such a menu item), the run waits on an Approve/Deny card. A denied click is refused. |
 | Step limit | 100 | Model rounds per request. Can be turned off. |
-| Memory | — | **Everywhere**: custom instructions, added to the system prompt. **On specific sites**: notes (500 characters each) given when a run starts on a matching site, or moves to one; matched on the tab's address, never on page text, about 3,000 characters per run at most. Notes that look like secrets or attempts to override the agent's rules are refused. |
+| Memory | — | **Everywhere**: custom instructions, added to the system prompt. **On specific sites**: notes (500 characters each) given when a run starts on a matching site, or moves to one; matched on the tab's address, never on page text, about 3,000 characters per run at most. Notes that look like secrets or attempts to override the agent's rules are refused. **Files**: Markdown or text files (up to 20, 100,000 characters each), such as a guide to how you write. On for every chat, or attached to one with the paperclip. Each message lists only their names and first lines; the agent reads one in full with `read_context` when the task needs it, and that text stays whole for the rest of the run. |
 | Chat history | — | How many chats are saved and how much space they use, with **Delete all**. |
 | Lifetime usage | — | Input, cached, output and reasoning tokens, cost and runs since counting began, with the expert's usage apart. Deleting chat history keeps it. |
 
@@ -326,7 +327,7 @@ Writes `dist/tuffagent-<version>-chrome.zip` and `dist/tuffagent-<version>-firef
 node test/unit.mjs
 ```
 
-That runs the unit tests for the streaming client (including resolved model identity), tool-argument repair, reasoning classification and escalation (plus the classifier's own suite in `test/reasoning.test.mjs`), run metrics, view identity/crop origins, click and drag bursts, bounded repeat validation, initial messages, exact-only image deduplication, page dialogs, rich-editor typing, pinned rules, the slash palette, batches, leaked tool-call markup, fixed-wait reasons, memory, stall signals, snapshot deltas, approvals, Docs tables, and a size budget for the system prompt (17,100 characters for the heaviest setup).
+That runs the unit tests for the streaming client (including resolved model identity), tool-argument repair, reasoning classification and escalation (plus the classifier's own suite in `test/reasoning.test.mjs`), run metrics, view identity/crop origins, click and drag bursts, bounded repeat validation, initial messages, exact-only image deduplication, page dialogs, rich-editor typing, pinned rules, context files, the slash palette, batches, leaked tool-call markup, fixed-wait reasons, memory, stall signals, snapshot deltas, approvals, Docs tables, and a size budget for the system prompt (17,100 characters for the heaviest setup).
 
 To see where a run's prompt tokens go (snapshots, screenshots, tool definitions, reasoning…) and how many snapshot lines repeat between views, export a chat from History and run:
 
@@ -359,7 +360,7 @@ python3 -m http.server
 | [`prompt.js`](prompt.js) | The system prompt, built from plain options so its size can be tested |
 | [`visual.js`](visual.js) | Pure reasoning/escalation, snapshot deltas, run metrics, initial-message, view-registry, coordinate/burst and image-admission helpers |
 | [`reasoning.js`](reasoning.js) | The Auto prompt classifier, ported from CrazyAgent with its tests |
-| [`rules.js`](rules.js) · [`memory.js`](memory.js) · [`stall.js`](stall.js) | Pinned rules, site memory (matching, secret and injection checks, budget), stall signals |
+| [`rules.js`](rules.js) · [`memory.js`](memory.js) · [`context.js`](context.js) · [`stall.js`](stall.js) | Pinned rules, site memory (matching, secret and injection checks, budget), context files (checks, the per-message index, `read_context` text), stall signals |
 | [`tools.js`](tools.js) | Tool definitions, capture/view helpers, labels and execution |
 | [`content.js`](content.js) | Page runtime in the isolated world: snapshots, refs, aiming, actions |
 | [`keys.js`](keys.js) | Key-sequence parsing shared by the page and the panel |

@@ -19,8 +19,9 @@ export class ViewRegistry {
 
   list(tabId) { return [...(this.tabs.get(tabId) || [])]; }
   get(tabId, id) { return this.list(tabId).find((v) => v.view_id === id) || null; }
-  latest(tabId, meta) {
-    const list = this.list(tabId);
+  // full: only whole-viewport captures (no crop), e.g. as a pixel baseline.
+  latest(tabId, meta, { full = false } = {}) {
+    const list = this.list(tabId).filter((v) => !full || !v.origin);
     if (meta) return list.filter((v) => sameView(v, { ...meta, tabId })).at(-1) || null;
     return list.at(-1) || null;
   }
@@ -33,8 +34,11 @@ export function sameView(a, b) {
   if (a.documentId && b.documentId && a.documentId !== b.documentId) return false;
   if (a.layout && b.layout && a.layout !== b.layout) return false;
   for (const k of ['w', 'h', 'dpr']) if (!sameNumber(a.viewport?.[k], b.viewport?.[k])) return false;
-  if (a.origin !== undefined && b.origin !== undefined &&
-    (!sameNumber(a.origin?.x || 0, b.origin?.x || 0) || !sameNumber(a.origin?.y || 0, b.origin?.y || 0))) return false;
+  // A crop (origin set, even at 0,0) is not the same view as a full capture (origin null).
+  if (a.origin !== undefined && b.origin !== undefined) {
+    if (!a.origin !== !b.origin) return false;
+    if (a.origin && (!sameNumber(a.origin.x || 0, b.origin.x || 0) || !sameNumber(a.origin.y || 0, b.origin.y || 0))) return false;
+  }
   return sameNumber(a.scroll?.x, b.scroll?.x) && sameNumber(a.scroll?.y, b.scroll?.y);
 }
 
@@ -134,6 +138,8 @@ export function mapPoint(point, view, space = 'css', meta) {
     if (!(sx > 0 && sy > 0 && Number.isFinite(sx) && Number.isFinite(sy))) throw visualError('INCOMPATIBLE_SCALE', `View ${view.view_id} has no usable image-to-CSS scale.`);
     x *= sx; y *= sy;
     x += view.origin?.x || 0; y += view.origin?.y || 0;
+    // 0.1 CSS px is finer than any input lands, and results stay readable ("1017.98" not "1017.9791666666667").
+    x = Math.round(x * 10) / 10; y = Math.round(y * 10) / 10;
   }
   const vp = meta?.viewport || view?.viewport;
   if (!(vp?.w > 0 && vp?.h > 0)) throw visualError('NO_VIEW', 'The current CSS viewport is unknown; take a fresh screenshot.');
@@ -189,7 +195,7 @@ export function skippedView(points = []) {
 // navigate, act and rapid prompts, low for inspect, medium for synthesize.
 // TuffAgent adds its own step-ups on top: visual analysis (counting, reading a
 // canvas) starts at medium, and within a run effort steps up on visual
-// surfaces and repeated probing, and settles back at a new section heading.
+// surfaces and repeated probing (and stays up, for the prompt cache).
 export const EFFORTS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 export const effortRank = (e) => EFFORTS.indexOf(e);
 const maxEffort = (a, b) => (effortRank(a) >= effortRank(b) ? a : b);
@@ -205,18 +211,17 @@ export function reasoningEffort(task, selected = 'auto', { visual = false } = {}
   return needsMedium(t, visual) ? maxEffort(auto, 'medium') : auto;
 }
 
-// Within a run. base is the effort the run started at: a new section heading
-// goes back to it (or medium for visual or analysis work, or after repeated
-// probing), so one hard step doesn't hold later ordinary work at medium.
-// Headings are not prompts, so they only ever raise effort to medium.
-export function escalateReasoning(current, selected = 'auto', { heading = '', prevHeading = '', visual = false, probes = 0, base = 'low' } = {}) {
+// Within a run, effort only goes up: to medium for visual or analysis work, or
+// after repeated probing. Dropping back at each new heading broke the prompt
+// cache (7 of 12 mid-run switches had under 50% cache hits), which cost more
+// than the extra thinking saved. Headings are not prompts, so they only ever
+// raise effort to medium. base is the effort the run started at.
+export function escalateReasoning(current, selected = 'auto', { heading = '', visual = false, probes = 0, base = 'low' } = {}) {
   if (explicit(selected)) return selected;
-  if (heading && prevHeading && heading !== prevHeading) {
-    return probes >= 3 || needsMedium(heading, visual) ? maxEffort(base, 'medium') : base;
-  }
-  if (effortRank(current) >= effortRank('medium')) return current;
+  const now = current || base;
+  if (effortRank(now) >= effortRank('medium')) return now;
   if (probes >= 3 || needsMedium(heading, visual)) return 'medium';
-  return current;
+  return now;
 }
 
 // After a run that was stopped or ended unfinished at medium or above, the

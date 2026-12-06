@@ -229,6 +229,21 @@ window.runChecks = async () => {
     return $('#frame').contentDocument.querySelector('button').textContent === 'Frame clicked';
   });
 
+  await check('headingWait: a heading that renders after the settle is caught', async () => {
+    T.begin(); T.changes();
+    const h = document.createElement('h2');
+    h.style.cssText = 'position:fixed;top:40px;left:40px;z-index:9;background:#fff';
+    setTimeout(() => { h.textContent = 'Step two: late heading'; document.body.append(h); }, 150);
+    const s = await T.headingWait();
+    h.remove();
+    return has(s, 'Page context after major update', 'Step two: late heading');
+  });
+  await check('headingWait: a quiet page returns at once with nothing', async () => {
+    T.begin(); T.changes();
+    const t0 = performance.now();
+    const s = await T.headingWait();
+    return s === '' && performance.now() - t0 < 700 || { pass: false, detail: JSON.stringify({ s, ms: performance.now() - t0 }) };
+  });
   await check('canvas: dominant application canvas selects initial visual context', async () => {
     $('#pad').scrollIntoView({ block: 'center' });
     const r = T.autoView();
@@ -239,6 +254,42 @@ window.runChecks = async () => {
     padEvents.length = 0;
     try { await T.clickBurst({ points: [{ x: r.left + 20, y: r.top + 20 }, { x: -1, y: 20 }] }); return { pass: false, detail: 'no error' }; }
     catch (e) { return padEvents.length === 0 ? has(e.message, 'outside', 'no input was sent') : { pass: false, detail: 'input fired before validation completed' }; }
+  });
+  await check('svg: ports named by <title> and nodes labelled by <text> get refs and resolve by label', async () => {
+    const y0 = scrollY;
+    $('#titledPad').scrollIntoView({ block: 'center' });
+    try {
+      const s = await T.snapshot({ mode: 'all', viewportOnly: true });
+      const ok = has(s, '"Port A"', '"Enter email"');
+      if (ok !== true) return ok;
+      return has(T.point({ target: 'Port A' }).desc, 'Port A');
+    } finally { scrollTo(0, y0); }
+  });
+  await check('svg: wiring a port adds a connector without moving it, and that counts as done', async () => {
+    const y0 = scrollY, pad = $('#titledPad');
+    pad.scrollIntoView({ block: 'center' });
+    const wire = () => pad.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'path')).setAttribute('d', 'M220 30 L65 30');
+    pad.addEventListener('mouseup', wire, { once: true });
+    try {
+      const r = await T.drag({ target: 'Port A', to_target: 'Enter email' });
+      return has(String(r?.text ?? r), 'connector line');
+    } finally { pad.removeEventListener('mouseup', wire); pad.querySelectorAll('path').forEach((p) => p.remove()); scrollTo(0, y0); }
+  });
+  await check('drag: an offset that leaves the viewport is refused before input', async () => {
+    const y0 = scrollY;
+    try { await T.drag({ target: 'Port A', dx: -50000, dy: 0 }); return { pass: false, detail: 'no error' }; }
+    catch (e) { return has(e.message, 'outside', 'no input was sent'); }
+    finally { scrollTo(0, y0); }
+  });
+  await check('canvas: x/y outside the named surface ref is refused before input', async () => {
+    const r = $('#pad').getBoundingClientRect();
+    padEvents.length = 0;
+    try { T.point({ selector: '#pad', x: Math.max(0, r.left - 40), y: Math.max(0, r.top - 40) }); return { pass: false, detail: 'no error' }; }
+    catch (e) { return padEvents.length === 0 ? has(e.message, 'outside', 'no input was sent') : { pass: false, detail: 'input fired' }; }
+  });
+  await check('canvas: riskOf with x/y on a surface ref looks under the point', async () => {
+    const r = $('#pad').getBoundingClientRect();
+    return T.riskOf({ selector: '#pad', x: r.left + 20, y: r.top + 20 }) === null && T.riskOf({ x: r.left + 20, y: r.top + 20 }) === null;
   });
   await check('canvas: one pointer sequence per burst point and one aggregate settle', async () => {
     const r = $('#pad').getBoundingClientRect();

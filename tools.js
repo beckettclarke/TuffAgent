@@ -5,6 +5,7 @@ import './keys.js';
 import { mdToHtml, htmlToText } from './docmd.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { consultTool, runConsult } from './consult.js';
+import { findFile, readText } from './context.js';
 import { planBatch, batchRefs, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from './batch.js';
 import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, skippedView, validateRegion, captureOutputSize } from './visual.js';
 
@@ -33,6 +34,12 @@ export const agent = {
   // With "Ask before irreversible actions" on: async ({ action, site }) => approved?
   // The run waits on the user's answer. null when the setting is off.
   approve: null,
+  // Whether the model can see images (set by the panel per run).
+  vision: true,
+  // Files the user attached for this run, [{ id, name, content }], and the
+  // names read_context has already returned in full this run.
+  contextFiles: [],
+  contextRead: new Set(),
 };
 
 // Before a click on a send / pay / delete / submit control: ask, and refuse
@@ -80,6 +87,7 @@ const stoppedError = () => new DOMException('Stopped', 'AbortError');
 const halted = () => !!runSignal?.aborted;
 export function bindRun(signal) {
   runSignal = signal;
+  viewCtx = null; // the last run's final tool position means nothing to this one
   signal.addEventListener('abort', () => { killJs(); }, { once: true });
 }
 const sleep = (ms) => new Promise((r, j) => {
@@ -106,16 +114,27 @@ const navDone = (d) => {
   const n = nav.get(d.tabId);
   if (n) { n.pending = false; n.waiters.splice(0).forEach((f) => f()); }
 };
+// Each navigation gets an epoch, so one that starts and reaches
+// DOMContentLoaded inside a click's settle still counts as a navigation.
 chrome.webNavigation.onBeforeNavigate.addListener((d) => {
-  if (d.frameId !== 0) return;
-  const n = nav.get(d.tabId) || { waiters: [] };
-  n.pending = true; n.at = performance.now();
+  // A page prerendering a link (search results do) is not the tab navigating.
+  if (d.frameId !== 0 || d.documentLifecycle === 'prerender') return;
+  const n = nav.get(d.tabId) || { waiters: [], epoch: 0 };
+  n.pending = true; n.at = performance.now(); n.epoch = (n.epoch || 0) + 1; n.failed = false;
   nav.set(d.tabId, n);
+  slowUrls.delete(d.tabId);
 });
 chrome.webNavigation.onDOMContentLoaded.addListener(navDone);
-chrome.webNavigation.onErrorOccurred.addListener(navDone);
+// A failed or aborted navigation (a download, a 204) leaves the old page in place.
+chrome.webNavigation.onErrorOccurred.addListener((d) => {
+  if (d.frameId === 0) { const n = nav.get(d.tabId); if (n) n.failed = true; }
+  navDone(d);
+});
 chrome.webNavigation.onCompleted.addListener(navDone);
-chrome.tabs.onRemoved.addListener((id) => { navDone({ tabId: id, frameId: 0 }); nav.delete(id); agent.touched.delete(id); views.clear(id); });
+chrome.tabs.onRemoved.addListener((id) => {
+  navDone({ tabId: id, frameId: 0 }); nav.delete(id); agent.touched.delete(id); views.clear(id);
+  forgetTab(id);
+});
 // Single-page apps change the URL without loading a page.
 const spaNav = (d) => {
   if (d.frameId !== 0) return;
@@ -140,9 +159,10 @@ chrome.tabs.onActivated?.addListener(({ tabId, windowId }) => {
   activeByWin.set(windowId, { cur: tabId, prev: prev && prev.cur !== tabId ? prev.cur : prev?.prev ?? null });
 });
 
+// A main-frame navigation began after t0, whether or not it has finished.
 function navStartedSince(tabId, t0) {
   const n = nav.get(tabId);
-  return !!(n?.pending && n.at >= t0);
+  return !!(n && n.at >= t0 && !n.failed);
 }
 function waitNav(tabId, timeout = 8000) {
   const n = nav.get(tabId);
@@ -208,10 +228,13 @@ function stripBatchMajor(text) {
   return text.slice(0, i);
 }
 
+// Internal page calls that never show the "Working" overlay pill.
+const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect',
+  'cursorTo', 'quiet', 'changes', 'capturePrep', 'paintSettle', 'begin']);
 async function cs(tabId, method, ...args) {
   if (halted()) throw stoppedError();
   const target = { tabId };
-  const ov = agent.overlay && !['viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect'].includes(method) ? agent.label || 'Working' : null;
+  const ov = agent.overlay && !QUIET_CALLS.has(method) ? agent.label || 'Working' : null;
   // Calls that wait on purpose get their own wait on top.
   const ms = CS_TIMEOUT + (method === 'waitFor' ? Math.min(+args[0]?.timeout || 5000, WAIT_MAX) : 0);
   const fx = !CAN_DEBUG;
@@ -284,6 +307,8 @@ async function deltaSnapshot(tabId, kind, text, { full = false, ordinal = viewCt
   return deltas.apply(`${tabId} ${kind} ${viewPageUrl(tab?.url)}`, text, { full, ordinal, floor });
 }
 const MAJOR = '\n\nPage context after major update:\n';
+// Buttons that usually move a multi-step page on to its next step.
+const SUBMITS = /^Clicked (?:\[e\d+\] )?(?:button|link|input)\b[^"]*"[^"]*\b(?:submit|next|continue|check|done|finish|verify|confirm|save)\b/i;
 // Action reports end with the page's settle output, whose last part may be a
 // viewport snapshot after a major update.
 async function deltaTail(tabId, text) {
@@ -298,6 +323,7 @@ async function deltaTail(tabId, text) {
 // action that opened it ends with a report instead of a 15 s timeout, and the
 // rest of that tool's steps never run.
 const dialogs = new Map();
+let alertsAccepted = 0; // alerts auto-accepted so far (unblock checks whether one cleared the page)
 const dialogWaiters = new Map();
 const KIND = { confirm: 'confirm', prompt: 'prompt', beforeunload: 'leave-page' };
 export function dialogText(d) {
@@ -341,6 +367,7 @@ chrome.debugger?.onEvent.addListener((src, method, p) => {
     // and the model answers it with the dialog tool.
     if (p.type === 'alert') {
       note(`The page showed an alert: “${clip(String(p.message || '').trim(), 300)}” — TuffAgent accepted it.`);
+      alertsAccepted++;
       chrome.debugger.sendCommand(src, 'Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
     } else dialogOpened(tabId, { type: p.type, message: String(p.message || ''), defaultPrompt: p.defaultPrompt, url: p.url });
     return;
@@ -386,8 +413,12 @@ const releases = new Set(['mouseReleased', 'keyUp', 'dragCancel', 'touchEnd', 't
 async function cdp(tabId, method, params = {}) {
   if (halted() && !releases.has(params.type) && method !== 'Input.setInterceptDrags' && params.enabled !== false) throw stoppedError();
   if (!dbg.has(tabId)) await attach(tabId);
+  // Cleanup (a held button, drag interception) must still go out while a
+  // dialog is open, or the page is left mid-drag; it is bounded instead.
+  const cleanup = releases.has(params.type) || (method === 'Input.setInterceptDrags' && params.enabled === false);
   const send = () => (method === 'Page.handleJavaScriptDialog' || method === 'Page.enable' ? chrome.debugger.sendCommand({ tabId }, method, params)
-    : raceDialog(tabId, chrome.debugger.sendCommand({ tabId }, method, params)));
+    : cleanup && dialogs.has(tabId) ? within(chrome.debugger.sendCommand({ tabId }, method, params), 2000)
+      : raceDialog(tabId, chrome.debugger.sendCommand({ tabId }, method, params)));
   try {
     return await send();
   } catch (e) {
@@ -419,15 +450,22 @@ async function detach(tabId) {
 // Page.enable reports it now: an alert is accepted, anything else is left open
 // for the model. One that still can't be identified is dismissed (the safe
 // answer for a confirm), never accepted.
+// Without trusted input the debugger is attached only for this, then detached
+// (unless a dialog is left open for the model to answer).
 async function unblock(tabId) {
+  const borrowed = CAN_DEBUG && !agent.trusted && !dbg.has(tabId);
+  const alerts = alertsAccepted;
   try {
     await cdp(tabId, 'Page.enable');
     await sleep(80);
     if (dialogs.has(tabId)) throw dialogError(dialogs.get(tabId));
+    // Page.enable reported an alert, which was accepted: the page is free.
+    if (alertsAccepted !== alerts) return true;
     await cdp(tabId, 'Page.handleJavaScriptDialog', { accept: false });
     note('A page dialog was blocking the page — TuffAgent dismissed it.');
     return true;
-  } catch (e) { if (e.code === 'DIALOG_OPEN') throw e; return false; }
+  } catch (e) { if (e.code === 'DIALOG_OPEN') throw e; return alertsAccepted !== alerts; }
+  finally { if (borrowed && !dialogs.has(tabId)) await detach(tabId); }
 }
 
 // ── Firefox: no DevTools protocol, so the same jobs are done other ways ──
@@ -472,14 +510,19 @@ if (!CAN_DEBUG) {
 // form posts) to finish, up to a cap. A request that outlives the cap (long
 // poll, stream) is ignored from then on.
 const NET_CAP = 3000;
+// URL → time until which it is ignored. Per document (cleared when the tab
+// navigates) and for a minute at most, so one slow search request doesn't turn
+// off settling for that endpoint for the rest of the session.
+const SLOW_URL_MS = 60000;
 const slowUrls = new Map();
 async function netQuiet(tabId, since) {
   const reqs = inflight.get(tabId);
   if (!reqs?.size) return false;
-  const skip = slowUrls.get(tabId) || new Set();
+  const skip = slowUrls.get(tabId) || new Map();
   slowUrls.set(tabId, skip);
   const now = performance.now();
   for (const [id, r] of reqs) if (now - r.at > 60000) reqs.delete(id);
+  for (const [k, until] of skip) if (until <= now) skip.delete(k);
   const pending = () => [...reqs.values()].filter((r) => r.at >= since && !skip.has(r.key));
   if (!pending().length) return false;
   const end = now + NET_CAP;
@@ -487,7 +530,7 @@ async function netQuiet(tabId, since) {
     await sleep(40);
     if (!pending().length) return true;
   }
-  for (const r of pending()) skip.add(r.key);
+  for (const r of pending()) skip.set(r.key, performance.now() + SLOW_URL_MS);
   return true;
 }
 
@@ -498,7 +541,7 @@ async function settleAfter(tabId, t0, quiet = 80, cap = 700) {
   if (!inflight.has(tabId)) return (await cs(tabId, 'settle', quiet, cap)) || '';
   await cs(tabId, 'quiet', quiet, cap);
   if (await netQuiet(tabId, t0)) await cs(tabId, 'quiet', 60, cap);
-  return ((await cs(tabId, 'changes')) || '') + ((await cs(tabId, 'changedContext')) || '');
+  return (await cs(tabId, 'changeReport')) || '';
 }
 export async function detachAll() {
   await Promise.all([...dbg].map(detach));
@@ -512,7 +555,10 @@ export async function detachAll() {
 
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);
 // On macOS, DevTools key events don't run editing shortcuts unless named.
-const MAC_CMD = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo' };
+const MAC_CMD = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo', backspace: 'deleteToBeginningOfLine',
+  arrowleft: 'moveToBeginningOfLine', arrowright: 'moveToEndOfLine', arrowup: 'moveToBeginningOfDocument', arrowdown: 'moveToEndOfDocument' };
+const MAC_CMD_SHIFT = { z: 'redo', arrowleft: 'moveToBeginningOfLineAndModifySelection', arrowright: 'moveToEndOfLineAndModifySelection',
+  arrowup: 'moveToBeginningOfDocumentAndModifySelection', arrowdown: 'moveToEndOfDocumentAndModifySelection' };
 
 async function cdpKeys(tabId, keys) {
   for (const k of globalThis.TuffKeys.parse(keys)) {
@@ -521,8 +567,9 @@ async function cdpKeys(tabId, keys) {
     const ch = k.key.length === 1;
     // A character with no key on a US layout (é, —, ²): insert it directly.
     if (ch && !k.keyCode && !(mods & 7)) { await cdp(tabId, 'Input.insertText', { text: k.key.repeat(k.n) }); continue; }
-    const text = mods & 6 ? undefined : k.key === 'Enter' ? '\r' : ch ? k.key : undefined;
-    const cmd = MAC && k.meta && !k.ctrl && !k.alt && (k.shift && k.key.toLowerCase() === 'z' ? 'redo' : !k.shift && MAC_CMD[k.key.toLowerCase()]);
+    // Ctrl/Meta/Alt + a character is a shortcut, not typing (Alt+a must not type "a").
+    const text = mods & 6 || (mods & 1 && ch) ? undefined : k.key === 'Enter' ? '\r' : ch ? k.key : undefined;
+    const cmd = MAC && k.meta && !k.ctrl && !k.alt && (k.shift ? MAC_CMD_SHIFT : MAC_CMD)[k.key.toLowerCase()];
     const base = { key: k.key, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode, modifiers: mods };
     const down = { ...base, type: text ? 'keyDown' : 'rawKeyDown', text, unmodifiedText: text, ...(cmd ? { commands: [cmd] } : {}) };
     for (let i = 0; i < k.n; i++) {
@@ -561,6 +608,7 @@ async function cdpClick(tabId, x, y, clicks = 1, modifiers = 0) {
 // real movement. A native HTML5 drag is intercepted and replayed as drag events,
 // since CDP mouse moves alone never deliver dragover/drop. Returns 'dropped',
 // 'refused' (HTML5 drag, target didn't accept) or null (plain mouse drag).
+const GLIDE_WAIT_MAX = 60;
 async function cdpDrag(tabId, p, modifiers = 0, hold = 0) {
   let data = null;
   const onEv = (src, method, params) => { if (src.tabId === tabId && method === 'Input.dragIntercepted') data = params.data; };
@@ -574,7 +622,10 @@ async function cdpDrag(tabId, p, modifiers = 0, hold = 0) {
   // Fire-and-forget so the page round trip never slows the drag itself.
   let hopAt = performance.now();
   const follow = (x, y) => {
+    if (!agent.overlay) return;
     const now = performance.now();
+    if (now - hopAt < 30) return; // at most ~30 cursor updates a second
+
     cs(tabId, 'cursorTo', x, y, Math.min(120, Math.max(16, now - hopAt))).catch(() => {});
     hopAt = now;
   };
@@ -587,8 +638,9 @@ async function cdpDrag(tabId, p, modifiers = 0, hold = 0) {
   };
   try {
     // Land the cursor on the grab point before pressing.
-    const glide = await cs(tabId, 'cursorTo', p.x1, p.y1).catch(() => 0);
-    if (glide) await sleep(glide);
+    // The ghost cursor is cosmetic: start it gliding, but don't wait out the glide.
+    const glide = agent.overlay ? await cs(tabId, 'cursorTo', p.x1, p.y1).catch(() => 0) : 0;
+    if (glide) await sleep(Math.min(glide, GLIDE_WAIT_MAX));
     hopAt = performance.now();
     await dispatchMove(p.x1, p.y1, { modifiers });
     pressed = true;
@@ -938,11 +990,43 @@ const normRef = (v) => {
   const s = String(v).trim().replace(/^\[|\]$/g, '').replace(/^ref\s*[:=]\s*/i, '');
   return /^\d+$/.test(s) ? 'e' + s : s;
 };
+// Constrained decoders (Wafer, InferenceNet) fill every schema field, so the
+// unused ones arrive as zero values: ref:"", to_target:"", x:0,y:0 next to a
+// ref, to_dx:0, region:[0,0,0,0], points:[]. Taken at face value they click a
+// corner or hide a real destination, so drop them before anything reads them.
+const blank = (v) => v == null || (typeof v === 'string' && !v.trim());
+const zero = (v) => v == null || v === '' || (Number.isFinite(+v) && +v === 0);
+const COORD_KEYS = ['x', 'y', 'start_x', 'start_y', 'from_x', 'from_y', 'to_x', 'to_y', 'dx', 'dy', 'to_dx', 'to_dy', 'points', 'paths', 'region'];
+function stripPlaceholders(name, a) {
+  for (const k of ['ref', 'target', 'near', 'selector', 'to_ref', 'to_target', 'to_near', 'element', 'element_ref', 'ref_id', 'space', 'view', 'modifiers', 'where', 'to_position']) {
+    if (k in a && blank(a[k])) delete a[k];
+  }
+  for (const k of ['view_id', 'nth']) if (k in a && zero(a[k])) delete a[k];
+  if ('region' in a && (blank(a.region) || (Array.isArray(a.region) && a.region.every(zero)))) delete a.region;
+  for (const k of ['points', 'paths']) if (k in a && (a[k] == null || (Array.isArray(a[k]) && !a[k].length))) delete a[k];
+  const dropPair = (x, y, when) => {
+    if (!(x in a) && !(y in a)) return;
+    if ((a[x] == null && a[y] == null) || (when && zero(a[x]) && zero(a[y]))) { delete a[x]; delete a[y]; }
+  };
+  // A start that is already named (or a burst) makes a 0,0 point a filler.
+  const named = a.ref != null || a.target != null || a.selector != null || a.element != null || a.index != null;
+  for (const [x, y] of [['x', 'y'], ['start_x', 'start_y'], ['from_x', 'from_y']]) dropPair(x, y, named || a.points != null || a.paths != null);
+  const toNamed = a.to_ref != null || a.to_target != null;
+  dropPair('to_x', 'to_y', toNamed);
+  if (name === 'drag' || name === 'drag_paths') {
+    const otherDest = toNamed || a.to_x != null || a.to_y != null;
+    dropPair('to_dx', 'to_dy', otherDest);
+    dropPair('dx', 'dy', otherDest);
+  }
+  // space only says how to read coordinates; with none left it is filler too.
+  if (a.space != null && !COORD_KEYS.some((k) => a[k] != null)) delete a.space;
+}
 export function normalize(name, a) {
   a = a && typeof a === 'object' ? { ...a } : {};
   if (name === 'go_back') a.url = 'back';
   if (name === 'scroll_down' || name === 'scroll_up') a.direction ??= name.slice(7);
   name = ALIAS[name] || name;
+  stripPlaceholders(name, a);
   if (name !== 'bookmarks' && name !== 'checklist') {
     a.ref ??= a.element ?? a.element_ref ?? a.ref_id ?? a.index;
     if (a.ref != null) a.ref = normRef(a.ref);
@@ -950,6 +1034,8 @@ export function normalize(name, a) {
   }
   if (name === 'drag' || name === 'drag_paths') {
     if (a.hold == null && a.hold_ms != null) a.hold = a.hold_ms;
+    if (a.to_position == null && a.where != null) a.to_position = a.where;
+    delete a.where;
     if (a.x == null && (a.start_x != null || a.from_x != null)) a.x = a.start_x ?? a.from_x;
     if (a.y == null && (a.start_y != null || a.from_y != null)) a.y = a.start_y ?? a.from_y;
     delete a.start_x; delete a.start_y; delete a.from_x; delete a.from_y;
@@ -1051,7 +1137,9 @@ async function tabReady(tabId) {
 async function afterAction(tabId, t0, text, state = null) {
   if (!navStartedSince(tabId, t0)) await sleep(0);
   const locked = agent.lockedTabId != null;
-  const born = opened.filter((o) => o.at >= t0 && o.id !== tabId && (locked ? o.opener === tabId : (o.opener === tabId || o.windowId === agent.windowId)));
+  // A tab with an opener is ours only if this tab opened it; one with no opener
+  // (some window.open and noopener links) counts if it is in our window.
+  const born = opened.filter((o) => o.at >= t0 && o.id !== tabId && (locked ? o.opener === tabId : (o.opener === tabId || (o.opener == null && o.windowId === agent.windowId))));
   if (born.length) {
     for (const o of born) opened.splice(opened.indexOf(o), 1);
     const o = born[born.length - 1];
@@ -1136,6 +1224,11 @@ const DETAIL = {
 // labelled grid (CSS viewport coordinates) is drawn when the page has few refs
 // or a dominant canvas. The user's step shows the clean capture.
 const lastClicks = new Map(); // tabId → { url, scroll, points: [{x, y}] }
+// Per-tab state that would otherwise outlive a closed tab.
+function forgetTab(id) {
+  for (const m of [slowUrls, lastClicks, dialogs, fxDialogs]) m.delete(id);
+  dialogWaiters.delete(id);
+}
 const cleanOf = new Map(); // model image → the clean one the user sees
 export function noteClick(tabId, url, scroll, points) { lastClicks.set(tabId, { url, scroll, points: points.slice(0, 20) }); }
 const GRID_REFS = 6;
@@ -1231,7 +1324,10 @@ export async function captureView(tabId, a = {}) {
   // Aids for the model: ring the last coordinate click on the next capture (same
   // page and scroll). Skip CSS grid lines — models misread tiny CSS edge labels
   // against scaled images, whereas space:"image" + view_id maps image pixels directly.
-  const last = lastClicks.get(id);
+  // register:false (the expert's attachments) leaves the agent's views, click
+  // rings and snapshot deltas exactly as they were.
+  const register = a.register !== false;
+  const last = register ? lastClicks.get(id) : null;
   const url = prep.url || tab.url || '';
   const points = last && last.url === url && Math.abs((last.scroll?.x || 0) - prep.scroll.x) < 1 && Math.abs((last.scroll?.y || 0) - prep.scroll.y) < 1 ? last.points : [];
   if (last) lastClicks.delete(id);
@@ -1243,14 +1339,20 @@ export async function captureView(tabId, a = {}) {
     if (cleanOf.size > 8) cleanOf.delete(cleanOf.keys().next().value);
   }
   const encodeMs = performance.now() - e0;
-  const entry = views.add({ tabId: id, url, documentId: prep.documentId, layout: prep.layout,
-    viewport: vp, scroll: prep.scroll, width: w, height: h, scale, origin: crop ? { x: origin.x, y: origin.y } : null }, clean);
+  const info = { tabId: id, url, documentId: prep.documentId, layout: prep.layout,
+    viewport: vp, scroll: prep.scroll, width: w, height: h, scale, origin: crop ? { x: origin.x, y: origin.y } : null };
+  if (!register) return { image, view: info, metrics: { view_mode: detail, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) } };
+  const entry = views.add(info, clean);
   const cropText = crop ? ` Crop origin (${crop.x}, ${crop.y}), ${crop.w}×${crop.h} CSS pixels.` : '';
   const head = `${a.initial ? 'Initial visual page context' : crop ? 'Area screenshot' : 'Screenshot'} of ${tab.title} — view_id ${entry.view_id}; ${w}×${h} image, ${vp.w}×${vp.h} CSS viewport, DPR ${vp.dpr}; scroll (${Math.round(prep.scroll.x)}, ${Math.round(prep.scroll.y)}).${cropText} ` +
     `Pass space:"image", view_id:${entry.view_id} to aim by pixel x/y directly on this image (no manual scaling).`;
-  const aids = points.length ? ` Red ring${points.length > 1 ? 's mark your last clicks' : ' marks your last click'} at ${points.slice(0, 4).map((p) => `(${Math.round(p.x)}, ${Math.round(p.y)})`).join(', ')}${points.length > 4 ? ', …' : ''}.` : '';
+  // Ring positions in this image's pixels, the unit the model aims in.
+  const imgPt = (p) => `(${Math.round((p.x - origin.x) / scale.x)}, ${Math.round((p.y - origin.y) / scale.y)})`;
+  const aids = points.length ? ` Red ring${points.length > 1 ? 's mark your last clicks' : ' marks your last click'} at image pixel ${points.slice(0, 4).map(imgPt).join(', ')}${points.length > 4 ? ', …' : ''}.` : '';
   return {
-    text: `${head}${aids}${prep.legend ? `\nTagged elements:\n${await deltaSnapshot(id, 'legend', prep.legend)}` : ''}`,
+    // deltas:false when the legend won't reach the model (a refusal's fresh view), so
+    // later legends never say "unchanged since" a view it didn't see.
+    text: `${head}${aids}${prep.legend && a.deltas !== false ? `\nTagged elements:\n${await deltaSnapshot(id, 'legend', prep.legend, a.ordinal != null ? { ordinal: a.ordinal } : {})}` : ''}`,
     image, imageText: head, view: entry, view_id: entry.view_id,
     metrics: { view_mode: detail, view_id: entry.view_id, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) },
     label: `Captured view ${entry.view_id}`,
@@ -1263,7 +1365,8 @@ export async function initialView({ tabId, vision = true } = {}) {
   try { detected = await cs(id, 'autoView'); } catch {}
   if (vision && detected?.visual) {
     try {
-      const shot = await captureView(id, { detail: 'normal', labels: true, initial: true });
+      // Before any tool result (ordinal 0), not wherever the last run's final tool call left off.
+      const shot = await captureView(id, { detail: 'normal', labels: true, initial: true, ordinal: 0 });
       return { ...shot, visual: true, text: `${shot.text}\nCanvas detection: ${detected.reason}. Use this supplied view instead of a discovery screenshot.` };
     } catch {}
   }
@@ -1331,7 +1434,7 @@ async function finishView(id, a, { spatial = false, surface = false, baseline = 
 async function refuseWithView(id, e) {
   if (!['NO_VIEW', 'STALE_VIEW', 'AMBIGUOUS_VIEW'].includes(e.code)) throw e;
   try {
-    const shot = await captureView(id, { detail: 'normal', labels: true });
+    const shot = await captureView(id, { detail: 'normal', labels: true, deltas: false });
     e.message += `\nFresh view ${shot.view_id} follows. Re-measure explicitly against this new view_id; no input was sent.`;
     e.image = shot.image; e.imageText = shot.imageText; e.metrics = shot.metrics;
   } catch {}
@@ -1342,21 +1445,25 @@ async function prepareCoordinates(id, a) {
   const options = validateViewArgs(a);
   const hasPoint = a.x != null || a.y != null;
   if (options.space === 'image' && !hasPoint) throw visualError('INVALID_ARGUMENT', 'space:"image" requires coordinate input.');
-  if (!hasPoint && options.view_id == null) return { a, options, baseline: views.latest(id), view: null };
+  if (!hasPoint && options.view_id == null) return { a, options, baseline: views.latest(id, null, { full: true }), view: null };
   try {
     const meta = await cs(id, 'viewMeta');
     const view = coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta });
     const mapped = hasPoint ? { ...a, ...mapPoint(a, view, options.space, meta) } : { ...a };
-    return { a: mapped, options, meta, view, baseline: view || views.latest(id, meta) };
+    // Measured on a screenshot: click exactly there, never snapped to a nearby control.
+    if (hasPoint && options.space === 'image') mapped.exact = true;
+    return { a: mapped, options, meta, view, baseline: view && !view.origin ? view : views.latest(id, meta, { full: true }) };
   } catch (e) { return refuseWithView(id, e); }
 }
 
 async function prepareDrag(id, a) {
   const options = validateViewArgs(a);
-  const from = a.x != null || a.y != null, to = a.to_x != null || a.to_y != null, offset = a.dx != null || a.dy != null;
+  const hasToEl = !!(a.to_ref || a.to_target);
+  if (hasToEl && (a.to_x == null || a.to_y == null)) { a = { ...a }; delete a.to_x; delete a.to_y; }
+  const from = a.x != null || a.y != null, to = !hasToEl && (a.to_x != null || a.to_y != null), offset = a.dx != null || a.dy != null;
   if (options.space === 'image' && !from && !to && !offset) throw visualError('INVALID_ARGUMENT', 'space:"image" requires a coordinate endpoint or offset.');
   const measured = from || to || (offset && options.space === 'image');
-  if (!measured && options.view_id == null) return { a, options, baseline: views.latest(id), view: null };
+  if (!measured && options.view_id == null) return { a, options, baseline: views.latest(id, null, { full: true }), view: null };
   try {
     const meta = await cs(id, 'viewMeta');
     const view = coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta });
@@ -1368,10 +1475,10 @@ async function prepareDrag(id, a) {
     }
     if (options.space === 'image' && (a.dx != null || a.dy != null)) {
       if (!view) throw visualError('NO_VIEW', 'Image-space drag offsets need a retained view.');
-      if (a.dx != null) mapped.dx = +a.dx * view.scale.x;
-      if (a.dy != null) mapped.dy = +a.dy * view.scale.y;
+      if (a.dx != null) mapped.dx = Math.round(+a.dx * view.scale.x * 10) / 10;
+      if (a.dy != null) mapped.dy = Math.round(+a.dy * view.scale.y * 10) / 10;
     }
-    return { a: mapped, options, meta, view, baseline: view || views.latest(id, meta) };
+    return { a: mapped, options, meta, view, baseline: view && !view.origin ? view : views.latest(id, meta, { full: true }) };
   } catch (e) { return refuseWithView(id, e); }
 }
 
@@ -1392,11 +1499,15 @@ async function clickBurst(id, a, burst, t0) {
   } catch (e) { return refuseWithView(id, e); }
   const checked = await cs(id, 'burstPoints', { points });
   if (!checked) throw new Error('Page is navigating; no burst input was sent.');
-  const baseline = view || views.latest(id, meta);
+  const baseline = view && !view.origin ? view : views.latest(id, meta, { full: true });
   const clicks = Math.max(1, Math.min(3, +a.clicks || 1));
   let settleMs;
   if (agent.trusted) {
-    for (const p of checked) await cdpClick(id, p.x, p.y, clicks, mouseMods(a.modifiers));
+    for (let i = 0; i < checked.length; i++) {
+      const p = checked[i];
+      await cdpClick(id, p.x, p.y, clicks, mouseMods(a.modifiers));
+      if (i < checked.length - 1 && navStartedSince(id, t0)) throw new Error(`Click burst stopped after ${i + 1} of ${checked.length} because the page navigated; the rest were not sent and no completed click was retried.`);
+    }
     settleMs = await cs(id, 'paintSettle', burst.settle_ms);
   } else {
     const r = await cs(id, 'clickBurst', { points: checked, clicks, modifiers: a.modifiers, settle_ms: burst.settle_ms, validated: true });
@@ -1464,7 +1575,7 @@ async function dragPathBurst(id, a, burst, t0) {
   } catch (e) { return refuseWithView(id, e); }
   const checked = await cs(id, 'dragBurstPoints', { paths });
   if (!checked) throw new Error('Page is navigating; no drag-path input was sent.');
-  const baseline = view || views.latest(id, meta), texts = [];
+  const baseline = view && !view.origin ? view : views.latest(id, meta, { full: true }), texts = [];
   let settleMs = 0;
   if (agent.trusted) {
     for (let i = 0; i < checked.length; i++) {
@@ -1516,7 +1627,7 @@ const BATCH_STEP = {
   value: { type: 'string', description: 'select_option' }, text: { type: 'string', description: 'type; wait; scroll to text' },
   clear: { type: 'boolean' }, submit: { type: 'boolean' }, keys: { type: 'string', description: 'key' },
   to_ref: { type: 'string' }, to_target: { type: 'string' }, to_near: { type: 'string' },
-  to_position: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'] }, to_dx: { type: 'number' }, to_dy: { type: 'number' },
+  where: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'] }, to_dx: { type: 'number' }, to_dy: { type: 'number' },
   direction: { type: 'string', enum: ['down', 'up', 'top', 'bottom', 'left', 'right'] }, amount: { type: 'integer' },
   repeat: { type: 'integer' }, clicks: { type: 'integer' }, modifiers: { type: 'string' },
   ms: { type: 'integer' }, timeout_ms: { type: 'integer' }, gone: { type: 'boolean' }, reason: { type: 'string' },
@@ -1577,7 +1688,7 @@ export const TOOLS = [
     clicks: { type: 'integer', description: '2 = double-click, 3 = triple-click (selects a paragraph)' },
     modifiers: { type: 'string', description: 'Held keys, e.g. "shift" to extend a selection, "meta" to open a link in a background tab' }, tab_id: tabId,
   }),
-  fn('batch', `Run 2–${BATCH_MAX} actions in order in ONE call, with one result at the end. Use it whenever the next steps aim at controls already in the latest view: fill fields + Submit, pick a start and end date + guests + Submit, toggle settings + Save, move several list items. Each action is {action, ...that tool's usual args}; actions: ${BATCH_TOOLS.join(', ')}. Aim by ref or label, never coordinates. Every ref is checked before anything runs. Stops at the first failure and says how many ran (those stay done); also stops if the page navigates or a dialog opens. Leave out anything whose target only appears after an earlier step (a menu item, a dialog's buttons, the next page).`, {
+  fn('batch', `Run 2–${BATCH_MAX} actions in order in ONE call, with one result at the end. Use it whenever the next steps aim at controls already in the latest view: fill fields + Submit, pick a start and end date + guests + Submit, toggle settings + Save, move several list items. Each action is {action, ...that tool's usual args}; actions: ${BATCH_TOOLS.join(', ')} (DOM refs/labels only — never canvas/SVG coordinate drags or clicks). Every ref is checked before anything runs. Stops at the first failure and says how many ran (those stay done); also stops if the page navigates or a dialog opens. Leave out anything whose target only appears after an earlier step (a menu item, a dialog's buttons, the next page).`, {
     actions: { type: 'array', minItems: 1, maxItems: BATCH_MAX, description: 'e.g. [{"action":"select_option","ref":"e80","value":"Daily"},{"action":"click","ref":"e81"},{"action":"click","target":"Save changes"}]',
       // Every valid argument is declared and additionalProperties is false so
       // providers with strict-order constrained decoding stay on real schema keys.
@@ -1602,14 +1713,14 @@ export const TOOLS = [
   fn('menu', 'Click through a menu path by visible labels in one call, e.g. ["Format","Paragraph styles","Title"]. Opens menus and submenus in order; returns what is on screen after the last click.', {
     path: { type: 'array', items: { type: 'string' } }, tab_id: tabId,
   }, ['path']),
-  fn('drag', 'Drag from a required start (ref/target, or start_x/start_y) to a destination (to_ref/to_target, to_x/to_y, or to_dx/to_dy for sliders, resizing, panning). Sortable results include the full order.', {
+  fn('drag', 'Drag from a required start (ref/target, or start_x/start_y) to a destination (to_ref/to_target, to_x/to_y, or to_dx/to_dy for sliders, resizing, panning). Coordinate drags cannot go in batch — call drag directly (pass view:"none" on intermediate drags when all endpoints are known). Sortable results include the full order.', {
     ...aimBy, start_x: { type: 'number', description: 'Start x coordinate' }, start_y: { type: 'number', description: 'Start y coordinate' },
     to_ref: { type: 'string' }, to_target: { type: 'string', description: 'Destination\'s visible label (a column title, list item, drop zone)' },
     to_near: { type: 'string', description: 'With to_target: the match nearest this text' },
     to_x: { type: 'number' }, to_y: { type: 'number' },
     to_dx: { type: 'number', description: 'Horizontal drag offset in px' }, to_dy: { type: 'number', description: 'Vertical drag offset in px' }, ...spatialView,
     settle_ms: { type: 'integer', minimum: 0, maximum: 400 },
-    to_position: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'], description: 'Where on the destination to drop (default center). top/bottom drops before/after an item in a list.' },
+    where: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'], description: 'Where on the destination to drop (default center). top/bottom drops before/after an item in a list.' },
     hold: { type: 'integer', description: 'Ms to hold the press before moving, for long-press-to-drag UIs' },
     modifiers: { type: 'string' }, tab_id: tabId,
   }),
@@ -1700,11 +1811,17 @@ function stripTabId(tool) {
   };
 }
 
+// read_context, offered only while files are attached. The names are an enum so
+// constrained decoders can't invent one.
+export const contextTool = (names) => fn('read_context', 'Read a file the user attached (listed in <context_files>). Returns its full text. Read it before work it covers, e.g. a writing style guide before writing anything in the user\'s voice, then follow it.', {
+  name: { type: 'string', enum: [...names], description: 'The file name as listed' },
+}, ['name']);
+
 // Core tools, plus site packs (e.g. Google Docs) only when active.
-export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null } = {}) => {
+export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [] } = {}) => {
   const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name));
   const core = vision ? enabled : enabled.filter((t) => t.function.name !== 'screenshot');
-  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => p.tools), ...(consult ? [consultTool(consult)] : [])];
+  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => p.tools), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : [])];
   if (!singleTab) return all;
   return all.filter((t) => !BROWSER_ONLY_TOOLS.has(t.function.name)).map(stripTabId);
 };
@@ -1747,6 +1864,7 @@ export function preLabel(name, a = {}) {
     case 'checklist': return 'Updating checklist';
     case 'dialog': return a.action === 'dismiss' ? 'Dismissing dialog' : 'Accepting dialog';
     case 'consult': return 'Consulting expert';
+    case 'read_context': return `Reading ${q(a.name)}`;
     default: return packOf(name)?.preLabel?.(name, a) || name;
   }
 }
@@ -1760,12 +1878,39 @@ export async function exec(name, a = {}, hooks = {}) {
   // The user sees captures without the model's coordinate aids.
   const clean = (o) => { if (o?.image && cleanOf.has(o.image)) { o.preview = cleanOf.get(o.image); cleanOf.delete(o.image); } return o; };
   let r;
-  try { r = clean(await Promise.race([run(name, a, hooks), whenStopped(runSignal)])); }
-  catch (e) { throw clean(e); }
+  try {
+    r = await Promise.race([run(name, a, hooks), whenStopped(runSignal)]);
+    // An explicit view:"none"/"compact" asked for no image.
+    if (AUTO_SHOT_TOOLS.has(name) && a.view !== 'none' && a.view !== 'compact') await surfaceShot(r);
+    r = clean(r);
+  } catch (e) { throw clean(e); }
   // Dialogs the page raised along the way.
   const said = takeNotes();
   if (said) r.text = (r.text || '') + said;
   return r;
+}
+
+// An action that brought a canvas or large SVG into view (a visual task
+// opened) gets one capture of it attached, so the model doesn't spend a
+// read_page and a screenshot round to see it. Once per surface and heading;
+// never when the result already has an image or the model can't see.
+const AUTO_SHOT_TOOLS = new Set(['click', 'type', 'key', 'batch', 'navigate', 'tab_switch', 'select_option']);
+const SURFACE_LINE = /\] (?:canvas|svg)\b/;
+const autoShots = new Set();
+async function surfaceShot(r) {
+  if (!agent.vision || !r || r.image || !SURFACE_LINE.test(r.text || '') || halted()) return;
+  const id = agent.tabId;
+  if (id == null || dialogs.has(id)) return;
+  try {
+    const s = await cs(id, 'surfaceAppeared');
+    if (!s || autoShots.has(`${id} ${s.key}`)) return;
+    autoShots.add(`${id} ${s.key}`);
+    if (autoShots.size > 50) autoShots.delete(autoShots.values().next().value);
+    const shot = await captureView(id, { detail: 'normal', labels: true });
+    r.text = `${r.text || ''}\n\nA drawing surface came into view (${s.desc}); a capture of it is attached:\n${shot.text}`;
+    r.image = shot.image; r.imageText = shot.imageText;
+    r.metrics = { ...(r.metrics || {}), view_id: r.metrics?.view_id ?? shot.view_id, auto_view_id: shot.view_id, capture_ms: shot.metrics?.capture_ms, encode_ms: shot.metrics?.encode_ms };
+  } catch {}
 }
 
 let opens = 0;
@@ -1814,7 +1959,8 @@ async function run(name, a, hooks = {}) {
       await chrome.windows.update(t.windowId, { focused: true }).catch(() => {});
       agent.tabId = id;
       agent.shown = id;
-      return { text: `Current tab is now [${id}] ${t.title} — ${t.url}`, label: `Switched to “${clip(t.title, 32)}”` };
+      // The tab's content too, so the model can act without a read_page round.
+      return { text: `Current tab is now [${id}] ${t.title} — ${t.url}` + (await quickSnapshot(id)), label: `Switched to “${clip(t.title, 32)}”` };
     }
 
     case 'tab_close': {
@@ -1888,7 +2034,7 @@ async function run(name, a, hooks = {}) {
       a = prepared.a;
       await approveRisk(id, a);
       if (repeat > 1) return repeatedClick(id, a, repeat, prepared, t0);
-      let text, surface = false, settleMs = 0;
+      let text, surface = false, settleMs = 0, clickedCoord = null;
       const singleTab = agent.lockedTabId != null;
       if (agent.trusted) {
         let p = await cs(id, 'point', { ...a, singleTab });
@@ -1903,12 +2049,13 @@ async function run(name, a, hooks = {}) {
           p.desc += ' (closed an open list that covered it)';
         }
         surface = p.surface;
+        if (p.coordinate) clickedCoord = { x: p.x, y: p.y };
         if (p.covered) {
           // Every spot of the element is under something else (a banner, an overlay):
           // a real click would land on that, so send the click to the element itself.
           const r = await cs(id, 'click', { ...a, singleTab, report: true, settle_ms: prepared.options.settle_ms });
           text = typeof r === 'object' ? r.text : r ?? 'Clicked (page navigated)';
-          if (typeof r === 'object') settleMs = r.settleMs;
+          if (typeof r === 'object') { settleMs = r.settleMs; if (r.coordinate) clickedCoord = { x: r.x, y: r.y }; }
         } else {
           await cdpClick(id, p.x, p.y, Math.max(1, Math.min(3, +a.clicks || (a.double ? 2 : 1))), mouseMods(a.modifiers));
           if (surface) settleMs = await cs(id, 'paintSettle', prepared.options.settle_ms);
@@ -1920,13 +2067,17 @@ async function run(name, a, hooks = {}) {
       } else {
         const r = await cs(id, 'click', { ...a, singleTab, report: true, settle_ms: prepared.options.settle_ms });
         text = typeof r === 'object' ? r.text : r ?? 'Clicked (page navigated)';
-        if (typeof r === 'object') { surface = r.surface; settleMs = r.settleMs; }
+        if (typeof r === 'object') { surface = r.surface; settleMs = r.settleMs; if (r.coordinate) clickedCoord = { x: r.x, y: r.y }; }
       }
-      if (a.x != null && prepared.meta) noteClick(id, prepared.meta.url, prepared.meta.scroll, [{ x: a.x, y: a.y }]);
+      // A Submit/Next that hasn't shown the next step's heading yet: watch a little longer.
+      if (!surface && !clickedCoord && SUBMITS.test(firstLine(text)) && !text.includes(MAJOR) && !navStartedSince(id, t0)) {
+        text += (await cs(id, 'headingWait').catch(() => '')) || '';
+      }
+      if (clickedCoord && prepared.meta) noteClick(id, prepared.meta.url, prepared.meta.scroll, [clickedCoord]);
       const state = { tabId: id };
       text = await afterAction(id, t0, text, state);
       const finalId = state.tabId || id;
-      const out = await finishView(finalId, a, { spatial: prepared.options.space === 'image' || a.x != null || surface, surface, baseline: prepared.baseline, regions: a.x != null ? [{ x: a.x, y: a.y }] : null, settleMs });
+      const out = await finishView(finalId, a, { spatial: prepared.options.space === 'image' || !!clickedCoord || surface, surface, baseline: prepared.baseline, regions: clickedCoord ? [clickedCoord] : null, settleMs });
       return { text: text + inputBasis(prepared) + out.text + await selectionNote(finalId), image: out.image, imageText: out.imageText,
         metrics: { ...out.metrics, input_view_id: prepared.view?.view_id ?? null, input_scale: prepared.view?.scale || null },
         label: firstLine(text).replace(/ \((warning|\d+ matches|no exact match|closed an open).*$/, '') };
@@ -1958,6 +2109,11 @@ async function run(name, a, hooks = {}) {
         catch (e) {
           if (e?.name === 'AbortError') throw e;
           const before = lines.length ? `\nDone before it (not undone):\n${lines.join('\n')}` : '';
+          // A dialog is not a failure, and the page can't be read until it is answered.
+          if (e?.code === 'DIALOG_OPEN') {
+            throw Object.assign(new Error(`Batch step ${k + 1} of ${plan.length} (${preLabel(name, step)}) opened a dialog${k + 2 === plan.length ? `; step ${plan.length} did not run` : k + 1 < plan.length ? `; steps ${k + 2}–${plan.length} did not run` : ''}.${before}\n${e.message}`),
+              { code: e.code, dialog: e.dialog });
+          }
           throw Object.assign(new Error(`Batch stopped at step ${k + 1} of ${plan.length} (${preLabel(name, step)}): ${e.message}\n${k} of ${plan.length} ran.${before}\nRead the page before redoing anything.`),
             { image: e.image, imageText: e.imageText, metrics: e.metrics });
         } finally { batchSuppressMajor = false; }
@@ -2084,7 +2240,8 @@ async function run(name, a, hooks = {}) {
         else {
           // The page's focus handlers may have reformatted the value and dropped the
           // selection: select it all again with the keyboard right before typing.
-          if (f.plain && f.replace) { await cs(id, 'reselect'); await cdpKeys(id, MAC ? 'Meta+a' : 'Control+a'); }
+          // (An empty field has nothing to select; the read-back below still checks the result.)
+          if (f.plain && f.replace && f.cleared) { await cs(id, 'reselect'); await cdpKeys(id, MAC ? 'Meta+a' : 'Control+a'); }
           if (f.plain && s && s.length <= 80 && !s.includes('\n')) {
             // Short text in a plain field goes in key by key, so autocompletes and
             // masks that listen for key events react as they would to a person.
@@ -2213,7 +2370,7 @@ async function run(name, a, hooks = {}) {
           crop = await cs(id, 'elementRect', s);
           if (!crop) throw new Error('Page is navigating; no screenshot was taken.');
         }
-        const shot = await captureView(id, { detail: s.detail || (crop ? 'high' : 'normal'), labels: false, crop });
+        const shot = await captureView(id, { detail: s.detail || (crop ? 'high' : 'normal'), labels: false, crop, register: false });
         const what = s.region ? `area ${crop.w}×${crop.h} CSS px at origin (${crop.x}, ${crop.y})`
           : s.ref ? `element ${s.ref}${crop ? ` (${crop.w}×${crop.h} CSS px at origin (${crop.x}, ${crop.y}))` : ''}`
           : s.target ? `element “${clip(s.target, 40)}”` : s.selector ? `element ${clip(s.selector, 40)}` : 'the visible viewport';
@@ -2433,6 +2590,16 @@ async function run(name, a, hooks = {}) {
       let text = `${accept ? 'Accepted' : 'Dismissed'} the ${kind} dialog “${clip(String(d.message || '').trim(), 120)}”${answer != null ? ` with “${clip(answer, 80)}”` : ''}.`;
       text += await settleAfter(id, t0).catch(() => '');
       return { text: await afterAction(id, t0, text), label: `${accept ? 'Accepted' : 'Dismissed'} ${kind} dialog` };
+    }
+
+    case 'read_context': {
+      const r = findFile(agent.contextFiles || [], a.name ?? a.file ?? a.path);
+      if (r.error) throw new Error(r.error);
+      const f = r.file;
+      // Still in full further up this run (the panel never trims these mid-run).
+      if (agent.contextRead.has(f.id)) return { text: `"${f.name}" was already read in this run and is unchanged: its full text is in the earlier read_context result. Use that.`, label: `Already read ${f.name}` };
+      agent.contextRead.add(f.id);
+      return { text: readText(f), label: `Read ${f.name}`, context: f.name };
     }
 
     case 'checklist': {

@@ -8,6 +8,7 @@ export const COMMANDS = [
   { id: 'pin', icon: 'thumbtack', desc: 'Pin a rule for this chat', arg: 'rule' },
   { id: 'unpin', icon: 'thumbtack-slash', desc: 'Remove a pinned rule', arg: 'n | all | words' },
   { id: 'rules', icon: 'list-ul', desc: 'Show this chat’s pinned rules' },
+  { id: 'attach', icon: 'paperclip', desc: 'Attach a file (style guide, notes) to this chat' },
   { id: 'mode', icon: 'browsers', desc: 'Change tab access' },
   { id: 'history', icon: 'clock-rotate-left', desc: 'Open past chats' },
   { id: 'export', icon: 'file-export', desc: 'Export this chat’s log' },

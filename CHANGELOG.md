@@ -2,6 +2,117 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.16.0 (2026-12-06)
+
+Context files: give the agent a document to work from, such as a guide to how you write. Not benchmarked; runs without attached files send the same prompt and tools as 1.15.1.
+
+### Agent behaviour
+- **New `read_context` tool**, offered only while a file is attached (its `name` is an enum of the attached files). It returns the file's full text. The list is fixed for the run, so attaching a file mid-run applies from the next message and doesn't break the prompt cache.
+- **`<context_files>` index on the user's message** (`filesBlock` in `context.js`), like pinned rules: each file's name, size and first heading, plus "read a file before work it covers (e.g. a style guide before writing in the user's voice)". The file text itself is never sent up front. About 100 characters per file.
+- **read_context results are never trimmed during the run that read them** (`_ctx` in `buildMessages`), so the agent still has the whole guide when it writes many steps later. In later turns they become a one-line pointer to read the file again, at the same cut-off as other old results. A second read of the same file in one run returns a short "already read" instead of the text again.
+- `read_context` runs in parallel with other lookups (`PARALLEL`) and counts as a read for the stall watcher.
+
+### Added
+- Paperclip button in the composer (and `/attach`, or drop a file on the panel): attach `.md` / `.txt` files to this chat. Attached files show as pills above the composer.
+- Settings › Memory › Files: the saved files, with an *Every chat* switch and delete. Up to 20 files, 100,000 characters each. A file with the same name replaces the saved one.
+- Run logs note which files were listed (`files` entry) and log a read as its name and size, not its text.
+
+## 1.15.1 (2026-12-05)
+
+Phases 4–5 of `IMPROVEMENT-PLAN.md`, the parts that can be checked without a live Docs/Canva session.
+
+### Agent behaviour
+- **Site final check runs again after later edits** (`FINAL_CHECKS` = 2 in `sidepanel.js`). Once the automatic Docs/Canva final read had run, edits the model made after it were never re-checked. Now an edit after the check re-arms it, at most twice per run.
+- **No phantom snapshot views.** A refused coordinate action's fresh capture no longer records its legend as a snapshot base the model never saw, and the initial visual view's legend counts as the run's first view instead of inheriting the previous run's last tool position.
+
+### Added
+- Test: every `{key: …}` example in the system prompt and tool descriptions lists its keys alphabetically (Wafer-style decoders follow schema order, and models copy the examples).
+
+## 1.15.0 (2026-12-05)
+
+Phase 3 of `IMPROVEMENT-PLAN.md`, the lower-risk part: visual accuracy. Not benchmarked yet. Watch Count the shapes, Drop a pin and Wire the flowchart rounds vs 1.13.1.
+
+### Agent behaviour
+- **No CSS rulers on screenshots** (`marks()` in `content.js`). Labelled captures drew pink 100 px rulers labelled in CSS pixels, while the model aims in image pixels; on a scaled capture the two disagreed. The red-ring caption now gives the last clicks in the image's own pixels ("at image pixel (412, 230)").
+- **Pixel baseline is always a full frame** (`ViewRegistry.latest(…, { full: true })`, `sameView`). A click aimed from a crop used the crop as its baseline, so `pixel_changed` was always null (every Drop a pin click). A crop, even one at origin 0,0, is no longer "the same view" as a full capture.
+- **Layout fingerprint in 8 px buckets** (`layoutFingerprint`). A 1 px jitter anywhere on the page made every retained view stale (`STALE_VIEW`, a refusal and a lost round).
+- **No snapping for measured clicks** (`snapAt`). A click with `space:"image"` + `view_id`, or on an SVG drawing or a large image (map tiles), is no longer moved up to 25 px onto a nearby zoom button or pin.
+- **SVG diagram parts get refs** (`elements()`): shapes named by a `<title>` child and groups labelled by `<text>` are listed (within the 80-per-SVG cap; a dense chart keeps only its ARIA parts), and `target` matches SVG parts by their name, so `to_target:"Enter email"` resolves.
+- **Wiring counts as done** (`dragCheck`): a drag that adds a connector (`path`/`line`/`polyline`) to the SVG it started in reports "the drawing gained 1 connector line" instead of failing with "nothing moved".
+- **Relative drags are checked before input**: a `to_dx`/`to_dy` that ends outside the viewport is refused with the allowed range, instead of pressing and dragging off-screen.
+- **Expert for map/pin spots** (`prompt.js`, `CONSULT_SYSTEM`): with consult on and a seeing expert, the prompt says to consult with `last_view:true` for a spot's pixel (x, y), then click with `space:"image"` and that `view_id`; the expert is told to answer locations in the attached image's own pixels. The `same-page` and `no-change` stall advisories suggest one consult when the expert is on. Other prompt lines were shortened to stay within the 17,100-character budget.
+
+## 1.14.0 (2026-12-05)
+
+Phase 2 of `IMPROVEMENT-PLAN.md`: speed. Not benchmarked yet; the plan's acceptance is 3–5 Medium runs vs 1.13.1 at 115/115.
+
+### Agent behaviour
+- **Slow-start resends by request class** (`firstTokenLimit(samples, { images, effort })`, `requestClass` in `llm.js`). First-token baselines are now kept per class (screenshots yes/no × effort), so three fast text-only calls no longer cut a healthy Medium call with screenshots at the 6 s floor. Calls with screenshots have a floor of 15 s + 3 s per image (`SLOW_IMAGE_FLOOR_MS`, `SLOW_PER_IMAGE_MS`). Reasoning that streams only as `reasoning_details` now counts as started. If a resend starts no faster than the wait it cut, the run stops resending. `slow_resends` / `slow_lost_ms` are logged on `end`, and `images` / `slow_resends` on each `llm` entry.
+- **Effort only goes up within a run** (`escalateReasoning` in `visual.js`). A new heading no longer drops Auto back to the base effort: 7 of 12 mid-run effort switches had under 50% cache hits. The first heading is now seeded from the initial view, and an h3 (toast, card title) no longer evicts earlier screenshots.
+- **Old `reasoning_details` dropped before the user's last turn** (`buildMessages`), like `reasoning_content` already was. Signed/encrypted blocks are kept.
+- **Call markup leaked as text** (DSML) is resent at once, and its tokens are counted in the run's cost.
+- **Next step's heading caught after Submit** (`headingWait` in `content.js`). After a click on a button/link named submit/next/continue/check/done/finish/verify/confirm/save whose settle saw no heading change, the page is watched up to 1.2 s more (stopping after 300 ms with no DOM changes). If a visible h1/h2 changes, the result gets the "Page context after major update" snapshot, saving the read_page round seen after 5–7 of 7 Submits per run.
+- **Canvas/SVG views attached when one appears** (`surfaceShot` in `tools.js`, `surfaceAppeared` in `content.js`). When a click/type/key/batch/navigate/tab_switch/select_option result shows a new canvas or SVG line and a visible one of at least 300×200 is on screen, one labelled capture is attached (once per surface and heading; not when the result has an image, the model has no vision, or on Canva/Docs). Saves the read_page + screenshot pair that opened each visual task.
+- **`read_page` doesn't wait on finished pages** (`ready()` in `content.js`). A loaded page (`readyState` complete, not `aria-busy`) with text, or with a form field or canvas, gets a 60/300 ms settle instead of 120/1000 ms plus up to 2.5 s waiting for text. Loading and busy pages keep the full wait.
+- **One page call per action report** (`changeReport` replaces `changes` + `changedContext` in `settleAfter`).
+- **`type` into an empty field** skips the reselect + select-all keystroke (the read-back still checks the value).
+- **`tab_switch` returns the tab's content** (same bounded snapshot as navigation), so no read_page round after switching.
+
+### Changed
+- The side panel writes streamed reasoning once per frame (was every delta) and runs the background field at ~12 fps during runs (was 30), leaving the thread to streaming and screenshot encoding.
+
+## 1.13.2 (2026-12-05)
+
+Phase 1 of `IMPROVEMENT-PLAN.md`: correctness fixes. Not benchmarked yet.
+
+### Agent behaviour
+- **Filler arguments dropped** (`stripPlaceholders` in `normalize`, `tools.js`). Constrained decoders (Wafer, InferenceNet) fill unused fields with zero values. Blank `ref`/`target`/`near`/`selector`/`to_ref`/`to_target`/`to_near`/`space`/`view`, `view_id:0`, `nth:0`, all-zero `region`, empty `points`/`paths`, `x:0,y:0` beside a named element, `to_x:0,to_y:0` beside `to_ref`/`to_target`, and `to_dx:0,to_dy:0` beside another destination are now removed before anything reads them. `click({ref:<canvas>, x:0, y:0})` no longer clicks the top-left corner, an empty `to_target` no longer hides `to_x/to_y`, and batch steps with 0,0 filler are no longer refused as "coordinates".
+- **x/y outside a surface ref is refused** (`aim()` in `content.js`) before any input, instead of clicking wherever the point lands.
+- **Fast navigations are detected** (`navStartedSince`, `tools.js`). A navigation that started and reached DOMContentLoaded during the click's settle used to return a plain "Clicked …" with stale refs. Now any main-frame navigation that began after the action started counts (aborted ones, such as downloads, don't), so the result says "Page navigated" with a fresh snapshot. Click bursts also stop between points when the page navigates.
+- **Stall watcher: unknown is not "no change"** (`changedSomething` in `stall.js` now returns true/false/null). `view:"none"` drags, `pixel_changed: null` clicks and batches without a reported diff no longer add up to a `no-change` advisory. Running tools are tracked per call, so a parallel call no longer resets another's clock, and approval waits never count as slow. Removed the unused `slow()` timer check.
+- **`batch` keeps dialogs as dialogs.** A step that opens a confirm/prompt now ends the batch with `DIALOG_OPEN` (not counted as a failure), lists the steps that ran, and points at `dialog` instead of "Read the page".
+- **New tabs are the agent's only if it opened them** (`afterAction`): a tab with an opener must have been opened by the acting tab; tabs with no opener still count if they are in the agent's window.
+- **Consult** (`consult.js`): expert captures no longer use slots in the agent's 8-view registry or consume the red-ring click marks (`captureView({register:false})`). Under Auto the agent's `effort` is honoured; an explicit user setting is a floor the agent can raise but not lower. Only calls that return an answer use up the per-run budget. `max_tokens` follows the expert model's limit (up to 16k, was a flat 8192), so reasoning models stop returning empty answers. A provider's `Retry-After` is honoured (up to 15 s).
+- **Drags skip cosmetic waits** (`GLIDE_WAIT_MAX` 60 ms; was the full 260–480 ms ghost-cursor glide before every press, Chrome and Firefox). With the overlay off, no cursor script calls are made during the drag; with it on, cursor updates are capped at ~30/s. Internal page calls (`cursorTo`, `quiet`, `changes`, `capturePrep`, `paintSettle`) no longer raise the overlay pill.
+- **Keys:** Alt+letter no longer also types the letter. On macOS, Meta+Backspace and Meta+Arrow keys (with and without Shift) now run their editing commands.
+- **Slow XHR URLs** that time out settling are now ignored for 60 s on that document only (were ignored for the rest of the session).
+
+### Fixed
+- Approval prompts with coordinate clicks (`riskOf`) looked at a wrapper object instead of the element under the point.
+- Drag cleanup (mouse release, drag interception off) is still sent when a dialog opens mid-drag.
+- Clearing a blocking alert could report failure; without trusted input the debugger attached for it is detached again.
+- A stream that dropped after some actions ran now keeps their screenshots in history and finishes the reply on screen, as a steered reply already did.
+- A second Enter while a run was starting could start an overlapping run; a new run now waits for the last run's debugger detach. Closing the panel mid-run stops it and detaches.
+- Stop now ends Canva and Docs pack waits at once (they used their own non-abortable sleep; `canva_download` could poll for 90 s).
+- Per-tab state (dialogs, click marks, slow URLs) is dropped when a tab closes.
+- Image-space coordinates are rounded to 0.1 CSS px ("Dragged (1017.98, …)", not 13 decimals).
+
+## 1.13.1 (2026-12-05)
+
+### Agent behaviour
+- **Price cap base changed** (`priceCap` in `backends.js`, `PRICE_CAP_FACTOR` 2 → 1.5). 1.13.0 capped at 2× the catalog price, but the catalog shows the *cheapest* host, which for `deepseek-v4.1-flash-1017` is a host with 0% uptime, so every call failed and retried. The cap is now 1.5× the median price of the model's hosts with ≥90% uptime (from OpenRouter's public `/models/{id}/endpoints`, fetched once per model at run start). Too few hosts or a failed lookup means no cap.
+- If a capped call fails twice, or OpenRouter reports no endpoints, the cap is dropped for the rest of the run.
+
+## 1.13.0 (2026-12-05)
+
+### Agent behaviour
+- **OpenRouter price cap, on by default** (`capPrice` in `DEFAULTS`). Requests now send `provider.max_price`, so `sort: 'latency'` (Fastest providers) can no longer land on a very fast host that charges many times the usual price (runs that should cost $0.03–0.05 were costing $0.50–0.75). Models with no catalog price are left uncapped. If OpenRouter reports no endpoints within the cap, the cap is dropped for the rest of that run and the call is resent, so a run never fails because of it.
+
+### Added
+- **Block pricey providers** switch in Settings (on by default, also for existing installs).
+
+## 1.12.0 (2026-12-05)
+
+### Agent behaviour
+- **Default model** `claude-haiku-5.5` → `deepseek/deepseek-v4.1-flash-1017` (OpenRouter) in `DEFAULTS` in `sidepanel.js`. Applies to new installs and settings with no saved model; existing saved choices are untouched.
+
+## 1.11.1 (2026-12-05)
+
+### Agent behaviour
+- **`drag` drop position key (`to_position` → `where`) & stray destination coords:** `to_position` sorted before `to_ref`/`to_target`, so Wafer's strict-alphabetical grammar blocked it after `to_ref` and caused models to emit stray `to_y` (4 failed drags on Rank by value in a 1.11.0 run). Renamed `to_position` → `where` (sorts last, after `to_ref`/`to_target`/`view`, with `normalize` still accepting `to_position`), and `prepareDrag` now drops incomplete stray `to_x`/`to_y` when `to_ref`/`to_target` is already present.
+- **`click` with canvas/SVG `ref` + `x`/`y` and red-ring accuracy:** `aim()` in `content.js` now honors explicit `x`/`y` when paired with an opaque canvas/SVG `ref` instead of silently clicking the surface center, and `tools.js` only records the red click ring (`noteClick`) when the click actually targeted coordinates (fixing both the 10-round Drop a pin stall where `click({ref:"e91",x,y})` clicked canvas center while drawing a fake red ring at `(x,y)`, and bogus `(0,0)` rings on DOM buttons).
+- **Clearer `batch` / `drag` separation:** tool descriptions now explicitly note that canvas/SVG coordinate drags cannot go in `batch` and intermediate known-endpoint drags can pass `view:"none"`.
+
 ## 1.11.0 (2026-12-04)
 
 ### Agent behaviour

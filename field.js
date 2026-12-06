@@ -135,7 +135,9 @@ function frame(now) {
   raf = requestAnimationFrame(frame);
   const running = document.body.classList.contains('running');
   const busy = running || ripples.length || ptr.a > .01 || ptr.ta;
-  if (now - lastDraw < (busy ? 33 : 90)) return;
+  // During a run this shares the thread with streaming and screenshot encoding:
+  // ~12 fps is enough for the ambient field.
+  if (now - lastDraw < (running ? 80 : busy ? 33 : 90)) return;
   const t = now / 1000;
   const dt = lastT ? Math.min(.1, t - lastT) : 0;
   lastDraw = now; lastT = t;

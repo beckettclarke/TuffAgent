@@ -251,10 +251,12 @@
         // Expose interactive/ARIA-labeled controls inside standalone SVGs (diagram
         // nodes/ports, interactive charts, SVG buttons), capped to avoid dense plots.
         if (!node.closest(CONTROL_SEL)) {
-          const kids = node.querySelectorAll('[aria-label], [role], [tabindex], a[href]');
-          if (kids.length && kids.length <= 80) {
-            for (const k of kids) if (k.getAttribute('aria-hidden') !== 'true') yield k;
-          }
+          const kids = [...node.querySelectorAll('[aria-label], [role], [tabindex], a[href]')];
+          // Diagram ports named by <title>, and nodes labelled by their <text>,
+          // when that still fits the cap (dense charts keep only the ARIA ones).
+          const named = [...node.querySelectorAll('*:has(> title), g:has(> text)')].filter((k) => !kids.includes(k));
+          const list = kids.length + named.length <= 80 ? [...kids, ...named].sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1)) : kids.length <= 80 ? kids : [];
+          for (const k of list) if (k.getAttribute('aria-hidden') !== 'true') yield k;
         }
         node = nextSkipping(walker, node); continue;
       }
@@ -407,8 +409,15 @@
     if (document.readyState === 'loading') {
       await new Promise((r) => { document.addEventListener('DOMContentLoaded', r, { once: true }); setTimeout(r, cap); });
     }
+    const busy = () => !!document.querySelector('body > [aria-busy=true], main[aria-busy=true]');
+    const sparse = () => (document.body?.innerText || '').trim().length < 150 || busy();
+    // A loaded page that already shows content, a form or a drawing surface (a
+    // short login form, a canvas app) only needs a brief quiet, not the wait for text.
+    if (document.readyState === 'complete' && !busy() && (!sparse() || document.querySelector('canvas, input:not([type=hidden]), textarea, select'))) {
+      await settle(60, 300);
+      return;
+    }
     await settle(120, 1000);
-    const sparse = () => (document.body?.innerText || '').trim().length < 150 || !!document.querySelector('body > [aria-busy=true], main[aria-busy=true]');
     const t0 = performance.now();
     while (sparse() && performance.now() - t0 < cap) await settle(150, 500);
   }
@@ -572,6 +581,8 @@
       return nameOf(el, role) + extra;
     }
     if (role === 'heading') return nameOf(el, role);
+    // SVG shapes and groups are named by aria-label, <title> or their <text>, not own text nodes.
+    if (el.namespaceURI === 'http://www.w3.org/2000/svg' && tag(el) !== 'svg') return clean(nameOf(el, role)).slice(0, 300);
     return clean(ownText(el)).slice(0, 300);
   }
   // Each thing an element is called on its own, for exact matching: a field's
@@ -786,7 +797,7 @@
     }
     return map;
   }
-  let watch = null, added = null, mo = null, majorChange = false, watchHeadings = null;
+  let watch = null, added = null, mo = null, majorChange = false, watchHeadings = null, headingsBefore = null;
   function visibleHeadings() {
     const out = [];
     for (const h of document.querySelectorAll('h1,h2,[role=heading][aria-level="1"],[role=heading][aria-level="2"]')) {
@@ -880,6 +891,7 @@
       return `\n\n${title}:${s}`;
     };
     const headingChanged = watchHeadings != null && visibleHeadings() !== watchHeadings;
+    headingsBefore = watchHeadings;
     watchHeadings = null;
     majorChange = headingChanged || (fresh.length >= 2 && gone >= 4) || (fresh.length >= 3 && gone >= 3) || (fresh.length >= 10 && gone >= 2);
     // When majorChange appends a full viewport snapshot ("Page context after major update"),
@@ -894,6 +906,34 @@
     const s = await snapshot({ mode: 'all', viewportOnly: true, maxChars: 5000 });
     return s ? `\n\nPage context after major update:\n${s}` : '';
   }
+  // After a Submit/Next-style click whose settle saw no new heading: the next
+  // step's h1/h2 often renders a beat later. Watch a little longer; if the
+  // heading changes, return the major-update context so the model doesn't
+  // spend a round reading the page. Stops early once the page goes quiet.
+  async function headingWait({ cap = 1200, idle = 300 } = {}) {
+    const before = headingsBefore;
+    headingsBefore = null;
+    if (before == null) return '';
+    const changed = () => visibleHeadings() !== before;
+    if (!changed()) {
+      const hit = await new Promise((res) => {
+        let idleT = setTimeout(() => end(false), idle);
+        const capT = setTimeout(() => end(changed()), cap);
+        const obs = new MutationObserver(() => {
+          if (changed()) return end(true);
+          clearTimeout(idleT); idleT = setTimeout(() => end(false), idle);
+        });
+        function end(v) { obs.disconnect(); clearTimeout(idleT); clearTimeout(capT); res(v); }
+        obs.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+      });
+      if (!hit) return '';
+    }
+    await settle(80, 600);
+    const s = await snapshot({ mode: 'all', viewportOnly: true, maxChars: 5000 });
+    return s ? `\n\nPage context after major update:\n${s}` : '';
+  }
+  // changes() and changedContext() in one page call (one round trip per action).
+  async function changeReport() { return changes() + await changedContext(); }
   async function finish(quiet, cap) {
     await settle(quiet, cap);
     // Firefox: the panel watches the network with webRequest. Let it wait for the
@@ -1312,13 +1352,19 @@
   // The control a viewport point means: the interactive element under it, or one
   // within a few pixels when the point lands on padding, a gap or an icon's edge.
   // Text, editors and canvases keep the exact point (caret placement, drawings).
-  function snapAt(x, y) {
+  // exact: the point was measured on a screenshot (space:"image"), so it is
+  // never moved onto a nearby control. Nor is a point on an SVG drawing or a
+  // large image (a map tile), where the nearest control is usually a zoom
+  // button or a pin, not what was aimed at.
+  function snapAt(x, y, exact = false) {
     const h = hitDeep(x, y);
     if (!h.el) return null;
     for (let e = h.el, k = 0; e && e.nodeType === 1 && k < 8; e = e.parentElement || e.parentNode?.host, k++) {
       if (isInteractive(e, roleOf(e))) return { el: e, x, y, lx: h.lx, ly: h.ly, snapped: 0 };
     }
-    if (h.el.tagName === 'CANVAS' || surfaceOf(h.el) || h.el.isContentEditable || clean(ownText(h.el)).length > 1) return null;
+    if (exact || h.el.tagName === 'CANVAS' || surfaceOf(h.el) || h.el.isContentEditable || clean(ownText(h.el)).length > 1) return null;
+    if (h.el.ownerSVGElement || h.el.tagName === 'svg') return null;
+    if (h.el.tagName === 'IMG') { const r = h.el.getBoundingClientRect(); if (r.width >= 128 && r.height >= 128) return null; }
     let best = null, bd = 25;
     for (const el of elements(document.body || document.documentElement)) {
       const role = roleOf(el);
@@ -1336,7 +1382,18 @@
   // Click target + top-level and local (frame) coords for a ref/label/selector or a viewport x/y.
   function aim(t) {
     const el = resolve(t);
-    if (el) {
+    // Explicit coordinates win over an opaque surface ref (e.g. clicking x/y on a canvas/SVG
+    // while also passing its ref would otherwise click the surface center).
+    const onSurface = el && t.x != null && t.y != null && opaqueSurface(el);
+    if (onSurface) {
+      // The point must be on the surface the ref names: anything else is a
+      // mixed-up coordinate (or a 0,0 filler), so refuse before any input.
+      const r = rectOf(el), x = +t.x, y = +t.y;
+      if (r && !(x >= r.x - 1 && y >= r.y - 1 && x <= r.x + r.w + 1 && y <= r.y + r.h + 1)) {
+        throw new Error(`(${x}, ${y}) is outside ${describe(el)} at (${Math.round(r.x)}, ${Math.round(r.y)}) ${Math.round(r.w)}×${Math.round(r.h)}; no input was sent. Pass x/y inside it, or drop the ref.`);
+      }
+    }
+    if (el && !onSurface) {
       let r = focusTarget(el);
       let p = clickPoint(el, r);
       if (p.cover) {
@@ -1348,17 +1405,17 @@
       }
       const cover = p.cover && p.cover.id !== HOST_ID ? ` (warning: covered by ${describe(p.cover)})` : '';
       const popup = cover ? popupOf(p.cover) : null;
-      return { el, x: p.x, y: p.y, lx: p.x - r.ox, ly: p.y - r.oy, covered: !!cover, popup: popup ? describe(popup) : '', desc: describe(el) + lastNote + cover };
+      return { el, x: p.x, y: p.y, lx: p.x - r.ox, ly: p.y - r.oy, covered: !!cover, popup: popup ? describe(popup) : '', desc: describe(el) + lastNote + cover, coordinate: false };
     }
     if (t.x == null || t.y == null) throw new Error('needs ref, target (visible label), selector, or x/y');
     const x = +t.x, y = +t.y;
     if (!(x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight)) throw new Error(`(${x}, ${y}) is outside the ${innerWidth}×${innerHeight} viewport`);
-    const s = snapAt(x, y);
+    const s = snapAt(x, y, !!t.exact);
     fx.cursor(s?.x ?? x, s?.y ?? y);
-    if (s) return { el: s.el, x: s.x, y: s.y, lx: s.lx, ly: s.ly, desc: s.snapped ? `${describe(s.el)} (snapped ${s.snapped}px from (${x}, ${y}))` : `${describe(s.el)} at (${x}, ${y})` };
+    if (s) return { el: s.el, x: s.x, y: s.y, lx: s.lx, ly: s.ly, desc: s.snapped ? `${describe(s.el)} (snapped ${s.snapped}px from (${x}, ${y}))` : `${describe(s.el)} at (${x}, ${y})`, coordinate: true };
     const h = hitDeep(x, y);
     if (!h.el) throw new Error(`Nothing at (${x}, ${y})`);
-    return { el: h.el, x, y, lx: h.lx, ly: h.ly, desc: `(${x}, ${y}) on ${describe(h.el)}` };
+    return { el: h.el, x, y, lx: h.lx, ly: h.ly, desc: `(${x}, ${y}) on ${describe(h.el)}`, coordinate: true };
   }
 
   const MODS = (s) => {
@@ -1508,24 +1565,24 @@
     if (n >= 2) mouse(target, 'dblclick', a.lx, a.ly, { detail: 2, ...mods });
     const text = `Clicked ${a.desc}${a.covered ? ' — sent the click to the element itself' : ''}${selectHint(el)}`;
     if (t.defer) return text;
-    if (t.x != null && opaqueSurface(el)) {
+    if (a.coordinate && opaqueSurface(el)) {
       const settleMs = await paintSettle(t.settle_ms);
-      return t.report ? { text, surface: true, settleMs } : text;
+      return t.report ? { text, surface: true, settleMs, coordinate: true, x: a.x, y: a.y } : text;
     }
     const q0 = performance.now(), changed = await finish();
-    return t.report ? { text: text + changed, surface: false, settleMs: Math.round(performance.now() - q0) } : text + changed;
+    return t.report ? { text: text + changed, surface: false, settleMs: Math.round(performance.now() - q0), coordinate: !!a.coordinate, x: a.x, y: a.y } : text + changed;
   }
 
   // Coordinates for trusted (CDP) input; the panel dispatches the real events.
   function point(t = {}) {
     const a = aim(t);
-    if (!t.hover && t.x == null && isDisabled(a.el)) throw new Error(`${a.desc} is disabled and cannot be clicked.`);
+    if (!t.hover && !a.coordinate && isDisabled(a.el)) throw new Error(`${a.desc} is disabled and cannot be clicked.`);
     if (t.singleTab && !t.hover) keepInTab(a.el);
     begin();
     if (!t.hover) fx.ripple(a.x, a.y);
     const r = roleOf(a.el);
     const menuTrigger = !!(r?.startsWith('menuitem') || a.el.hasAttribute('aria-haspopup') || a.el.getAttribute('aria-expanded') === 'false' || /[›▸►▶▾▼]\s*$/.test(nameOf(a.el, r)));
-    return { x: a.x, y: a.y, desc: a.desc + selectHint(a.el), covered: a.covered, popup: a.popup, coordinate: t.x != null, surface: !!opaqueSurface(a.el), menuTrigger };
+    return { x: a.x, y: a.y, desc: a.desc + selectHint(a.el), covered: a.covered, popup: a.popup, coordinate: !!a.coordinate, surface: !!opaqueSurface(a.el), menuTrigger };
   }
 
   // ── Drag ──
@@ -1560,11 +1617,16 @@
     else if (t.dx != null || t.dy != null) {
       // Relative moves: sliders, resize handles, panning.
       const x = from.x + (+t.dx || 0), y = from.y + (+t.dy || 0);
+      // Checked before any input, like an absolute destination: say how far it can go.
+      if (!(x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight)) {
+        throw new Error(`Offset (${+t.dx || 0}, ${+t.dy || 0}) from (${Math.round(from.x)}, ${Math.round(from.y)}) ends at (${Math.round(x)}, ${Math.round(y)}), outside the ${innerWidth}×${innerHeight} viewport; no input was sent. ` +
+          `From there to_dx can be ${-Math.floor(from.x)}…${Math.floor(innerWidth - from.x)} and to_dy ${-Math.floor(from.y)}…${Math.floor(innerHeight - from.y)}; split a longer move into several drags.`);
+      }
       to = { x, y, desc: `(${Math.round(x)}, ${Math.round(y)}), ${+t.dx || 0}/${+t.dy || 0}px away` };
     } else throw new Error('drag needs a destination: to_ref, to_target, to_x/to_y, or to_dx/to_dy');
     const r = rectOf(from.el);
     dragged = { el: from.el, ref: refOf(from.el), x: r.x, y: r.y, parent: from.el.parentElement, index: [...(from.el.parentElement?.children || [])].indexOf(from.el),
-      sel: String(from.el.ownerDocument.getSelection() || ''), value: valueNow(from.el) };
+      sel: String(from.el.ownerDocument.getSelection() || ''), value: valueNow(from.el), lines: svgLines(from.el) };
     begin();
     return { from, to };
   }
@@ -1585,6 +1647,12 @@
   // Did the drag do anything? The element moved (sortable lists re-render, so a
   // vanished element is looked up again by its ref), a slider's value changed,
   // or a text selection was made. moved=false means none of these.
+  // Connector shapes in the SVG drawing an element sits in (null outside one):
+  // wiring two diagram ports adds a line without moving either port.
+  function svgLines(el) {
+    const root = el?.ownerSVGElement || (tag(el) === 'svg' ? el : el?.closest?.('svg'));
+    return root ? root.querySelectorAll('path, line, polyline').length : null;
+  }
   function dragCheck() {
     const d = dragged;
     dragged = null;
@@ -1601,6 +1669,8 @@
     if (v !== d.value) return moved(` (value ${d.value ?? '—'} → ${v ?? '—'})`);
     const sel = String(el.ownerDocument.getSelection() || '');
     if (sel && sel !== d.sel) return moved(` (selected “${clip(clean(sel), 80)}”)`);
+    const lines = svgLines(el);
+    if (d.lines != null && lines > d.lines) return { text: ` (the drawing gained ${lines - d.lines} connector line${lines - d.lines === 1 ? '' : 's'})`, moved: true };
     return { text: ' (the dragged element did not move)', moved: false };
   }
   // A drag that moved nothing and changed nothing on screen is a failure, not a step.
@@ -1622,7 +1692,7 @@
     const mods = MODS(t.modifiers);
     // Let the ghost cursor land on the grab point before pressing; it then tracks the drag move for move.
     const glide = fx.cursor(from.x, from.y);
-    if (glide && !document.hidden) await new Promise((r) => setTimeout(r, glide));
+    if (glide && !document.hidden) await new Promise((r) => setTimeout(r, Math.min(glide, 60)));
     mouse(from.el, 'pointerdown', from.lx, from.ly, mods); mouse(from.el, 'mousedown', from.lx, from.ly, { detail: 1, ...mods });
     if (+t.hold > 0) await new Promise((r) => setTimeout(r, Math.min(+t.hold, 3000)));
     // HTML5 drag-and-drop runs on drag events, not mouse moves.
@@ -1760,7 +1830,10 @@
   // user before clicking one. Mirrored in tools.js (RISKY) for menu labels.
   const COMMITS = /\b(submit|send|pay|pay now|purchase|buy|buy now|place (?:your )?order|check ?out|complete (?:order|purchase|payment)|confirm (?:order|purchase|payment|transfer|deletion)|delete|remove|discard|erase|destroy|empty trash|unsubscribe|cancel (?:subscription|order|account|membership)|close account|publish|post|tweet|reply|share|transfer|withdraw|donate|book now|reserve|sign up|subscribe|move to trash)\b/i;
   function riskOf(t = {}) {
-    const el = t.x != null && t.y != null && !t.ref && !t.target && !t.selector ? hitDeep(t.x, t.y) : resolve(t);
+    // Coordinates aim at whatever is under them, including x/y on a surface ref (as aim() does).
+    const pt = t.x != null && t.y != null;
+    let el = pt && !t.ref && !t.target && !t.selector ? null : resolve(t);
+    if (pt && (!el || opaqueSurface(el))) el = hitDeep(+t.x, +t.y)?.el || null;
     const ctl = el?.closest?.('button,[role=button],input[type=submit],input[type=button],[role=menuitem],[role=menuitemcheckbox],[role=option],a[href]') || el;
     if (!ctl) return null;
     const role = roleOf(ctl) || tag(ctl);
@@ -2434,7 +2507,8 @@
       if (el.tagName !== 'CANVAS' && !isInteractive(el, roleOf(el)) || !visible(el)) continue;
       const r = viewRect(el);
       if (!r) continue;
-      add(`${el.tagName}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)};`);
+      // 8 px buckets: a 1 px jitter somewhere on the page shouldn't make every view stale.
+      add(`${el.tagName}:${Math.round(r.x / 8)},${Math.round(r.y / 8)},${Math.round(r.w / 8)},${Math.round(r.h / 8)};`);
       if (++n >= 100) break;
     }
     return (hash >>> 0).toString(36);
@@ -2464,6 +2538,23 @@
     const large = largest.r.w >= 320 && largest.r.h >= 200 && largest.area >= innerWidth * innerHeight * 0.25;
     const visual = (known || (large && !!shell)) && !/(^|\.)canva\.com$/.test(host);
     return { visual, reason: visual ? known ? 'known canvas application' : 'large canvas in an application shell' : 'DOM content remains useful' };
+  }
+
+  // The largest visible canvas or SVG of at least 300×200 in view, for the
+  // panel to capture once when one appears after an action (a visual task
+  // opened). key: what makes it "the same surface" (page, headings, size).
+  function surfaceAppeared() {
+    if (/(^|\.)canva\.com$|^docs\.google\.com$/.test(location.hostname)) return null;
+    let best = null;
+    for (const el of document.querySelectorAll('canvas, svg')) {
+      if (el.ownerSVGElement || !visible(el)) continue;
+      const r = viewRect(el);
+      if (!r || r.w < 300 || r.h < 200) continue;
+      if (!best || r.w * r.h > best.r.w * best.r.h) best = { el, r };
+    }
+    if (!best) return null;
+    const { el, r } = best;
+    return { key: `${location.pathname}|${visibleHeadings()}|${tag(el)}|${Math.round(r.w / 20)}x${Math.round(r.h / 20)}`, desc: describe(el) };
   }
 
   // ── Screenshot labels: a ref tag on every clickable element in view ──
@@ -2562,12 +2653,6 @@
       .mk b { position: absolute; left: -1.5px; top: -15px; padding: 0 3px; height: 14px; font: 700 11px/14px ui-monospace, Menlo, monospace;
         color: #fff; background: var(--c); border-radius: 2px; white-space: nowrap; }
       .mk.in b { top: -1.5px; }
-      .rule { position: absolute; font: 600 9px/1 ui-monospace, Menlo, monospace; color: #c2185b; text-shadow: 0 0 2px #fff, 0 0 2px #fff; }
-      .rule.x { top: 1px; transform: translateX(-50%); }
-      .rule.y { left: 1px; transform: translateY(-50%); }
-      .rule::before { content: ''; position: absolute; background: #c2185b; }
-      .rule.x::before { left: 50%; top: 10px; width: 1px; height: 5px; }
-      .rule.y::before { top: 50%; left: 100%; margin-left: 2px; width: 5px; height: 1px; }
       .ripple { position: fixed; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; pointer-events: none; box-sizing: border-box;
         border: 1.5px solid rgba(255,255,255,.85); box-shadow: 0 0 0 1px rgba(10,10,10,.45), 0 0 10px rgba(255,255,255,.3);
         animation: rip .56s cubic-bezier(.16,1,.3,1) forwards; }
@@ -2664,7 +2749,7 @@
         root.appendChild(r);
         setTimeout(() => r.remove(), 580);
       },
-      // Ref tags (plus 100px rulers on the top/left edges) drawn only for screenshots.
+      // Ref tags drawn only for screenshots.
       marks(list) {
         ensure();
         const COLORS = ['#d32f2f', '#1565c0', '#2e7d32', '#6a1b9a', '#e65100', '#00838f', '#ad1457', '#4e342e'];
@@ -2676,13 +2761,8 @@
           m.appendChild(document.createElement('b')).textContent = ref;
           f.appendChild(m);
         });
-        const tick = (cls, v, prop) => {
-          const t = document.createElement('div');
-          t.className = 'rule ' + cls; t.style[prop] = v + 'px'; t.textContent = v;
-          f.appendChild(t);
-        };
-        for (let x = 100; x < innerWidth; x += 100) tick('x', x, 'left');
-        for (let y = 100; y < innerHeight; y += 100) tick('y', y, 'top');
+        // No CSS-pixel rulers: the model aims in the image's own pixels (space:"image"
+        // + view_id), and rulers labelled in CSS pixels on a scaled image mixed units.
         marksEl.replaceChildren(f);
       },
       // Hide the glow/pill/cursor (but keep marks) while the tab is captured.
@@ -2715,7 +2795,7 @@
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf,
     dragDone: (desc, diff) => { const c = dragCheck(); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },
-    text, waitFor, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext,
+    text, waitFor, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext, changeReport, headingWait, surfaceAppeared,
     settle: (q, c) => finish(q, c),
     quiet: (q, c) => settle(q, c).then(() => true),
     capturePrep, captureDone,

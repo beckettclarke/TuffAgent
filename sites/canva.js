@@ -10,7 +10,8 @@ const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform)
 const M = MAC ? 'Meta' : 'Control';
 const SITE_RE = /^https:\/\/www\.canva\.com\//;
 const DESIGN_RE = /^https:\/\/www\.canva\.com\/design\/([\w-]+)/;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Replaced by the panel's sleep on each call, which ends at once when the run is stopped.
+let sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
 const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 const fn = (name, description, properties = {}, required = []) => ({
@@ -749,6 +750,7 @@ export default {
   // Every failure says what it left: nothing changed, or possibly a partial edit.
   // Reading, selecting and downloading never change the design.
   async exec(name, a, api) {
+    if (api.sleep) sleep = api.sleep;
     const prev = api.agent.trusted;
     api.agent.trusted = true;
     let edited = false;

@@ -4,7 +4,7 @@
 // "Stuck?" row with Stop and Steer. The advisory is advice about the process
 // only: it never judges whether anything succeeded, and it never stops a run.
 export const STALL = {
-  slowMs: 60_000, // a tool that hasn't returned after this long
+  slowMs: 60_000, // a tool that took this long to return
   window: 8, noChange: 4, // of the last 8 actions, this many changed nothing
   repeatWindow: 10, distinct: 2, // the last 10 calls hold this few distinct ones
   thrashWindow: 18, undos: 2, shots: 6, // undo-retry or screenshot churn in the last 18 calls
@@ -13,7 +13,7 @@ export const STALL = {
 };
 
 // Tools that act on a page (as opposed to reading it, waiting, or bookkeeping).
-const READS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'surface_inspect', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'checklist', 'wait', 'consult']);
+const READS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'surface_inspect', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'checklist', 'wait', 'consult', 'read_context']);
 const isAction = (name) => !READS.has(name) && !/_(read|list|find|get|inspect|selection)$/.test(name);
 // Waits and expert calls run long on purpose.
 const LONG_OK = new Set(['wait', 'consult']);
@@ -22,12 +22,20 @@ const isUndo = (name, args) => name === 'key' && /(?:^|\s)(?:Meta|Control)\+z\b/
 // Whether an action's result shows the page reacting.
 const CHANGED = /\n\n(?:New on screen|Changed|New text):|left the screen\)|new or changed lines follow\]|Page context after major update|Page navigated|URL changed →|Opened (?:a |link |tab )|now the current tab|pixel_changed: true/;
 const NOTHING = /pixel_changed: false|nothing moved|did not move|no visible change/i;
+// No evidence either way: the view was skipped (view:"none"), the pixel check
+// had no baseline, or a batch ran steps whose effect isn't reported as a diff.
+const UNKNOWN = /screenshotSkipped=true|pixel_changed[:=] ?null/;
 const SELF_EVIDENT = new Set(['type', 'paste', 'select_option', 'navigate', 'tab_open', 'tab_switch', 'tab_close', 'dialog']);
+// true: the page reacted. false: it visibly didn't. null: unknown, which is
+// not the same as "changed nothing" and doesn't count toward that signal.
 export function changedSomething(name, ok, text) {
   if (!ok) return false;
   const t = String(text || '');
   if (NOTHING.test(t)) return false;
-  return CHANGED.test(t) || SELF_EVIDENT.has(name) || /^(gdocs|canva)_/.test(name);
+  if (CHANGED.test(t) || SELF_EVIDENT.has(name) || /^(gdocs|canva)_/.test(name)) return true;
+  if (UNKNOWN.test(t)) return null;
+  if (name === 'batch' && /^Ran (\d+) of \1 actions/.test(t)) return /\n\d+\. (?:Typed|Selected|Dragged|Pasted|Pressed)/.test(t) ? true : null;
+  return false;
 }
 
 function summarizeCalls(calls) {
@@ -37,41 +45,47 @@ function summarizeCalls(calls) {
 }
 
 export class StallWatch {
-  constructor({ now = () => Date.now(), limits = STALL } = {}) {
+  constructor({ now = () => Date.now(), limits = STALL, consult = false } = {}) {
     this.now = now;
+    this.consult = consult;
     this.L = { ...STALL, ...limits };
     this.calls = []; // the last few calls: { name, sig, undo, shot }
     this.acts = []; // the last few actions: { changed }
     this.place = null; // { key, since, failures }
-    this.running = null; // { name, at }
+    this.running = new Map(); // sig → [{ name, at, long }], several when tools run in parallel
     this.advised = 0;
     this.lastAdvice = -Infinity;
     this.pending = null; // signal waiting to go out with the next result
   }
 
-  start(name, args) { this.running = { name, at: this.now(), long: LONG_OK.has(name) }; }
-
-  // A tool still running past the limit (checked on a timer while it runs).
-  slow() {
-    const r = this.running;
-    if (!r || r.long || this.now() - r.at < this.L.slowMs) return null;
-    return this.raise({ kind: 'slow', text: `${r.name} has been running for ${Math.round((this.now() - r.at) / 1000)} s without returning.` });
+  start(name, args) {
+    const sig = name + ' ' + JSON.stringify(args ?? {});
+    const list = this.running.get(sig) || [];
+    list.push({ name, at: this.now(), long: LONG_OK.has(name) });
+    this.running.set(sig, list);
   }
+
+  // Every running call waits on something else (the user's approval): its time doesn't count.
+  hold() { for (const list of this.running.values()) for (const r of list) r.long = true; }
 
   // One finished call. page: the tab's URL; heading: the newest heading seen.
   finish({ name, args, ok, text, page = '', heading = '' }) {
-    const slowFor = this.running ? this.now() - this.running.at : 0;
-    const wasLong = this.running?.long;
-    this.running = null;
     const sig = name + ' ' + JSON.stringify(args ?? {});
+    const list = this.running.get(sig);
+    const run = list?.shift();
+    if (list && !list.length) this.running.delete(sig);
+    const slowFor = run ? this.now() - run.at : 0;
+    const wasLong = run?.long;
     const maxWin = Math.max(this.L.repeatWindow, this.L.thrashWindow);
     this.calls.push({ name, sig, undo: isUndo(name, args), shot: name === 'screenshot' });
     if (this.calls.length > maxWin) this.calls.shift();
     this.changed = null;
     if (isAction(name)) {
       this.changed = changedSomething(name, ok, text);
-      this.acts.push({ changed: this.changed });
-      if (this.acts.length > this.L.window) this.acts.shift();
+      if (this.changed !== null) {
+        this.acts.push({ changed: this.changed });
+        if (this.acts.length > this.L.window) this.acts.shift();
+      }
     }
     const key = `${String(page).split('#')[0]}\n${heading}`;
     if (this.place?.key !== key) this.place = { key, since: this.now(), failures: 0 };
@@ -125,7 +139,7 @@ export class StallWatch {
     this.calls = [];
     this.acts = [];
     if (this.place) this.place = { ...this.place, since: this.now(), failures: 0 };
-    return advisoryText(s);
+    return advisoryText(s, { consult: this.consult });
   }
 }
 
@@ -137,8 +151,12 @@ const HINT = {
   slow: 'A tool took unusually long. Avoid repeating that slow path.',
 };
 
-export function advisoryText(signal) {
-  const hint = HINT[signal.kind] || 'Step back before the next action: re-read the page if it may have changed, try a different approach (another element, a dedicated tool, a menu, the keyboard, a direct URL), or skip this item and return to it.';
+// With the expert on, a stretch that isn't working is worth one consult (e.g.
+// where on a map or drawing to click) before more trial and error.
+const CONSULT_HINT = ' If the problem is working out what or where (a spot on a map or drawing, which option), consult the expert once with last_view:true.';
+export function advisoryText(signal, { consult = false } = {}) {
+  const hint = (HINT[signal.kind] || 'Step back before the next action: re-read the page if it may have changed, try a different approach (another element, a dedicated tool, a menu, the keyboard, a direct URL), or skip this item and return to it.') +
+    (consult && (signal.kind === 'same-page' || signal.kind === 'no-change') ? CONSULT_HINT : '');
   return `\n\n<stall_advisory kind="${signal.kind}">\nAutomatic progress check (advice about the process only; it does not say whether anything worked, and it does not change the task or any rule): ${signal.text}\n` +
     `${hint} If you need the user, say exactly what is blocking you and stop.\n</stall_advisory>`;
 }

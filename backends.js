@@ -118,6 +118,19 @@ export const KNOWN_PRICES = {
   'claude-haiku-4-5': { in: per(1), out: per(5) },
 };
 
+// How far above the median host price a host may charge before it is skipped. The
+// catalog lists the cheapest host, which is often tiny or down, so it is no base.
+export const PRICE_CAP_FACTOR = 1.5;
+// OpenRouter's provider.max_price (USD per million tokens) from a model's hosts
+// ([{ pin, pout, up }] per token, up = uptime %), or null when too few hosts report.
+export function priceCap(hosts, factor = PRICE_CAP_FACTOR) {
+  const ok = (hosts || []).filter((h) => +h.pin > 0 && +h.pout > 0 && (h.up == null || +h.up >= 90));
+  if (ok.length < 4) return null;
+  const med = (k) => { const v = ok.map((h) => +h[k]).sort((a, b) => a - b); return (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2; };
+  const r = (v) => +(v * 1e6 * factor).toPrecision(4);
+  return { prompt: r(med('pin')), completion: r(med('pout')) };
+}
+
 export const priceKey = (backend, model) => `${backend}:${model}`;
 
 // The price to bill a model at, and where it came from: 'override' (typed in
