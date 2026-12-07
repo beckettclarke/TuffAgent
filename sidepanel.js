@@ -13,6 +13,7 @@ import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from './rules.
 import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
 import { StallWatch } from './stall.js';
 import { validateFile, activeFiles, filesBlock, fileSummary, readStub, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from './context.js';
+import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from './outputs.js';
 import { validateNote, memoryFor, hostOfUrl, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
 import { reasoningEffort, escalateReasoning, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, trimCutoffs, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
 
@@ -44,7 +45,7 @@ const RETRIES = 5;
 // several in a row: browser lookups, and reads of the page (a research round
 // that reads, greps and finds would otherwise run them one after another).
 // Captures stay in order: a capture draws its ref tags on the page first.
-const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'read_context', 'read_page', 'get_text', 'find']);
+const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'read_context', 'read_page', 'get_text', 'find', 'output_file']);
 // Always listed first in the model picker.
 const PINNED = ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-1017', 'anthropic/claude-haiku-5.5', 'openai/gpt-6-luna'];
 const FEATURED = ['anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'openai/gpt-5.6-terra', 'google/gemini-3.8-flash', 'x-ai/grok-4.7', 'moonshotai/kimi-k3', 'qwen/qwen3.8-flash'];
@@ -643,6 +644,25 @@ class Turn {
     return api;
   }
 
+  outputs(files, { silent = false } = {}) {
+    if (!Array.isArray(files) || !files.length) return;
+    const wrap = el('div', 'outputs');
+    if (silent) wrap.style.animation = 'none';
+    if (files.length > 1) {
+      const bar = el('div', 'out-bar', `<span>${files.length} output files</span><button type="button" class="btn ghost sm out-all">${fa('download')}<span>Download all</span></button>`);
+      bar.querySelector('.out-all').onclick = (e) => {
+        const btn = e.currentTarget;
+        files.forEach((f, idx) => setTimeout(() => downloadFile(f), idx * 120));
+        flashSaved(btn, 'Saved all', 'Download all');
+      };
+      wrap.appendChild(bar);
+    }
+    for (const f of files) wrap.appendChild(renderOutputCard(f));
+    this.root.appendChild(wrap);
+    if (!silent) field.at(wrap, 'done');
+    follow();
+  }
+
   meta({ steps, ms, cost, tokens, est, consult, perf, providers, version }) {
     const parts = [];
     if (steps) parts.push(`${steps} step${steps === 1 ? '' : 's'}`);
@@ -719,8 +739,11 @@ function replay() {
       try { args = JSON.parse(tc.function.arguments || '{}'); } catch {}
       const st = turn.step(tc.function.name, r?._label || preLabel(tc.function.name, args));
       st.el.style.animation = 'none';
-      st.done(r?._ok !== false, { label: r?._label, args, result: r?.content, ms: r?._ms });
+      const stepArgs = tc.function.name === 'output_file' && typeof args?.content === 'string' && args.content.length > 600
+        ? { ...args, content: args.content.slice(0, 600) + `\n…(${args.content.length} chars)` } : args;
+      st.done(r?._ok !== false, { label: r?._label, args: stepArgs, result: r?.content, ms: r?._ms });
     }
+    if (m._outputs?.length) turn.outputs(m._outputs, { silent: true });
     if (m._meta) turn.meta(m._meta);
   }
   setEmpty();
@@ -957,6 +980,7 @@ async function run() {
   const t0 = performance.now(), logStart = chatLog.length;
   liveTotals(true);
   let steps = 0, cost = 0, tokens = 0, estimated = false, lastAssistant = null, hitLimit = true, stopped = false;
+  let turnOutputs = [];
   const runUsage = { input: 0, cached: 0, output: 0, reasoning: 0 };
   let perf;
   const providers = {};
@@ -1076,6 +1100,11 @@ async function run() {
         messages.push({ role: 'user', _display: said, _steer: true,
           content: said + rulesBlock(chatRules) + '\n\n<context>Sent while you were working. Adjust to it from your next action; where it conflicts with the earlier request, it wins.</context>' });
         log('steer', { round: i, chars: said.length, messages: count });
+        if (turnOutputs.length) {
+          turn.outputs(turnOutputs);
+          if (lastAssistant) lastAssistant._outputs = turnOutputs;
+          turnOutputs = [];
+        }
         userBubble(said);
         turn = new Turn();
         follow(true);
@@ -1132,14 +1161,14 @@ async function run() {
         activity.set('act', preLabel(name, args || {}), icon(name, args || {}));
         agent.label = pageLabel(name, args || {});
         const s0 = performance.now();
-        let content, label, ok = true, image, imageText, metrics, preview, ctxName;
+        let content, label, ok = true, image, imageText, metrics, preview, ctxName, outputFile;
         try {
           if (!args) {
             throw new Error(`Invalid JSON arguments: ${tc.function.arguments?.slice(0, 200)}` +
               (cutOff ? ' — your response hit the output token limit mid-call. Send long content in smaller pieces.' : ''));
           }
           const r = await exec(name, args, { onProgress: (p) => sv.stream?.(p), view: viewSlot(k) });
-          content = r.text; label = r.label; image = r.image; imageText = r.imageText; metrics = r.metrics; preview = r.preview; ctxName = r.context;
+          content = r.text; label = r.label; image = r.image; imageText = r.imageText; metrics = r.metrics; preview = r.preview; ctxName = r.context; outputFile = r.outputFile;
         } catch (e) {
           // A confirm or prompt the action opened: not a failure, but the page is
           // frozen until it is answered, so the rest of the plan waits too.
@@ -1153,8 +1182,11 @@ async function run() {
         const ms = performance.now() - s0;
         // The expert's bill, kept apart from the main model's, shows up as soon as it lands.
         if (name === 'consult' && consultCfg && live) { live.consult = { ...consultCfg.stats }; paintTotals(); }
+        if (ok && outputFile) turnOutputs = mergeOutputs(turnOutputs, outputFile);
         // The step shows the clean capture; the model gets the one with coordinate aids.
-        sv.done(ok, { label, args, result: content, ms, image: preview || image });
+        const stepArgs = name === 'output_file' && typeof args?.content === 'string' && args.content.length > 600
+          ? { ...args, content: args.content.slice(0, 600) + `\n…(${args.content.length} chars)` } : args;
+        sv.done(ok, { label, args: stepArgs, result: content, ms, image: preview || image });
         if (!--acting) activity.set('wait', waitingOn());
         // Same call, same result, again: the model is stuck in a loop. Say so (to the
         // model only) so it changes approach instead of burning rounds.
@@ -1191,8 +1223,11 @@ async function run() {
         const stall = watch.finish({ name, args, ok, text: content, page: tab?.url, heading: lastHeading });
         const advice = watch.advice();
         if (advice) { said += advice; log('stall', { kind: stall?.kind || 'slow', round: steps }); }
+        const logArgs = name === 'output_file' && typeof args?.content === 'string' && args.content.length > 1000
+          ? { ...args, content: `[${args.content.length} chars]` } : (args ?? tc.function.arguments);
         log('tool', {
-          name, args: args ?? tc.function.arguments, ok, ms: Math.round(ms), label, url: tab?.url, ...metrics,
+          name, args: logArgs, ok, ms: Math.round(ms), label, url: tab?.url, ...metrics,
+          ...(outputFile ? { output: { name: outputFile.name, kind: outputFile.kind, mime: outputFile.mime, bytes: outputFile.bytes, ...(outputFile.width ? { width: outputFile.width, height: outputFile.height } : {}) } } : {}),
           // A context file is the user's own writing: the log notes it, not its text.
           result: ctxName ? `[context file "${ctxName}", ${content.length} chars]` : content.length > 4000 ? content.slice(0, 4000) + `…[${content.length} chars]` : content,
         });
@@ -1228,6 +1263,7 @@ async function run() {
         const partial = err?.partial || { role: 'assistant', content: '' };
         partial.tool_calls = calls.slice(0, started);
         view.finish(partial);
+        lastAssistant = partial;
         messages.push(partial, ...results.slice(0, started));
         if (images.length) messages.push(imageTurn());
       };
@@ -1442,6 +1478,11 @@ async function run() {
     activity.stop();
     updateSend();
     const meta = { version: VERSION, steps, ms: performance.now() - t0, cost, tokens, est: estimated || undefined, consult: consult || undefined, perf, providers: Object.keys(providers).length ? providers : undefined };
+    if (turnOutputs.length) {
+      turn.outputs(turnOutputs);
+      if (lastAssistant) lastAssistant._outputs = turnOutputs;
+      turnOutputs = [];
+    }
     turn.meta(meta);
     recordStats({ ...meta, usage: runUsage });
     field.at($('#composer'), stopped ? 'ok' : 'done');
@@ -1710,7 +1751,9 @@ document.querySelectorAll('.sugg').forEach((b) => { b.onclick = () => send(b.dat
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (document.querySelector('.sheet.show')) closeSheets();
+    const lb = document.querySelector('.lightbox');
+    if (lb) lb.remove();
+    else if (document.querySelector('.sheet.show')) closeSheets();
     else if (running) stop();
   }
   if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); newChat(); }
@@ -2280,6 +2323,133 @@ function download(name, data) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+function downloadFile(file) {
+  const url = URL.createObjectURL(outputBlob(file));
+  const a = el('a');
+  a.href = url; a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function flashSaved(btn, doneText = 'Saved', idleText = 'Download') {
+  btn.classList.add('done');
+  btn.innerHTML = `${fa('check')}<span>${esc(doneText)}</span>`;
+  field.at(btn, 'ok');
+  clearTimeout(btn._t);
+  btn._t = setTimeout(() => {
+    btn.classList.remove('done');
+    btn.innerHTML = `${fa('download')}<span>${esc(idleText)}</span>`;
+  }, 1500);
+}
+
+function openLightbox(file) {
+  document.querySelector('.lightbox')?.remove();
+  const lb = el('div', 'lightbox');
+  lb.setAttribute('role', 'dialog');
+  lb.setAttribute('aria-modal', 'true');
+  lb.setAttribute('aria-label', file.name);
+  const sub = `${file.width && file.height ? `${file.width}×${file.height} · ` : ''}${fileExtLabel(file.name, file.mime)} · ${formatBytes(file.bytes)}`;
+  lb.innerHTML = `<div class="lb-top"><div class="lb-id"><b></b><small></small></div>
+    <div class="lb-acts"><button type="button" class="btn ghost sm out-dl">${fa('download')}<span>Download</span></button>
+    <button type="button" class="icon-btn lb-close" title="Close (Esc)" aria-label="Close">${fa('xmark')}</button></div></div>
+    <div class="lb-stage"><img alt=""></div>`;
+  lb.querySelector('.lb-id b').textContent = file.name;
+  lb.querySelector('.lb-id small').textContent = sub;
+  const img = lb.querySelector('img');
+  img.src = file.dataUrl;
+  img.alt = file.description || file.name;
+  lb.querySelector('.out-dl').onclick = (e) => { downloadFile(file); flashSaved(e.currentTarget); };
+  lb.querySelector('.lb-close').onclick = () => lb.remove();
+  lb.querySelector('.lb-stage').onclick = (e) => { if (e.target === e.currentTarget) lb.remove(); };
+  document.body.appendChild(lb);
+}
+
+function renderOutputCard(file) {
+  const card = el('div', `out-card ${file.kind === 'image' ? 'out-img' : 'out-text'}`);
+  const ext = fileExtLabel(file.name, file.mime);
+  if (file.kind === 'image') {
+    const shotBtn = el('button', 'out-shot-btn', `<img class="out-shot" alt=""><span class="out-zoom" aria-hidden="true">${fa('expand')}</span>`);
+    shotBtn.type = 'button';
+    shotBtn.title = 'View full size';
+    const img = shotBtn.querySelector('img');
+    img.src = file.dataUrl;
+    img.alt = file.description || file.name;
+    shotBtn.onclick = () => openLightbox(file);
+    card.appendChild(shotBtn);
+
+    const head = el('div', 'out-head', `<span class="out-ic">${fa('image')}</span>
+      <div class="out-info"><div class="out-name"></div><div class="out-meta"></div></div>
+      <div class="out-acts"><button type="button" class="btn ghost sm out-dl">${fa('download')}<span>Download</span></button></div>`);
+    head.querySelector('.out-name').textContent = file.name;
+    head.querySelector('.out-name').title = file.name;
+    const dims = file.width && file.height ? `${file.width}×${file.height} · ` : '';
+    head.querySelector('.out-meta').textContent = `${dims}${ext} · ${formatBytes(file.bytes)}`;
+    head.querySelector('.out-dl').onclick = (e) => { downloadFile(file); flashSaved(e.currentTarget); };
+    card.appendChild(head);
+    if (file.description) {
+      const desc = el('div', 'out-desc');
+      desc.textContent = file.description;
+      card.appendChild(desc);
+    }
+    return card;
+  }
+
+  const head = el('div', 'out-head', `<button type="button" class="out-toggle" aria-expanded="false">
+      <span class="out-ic">${fa(outputIcon(file))}</span>
+      <div class="out-info"><div class="out-name"></div><div class="out-meta"></div></div>
+    </button>
+    <div class="out-acts">
+      <button type="button" class="out-act out-eye" title="Preview" aria-label="Preview" aria-expanded="false">${fa('eye')}</button>
+      <button type="button" class="out-act out-cp" title="Copy contents" aria-label="Copy contents">${fa('copy')}</button>
+      <button type="button" class="btn ghost sm out-dl">${fa('download')}<span>Download</span></button>
+    </div>`);
+  head.querySelector('.out-name').textContent = file.name;
+  head.querySelector('.out-name').title = file.name;
+  const linesText = file.lines ? ` · ${file.lines.toLocaleString()} line${file.lines === 1 ? '' : 's'}` : '';
+  head.querySelector('.out-meta').textContent = `${ext} · ${formatBytes(file.bytes)}${linesText}`;
+  card.appendChild(head);
+  if (file.description) {
+    const desc = el('div', 'out-desc');
+    desc.textContent = file.description;
+    card.appendChild(desc);
+  }
+  const drawer = el('div', 'out-preview', '<div></div>');
+  card.appendChild(drawer);
+  let rendered = false;
+  const togglePreview = () => {
+    const open = card.classList.toggle('open');
+    head.querySelector('.out-toggle').setAttribute('aria-expanded', String(open));
+    head.querySelector('.out-eye').setAttribute('aria-expanded', String(open));
+    if (open && !rendered) {
+      rendered = true;
+      const body = drawer.firstElementChild;
+      const raw = String(file.content ?? '');
+      const clipped = raw.length > OUTPUT_PREVIEW_CHARS;
+      const pre = el('pre');
+      pre.textContent = clipped ? raw.slice(0, OUTPUT_PREVIEW_CHARS) + '\n…' : raw;
+      body.appendChild(pre);
+      if (clipped) {
+        const note = el('div', 'out-clip');
+        note.textContent = `Showing first ${OUTPUT_PREVIEW_CHARS.toLocaleString()} of ${raw.length.toLocaleString()} chars — full file included in download.`;
+        body.appendChild(note);
+      }
+    }
+  };
+  head.querySelector('.out-toggle').onclick = togglePreview;
+  head.querySelector('.out-eye').onclick = togglePreview;
+  head.querySelector('.out-cp').onclick = async (e) => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(String(file.content ?? '')); } catch { toast('Couldn’t copy'); return; }
+    b.classList.add('done');
+    b.innerHTML = fa('check');
+    field.at(b, 'ok');
+    clearTimeout(b._t);
+    b._t = setTimeout(() => { b.classList.remove('done'); b.innerHTML = fa('copy'); }, 1400);
+  };
+  head.querySelector('.out-dl').onclick = (e) => { downloadFile(file); flashSaved(e.currentTarget); };
+  return card;
+}
+
 async function exportChats(ids) {
   if (ids.includes(chatId)) await saveThread();
   const keys = ids.map((id) => 'chat:' + id);
@@ -2298,7 +2468,11 @@ async function exportChats(ids) {
     settings,
     systemPrompt: systemPrompt(),
     tools: [...TOOLS, ...PACKS.flatMap((p) => p.tools)].map((t) => t.function.name),
-    chats: chats.map(({ messages: msgs, log: lg, ...meta }) => ({ ...meta, log: lg || [], messages: msgs })),
+    chats: chats.map(({ messages: msgs, log: lg, ...meta }) => ({
+      ...meta,
+      log: lg || [],
+      messages: (msgs || []).map((m) => (m._outputs ? { ...m, _outputs: slimOutputsForExport(m._outputs) } : m)),
+    })),
   });
   toast(ids.length === 1 ? 'Log exported' : `Exported ${chats.length} chats`);
 }

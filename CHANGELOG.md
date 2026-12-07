@@ -2,6 +2,17 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.19.0 (2026-12-06)
+
+### Agent behaviour
+- **New `output_file` tool** (`tools.js`, `outputs.js`): lets the agent create downloadable text/data files (`.md`, `.txt`, `.json`, `.csv`, `.html`, `.svg`, etc., up to 500k characters) when the user asks for one. Runs in parallel (`PARALLEL`), works in Confined mode and on non-vision models, and is treated as non-page-mutating in `stall.js`.
+- **`screenshot` gains `save_as`, `description`, and image-space `region` support** (`tools.js`, `visual.js`): passing `save_as` (e.g. `"chart.png"`) captures a clean full-resolution PNG (or JPEG/WebP by extension) with no ref tags or click rings for the user to download, while still returning a verification view to the model. Passing `region` with `view_id` maps image-pixel crop boxes through the view's scale (`mapRegion`). Reusing a filename in the same turn replaces the earlier file.
+- **System prompt: output-file guidance** (`prompt.js`, +234 characters with vision / +153 without; prompt budget in tests 17,550 → 17,800): instructs the agent to use `output_file` or `screenshot` with `save_as` only when the user asks for a downloadable file or screenshot.
+
+### Added
+- Output file cards at the end of a turn (`sidepanel.js`, `sidepanel.css`): text/data files show an expandable preview, copy button and Download button; saved screenshots show a full-color preview (click to open full-size lightbox) and Download button; multiple files add a Download all button. Saved output files persist in chat history and replay on reload (debug log exports keep metadata without raw image base64).
+- Unit tests for `outputs.js`, `output_file`, `screenshot` `save_as` + `mapRegion`, stall handling, and prompt coverage.
+
 ## 1.18.1 (2026-12-06)
 
 Fixes a regression from 1.17.0, found in the 1.17.0 Medium export: 01:57, 40 rounds, 7/7, of which the flowchart took 13 rounds.

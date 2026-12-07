@@ -6,8 +6,9 @@ import { mdToHtml, htmlToText } from './docmd.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { consultTool, runConsult } from './consult.js';
 import { findFile, readText } from './context.js';
+import { validateTextOutput, normalizeImageFilename, formatBytes } from './outputs.js';
 import { planBatch, batchRefs, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from './batch.js';
-import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, skippedView, validateRegion, captureOutputSize } from './visual.js';
+import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, captureOutputSize } from './visual.js';
 
 // Mirrors RISKY in content.js, for labels the panel sees directly (menu paths).
 const RISKY = /\b(submit|send|pay|pay now|purchase|buy|buy now|place (?:your )?order|check ?out|complete (?:order|purchase|payment)|confirm (?:order|purchase|payment|transfer|deletion)|delete|remove|discard|erase|destroy|empty trash|unsubscribe|cancel (?:subscription|order|account|membership)|close account|publish|post|tweet|reply|share|transfer|withdraw|donate|book now|reserve|sign up|subscribe|move to trash)\b/i;
@@ -1005,6 +1006,7 @@ const ALIAS = {
   extract_content: 'get_text', get_page_text: 'get_text', read_text: 'get_text', snapshot: 'read_page', get_page: 'read_page',
   page_snapshot: 'read_page', execute_js: 'run_js', evaluate: 'run_js', javascript: 'run_js', take_screenshot: 'screenshot',
   select_dropdown_option: 'select_option', scroll_page: 'scroll', go_back: 'navigate', scroll_down: 'scroll', scroll_up: 'scroll',
+  create_file: 'output_file', write_file: 'output_file', save_file: 'output_file', export_file: 'output_file',
 };
 // "12", 12, "[e12]", "ref=e12" → "e12".
 const normRef = (v) => {
@@ -1020,7 +1022,7 @@ const blank = (v) => v == null || (typeof v === 'string' && !v.trim());
 const zero = (v) => v == null || v === '' || (Number.isFinite(+v) && +v === 0);
 const COORD_KEYS = ['x', 'y', 'start_x', 'start_y', 'from_x', 'from_y', 'to_x', 'to_y', 'dx', 'dy', 'to_dx', 'to_dy', 'points', 'paths', 'region'];
 function stripPlaceholders(name, a) {
-  for (const k of ['ref', 'target', 'near', 'selector', 'to_ref', 'to_target', 'to_near', 'element', 'element_ref', 'ref_id', 'space', 'view', 'modifiers', 'where', 'to_position']) {
+  for (const k of ['ref', 'target', 'near', 'selector', 'to_ref', 'to_target', 'to_near', 'element', 'element_ref', 'ref_id', 'space', 'view', 'modifiers', 'where', 'to_position', 'save_as', 'description', 'mime_type']) {
     if (k in a && blank(a[k])) delete a[k];
   }
   for (const k of ['view_id', 'nth']) if (k in a && zero(a[k])) delete a[k];
@@ -1049,7 +1051,7 @@ export function normalize(name, a) {
   if (name === 'scroll_down' || name === 'scroll_up') a.direction ??= name.slice(7);
   name = ALIAS[name] || name;
   stripPlaceholders(name, a);
-  if (name !== 'bookmarks' && name !== 'checklist') {
+  if (name !== 'bookmarks' && name !== 'checklist' && name !== 'output_file') {
     a.ref ??= a.element ?? a.element_ref ?? a.ref_id ?? a.index;
     if (a.ref != null) a.ref = normRef(a.ref);
     if (a.to_ref != null) a.to_ref = normRef(a.to_ref);
@@ -1077,6 +1079,7 @@ export function normalize(name, a) {
     delete a.text; delete a.query;
   }
   if (name === 'screenshot') {
+    if (a.save_as == null && a.filename != null && !blank(a.filename)) a.save_as = a.filename;
     for (const k of ['ref', 'target', 'selector']) {
       if (typeof a[k] === 'string' && !a[k].trim()) delete a[k];
     }
@@ -1084,6 +1087,11 @@ export function normalize(name, a) {
       a.ref = a.target.trim();
       delete a.target;
     }
+  }
+  if (name === 'output_file') {
+    a.filename ??= a.name ?? a.file ?? a.path;
+    a.content ??= a.text ?? a.data ?? a.body;
+    a.mime_type ??= a.mime ?? a.type;
   }
   if (name === 'type') a.text ??= a.value ?? a.content ?? a.input;
   if (name === 'navigate' || name === 'tab_open') a.url ??= a.href ?? a.link;
@@ -1297,6 +1305,7 @@ export async function captureView(tabId, a = {}) {
   const id = tabId ?? await resolveTab(a);
   const detail = DETAIL[a.detail] ? a.detail : 'normal';
   const spec = DETAIL[detail];
+  const saveSpec = a.save_as ? normalizeImageFilename(a.save_as) : null;
   const tab = await chrome.tabs.get(id);
   if (!tab.active && CAN_DEBUG) await ready(id);
   const prep = await cs(id, 'capturePrep', { labels: a.labels !== false });
@@ -1309,23 +1318,27 @@ export async function captureView(tabId, a = {}) {
     if (!(w > 0 && h > 0)) throw new Error('The requested surface is outside the capturable viewport.');
     crop = { x, y, w, h };
   }
+  const rawFormat = saveSpec ? (saveSpec.format === 'jpeg' ? 'jpeg' : 'png') : 'jpeg';
+  const rawQuality = saveSpec ? 95 : spec.quality;
+  const capOpts = rawFormat === 'png' ? { format: 'png' } : { format: 'jpeg', quality: rawQuality };
+  const cdpOpts = rawFormat === 'png' ? { format: 'png', fromSurface: true } : { format: 'jpeg', quality: rawQuality, fromSurface: true };
   let raw;
   const c0 = performance.now();
   try {
     if (!tab.active) {
       if (CAN_DEBUG) {
-        const shot = await cdp(id, 'Page.captureScreenshot', { format: 'jpeg', quality: spec.quality, fromSurface: true });
-        raw = `data:image/jpeg;base64,${shot.data}`;
+        const shot = await cdp(id, 'Page.captureScreenshot', cdpOpts);
+        raw = `data:image/${rawFormat};base64,${shot.data}`;
       } else {
         if (typeof chrome.tabs.captureTab !== 'function') throw new Error('This browser cannot capture an inactive tab without changing focus.');
-        raw = await chrome.tabs.captureTab(id, { format: 'jpeg', quality: spec.quality });
+        raw = await chrome.tabs.captureTab(id, capOpts);
       }
     } else {
-      try { raw = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: spec.quality }); }
+      try { raw = await chrome.tabs.captureVisibleTab(tab.windowId, capOpts); }
       catch (e) {
         if (!CAN_DEBUG) throw e;
-        const shot = await cdp(id, 'Page.captureScreenshot', { format: 'jpeg', quality: spec.quality, fromSurface: true });
-        raw = `data:image/jpeg;base64,${shot.data}`;
+        const shot = await cdp(id, 'Page.captureScreenshot', cdpOpts);
+        raw = `data:image/${rawFormat};base64,${shot.data}`;
       }
     }
   } finally { await cs(id, 'captureDone').catch(() => {}); }
@@ -1335,6 +1348,27 @@ export async function captureView(tabId, a = {}) {
   const origin = crop || { x: 0, y: 0, w: vp.w || bmp.width, h: vp.h || bmp.height };
   const rx = origin.x * bmp.width / vp.w, ry = origin.y * bmp.height / vp.h;
   const rw = origin.w * bmp.width / vp.w, rh = origin.h * bmp.height / vp.h;
+  let outputFile = null;
+  if (saveSpec) {
+    let ow = Math.max(1, Math.round(rw)), oh = Math.max(1, Math.round(rh));
+    const maxEdge = 4096;
+    if (Math.max(ow, oh) > maxEdge) {
+      const k = maxEdge / Math.max(ow, oh);
+      ow = Math.max(1, Math.round(ow * k));
+      oh = Math.max(1, Math.round(oh * k));
+    }
+    const outCanvas = new OffscreenCanvas(ow, oh);
+    const outCtx = outCanvas.getContext('2d');
+    outCtx.drawImage(bmp, rx, ry, rw, rh, 0, 0, ow, oh);
+    const outBlob = await outCanvas.convertToBlob({ type: saveSpec.mime, ...(saveSpec.format === 'png' ? {} : { quality: 0.92 }) });
+    const outDataUrl = await blobToDataURL(outBlob);
+    const desc = a.description != null ? String(a.description).trim().slice(0, 200) : '';
+    outputFile = {
+      kind: 'image', name: saveSpec.name, mime: outBlob.type || saveSpec.mime,
+      dataUrl: outDataUrl, bytes: outBlob.size, width: ow, height: oh,
+      ...(desc ? { description: desc } : {}),
+    };
+  }
   const { w, h } = captureOutputSize(rw, rh, { originW: origin.w, specWidth: spec.width, detail, cropped: !!crop });
   const canvas = new OffscreenCanvas(w, h);
   const ctx = canvas.getContext('2d');
@@ -1349,7 +1383,7 @@ export async function captureView(tabId, a = {}) {
   // register:false (the expert's attachments) leaves the agent's views, click
   // rings and snapshot deltas exactly as they were.
   const register = a.register !== false;
-  const last = register ? lastClicks.get(id) : null;
+  const last = register && !saveSpec ? lastClicks.get(id) : null;
   const url = prep.url || tab.url || '';
   const points = last && last.url === url && Math.abs((last.scroll?.x || 0) - prep.scroll.x) < 1 && Math.abs((last.scroll?.y || 0) - prep.scroll.y) < 1 ? last.points : [];
   if (last) lastClicks.delete(id);
@@ -1363,9 +1397,10 @@ export async function captureView(tabId, a = {}) {
   const encodeMs = performance.now() - e0;
   const info = { tabId: id, url, documentId: prep.documentId, layout: prep.layout,
     viewport: vp, scroll: prep.scroll, width: w, height: h, scale, origin: crop ? { x: origin.x, y: origin.y } : null };
-  if (!register) return { image, view: info, metrics: { view_mode: detail, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) } };
+  if (!register) return { image, view: info, metrics: { view_mode: detail, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) }, ...(outputFile ? { outputFile } : {}) };
   const entry = views.add(info, clean);
   const cropText = crop ? ` Crop origin (${crop.x}, ${crop.y}), ${crop.w}×${crop.h} CSS pixels.` : '';
+  const savedLead = outputFile ? `Saved screenshot "${outputFile.name}" (${outputFile.width}×${outputFile.height}, ${formatBytes(outputFile.bytes)}) — it will be presented to the user with a download button at the end of your reply.\n` : '';
   const head = `${a.initial ? 'Initial visual page context' : crop ? 'Area screenshot' : 'Screenshot'} of ${tab.title} — view_id ${entry.view_id}; ${w}×${h} image, ${vp.w}×${vp.h} CSS viewport, DPR ${vp.dpr}; scroll (${Math.round(prep.scroll.x)}, ${Math.round(prep.scroll.y)}).${cropText} ` +
     `Pass space:"image", view_id:${entry.view_id} to aim by pixel x/y directly on this image (no manual scaling).`;
   // Ring positions in this image's pixels, the unit the model aims in.
@@ -1374,10 +1409,11 @@ export async function captureView(tabId, a = {}) {
   return {
     // deltas:false when the legend won't reach the model (a refusal's fresh view), so
     // later legends never say "unchanged since" a view it didn't see.
-    text: `${head}${aids}${prep.legend && a.deltas !== false ? `\nTagged elements:\n${await deltaSnapshot(id, 'legend', prep.legend, a.ordinal != null ? { ordinal: a.ordinal } : {})}` : ''}`,
+    text: `${savedLead}${head}${aids}${prep.legend && a.deltas !== false ? `\nTagged elements:\n${await deltaSnapshot(id, 'legend', prep.legend, a.ordinal != null ? { ordinal: a.ordinal } : {})}` : ''}`,
     image, imageText: head, view: entry, view_id: entry.view_id,
     metrics: { view_mode: detail, view_id: entry.view_id, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) },
-    label: `Captured view ${entry.view_id}`,
+    label: outputFile ? `Saved ${outputFile.name} (${outputFile.width}×${outputFile.height})` : `Captured view ${entry.view_id}`,
+    ...(outputFile ? { outputFile, preview: outputFile.dataUrl } : {}),
   };
 }
 
@@ -1762,12 +1798,22 @@ export const TOOLS = [
   }),
   fn('hover', 'Hover an element (menus, tooltips).', { ...aimBy, x: { type: 'number' }, y: { type: 'number' }, tab_id: tabId }),
   fn('select_option', 'Choose an option in a native <select> (ref/target is the select or its label).', { ...aimBy, value: { type: 'string', description: 'Option value or label' }, tab_id: tabId }, ['value']),
-  fn('screenshot', 'Capture the viewport or a zoomed-in area screenshot (without modifying the page). Pass region:[x,y,w,h] (CSS viewport box) or ref/target/selector to crop and zoom cleanly into a small region, map label, or canvas detail. detail fast = 640px/JPEG-50 for checks, normal = 1440px for aiming (default), high = up to 2048px for tiny details. Do not repeat after an action that returned a full view.', {
-    labels: { type: 'boolean', description: 'Ref tags (default true for full viewport, false for cropped area)' },
+  fn('screenshot', 'Capture the viewport or a zoomed-in area screenshot (without modifying the page). Pass region:[x,y,w,h] (CSS viewport box, or image pixels with view_id) or ref/target/selector to crop cleanly into a region, chart, or element. Pass save_as:"name.png" to save a clean full-resolution screenshot (no ref labels) and present it to the user with a download button at the end of your reply. detail fast = 640px/JPEG-50 for checks, normal = 1440px for aiming (default), high = up to 2048px for tiny details. Do not repeat after an action that returned a full view.', {
+    description: { type: 'string', description: 'With save_as: optional short caption shown on the screenshot card' },
     detail: { type: 'string', enum: ['fast', 'normal', 'high'] },
-    region: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4, description: 'Optional [x, y, w, h] CSS viewport box to crop and zoom into' },
+    labels: { type: 'boolean', description: 'Ref tags (default true for full viewport, false for cropped area or save_as)' },
+    region: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4, description: 'Optional [x, y, w, h] viewport box (CSS px, or image px with view_id) to crop' },
+    save_as: { type: 'string', description: 'Filename (e.g. "chart.png") to save a clean screenshot for the user with a download button' },
+    space: { type: 'string', enum: ['css', 'image'], description: 'With region: css or image (default image when view_id is set)' },
+    view_id: { type: 'integer', description: 'With region: measured screenshot view_id' },
     ...aimBy, selector: { type: 'string' }, tab_id: tabId,
   }),
+  fn('output_file', 'Create a downloadable text or data file (.md, .txt, .json, .csv, .html, .svg, etc.) to present to the user with a preview and download button at the end of your reply. Reusing a filename replaces the earlier file in this turn. For screenshots to download, use screenshot with save_as.', {
+    content: { type: 'string', description: 'Full text contents of the file' },
+    description: { type: 'string', description: 'Optional short caption shown on the file card' },
+    filename: { type: 'string', description: 'File name with extension, e.g. "report.md", "data.json", "table.csv"' },
+    mime_type: { type: 'string', description: 'Optional MIME type override (inferred from extension by default)' },
+  }, ['content', 'filename']),
   fn('surface_inspect', 'Inspect one visible canvas or labelled SVG without exploratory run_js. info returns exact CSS viewport mapping, canvas top colors, and SVG groups/texts/shapes/paths with CSS centers (css.cx/cy). components returns shape_counts, by_color breakdown (rgb + per-shape counts; touching shapes are flagged as "compound"), and classified components. scan finds row/column pixel runs. Pass region:[x,y,w,h] with view:"full" for a zoomed-in crop of that exact surface region.', {
     operation: { type: 'string', enum: ['info', 'colors', 'components', 'scan'], description: 'Default info (inferred as components when color/min_area is given)' },
     ...aimBy, selector: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' },
@@ -1874,7 +1920,8 @@ export function preLabel(name, a = {}) {
     case 'scroll': return a.find ? `Scrolling to ${q(a.find)}` : (a.ref || a.target) && !a.direction ? 'Scrolling into view' : `Scrolling ${a.direction || 'down'}`;
     case 'hover': return `Hovering${at}`;
     case 'select_option': return `Selecting ${q(a.value)}`;
-    case 'screenshot': return a.region || a.ref || a.target || a.selector ? 'Capturing area screenshot' : 'Taking screenshot';
+    case 'screenshot': return a.save_as ? `Capturing ${clip(String(a.save_as), 40)}` : a.region || a.ref || a.target || a.selector ? 'Capturing area screenshot' : 'Taking screenshot';
+    case 'output_file': return a.filename ? `Creating ${clip(String(a.filename), 40)}` : 'Creating file';
     case 'surface_inspect': return `Inspecting ${a.operation || 'surface'}`;
     case 'run_js': return 'Running JavaScript';
     case 'bookmarks': return { search: `Searching bookmarks ${q(a.query)}`, recent: 'Recent bookmarks', tree: 'Reading bookmarks', create: `Bookmarking ${q(a.title)}`, remove: 'Removing bookmark' }[a.action] || 'Bookmarks';
@@ -2373,12 +2420,31 @@ async function run(name, a, hooks = {}) {
       if (reg && hasEl) throw visualError('INVALID_ARGUMENT', 'screenshot cannot combine region with ref/target/selector.');
       const id = await resolveTab(a);
       let crop = reg;
+      if (crop && (a.view_id != null || a.space === 'image')) {
+        const options = validateViewArgs(a);
+        try {
+          const meta = await cs(id, 'viewMeta');
+          const view = coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta });
+          crop = mapRegion(crop, view, options.space, meta);
+        } catch (e) { return refuseWithView(id, e); }
+      }
       if (!crop && hasEl) {
         crop = await cs(id, 'elementRect', a);
         if (!crop) throw new Error('Page is navigating; no area screenshot was taken.');
       }
-      const labels = a.labels != null ? a.labels !== false : !crop;
+      const labels = a.labels != null ? a.labels !== false : !(crop || a.save_as);
       return captureView(id, { ...a, crop, labels });
+    }
+
+    case 'output_file': {
+      const r = validateTextOutput(a);
+      if (r.error) throw new Error(r.error);
+      const f = r.file;
+      return {
+        text: `Created output file "${f.name}" (${f.mime}, ${formatBytes(f.bytes)}, ${f.lines} line${f.lines === 1 ? '' : 's'}). It will be presented to the user with a preview and download button at the end of your reply.`,
+        label: `Created ${f.name} (${formatBytes(f.bytes)})`,
+        outputFile: f,
+      };
     }
 
     case 'consult': {

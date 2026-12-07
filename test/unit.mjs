@@ -1259,7 +1259,8 @@ await test('approval: a click on a send/delete control waits for the user; denie
 // The budget covers the heaviest realistic setup: full browser, vision, the
 // expert on, the largest site pack and context files. Make room before adding a line.
 // 17,100 → 17,550 in 1.18.0 for the user-over-site and context-file rules.
-const PROMPT_BUDGET = 17550;
+// 17,550 → 17,800 in 1.19.0 for the output-file / save_as guidance.
+const PROMPT_BUDGET = 17800;
 await test('system prompt: stays within its size budget', async () => {
   const { systemPrompt } = await import('../prompt.js');
   const { PACKS } = await import('../sites/index.js');
@@ -2567,6 +2568,190 @@ await test('gdocs tools: a failure says whether the document was touched', async
       assert.match(e3.message, /no table 1.*Nothing was changed/);
     }
   } finally { globalThis.chrome = oldChrome; }
+});
+
+// ── Output files & saved screenshots ──
+await test('outputs: filename sanitization, validation, MIME/icon inference, merging, blobs and export slimming', async () => {
+  const {
+    sanitizeFilename, inferMime, formatBytes, fileExtLabel, outputIcon,
+    validateTextOutput, normalizeImageFilename, mergeOutputs, outputBlob, slimOutputsForExport, OUTPUT_MAX_CHARS,
+  } = await import('../outputs.js');
+
+  assert.equal(sanitizeFilename('../../etc/passwd'), 'passwd');
+  assert.equal(sanitizeFilename('C:\\Users\\me\\My:Report?.md'), 'MyReport.md');
+  assert.equal(sanitizeFilename('...hidden.txt'), 'hidden.txt');
+  assert.equal(sanitizeFilename('   ', 'fallback.txt'), 'fallback.txt');
+  const longName = sanitizeFilename('a'.repeat(120) + '.json');
+  assert.ok(longName.length <= 100 && longName.endsWith('.json'));
+
+  assert.equal(inferMime('report.md'), 'text/markdown;charset=utf-8');
+  assert.equal(inferMime('data.json'), 'application/json;charset=utf-8');
+  assert.equal(inferMime('table.csv'), 'text/csv;charset=utf-8');
+  assert.equal(inferMime('notes.txt'), 'text/plain;charset=utf-8');
+  assert.equal(inferMime('custom.foo', 'application/x-custom'), 'application/x-custom');
+  assert.equal(fileExtLabel('report.markdown'), 'MD');
+  assert.equal(fileExtLabel('photo.jpeg'), 'JPG');
+  assert.equal(outputIcon({ kind: 'image', name: 'a.png' }), 'image');
+  assert.equal(outputIcon({ kind: 'text', name: 'a.csv' }), 'file-csv');
+  assert.equal(outputIcon({ kind: 'text', name: 'a.json' }), 'file-code');
+  assert.equal(outputIcon({ kind: 'text', name: 'a.md' }), 'file-lines');
+  assert.equal(formatBytes(512), '512 B');
+  assert.equal(formatBytes(2048), '2.0 KB');
+  assert.equal(formatBytes(1048576), '1.00 MB');
+
+  const okMd = validateTextOutput({ filename: 'summary.md', content: '# Title\nHello', description: 'Page summary' });
+  assert.equal(okMd.error, undefined);
+  assert.equal(okMd.file.name, 'summary.md');
+  assert.equal(okMd.file.lines, 2);
+  assert.equal(okMd.file.bytes, 13);
+  assert.equal(okMd.file.description, 'Page summary');
+
+  // Plain object/array content is automatically JSON-formatted.
+  const okJson = validateTextOutput({ filename: 'items.json', content: [{ a: 1 }] });
+  assert.equal(okJson.error, undefined);
+  assert.deepEqual(JSON.parse(okJson.file.content), [{ a: 1 }]);
+
+  // SVG is text and allowed; raster image extensions direct to screenshot save_as.
+  assert.equal(validateTextOutput({ filename: 'logo.svg', content: '<svg/>' }).file.mime, 'image/svg+xml;charset=utf-8');
+  assert.match(validateTextOutput({ filename: 'chart.png', content: 'x' }).error, /screenshot with save_as/);
+  assert.match(validateTextOutput({ filename: '', content: 'x' }).error, /requires a filename/);
+  assert.match(validateTextOutput({ filename: 'empty.txt', content: '' }).error, /empty content/);
+  assert.match(validateTextOutput({ filename: 'big.txt', content: 'x'.repeat(OUTPUT_MAX_CHARS + 1) }).error, /too large/);
+
+  assert.deepEqual(normalizeImageFilename('pricing'), { name: 'pricing.png', format: 'png', mime: 'image/png' });
+  assert.deepEqual(normalizeImageFilename('dir/hero.jpg'), { name: 'hero.jpg', format: 'jpeg', mime: 'image/jpeg' });
+  assert.deepEqual(normalizeImageFilename('shot.webp'), { name: 'shot.webp', format: 'webp', mime: 'image/webp' });
+
+  // Merging replaces same filename case-insensitively in-place.
+  let list = mergeOutputs([], okMd.file);
+  list = mergeOutputs(list, okJson.file);
+  const updatedMd = validateTextOutput({ filename: 'SUMMARY.MD', content: 'Updated' }).file;
+  list = mergeOutputs(list, updatedMd);
+  assert.equal(list.length, 2);
+  assert.equal(list[0].content, 'Updated');
+  assert.equal(list[1].name, 'items.json');
+
+  // Blob construction works synchronously for both text and image data URLs.
+  const textBlob = outputBlob(okMd.file);
+  assert.equal(await textBlob.text(), '# Title\nHello');
+  const pngBytes = Buffer.from([137, 80, 78, 71]);
+  const imgFile = { kind: 'image', name: 'a.png', mime: 'image/png', dataUrl: `data:image/png;base64,${pngBytes.toString('base64')}`, bytes: 4, width: 10, height: 10 };
+  const imgBlob = outputBlob(imgFile);
+  assert.equal(imgBlob.type, 'image/png');
+  assert.deepEqual(Buffer.from(await imgBlob.arrayBuffer()), pngBytes);
+
+  // Slimming for export drops raw base64 and clips large text bodies.
+  const slim = slimOutputsForExport([imgFile, { ...okMd.file, content: 'x'.repeat(5000) }]);
+  assert.match(slim[0].dataUrl, /^\[image omitted/);
+  assert.ok(slim[1].content.length < 4100 && slim[1].content.includes('5000 chars'));
+});
+
+await test('output_file tool: offered in all modes, supports aliases, creates downloadable output and never triggers stall', async () => {
+  const { toolIcon } = await import('../icons.js');
+  const { StallWatch } = await import('../stall.js');
+  const { systemPrompt } = await import('../prompt.js');
+
+  assert.ok(TOOLS.some((t) => t.function.name === 'output_file'));
+  assert.ok(toolsFor(true).some((t) => t.function.name === 'output_file'));
+  assert.ok(toolsFor(false).some((t) => t.function.name === 'output_file'), 'text models can create output files');
+  assert.ok(toolsFor(true, [], { singleTab: true }).some((t) => t.function.name === 'output_file'), 'works in single-tab mode');
+
+  // Aliases and field normalization.
+  const [n1, a1] = normalize('create_file', { name: 'notes.md', text: '# Hi' });
+  assert.equal(n1, 'output_file');
+  assert.equal(a1.filename, 'notes.md');
+  assert.equal(a1.content, '# Hi');
+  const [n2, a2] = normalize('screenshot', { filename: 'area.png', save_as: '' });
+  assert.equal(n2, 'screenshot');
+  assert.equal(a2.save_as, 'area.png');
+  const [, a3] = normalize('screenshot', { save_as: '', description: '' });
+  assert.equal(a3.save_as, undefined);
+  assert.equal(a3.description, undefined);
+
+  assert.equal(preLabel('output_file', { filename: 'data.json' }), 'Creating data.json');
+  assert.equal(preLabel('screenshot', { save_as: 'chart.png' }), 'Capturing chart.png');
+  assert.equal(toolIcon('output_file', { filename: 'data.json' }), 'file-code');
+  assert.equal(toolIcon('screenshot', { save_as: 'chart.png' }), 'image');
+
+  const r = await exec('output_file', { filename: 'pricing.json', content: '{"plan":"pro"}', description: 'Extracted plans' });
+  assert.match(r.text, /Created output file "pricing\.json"/);
+  assert.equal(r.outputFile.name, 'pricing.json');
+  assert.equal(r.outputFile.kind, 'text');
+  assert.equal(r.outputFile.mime, 'application/json;charset=utf-8');
+  assert.equal(r.outputFile.description, 'Extracted plans');
+  await assert.rejects(exec('output_file', { filename: 'bad.png', content: 'nope' }), /screenshot with save_as/);
+
+  // StallWatch treats output_file as non-page-mutating and save_as captures as non-thrash.
+  const w = new StallWatch();
+  for (let i = 0; i < 10; i++) {
+    w.start('output_file', { filename: `f${i}.md`, content: 'ok' });
+    assert.equal(w.finish({ name: 'output_file', args: { filename: `f${i}.md` }, ok: true, text: 'Created' }), null);
+  }
+  for (let i = 0; i < 18; i++) {
+    w.start('screenshot', { save_as: `s${i}.png` });
+    assert.equal(w.finish({ name: 'screenshot', args: { save_as: `s${i}.png` }, ok: true, text: 'Saved' }), null);
+  }
+
+  // Prompt mentions output_file always and screenshot save_as when vision is enabled.
+  assert.match(systemPrompt({ vision: true }), /output_file[\s\S]*save_as/);
+  assert.match(systemPrompt({ vision: false }), /output_file/);
+  assert.doesNotMatch(systemPrompt({ vision: false }), /save_as/);
+});
+
+await test('screenshot save_as: captures clean full-res PNG crop and supports image-space region mapping', async () => {
+  const { mapRegion, validateViewArgs } = await import('../visual.js');
+  const view = { view_id: 2, width: 1000, height: 500, scale: { x: 1.2, y: 1.2 }, viewport: { w: 1200, h: 600, dpr: 2 }, origin: null };
+  assert.equal(validateViewArgs({ region: [10, 20, 100, 80], view_id: 2 }).space, 'image');
+  assert.deepEqual(mapRegion({ x: 100, y: 50, w: 200, h: 100 }, view, 'image', { viewport: { w: 1200, h: 600, dpr: 2 } }), { x: 120, y: 60, w: 240, h: 120 });
+  assert.throws(() => mapRegion({ x: 1100, y: 50, w: 100, h: 100 }, view, 'image', { viewport: { w: 1200, h: 600, dpr: 2 } }), /OFF_SCREEN/);
+
+  const oldChrome = globalThis.chrome, oldBitmap = globalThis.createImageBitmap, oldCanvas = globalThis.OffscreenCanvas, oldReader = globalThis.FileReader, oldFetch = globalThis.fetch;
+  const capFormats = [], prepCalls = [], canvasSizes = [];
+  globalThis.createImageBitmap = async () => ({ width: 2000, height: 1200, close() {} });
+  globalThis.OffscreenCanvas = class {
+    constructor(w, h) { this.width = w; this.height = h; canvasSizes.push([w, h]); }
+    getContext() { return { imageSmoothingEnabled: true, drawImage() {} }; }
+    async convertToBlob(opts = {}) { return new Blob(['pixel-data'], { type: opts.type || 'image/png' }); }
+  };
+  globalThis.FileReader = class {
+    async readAsDataURL(blob) { this.result = `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`; this.onload(); }
+  };
+  globalThis.fetch = async () => new Response(Buffer.from([137, 80, 78, 71]));
+  globalThis.chrome = {
+    tabs: {
+      get: async () => ({ id: 9, windowId: 1, active: true, title: 'Pricing', url: 'https://example.com/pricing' }),
+      captureVisibleTab: async (_w, opts) => { capFormats.push(opts); return 'data:image/png;base64,iVBORw=='; },
+    },
+    scripting: {
+      executeScript: async ({ args }) => {
+        if (args?.[0] === 'capturePrep') {
+          prepCalls.push(args[1]?.[0]);
+          return [{ result: { v: { url: 'https://example.com/pricing', documentId: 'd9', layout: 'l', vp: { w: 1000, h: 600, dpr: 2 }, scroll: { x: 0, y: 0 }, legend: '' } } }];
+        }
+        if (args?.[0] === 'captureDone') return [{ result: { v: true } }];
+        return [{ result: { v: null } }];
+      },
+    },
+  };
+  agent.tabId = 9;
+  try {
+    const r = await exec('screenshot', { region: [100, 50, 400, 300], save_as: 'pricing-table', description: 'Pro tier card' });
+    assert.deepEqual(capFormats, [{ format: 'png' }], 'captures raw PNG for clean user download');
+    assert.deepEqual(prepCalls, [{ labels: false }], 'omits ref tags on saved screenshots by default');
+    assert.equal(r.outputFile.kind, 'image');
+    assert.equal(r.outputFile.name, 'pricing-table.png');
+    assert.equal(r.outputFile.mime, 'image/png');
+    assert.equal(r.outputFile.width, 800, 'preserves native 2x DPR physical crop width');
+    assert.equal(r.outputFile.height, 600, 'preserves native 2x DPR physical crop height');
+    assert.equal(r.outputFile.description, 'Pro tier card');
+    assert.match(r.outputFile.dataUrl, /^data:image\/png;base64,/);
+    assert.ok(r.image, 'also returns verification image to the model');
+    assert.match(r.text, /Saved screenshot "pricing-table\.png" \(800×600/);
+    assert.deepEqual(canvasSizes[0], [800, 600]);
+  } finally {
+    globalThis.chrome = oldChrome; globalThis.createImageBitmap = oldBitmap; globalThis.OffscreenCanvas = oldCanvas; globalThis.FileReader = oldReader; globalThis.fetch = oldFetch;
+    agent.tabId = null;
+  }
 });
 
 // The classifier's own tests, ported with it (node:test format).

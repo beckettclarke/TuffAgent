@@ -13,7 +13,7 @@ export const STALL = {
 };
 
 // Tools that act on a page (as opposed to reading it, waiting, or bookkeeping).
-const READS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'surface_inspect', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'checklist', 'wait', 'consult', 'read_context']);
+const READS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'surface_inspect', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'checklist', 'wait', 'consult', 'read_context', 'output_file']);
 const isAction = (name) => !READS.has(name) && !/_(read|list|find|get|inspect|selection)$/.test(name);
 // Waits and expert calls run long on purpose.
 const LONG_OK = new Set(['wait', 'consult']);
@@ -77,7 +77,7 @@ export class StallWatch {
     const slowFor = run ? this.now() - run.at : 0;
     const wasLong = run?.long;
     const maxWin = Math.max(this.L.repeatWindow, this.L.thrashWindow);
-    this.calls.push({ name, sig, undo: isUndo(name, args), shot: name === 'screenshot' });
+    this.calls.push({ name, sig, undo: isUndo(name, args), shot: name === 'screenshot' && !args?.save_as });
     if (this.calls.length > maxWin) this.calls.shift();
     this.changed = null;
     if (isAction(name)) {

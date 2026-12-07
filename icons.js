@@ -2,6 +2,7 @@
 // changes what the step does, its arguments. Site packs answer for their own
 // tools through `pack.icon(name, args)`.
 import { normalize } from './tools.js';
+import { outputIcon } from './outputs.js';
 import { packOf } from './sites/index.js';
 import { PROVIDER_SVGS } from './providers.js';
 
@@ -96,7 +97,8 @@ export function toolIcon(name, a = {}) {
     case 'scroll': return (a.ref || a.target) && !a.direction ? 'arrows-to-eye' : SCROLL[a.direction] || SCROLL.down;
     case 'hover': return 'hand-pointer';
     case 'select_option': return 'square-caret-down';
-    case 'screenshot': return a.labels ? 'camera-viewfinder' : 'camera';
+    case 'screenshot': return a.save_as ? 'image' : a.labels ? 'camera-viewfinder' : 'camera';
+    case 'output_file': return outputIcon({ kind: 'text', name: a.filename || '' });
     case 'surface_inspect': return 'vector-square';
     case 'run_js': return 'code';
     case 'bookmarks': return BOOKMARK[a.action] || 'bookmark';

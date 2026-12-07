@@ -47,7 +47,7 @@ export function visualError(code, message) {
 }
 
 export function validateViewArgs(a = {}) {
-  const hasCoord = a.x != null || a.y != null || a.to_x != null || a.to_y != null || a.dx != null || a.dy != null || a.points != null || a.paths != null;
+  const hasCoord = a.x != null || a.y != null || a.to_x != null || a.to_y != null || a.dx != null || a.dy != null || a.points != null || a.paths != null || a.region != null;
   const space = a.space || (a.view_id != null && hasCoord ? 'image' : 'css');
   const view = a.view || 'auto';
   if (!['css', 'image'].includes(space)) throw visualError('INVALID_ARGUMENT', 'space must be "css" or "image".');
@@ -150,6 +150,24 @@ export function mapPoint(point, view, space = 'css', meta) {
     throw visualError('OFF_SCREEN', `(${x}, ${y}) is outside the current ${vp.w}×${vp.h} CSS viewport.${imgHint}`);
   }
   return { x, y };
+}
+
+export function mapRegion(reg, view, space = 'css', meta) {
+  if (!reg) return null;
+  if (space !== 'image') return reg;
+  if (!view) throw visualError('NO_VIEW', 'Image-space region needs a retained view.');
+  const sx = view.scale?.x, sy = view.scale?.y;
+  if (!(sx > 0 && sy > 0 && Number.isFinite(sx) && Number.isFinite(sy))) throw visualError('INCOMPATIBLE_SCALE', `View ${view.view_id} has no usable image-to-CSS scale.`);
+  const ox = view.origin?.x || 0, oy = view.origin?.y || 0;
+  const x = Math.round((ox + reg.x * sx) * 10) / 10;
+  const y = Math.round((oy + reg.y * sy) * 10) / 10;
+  const w = Math.round(reg.w * sx * 10) / 10;
+  const h = Math.round(reg.h * sy * 10) / 10;
+  const vp = meta?.viewport || view?.viewport;
+  if (vp?.w > 0 && vp?.h > 0 && (x >= vp.w || y >= vp.h || x + w <= 0 || y + h <= 0)) {
+    throw visualError('OFF_SCREEN', `Region (${x}, ${y}, ${w}×${h}) is outside the current ${vp.w}×${vp.h} CSS viewport.`);
+  }
+  return { x, y, w, h };
 }
 
 export function initialTurnMessages(text, context, initial) {
