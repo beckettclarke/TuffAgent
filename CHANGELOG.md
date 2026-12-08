@@ -2,6 +2,39 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.19.5 (2026-12-07)
+
+### Fixed
+- **Composer top padding** (`sidepanel.css`): `.activity` no longer applies a negative top margin while collapsed (which was cancelling out `.composer`'s top padding), and tightened the rest of the composer padding (`13px 10px 9px 14px`) so spacing is balanced all around.
+
+## 1.19.4 (2026-12-07)
+
+### Changed
+- **Composer polish** (`sidepanel.css`): increased top padding inside the composer (`16px` top + extra input row spacing), kept the dropdown chevron visible on the access-mode pill at all widths, hid the idle current-tab chip (`#tabChip` now appears only when working in a background tab `.bg`), and removed the `54%` width cap on `#modelBtn` so full model names fit cleanly.
+
+## 1.19.3 (2026-12-07)
+
+### Changed
+- **Consulting-expert chip polish** (`sidepanel.js`, `sidepanel.css`): replaced the conic-gradient border animation with an SVG `pathLength="100"` perimeter tracer so the moving stroke has uniform thickness and speed on all four sides; stopped auto-opening the chip while streaming; hid the consult cost suffix until the chip is expanded.
+- **Cleaner composer & controls** (`sidepanel.css`): reduced composer border radius from `22px` to `16px`, hid the thinking-level tag on the model chip, and hid the tab access-mode text label (`Full` / `Monitored` / `Confined`) unless the panel is wide (`≥ 460px`, or `≥ 520px` with a background-tab badge).
+
+## 1.19.2 (2026-12-07)
+
+### Changed
+- **Monochrome Liquid Glass palette** (`sidepanel.css`): replaced all blue accents (top radial glow, focus/running highlights, line loader, inline code, links, selection) with neutral monochrome tones.
+- **Header `PRO` tier badge** (`sidepanel.html`, `sidepanel.css`, `activity.js`): replaced the header `idle`/`Acting`/`Thinking` status pill with a warm amber/gold `PRO` badge.
+- **Animated consulting-expert chip** (`sidepanel.js`, `sidepanel.css`): `consult` steps now render as a bordered card chip showing the expert model's provider logo and `"Asking <Model Name>"` (e.g. `(GPT logo) Asking GPT-6.2 Sol`) with an orbiting border light animation while running; saved chats preserve the expert model icon on replay.
+- **Composer focus & attach menu** (`sidepanel.css`): removed the brighter border highlight on `.composer:focus-within`, and anchored `#attachMenu` to `.composer` so the file/context attachment menu never overflows off the left edge on narrow side panels.
+
+## 1.19.1 (2026-12-07)
+
+### Changed
+- **Side panel UI redesign (Liquid Glass / Antigravity style)** (`sidepanel.css`, `sidepanel.html`, `field.js`):
+  - Pure obsidian `#000` canvas with a seamless window-anchored deep-blue top radial glow running uninterrupted across the header and conversation area, replacing the ASCII background canvas (with a matching cool-tinted daylight light theme).
+  - Solid `#0e0e0e` floating composer with rounder `22px` corners, top-lit specular hairline rim (`#262626` over `#1c1c1c`), matching `22px` blue-accent line loader, and a smooth canvas fade beneath the dock so scrolling chat text dissolves cleanly behind it.
+  - Dark pill user bubbles (`#141414` with top-lit rim), `#0b0b0b` rounded code blocks with `#191919` borders, cool periwinkle-blue (`#9dbbff`) inline code & focus highlights, and raised specular active pills across sheets and menus.
+  - Frosted liquid glass (`blur(22px) saturate(1.5)` with top sheen) reserved for floating menus, popovers, slash palette, scroll-to-end pill, and bottom sheets, with a solid fallback under `prefers-reduced-transparency: reduce`.
+
 ## 1.19.0 (2026-12-06)
 
 ### Agent behaviour

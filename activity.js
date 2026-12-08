@@ -50,7 +50,6 @@ export const activity = {
     if (next !== kind) { t0 = performance.now(); frame = 0; }
     kind = next;
     document.body.dataset.phase = kind;
-    $('#status').textContent = NAMES[kind];
     $('#actLabel').textContent = label || NAMES[kind];
     $('#actIcon').innerHTML = iconHtml || fa(ICONS[kind]);
     clearInterval(tick);
@@ -61,6 +60,5 @@ export const activity = {
     clearInterval(tick);
     kind = key = '';
     delete document.body.dataset.phase;
-    $('#status').textContent = 'idle';
   },
 };

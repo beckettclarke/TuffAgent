@@ -210,8 +210,14 @@ function consultInfo() {
 // What the tool list and system prompt say about it; fixed for the length of a run so the prompt cache stays put.
 let runSpec = null;
 const consultSpec = () => runSpec || (() => { const i = consultInfo(); return i && { name: i.name, vision: i.vision, max: i.max }; })();
-// ── Icons for tool steps ──
-const icon = (name, args) => fa(toolIcon(name, args));
+// ── Icons & labels for tool steps ──
+const consultModelId = (id) => id || agent.consult?.model || S.consult?.model || S.consult?.backend || '';
+const consultLabel = () => {
+  const name = agent.consult?.name || consultInfo()?.name;
+  return name ? `Asking ${name}` : 'Consulting expert';
+};
+const stepLabel = (name, args) => (name === 'consult' ? consultLabel() : preLabel(name, args));
+const icon = (name, args, modelId) => (name === 'consult' ? providerIcon(consultModelId(modelId)) : fa(toolIcon(name, args)));
 const CHEV = '<i class="scaret fa-sharp fa-regular fa-chevron-right" aria-hidden="true"></i>';
 const XMARK = '<i class="xmark fa-sharp fa-regular fa-xmark" aria-hidden="true"></i>';
 
@@ -537,12 +543,12 @@ class Turn {
       },
       toolStart(i, name) {
         t.clearWait();
-        activity.set('plan', preLabel(name), icon(name));
+        activity.set('plan', stepLabel(name), icon(name));
         this.endThinking();
-        pending.set(i, t.step(name, preLabel(name)));
+        pending.set(i, t.step(name, stepLabel(name)));
       },
       stepAt(i, name) {
-        if (!pending.has(i)) pending.set(i, t.step(name, preLabel(name)));
+        if (!pending.has(i)) pending.set(i, t.step(name, stepLabel(name)));
         return pending.get(i);
       },
       finish(msg) {
@@ -577,18 +583,27 @@ class Turn {
     };
   }
 
-  step(name, label) {
+  step(name, label, { model } = {}) {
     this.clearWait();
-    const s = el('div', 'step running');
-    s.innerHTML = `<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${icon(name)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"><i class="ring"></i></span></button><div class="step-body"><div></div></div>`;
-    s.querySelector('.slabel').textContent = plainLabel(label);
+    const isConsult = name === 'consult';
+    const s = el('div', isConsult ? 'step consult running' : 'step running');
+    const tracer = isConsult ? '<svg class="consult-tracer" aria-hidden="true"><rect class="ct3" pathLength="100"/><rect class="ct2" pathLength="100"/><rect class="ct1" pathLength="100"/></svg>' : '';
+    s.innerHTML = `${tracer}<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${icon(name, undefined, model)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"><i class="ring"></i></span></button><div class="step-body"><div></div></div>`;
+    const setLabel = (l) => {
+      const txt = plainLabel(l);
+      const elLab = s.querySelector('.slabel');
+      const m = isConsult && txt.match(/^(.+?)(\s·\s≈?\$[\d.]+)$/);
+      if (m) elLab.innerHTML = `${esc(m[1])}<span class="consult-cost">${esc(m[2])}</span>`;
+      else elLab.textContent = txt;
+    };
+    setLabel(label);
     const head = s.querySelector('.step-head');
     head.onclick = () => head.setAttribute('aria-expanded', String(s.classList.toggle('open')));
     this.stepsGroup().appendChild(s);
     follow();
     field.at(s.querySelector('.sicon'), 'step');
-    // Output streamed by a tool that thinks as it goes (the expert): shown live in the open step.
-    let streamed = { reasoning: '', text: '' }, streamRaf = 0, streamEl = null, opened = false;
+    // Output streamed by a tool that thinks as it goes (the expert): shown live if the user opens the step.
+    let streamed = { reasoning: '', text: '' }, streamRaf = 0, streamEl = null;
     const paintStream = () => {
       streamRaf = 0;
       const body = s.querySelector('.step-body > div');
@@ -600,11 +615,6 @@ class Turn {
         pre.hidden = streamEl.querySelector(`.lk-${k}`).hidden = !v;
         if (stick) pre.scrollTop = pre.scrollHeight;
       }
-      if (!opened && (streamed.reasoning || streamed.text)) {
-        opened = true;
-        s.classList.add('open');
-        head.setAttribute('aria-expanded', 'true');
-      }
       follow();
     };
     const api = {
@@ -614,15 +624,16 @@ class Turn {
         if (!streamRaf) streamRaf = requestAnimationFrame(paintStream);
       },
       label(l, args) {
-        s.querySelector('.slabel').textContent = plainLabel(l);
-        if (args) s.querySelector('.sicon').innerHTML = icon(name, args);
+        setLabel(l);
+        if (args) s.querySelector('.sicon').innerHTML = icon(name, args, model);
       },
       done(ok, { label, args, result, ms, image }) {
         if (streamRaf) cancelAnimationFrame(streamRaf), streamRaf = 0;
         s.classList.remove('running');
         s.classList.add(ok ? 'ok' : 'fail');
         if (label || args) api.label(label || s.querySelector('.slabel').textContent, args);
-        s.querySelector('.slabel').title = plainLabel(label) || '';
+        const rawLab = plainLabel(label) || '';
+        s.querySelector('.slabel').title = isConsult ? rawLab.replace(/\s·\s≈?\$[\d.]+$/, '') : rawLab;
         s.querySelector('.sstate').innerHTML = ok ? CHEV : XMARK;
         field.at(s.querySelector('.sicon'), ok ? 'ok' : 'fail');
         if (ms != null) s.querySelector('.stime').textContent = fmtMs(ms);
@@ -737,7 +748,7 @@ function replay() {
       const r = results.get(tc.id);
       let args = {};
       try { args = JSON.parse(tc.function.arguments || '{}'); } catch {}
-      const st = turn.step(tc.function.name, r?._label || preLabel(tc.function.name, args));
+      const st = turn.step(tc.function.name, r?._label || stepLabel(tc.function.name, args), { model: r?._model });
       st.el.style.animation = 'none';
       const stepArgs = tc.function.name === 'output_file' && typeof args?.content === 'string' && args.content.length > 600
         ? { ...args, content: args.content.slice(0, 600) + `\n…(${args.content.length} chars)` } : args;
@@ -1155,10 +1166,10 @@ async function run() {
           return;
         }
         const args = parseArgs(tc.function.arguments);
-        sv.label(preLabel(name, args || {}), args);
+        sv.label(stepLabel(name, args || {}), args);
         watch.start(name, args);
         acting++;
-        activity.set('act', preLabel(name, args || {}), icon(name, args || {}));
+        activity.set('act', stepLabel(name, args || {}), icon(name, args || {}));
         agent.label = pageLabel(name, args || {});
         const s0 = performance.now();
         let content, label, ok = true, image, imageText, metrics, preview, ctxName, outputFile;
@@ -1176,7 +1187,7 @@ async function run() {
           ok = dialog;
           failed = dialog ? 'a page dialog opened earlier in this response' : `${name} failed earlier in this response`;
           content = signal.aborted ? 'Cancelled: the user stopped the agent.' : dialog ? e.message : `Error: ${e.message}`;
-          label = signal.aborted ? 'Cancelled' : dialog ? `${preLabel(name, args || {})} — page opened a ${e.dialog?.type === 'beforeunload' ? 'leave-page' : e.dialog?.type || ''} dialog` : `${preLabel(name, args || {})} — failed`;
+          label = signal.aborted ? 'Cancelled' : dialog ? `${stepLabel(name, args || {})} — page opened a ${e.dialog?.type === 'beforeunload' ? 'leave-page' : e.dialog?.type || ''} dialog` : `${stepLabel(name, args || {})} — failed`;
           image = e.image; imageText = e.imageText; metrics = e.metrics; preview = e.preview;
         }
         const ms = performance.now() - s0;
@@ -1232,7 +1243,7 @@ async function run() {
           result: ctxName ? `[context file "${ctxName}", ${content.length} chars]` : content.length > 4000 ? content.slice(0, 4000) + `…[${content.length} chars]` : content,
         });
         if (image) images.push({ url: image, text: imageText || `${name} returned a viewport image.`, view_id: metrics?.view_id });
-        results[k] = { role: 'tool', tool_call_id: tc.id, content: said, _label: label, _ok: ok, _ms: Math.round(ms), ...(ctxName ? { _ctx: ctxName } : {}) };
+        results[k] = { role: 'tool', tool_call_id: tc.id, content: said, _label: label, _ok: ok, _ms: Math.round(ms), ...(ctxName ? { _ctx: ctxName } : {}), ...(metrics?.consult_model ? { _model: metrics.consult_model } : {}) };
         steps++;
       };
 
