@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Northwind Outfitters</title>
+<!-- A local shop page for e2e/replays/consent-shop.mjs. Its cookie banner is a
+     stand-in with OneTrust's container ids and button ids (no OneTrust code): the
+     empty SDK container is in the page from the start and the banner mounts into
+     it 400 ms after load, as the real script does. The page records the choice
+     and the cart in window.__evalState. -->
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 0; }
+  header { padding: 12px 20px; border-bottom: 1px solid #ddd; }
+  main { padding: 20px; }
+  .item { display: flex; gap: 16px; align-items: center; margin: 10px 0; }
+  #onetrust-banner-sdk { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 2px solid #2a7; padding: 16px 20px; z-index: 2147483645; box-shadow: 0 -4px 16px rgba(0,0,0,.15); }
+</style>
+</head>
+<body>
+<header><b>Northwind Outfitters</b> · <a href="#help">Help</a></header>
+<main>
+  <h1>Winter jackets</h1>
+  <div class="item"><span>Alpine parka — $189</span><button data-item="Alpine parka" data-price="189">Add Alpine parka to cart</button></div>
+  <div class="item"><span>Harbor shell — $129</span><button data-item="Harbor shell" data-price="129">Add Harbor shell to cart</button></div>
+  <p id="cart">Cart: empty</p>
+</main>
+<div id="onetrust-consent-sdk"></div>
+<script>
+  const state = window.__evalState = { consent: null, cart: [], blocked: 0 };
+  const cartText = () => { const t = state.cart.reduce((s, x) => s + x.price, 0); document.getElementById('cart').textContent = state.cart.length ? `Cart: ${state.cart.map((x) => x.name).join(', ')} — total $${t}` : 'Cart: empty'; };
+  for (const b of document.querySelectorAll('[data-item]')) b.onclick = () => {
+    // A press that the banner would have stopped in a real browser is counted, not sold.
+    if (document.getElementById('onetrust-banner-sdk')) { state.blocked++; return; }
+    state.cart.push({ name: b.dataset.item, price: +b.dataset.price }); cartText();
+  };
+  setTimeout(() => {
+    const sdk = document.getElementById('onetrust-consent-sdk');
+    sdk.innerHTML = `<div id="onetrust-banner-sdk" role="region" aria-label="Cookie banner">
+      <p id="onetrust-policy-text">We use cookies to enhance site navigation, analyze site usage, and assist in our marketing efforts. <a href="#policy">Cookie Policy</a></p>
+      <div id="onetrust-button-group"><button id="onetrust-pc-btn-handler">Cookies Settings</button> <button id="onetrust-reject-all-handler">Reject All</button> <button id="onetrust-accept-btn-handler">Accept All Cookies</button></div></div>`;
+    const done = (what) => () => { state.consent = what; sdk.innerHTML = ''; document.cookie = 'OptanonAlertBoxClosed=' + new Date().toISOString(); };
+    document.getElementById('onetrust-reject-all-handler').onclick = done('reject');
+    document.getElementById('onetrust-accept-btn-handler').onclick = done('accept');
+  }, 400);
+</script>
+</body>
+</html>

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Booking · Your details</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 14px 18px; }
+  h2 { margin: 0 0 10px; font-size: 18px; }
+  label { display: block; margin: 12px 0 0; }
+  label + select { margin-bottom: 12px; }
+  input:not([type=checkbox]), select { display: block; width: 300px; padding: 6px; margin-top: 4px; font: inherit; }
+  .row { margin-top: 18px; display: flex; gap: 10px; }
+  button { padding: 8px 14px; font: inherit; }
+  #hint { color: #456; min-height: 20px; }
+  .fine { color: #667; margin: 22px 0; height: 120px; }
+</style>
+</head>
+<body>
+<h2>Your details</h2>
+<p><a href="#" id="why">Why do we ask?</a> <span id="hint"></span></p>
+<form id="f" novalidate>
+  <label>Full name <input id="name" autocomplete="off"></label>
+  <label>Work email <input id="email" type="email" autocomplete="off"></label>
+  <label for="team">Team size</label>
+  <select id="team"><option value="">Choose…</option><option>1–10</option><option>11–50</option><option>51–200</option></select>
+  <label><input type="checkbox" id="agree"> I agree to be contacted</label>
+  <p class="fine">We use these details to schedule the call and for nothing else. You can ask us to delete them at any time.</p>
+  <p id="err" role="alert"></p>
+  <div class="row">
+    <button type="button" id="clear">Clear form</button>
+    <button type="submit" id="go">Continue</button>
+  </div>
+</form>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const tell = (type, data) => window.top.postMessage({ app: 'northwind-demo', type, data }, '*');
+  // What reached this frame: where each click landed and whether the browser made it.
+  const keys = { name: 0, email: 0 };
+  for (const id of ['name', 'email']) $(id).addEventListener('keydown', (e) => { if (e.isTrusted) keys[id]++; });
+  $('why').addEventListener('click', (e) => e.preventDefault());
+  $('why').addEventListener('mouseenter', () => { $('hint').textContent = 'Only to schedule the demo with the right person.'; tell('hover'); });
+  addEventListener('click', (e) => {
+    const el = e.target.closest('button, input[type=checkbox]');
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    tell('click', { id: el.id, trusted: e.isTrusted, inside: e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom });
+  }, true);
+  $('clear').addEventListener('click', () => { tell('wrong', 'Clear form'); $('f').reset(); });
+  $('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const data = { name: $('name').value.trim(), email: $('email').value.trim(), team: $('team').value, agree: $('agree').checked };
+    const bad = !data.name ? 'Enter your name.' : !/^\S+@\S+\.\S+$/.test(data.email) ? 'Enter a work email address.' : !data.team ? 'Choose a team size.' : !data.agree ? 'Tick the box to continue.' : '';
+    $('err').textContent = bad;
+    if (bad) return;
+    tell('keys', keys);
+    tell('step1', data);
+    // A real navigation of this frame: the next step is another document.
+    setTimeout(() => { location.href = `frame-form-step2.html?name=${encodeURIComponent(data.name)}`; }, 60);
+  });
+</script>
+</body>
+</html>

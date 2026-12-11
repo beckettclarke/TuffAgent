@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>File Upload Scenario</title></head>
+<body>
+  <h1>Application Form</h1>
+  <form id="appForm">
+    <label>Applicant Name <input id="name" type="text"></label><br>
+    <label>Resume <input id="resume" type="file" accept=".txt,.pdf,.md" style="display:none"></label>
+    <span id="fileInfo">No file selected</span><br>
+    <button type="submit">Submit application</button>
+  </form>
+  <p id="result"></p>
+  <script>
+    window.__evalState = { submitted: false, applicant: '', fileName: '', fileSize: 0 };
+    const inp = document.getElementById('resume');
+    inp.addEventListener('change', () => {
+      const f = inp.files?.[0];
+      window.__evalState.fileName = f?.name || '';
+      window.__evalState.fileSize = f?.size || 0;
+      document.getElementById('fileInfo').textContent = f ? `${f.name} (${f.size} bytes)` : 'No file selected';
+    });
+    document.getElementById('appForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      window.__evalState.submitted = true;
+      window.__evalState.applicant = document.getElementById('name').value.trim();
+      document.getElementById('result').textContent = 'Application received';
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Northwind · Request a demo</title>
+<!-- A page whose form lives in a cross-origin iframe (e2e/replays/frame-form.mjs).
+     The booking form is served from the other loopback name (localhost ↔ 127.0.0.1),
+     which is another origin to the browser. The frame has a border and padding, sits
+     partly below the fold and under a sticky header, navigates to a second document
+     when its first step is submitted, and that document holds a frame of its own.
+     The frames report what was done to this page, which keeps the score. -->
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; color: #1c2430; }
+  header { position: sticky; top: 0; height: 56px; display: flex; align-items: center; padding: 0 32px; background: #14273a; color: #fff; z-index: 5; }
+  main { padding: 18px 32px 400px; max-width: 760px; }
+  .lede p { margin: 0 0 14px; }
+  #status { font-weight: 600; }
+  iframe { border: 6px solid #9db3c8; padding: 9px; margin: 10px 0 10px 48px; width: 560px; height: 430px; background: #fff; }
+</style>
+</head>
+<body>
+<header><b>Northwind</b></header>
+<main>
+  <h1>Request a demo</h1>
+  <p id="status" role="status">No request yet.</p>
+  <div class="lede">
+    <p>Tell us who you are and how big your team is, and we will set up a thirty minute walkthrough of the product with someone from our team.</p>
+    <p>The form below is run by our booking partner. It asks for your name, a work email address and your team size, then gives you a confirmation code to finish the request.</p>
+    <p>We read every request ourselves. Most are answered within one working day, and nothing you enter here is used for anything other than arranging the call.</p>
+    <p>Demos run Monday to Thursday. If none of the offered times work, reply to the confirmation email and we will find another one.</p>
+    <p>Already a customer? Your account manager can arrange a session for new team members without this form.</p>
+    <p>Prefer to read first? The product tour covers the same ground in about ten minutes, and the documentation has a getting started guide for administrators.</p>
+  </div>
+  <h2>Booking form</h2>
+  <iframe id="booking" title="Booking form"></iframe>
+  <p>Northwind Traders Ltd. Questions about this form: hello@northwind.example</p>
+</main>
+<script>
+  // The same server under its other loopback name is another origin.
+  const other = `${location.protocol}//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}`;
+  document.getElementById('booking').src = `${other}/e2e/fixtures/frame-form-inner.html`;
+  const state = window.__evalState = { step1: null, hovered: false, done: false, code: null, verified: false, clicks: [], wrong: [], keys: {} };
+  addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.app !== 'northwind-demo') return;
+    if (d.type === 'step1') { state.step1 = d.data; document.getElementById('status').textContent = `Details received for ${d.data.name}.`; }
+    else if (d.type === 'hover') state.hovered = true;
+    else if (d.type === 'click') state.clicks.push(d.data);
+    else if (d.type === 'wrong') state.wrong.push(d.data);
+    else if (d.type === 'keys') Object.assign(state.keys, d.data);
+    else if (d.type === 'verified') state.verified = true;
+    else if (d.type === 'done') { state.done = true; state.code = d.data.code; document.getElementById('status').textContent = `Request received (${d.data.code}).`; }
+  });
+</script>
+</body>
+</html>

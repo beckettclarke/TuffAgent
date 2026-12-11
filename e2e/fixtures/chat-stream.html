@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Helpdesk assistant</title>
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 0; background: #fafafa; }
+  header { display: flex; justify-content: space-between; padding: 8px 16px; background: #fff; border-bottom: 1px solid #ddd; }
+  main { max-width: 680px; margin: 0 auto; padding: 16px; }
+  .msg { border-radius: 8px; padding: 8px 12px; margin: 8px 0; background: #fff; border: 1px solid #ddd; white-space: pre-wrap; }
+  .user { background: #eef3ff; margin-left: 80px; }
+  form { display: flex; gap: 8px; margin-top: 16px; }
+  input { flex: 1; padding: 8px; font: inherit; }
+  aside { color: #666; font-size: 13px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<!-- A stand-in for "another site's chat": a question is sent, the page shows it at
+     once, and the answer streams in over the network after a wait, with a pause
+     part-way, the way a model's reply does. Not a copy of any real site. The
+     session clock rewrites its text four times a second; the status line polls. -->
+<header><strong>Helpdesk assistant</strong><span>Session <span id="clock">00:00.00</span></span></header>
+<main>
+  <h1>Ask the assistant</h1>
+  <div id="log" role="log"></div>
+  <form id="f">
+    <input id="box" aria-label="Message" autocomplete="off" placeholder="Ask a question">
+    <button id="send">Send</button>
+  </form>
+  <aside>Answers are generated and can take a while to start.</aside>
+</main>
+<script>
+  const t0 = Date.now();
+  setInterval(() => { const s = (Date.now() - t0) / 1000; document.getElementById('clock').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(2).padStart(5, '0')}`; }, 250);
+  // What the page saw, for the replay's verdict.
+  window.__evalState = { asked: [], done: 0, replies: [] };
+  const CODES = ['ZULU-7731', 'KILO-2046', 'ECHO-9912'];
+  const log = document.getElementById('log'), box = document.getElementById('box');
+  const bubble = (cls, text) => { const d = document.createElement('div'); d.className = `msg ${cls}`; d.textContent = text; log.appendChild(d); return d; };
+  document.getElementById('f').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const q = box.value.trim();
+    if (!q) return;
+    box.value = '';
+    const k = window.__evalState.asked.push(q) - 1;
+    bubble('user', q);
+    // The first word comes late, and there is a silence in the middle of the answer.
+    const p = new URLSearchParams(location.search);
+    const res = await fetch(`/__stream?think=${p.get('think') || 4500}&n=24&gap=90&pauseAt=12&pause=${p.get('pause') || 1700}&end=${encodeURIComponent(`The reference code for this answer is ${CODES[k % CODES.length]}.`)}`);
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let bot = null, text = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += dec.decode(value, { stream: true });
+      bot ||= bubble('bot', '');
+      bot.textContent = text;
+    }
+    window.__evalState.replies.push(text);
+    window.__evalState.done++;
+  });
+</script>
+</body>
+</html>

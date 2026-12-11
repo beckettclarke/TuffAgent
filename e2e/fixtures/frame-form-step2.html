@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Booking · Confirm</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 14px 18px; }
+  h2 { margin: 0 0 10px; font-size: 18px; }
+  iframe { border: 3px solid #c98b4a; padding: 4px; margin: 8px 0 0 22px; width: 440px; height: 190px; }
+</style>
+</head>
+<body>
+<h2>Confirm your request</h2>
+<p>Thanks, <b id="who"></b>. Your confirmation code is <b>QX-4471</b>.</p>
+<p>Enter it in the secure box below, press Enter to check it, then submit the request.</p>
+<iframe id="vault" title="Secure confirmation"></iframe>
+<script>
+  document.getElementById('who').textContent = new URLSearchParams(location.search).get('name') || 'there';
+  // One frame further in, and on the other origin again.
+  const other = `${location.protocol}//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}`;
+  document.getElementById('vault').src = `${other}/e2e/fixtures/frame-form-vault.html`;
+</script>
+</body>
+</html>

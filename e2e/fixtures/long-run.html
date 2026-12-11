@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Field station archive</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; color: #1b1b1f; background: #f6f6f8; }
+  header { padding: 10px 24px; background: #fff; border-bottom: 1px solid #ddd; }
+  main { max-width: 900px; margin: 24px auto; background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 24px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border: 1px solid #ddd; padding: 4px 8px; text-align: left; }
+  button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid #888; background: #fff; cursor: pointer; }
+  .queue div { display: flex; justify-content: space-between; align-items: center; padding: 5px 10px; border-bottom: 1px solid #eee; }
+  .done { color: #163; font-weight: 600; }
+  canvas { border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<header><b>Field station archive</b> · <span id="status">0 reviewed</span></header>
+<main id="main"></main>
+<script>
+// A long, still page for the long-run replay (e2e/replays/long-run.mjs): prose,
+// a wide table, a queue of rows with one button each, a list of links and a
+// small chart. Nothing moves by itself and nothing is random, so two runs see the
+// same page and send the same requests. The page records which rows were reviewed.
+const state = window.__evalState = { reviewed: [], wrong: [] };
+const $ = (s) => document.querySelector(s);
+const WORDS = 'station ridge sample humidity sensor drift baseline survey transect gauge northern valley reading archive calibrated overnight interval threshold anomaly record supply logbook weather station crew relay battery antenna signal upstream reservoir sediment core frost melt runoff plateau'.split(' ');
+// Same words every load: a small counter-based generator, no Math.random.
+let seed = 7;
+const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff);
+const word = () => WORDS[next() % WORDS.length];
+const sentence = (n) => { const w = Array.from({ length: n }, word).join(' '); return w[0].toUpperCase() + w.slice(1) + '.'; };
+const para = (n) => Array.from({ length: n }, () => sentence(8 + (next() % 9))).join(' ');
+const pad = (n) => String(n).padStart(2, '0');
+
+let html = '<h1>Field station archive</h1>';
+html += '<h2>Overview</h2>' + Array.from({ length: 6 }, () => `<p>${para(5)}</p>`).join('');
+html += '<h2>Readings</h2><table><thead><tr><th>Day</th><th>Station</th><th>Temp °C</th><th>Humidity %</th><th>Wind km/h</th><th>Note</th></tr></thead><tbody>';
+for (let i = 1; i <= 90; i++) {
+  html += `<tr><td>Day ${pad(i)}</td><td>${word()}-${1 + (next() % 9)}</td><td>${(next() % 300) / 10 - 5}</td><td>${30 + (next() % 60)}</td><td>${next() % 80}</td><td>${sentence(4)}</td></tr>`;
+}
+html += '</tbody></table>';
+html += '<h2>Chart</h2><canvas id="chart" width="320" height="110" aria-label="Temperature by day"></canvas>';
+html += '<h2>Review queue</h2><div class="queue">';
+for (let i = 1; i <= 80; i++) html += `<div><span>Item ${pad(i)} — ${sentence(5)}</span><button type="button" data-item="${i}">Review item ${pad(i)}</button></div>`;
+html += '</div><h2>Links</h2><ul>';
+for (let i = 1; i <= 60; i++) html += `<li><a href="#ref-${i}">Reference ${pad(i)}: ${sentence(4)}</a></li>`;
+html += '</ul><h2>Appendix</h2>' + Array.from({ length: 10 }, () => `<p>${para(6)}</p>`).join('');
+$('#main').innerHTML = html;
+
+const ctx = $('#chart').getContext('2d');
+ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 320, 110);
+ctx.strokeStyle = '#1f4fd8'; ctx.beginPath();
+for (let x = 0; x <= 320; x += 8) ctx.lineTo(x, 55 + 40 * Math.sin(x / 23) * Math.cos(x / 71));
+ctx.stroke();
+
+$('#main').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-item]');
+  if (!b) return;
+  const n = +b.dataset.item;
+  if (state.reviewed.includes(n)) { state.wrong.push(n); return; }
+  state.reviewed.push(n);
+  b.textContent = `Reviewed item ${pad(n)}`;
+  b.classList.add('done');
+  $('#status').textContent = `${state.reviewed.length} reviewed`;
+});
+</script>
+</body>
+</html>

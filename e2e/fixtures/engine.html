@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Engine fixture</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 12px; }
+  section { margin: 0 0 14px; }
+  h2 { font-size: 15px; margin: 0 0 6px; }
+  .box { border: 1px solid #999; min-height: 28px; padding: 4px; width: 320px; }
+  #pad { border: 1px solid #888; display: block; }
+  #drop { width: 220px; height: 40px; border: 2px dashed #888; display: inline-block; vertical-align: middle; }
+  .tall { height: 1800px; background: linear-gradient(#eef, #fee); }
+</style>
+</head>
+<body>
+<!--
+  What the page saw, in window.__evalState: the engine checks (e2e/engine-checks.js) read it
+  back instead of trusting a tool's own report. Every handler here is the page's own script,
+  so in Firefox it reads events and their data from the page's side of the Xray wrappers,
+  as a real site would.
+-->
+<section>
+  <h2>Canvas</h2>
+  <div role="application" aria-label="Sketch pad"><canvas id="pad" width="360" height="200"></canvas></div>
+  <span id="padCount">0 points</span>
+</section>
+
+<section>
+  <h2>Editors</h2>
+  <label>Plain note <input id="plain" type="text"></label>
+  <label>Keys seen <input id="keys" type="text"></label>
+  <div>Rich editor</div>
+  <div id="rich" class="box" contenteditable="true" role="textbox" aria-label="Rich editor"></div>
+  <div>Image well</div>
+  <div id="imgwell" class="box" contenteditable="true" role="textbox" aria-label="Image well"></div>
+  <div>Bare editor</div>
+  <div id="bare" class="box" contenteditable="true" role="textbox" aria-label="Bare editor"></div>
+</section>
+
+<section>
+  <h2>Drag and drop</h2>
+  <a id="draglink" href="https://example.com/dragged">Report link</a>
+  <span id="drop" role="button" aria-label="Drop zone"></span>
+  <span id="dropState">Nothing dropped</span>
+</section>
+
+<section>
+  <h2>Network and steps</h2>
+  <button id="slow">Load slowly</button> <span id="slowOut"></span>
+  <form id="stepForm" onsubmit="return false">
+    <label>Step answer <input id="answer" type="text"></label>
+    <button type="button" id="submitStep">Submit</button>
+  </form>
+  <div id="stepArea"></div>
+  <label>Plan <select id="plan"><option>Starter</option><option>Team</option><option>Business</option></select></label>
+  <span id="hoverWrap" style="position:relative;display:inline-block"><button id="hoverBtn">Tools ▾</button><span id="hoverMenu" role="menu" style="display:none"><button role="menuitem" id="exportItem">Export data</button></span></span>
+</section>
+
+<section>
+  <h2>Dialogs and downloads</h2>
+  <button id="alertBtn">Show notice</button>
+  <button id="promptBtn">Rename item</button> <span id="promptOut"></span>
+  <a id="dlLink" href="engine-download.txt" download="engine-download.txt">Download report</a>
+  <button id="dlBtn">Export CSV</button>
+</section>
+
+<div class="tall"></div>
+<p id="footer">Footer marker: end of the engine fixture.</p>
+
+<script>
+  const S = window.__evalState = { pad: [], wheels: 0, pastes: [], drops: [], keys: [], alerts: 0, prompts: [], steps: [], slow: 0, selected: '', exported: 0 };
+  const $ = (id) => document.getElementById(id);
+
+  // Canvas: every pointer and mouse event, and a square drawn at each press and along each drag.
+  const pad = $('pad'), ctx = pad.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, pad.width, pad.height);
+  let down = false;
+  for (const type of ['pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mousemove', 'mouseup', 'click']) {
+    pad.addEventListener(type, (e) => {
+      const r = pad.getBoundingClientRect();
+      const x = Math.round(e.clientX - r.left), y = Math.round(e.clientY - r.top);
+      S.pad.push({ type, x, y, trusted: e.isTrusted, buttons: e.buttons });
+      if (type === 'pointerdown') { down = true; ctx.fillStyle = '#36c'; ctx.fillRect(x - 8, y - 8, 16, 16); $('padCount').textContent = `${S.pad.filter((p) => p.type === 'pointerdown').length} points`; }
+      if (type === 'pointermove' && down) { ctx.fillStyle = '#c33'; ctx.fillRect(x - 3, y - 3, 6, 6); }
+      if (type === 'pointerup') down = false;
+    });
+  }
+  pad.addEventListener('wheel', (e) => { e.preventDefault(); S.wheels++; }, { passive: false });
+
+  // Editors that take a paste themselves, the way rich editors do: they read the
+  // event's clipboard data and call it handled, whatever they found there.
+  const record = (where) => (e) => {
+    e.preventDefault();
+    const cd = e.clipboardData;
+    const file = cd?.files?.[0];
+    const seen = { where, text: cd?.getData('text/plain') || '', html: cd?.getData('text/html') || '', types: [...(cd?.types || [])], files: cd?.files?.length || 0, fileType: file?.type || '', fileSize: file?.size || 0, trusted: e.isTrusted };
+    S.pastes.push(seen);
+    if (file) { const t = document.createElement('span'); t.textContent = `[image ${file.type} ${file.size} bytes]`; e.currentTarget.appendChild(t); }
+    else if (seen.html) e.currentTarget.insertAdjacentHTML('beforeend', seen.html);
+    else if (seen.text) e.currentTarget.append(seen.text);
+  };
+  $('rich').addEventListener('paste', record('rich'));
+  $('imgwell').addEventListener('paste', record('imgwell'));
+  $('keys').addEventListener('keydown', (e) => { S.keys.push({ key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey, trusted: e.isTrusted }); });
+
+  // A drop zone that takes what the drag carries.
+  const drop = $('drop');
+  drop.addEventListener('dragover', (e) => e.preventDefault());
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const dt = e.dataTransfer;
+    const seen = { uri: dt?.getData('text/uri-list') || '', text: dt?.getData('text/plain') || '', types: [...(dt?.types || [])] };
+    S.drops.push(seen);
+    $('dropState').textContent = seen.uri || seen.text ? `Dropped ${seen.uri || seen.text}` : 'Dropped something empty';
+    drop.insertAdjacentHTML('afterend', ' <button>Clear drop</button>');
+  });
+
+  // A request that takes a while, then shows its result.
+  $('slow').onclick = async () => {
+    const r = await fetch('engine-download.txt?delay=700&n=' + Date.now());
+    $('slowOut').textContent = 'Slow result loaded: ' + (await r.text()).trim().slice(0, 20);
+    S.slow++;
+  };
+
+  // A step whose next heading renders a beat after Submit (or Enter in the field).
+  const nextStep = () => {
+    S.steps.push($('answer').value);
+    setTimeout(() => { $('stepArea').innerHTML = '<h2>Step two: confirm details</h2><button>Finish</button>'; }, 250);
+  };
+  $('submitStep').onclick = nextStep;
+  $('answer').addEventListener('keydown', (e) => { if (e.key === 'Enter') nextStep(); });
+  $('plan').addEventListener('change', (e) => { S.selected = e.target.value; });
+  $('hoverWrap').addEventListener('mouseenter', () => { $('hoverMenu').style.display = 'inline'; });
+  $('hoverWrap').addEventListener('mouseleave', () => { $('hoverMenu').style.display = 'none'; });
+  $('exportItem').onclick = () => { S.exported++; };
+
+  $('alertBtn').onclick = () => { alert('Saved your notice'); S.alerts++; };
+  $('promptBtn').onclick = () => { const v = prompt('New name?', 'Untitled'); S.prompts.push(v); $('promptOut').textContent = v == null ? 'Rename cancelled' : `Renamed to ${v}`; };
+  $('dlBtn').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['id,total\n1,20\n2,35\n'], { type: 'text/csv' }));
+    a.download = 'engine-export.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+</script>
+</body>
+</html>

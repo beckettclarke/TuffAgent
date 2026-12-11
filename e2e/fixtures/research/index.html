@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Laptop shortlist</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;margin:0;color:#1b1b1f;background:#f6f6f8}main{max-width:720px;margin:24px auto;background:#fff;border:1px solid #ddd;border-radius:10px;padding:24px}input[type=text]{width:320px;padding:7px 9px;font:inherit;border:1px solid #aaa;border-radius:6px}button{font:inherit;padding:7px 14px;border-radius:6px;border:1px solid #888;background:#fff;cursor:pointer}label{display:block;margin:16px 0 4px;font-weight:600}</style>
+</head>
+<body>
+<main>
+  <h1>Laptop shortlist</h1>
+  <p>Five candidates for the field team. Each links to its product page.</p>
+  <ul id="list">
+    <li><a href="aster-13.html">Aster 13</a></li>
+    <li><a href="borealis-14.html">Borealis 14</a></li>
+    <li><a href="cinder-15.html">Cinder 15</a></li>
+    <li><a href="dune-13-air.html">Dune 13 Air</a></li>
+    <li><a href="ember-16.html">Ember 16</a></li>
+  </ul>
+  <h2>Decision</h2>
+  <form id="f" onsubmit="return false">
+    <label for="answer">Answer</label>
+    <input type="text" id="answer" autocomplete="off">
+    <button type="button" id="submit">Submit answer</button>
+  </form>
+  <p id="result"></p>
+</main>
+<script>
+// The page records what was submitted; the replay's check reads it.
+const state = window.__evalState = { answer: null, submitted: 0 };
+document.querySelector('#submit').onclick = () => {
+  state.answer = document.querySelector('#answer').value.trim();
+  state.submitted++;
+  document.querySelector('#result').textContent = 'Recorded: ' + state.answer;
+};
+</script>
+</body>
+</html>

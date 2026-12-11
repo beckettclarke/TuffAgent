@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Northwind admin: orders</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  A heavy, noisy page for timing TuffAgent's tools away from any benchmark: an
+  admin screen with a long orders table, a card grid, a nested sidebar, a form in
+  one big section, and the background traffic real sites keep up for ever.
+  Nothing here is a benchmark's page. Query string:
+    nodes=20000   about how many elements to build (default 5000)
+    tick=50       a clock rewritten every N ms (text that never goes quiet)
+    meter=1       a progress bar whose aria-valuenow moves every frame
+    tracker=300   a fetch beacon every N ms            (needs the /__net/ endpoints
+    poll=1        a long-poll that is re-issued          of scripts/bench-replay.mjs;
+    stream=1      a fetch whose body never ends          without them these just fail)
+    hang=1        an image that never finishes, so the document never reaches "complete"
+    shell=800     render the page N ms after load, as a client-rendered app does
+    sparse=1      the short sign-in page instead (little text, one form)
+  The page records what was done in window.__evalState.
+-->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; color: #1c2030; background: #f4f5f8; }
+  header { position: sticky; top: 0; z-index: 5; display: flex; gap: 14px; align-items: center; padding: 8px 16px; background: #1f2540; color: #fff; }
+  header a { color: #cfd6ff; text-decoration: none; font-size: 13px; }
+  header .clock { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .shell { display: grid; grid-template-columns: 220px 1fr; gap: 16px; padding: 16px; }
+  aside { background: #fff; border-radius: 8px; padding: 10px; max-height: 80vh; overflow: auto; }
+  aside ul { list-style: none; margin: 0; padding-left: 12px; }
+  main > section { background: #fff; border-radius: 8px; padding: 14px 16px; margin-bottom: 16px; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 0 0 8px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #e6e8ef; white-space: nowrap; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; background: #e8ecff; }
+  .pill.late { background: #ffe3e0; } .pill.done { background: #dcf5e4; }
+  button { font: inherit; padding: 3px 10px; border: 1px solid #b8bdd0; border-radius: 6px; background: #fff; cursor: pointer; }
+  button.primary { background: #2c49d8; color: #fff; border-color: #2c49d8; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .card { border: 1px solid #e0e3ee; border-radius: 8px; padding: 8px 10px; cursor: pointer; }
+  .card b { display: block; } .card small { color: #667; }
+  form.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 14px; }
+  label { display: block; font-size: 12px; color: #556; }
+  input[type=text], select { font: inherit; width: 100%; padding: 4px 6px; border: 1px solid #b8bdd0; border-radius: 6px; }
+  .meter { height: 6px; background: #e6e8ef; border-radius: 3px; overflow: hidden; } .meter i { display: block; height: 100%; background: #2c49d8; }
+  dialog { border: 1px solid #b8bdd0; border-radius: 10px; padding: 16px 18px; min-width: 340px; }
+  .toast { position: fixed; right: 18px; bottom: 18px; padding: 8px 14px; border-radius: 8px; background: #1f2540; color: #fff; }
+  .signin { max-width: 320px; margin: 12vh auto; background: #fff; border-radius: 10px; padding: 22px; }
+</style>
+</head>
+<body>
+<script>
+const Q = new URLSearchParams(location.search);
+const num = (k, d = 0) => (Q.has(k) ? +Q.get(k) || d : d);
+const state = window.__evalState = { edits: [], saved: 0, filter: '', opened: [], wrong: [], signedIn: null, before: null };
+// What the page before this one recorded (a run that navigates on keeps its record).
+try { state.before = JSON.parse(sessionStorage.getItem('heavy-state') || 'null'); } catch {}
+const keep = () => { try { sessionStorage.setItem('heavy-state', JSON.stringify({ edits: state.edits, saved: state.saved, filter: state.filter })); } catch {} };
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) { if (k === 'class') e.className = v; else if (k in e && k !== 'list' && k !== 'form') e[k] = v; else e.setAttribute(k, v); }
+  for (const k of kids) e.append(k);
+  return e;
+};
+const STATUS = ['Open', 'Packed', 'Shipped', 'Late', 'Done'];
+const CUSTOMERS = ['Acme Tooling', 'Globex Freight', 'Initech Labs', 'Umbrella Foods', 'Hooli Retail', 'Vandelay Imports', 'Wonka Supply', 'Stark Metals'];
+const WORDS = 'ledger parcel carrier invoice pallet customs manifest route depot courier freight tariff dispatch cargo consignment waybill'.split(' ');
+const orderId = (i) => `ORD-${10000 + i * 7}`;
+
+function buildSparse() {
+  document.title = 'Sign in';
+  const f = el('form', { class: 'signin', onsubmit: () => false });
+  f.append(el('h1', {}, 'Sign in'),
+    el('label', { htmlFor: 'user' }, 'Email'), el('input', { type: 'text', id: 'user' }),
+    el('label', { htmlFor: 'pass' }, 'Password'), el('input', { type: 'password', id: 'pass' }),
+    el('button', { type: 'button', class: 'primary', onclick: () => { state.signedIn = document.querySelector('#user').value; } }, 'Sign in'));
+  document.body.append(f);
+}
+
+function build() {
+  const target = Math.max(400, num('nodes', 5000));
+  // About a third of the elements each go to the table, the cards and the article; the rest is chrome.
+  const rows = Math.round(target * 0.42 / 14);
+  const cards = Math.round(target * 0.28 / 6);
+  const paras = Math.round(target * 0.14 / 4);
+  const tree = Math.round(target * 0.10 / 3);
+
+  const header = el('header', {}, el('b', {}, 'Northwind'));
+  for (const n of ['Dashboard', 'Orders', 'Customers', 'Inventory', 'Reports', 'Billing', 'Settings', 'Help']) header.append(el('a', { href: `#${n.toLowerCase()}` }, n));
+  header.append(el('span', { class: 'clock', id: 'clock' }, '00:00.00'));
+
+  const aside = el('aside', { 'aria-label': 'Folders' });
+  let ul = el('ul'); aside.append(ul);
+  for (let i = 0; i < tree; i++) {
+    const li = el('li', {}, el('a', { href: `#folder-${i}` }, `Folder ${i + 1}: ${WORDS[i % WORDS.length]}`));
+    ul.append(li);
+    if (i % 9 === 4) { const sub = el('ul'); li.append(sub); ul = sub; } else if (i % 9 === 8 && ul.parentElement.closest('ul')) ul = ul.parentElement.closest('ul');
+  }
+
+  const main = el('main');
+  // One big section holding a form and everything else: real admin screens are built like this.
+  const sec = el('section', { id: 'orders' }, el('h1', {}, 'Orders'), el('p', { id: 'summary' }, `${rows} orders, ${cards} products. Filter the table, open an order to change its status, then save.`));
+  const meter = el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Sync progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, el('i'));
+  sec.append(meter);
+
+  const form = el('form', { class: 'grid', onsubmit: () => false });
+  const filter = el('input', { type: 'text', id: 'filter', placeholder: 'Order id or customer' });
+  form.append(el('div', {}, el('label', { htmlFor: 'filter' }, 'Filter orders'), filter));
+  const st = el('select', { id: 'statusFilter' }, el('option', {}, 'Any status'));
+  for (const s of STATUS) st.append(el('option', {}, s));
+  form.append(el('div', {}, el('label', { htmlFor: 'statusFilter' }, 'Status'), st));
+  for (let i = 0; i < 10; i++) form.append(el('div', {}, el('label', { htmlFor: `opt${i}` }, `Option ${i + 1}`), el('input', { type: 'text', id: `opt${i}` })));
+  sec.append(form);
+
+  const table = el('table', { id: 'tbl', 'aria-label': 'Orders' });
+  table.append(el('thead', {}, el('tr', {}, ...['Order', 'Customer', 'Placed', 'Status', 'Total', 'Items', ''].map((h) => el('th', {}, h)))));
+  const tbody = el('tbody'); table.append(tbody);
+  const openEditor = (i, tr) => {
+    state.opened.push(orderId(i));
+    document.querySelector('dialog')?.remove();
+    const sel = el('select', { id: 'editStatus', 'aria-label': 'New status' }, ...STATUS.map((s) => el('option', {}, s)));
+    sel.value = tr.dataset.status;
+    const save = el('button', { type: 'button', class: 'primary' }, 'Save order');
+    const dlg = el('dialog', { 'aria-label': `Edit ${orderId(i)}` }, el('h2', {}, `Edit ${orderId(i)}`), el('label', { htmlFor: 'editStatus' }, 'New status'), sel,
+      el('p', {}, el('button', { type: 'button', onclick: () => dlg.remove() }, 'Cancel'), ' ', save));
+    save.onclick = async () => {
+      save.disabled = true; save.textContent = 'Saving…';
+      // A real save: a request the action started, which the page waits for.
+      await fetch(`/__net/save?ms=${num('save', 180)}&id=${orderId(i)}`, { method: 'POST' }).catch(() => {});
+      tr.dataset.status = sel.value;
+      const pill = tr.querySelector('.pill'); pill.textContent = sel.value; pill.className = `pill ${sel.value === 'Late' ? 'late' : sel.value === 'Done' ? 'done' : ''}`;
+      state.edits.push({ id: orderId(i), status: sel.value }); state.saved++; keep();
+      dlg.remove();
+      const t = el('div', { class: 'toast', role: 'status' }, `Saved ${orderId(i)} as ${sel.value}`);
+      document.body.append(t); setTimeout(() => t.remove(), 2500);
+    };
+    document.body.append(dlg); dlg.showModal();
+  };
+  for (let i = 0; i < rows; i++) {
+    const s = STATUS[(i * 5 + 1) % STATUS.length];
+    const tr = el('tr', { 'data-status': s },
+      el('td', {}, el('a', { href: `#order-${i}` }, orderId(i))),
+      el('td', {}, CUSTOMERS[i % CUSTOMERS.length]),
+      el('td', {}, `2026-${String(1 + (i % 12)).padStart(2, '0')}-${String(1 + (i % 27)).padStart(2, '0')}`),
+      el('td', {}, el('span', { class: `pill ${s === 'Late' ? 'late' : s === 'Done' ? 'done' : ''}` }, s)),
+      el('td', {}, `$${((i * 137) % 9000 + 40).toFixed(2)}`),
+      el('td', {}, el('span', {}, `${1 + (i % 9)} items`), ' ', el('small', {}, WORDS[i % WORDS.length])),
+      el('td', {}, el('button', { type: 'button', onclick: () => openEditor(i, tr) }, 'Edit'), ' ', el('input', { type: 'checkbox', 'aria-label': `Select ${orderId(i)}` })));
+    tbody.append(tr);
+  }
+  sec.append(el('h2', {}, 'All orders'), table);
+  const applyFilter = () => {
+    const q = filter.value.trim().toLowerCase(); state.filter = filter.value;
+    for (const tr of tbody.rows) tr.hidden = !!q && !tr.textContent.toLowerCase().includes(q);
+  };
+  filter.oninput = applyFilter;
+
+  const grid = el('div', { class: 'cards' });
+  for (let i = 0; i < cards; i++) {
+    grid.append(el('div', { class: 'card', onclick: () => state.opened.push(`SKU-${i}`) },
+      el('b', {}, `SKU-${4000 + i} ${WORDS[(i * 3) % WORDS.length]} kit`), el('small', {}, `${(i * 31) % 400} in stock`), el('span', {}, ' · '), el('span', { class: 'pill' }, `$${(i * 17) % 300 + 5}`)));
+  }
+  sec.append(el('h2', {}, 'Products'), grid);
+
+  const art = el('article', {}, el('h2', {}, 'Release notes'));
+  for (let i = 0; i < paras; i++) {
+    const p = el('p', {}, `Note ${i + 1}. The ${WORDS[i % WORDS.length]} service now retries a failed ${WORDS[(i + 5) % WORDS.length]} twice before `);
+    p.append(el('a', { href: `#note-${i}` }, `raising ticket ${9000 + i}`), ', and ', el('em', {}, 'logs'), ' the attempt in the ', el('code', {}, `audit_${i}`), ' stream.');
+    art.append(p);
+  }
+  sec.append(art);
+  main.append(sec, el('section', {}, el('h2', {}, 'Footer'), el('p', { id: 'needle' }, 'Warehouse code for returns: ZX-4471-KESTREL.')));
+  document.body.append(header, el('div', { class: 'shell' }, aside, main));
+  state.rows = rows; state.cards = cards; state.elements = document.getElementsByTagName('*').length;
+
+  // ── What never goes quiet ──
+  const tick = num('tick');
+  if (tick) { const c = document.querySelector('#clock'), t0 = performance.now(); setInterval(() => { const s = (performance.now() - t0) / 1000; c.textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(2).padStart(5, '0')}`; }, tick); }
+  if (num('meter')) { const bar = meter.firstChild; const loop = () => { const v = Math.round((performance.now() / 40) % 100); meter.setAttribute('aria-valuenow', v); bar.style.width = v + '%'; requestAnimationFrame(loop); }; loop(); }
+}
+
+function noise() {
+  const tracker = num('tracker');
+  if (tracker) setInterval(() => { fetch(`/__net/beacon?ms=${num('beaconMs', 120)}&t=${Date.now()}`, { method: 'POST', keepalive: true }).catch(() => {}); }, tracker);
+  if (num('poll')) { const poll = () => fetch(`/__net/hold?ms=${num('pollMs', 25000)}`).catch(() => {}).then(() => setTimeout(poll, 50)); poll(); }
+  if (num('stream')) fetch('/__net/stream').then(async (r) => { const rd = r.body.getReader(); for (;;) { const { done } = await rd.read(); if (done) break; } }).catch(() => {});
+  if (num('hang')) { const img = new Image(); img.alt = ''; img.width = 1; img.height = 1; img.src = '/__net/hold?ms=600000&img=1'; document.body.append(img); }
+}
+
+const start = () => { (num('sparse') ? buildSparse : build)(); };
+if (num('hang')) noise();
+if (num('shell')) { document.body.append(el('div', { id: 'boot', 'aria-busy': 'true' })); setTimeout(() => { document.querySelector('#boot').remove(); start(); }, num('shell')); } else start();
+if (!num('hang')) noise();
+</script>
+</body>
+</html>

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Account setup</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; color: #1b1b1f; background: #f6f6f8; }
+  header { display: flex; justify-content: space-between; padding: 10px 24px; background: #fff; border-bottom: 1px solid #ddd; }
+  main { max-width: 760px; margin: 24px auto; background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 24px; }
+  label { display: block; margin: 12px 0 4px; font-weight: 600; }
+  input[type=text], input[type=email], select { width: 320px; padding: 7px 9px; font: inherit; border: 1px solid #aaa; border-radius: 6px; }
+  button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid #888; background: #fff; cursor: pointer; }
+  button.primary { background: #1f4fd8; border-color: #1f4fd8; color: #fff; }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 18px; }
+  .menu { position: relative; display: inline-block; }
+  .menu ul { position: absolute; left: 0; top: 36px; margin: 0; padding: 4px; list-style: none; background: #fff; border: 1px solid #aaa; border-radius: 6px; width: 220px; z-index: 5; }
+  .menu li { padding: 6px 9px; cursor: pointer; border-radius: 4px; }
+  .menu li:hover { background: #eef; }
+  .toast { position: fixed; right: 20px; bottom: 20px; background: #163; color: #fff; padding: 8px 14px; border-radius: 6px; }
+  .list { height: 260px; overflow: auto; border: 1px solid #ccc; border-radius: 6px; }
+  .list div { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border-bottom: 1px solid #eee; }
+  .err { color: #b00020; }
+</style>
+</head>
+<body>
+<header><b>Northwind Admin</b><span>Session <span id="clock">00:00</span></span></header>
+<main id="main"></main>
+<script>
+// A four-step setup flow with the things ordinary web apps do: a step that
+// renders a beat after its button, a Save that only shows a toast, a status
+// clock that rewrites its text four times a second, a custom dropdown, a long
+// scrolling list, and a field whose Enter submits the step.
+const state = window.__evalState = { step: 1, contact: null, prefs: null, saved: 0, approved: [], note: null, reference: null, done: false, wrong: [] };
+const $ = (s) => document.querySelector(s);
+const main = $('#main');
+const t0 = Date.now();
+setInterval(() => {
+  const s = Math.floor((Date.now() - t0) / 1000);
+  $('#clock').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}, 250);
+const later = (ms, fn) => setTimeout(fn, ms);
+
+function step1() {
+  state.step = 1;
+  main.innerHTML = `<h1>Account setup</h1><h2>Step 1 of 4: Contact details</h2>
+    <form id="f1" onsubmit="return false">
+      <label for="name">Full name</label><input type="text" id="name">
+      <label for="email">Work email</label><input type="email" id="email">
+      <label for="country">Country</label><select id="country"><option value="">Choose…</option><option>Canada</option><option>Germany</option><option>Japan</option><option>Brazil</option></select>
+      <label><input type="checkbox" id="terms"> I accept the terms of service</label>
+      <p class="err" id="e1"></p>
+      <div class="row"><button type="button" id="cancel1">Cancel</button><button type="button" class="primary" id="next1">Continue</button></div>
+    </form>`;
+  $('#next1').onclick = () => {
+    const c = { name: $('#name').value, email: $('#email').value, country: $('#country').value, terms: $('#terms').checked };
+    if (!c.name || !/.+@.+\..+/.test(c.email) || !c.country || !c.terms) { $('#e1').textContent = 'Fill in every field and accept the terms.'; state.wrong.push('step1'); return; }
+    state.contact = c;
+    $('#e1').textContent = 'Checking…';
+    later(450, step2);
+  };
+}
+
+function step2() {
+  state.step = 2;
+  const prefs = { plan: 'Starter', digest: true };
+  main.innerHTML = `<h1>Account setup</h1><h2>Step 2 of 4: Preferences</h2>
+    <p>Pick a plan and how you want to hear from us.</p>
+    <div class="menu"><button type="button" id="planBtn" aria-haspopup="listbox" aria-expanded="false">Plan: Starter ▾</button></div>
+    <label><input type="checkbox" id="digest" checked> Weekly digest email</label>
+    <p id="dirty"></p>
+    <div class="row"><button type="button" id="save2">Save changes</button><button type="button" class="primary" id="next2">Next</button></div>`;
+  $('#planBtn').onclick = () => {
+    const open = main.querySelector('.menu ul');
+    if (open) { open.remove(); $('#planBtn').setAttribute('aria-expanded', 'false'); return; }
+    const ul = document.createElement('ul');
+    ul.setAttribute('role', 'listbox');
+    for (const p of ['Starter', 'Team', 'Business', 'Enterprise']) {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'option'); li.textContent = p;
+      li.onclick = () => { prefs.plan = p; $('#planBtn').textContent = `Plan: ${p} ▾`; ul.remove(); $('#dirty').textContent = 'Unsaved changes'; };
+      ul.append(li);
+    }
+    main.querySelector('.menu').append(ul);
+    $('#planBtn').setAttribute('aria-expanded', 'true');
+  };
+  $('#digest').onchange = (e) => { prefs.digest = e.target.checked; $('#dirty').textContent = 'Unsaved changes'; };
+  $('#save2').onclick = () => {
+    $('#dirty').textContent = 'Saving…';
+    later(300, () => {
+      state.prefs = { ...prefs }; state.saved++;
+      $('#dirty').textContent = 'All changes saved';
+      const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = 'Preferences saved';
+      document.body.append(t); later(1500, () => t.remove());
+    });
+  };
+  $('#next2').onclick = () => { if (!state.prefs) { $('#dirty').textContent = 'Save your changes first.'; state.wrong.push('step2'); return; } later(350, step3); };
+}
+
+function step3() {
+  state.step = 3;
+  main.innerHTML = `<h1>Account setup</h1><h2>Step 3 of 4: Review invoices</h2>
+    <p>Approve invoice INV-2041 only, then add a note and press Enter or Submit.</p>
+    <div class="list" id="list" aria-label="Invoices"></div>
+    <form id="f3" onsubmit="return false"><label for="note">Note for finance</label><input type="text" id="note">
+    <div class="row"><button type="button" class="primary" id="submit3">Submit</button></div></form>`;
+  const list = $('#list');
+  for (let i = 0; i < 160; i++) {
+    const id = `INV-${1960 + i}`;
+    const row = document.createElement('div');
+    row.innerHTML = `<span>${id} · ${['Acme', 'Globex', 'Initech', 'Umbrella'][i % 4]} · $${(137 * (i + 3)) % 5000}</span>`;
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = 'Approve';
+    b.onclick = () => { state.approved.push(id); b.textContent = 'Approved'; b.disabled = true; };
+    row.append(b); list.append(row);
+  }
+  const submit = () => {
+    state.note = $('#note').value;
+    if (!state.note) { state.wrong.push('step3'); return; }
+    later(500, step4);
+  };
+  $('#submit3').onclick = submit;
+  $('#f3').onsubmit = () => { submit(); return false; };
+}
+
+function step4() {
+  state.step = 4; state.done = true;
+  main.innerHTML = `<h1>Account setup</h1><h2>Step 4 of 4: Done</h2>
+    <p>Setup is complete for <b>${state.contact.name}</b> on the <b>${state.prefs.plan}</b> plan. ${state.approved.length} invoice(s) approved.</p>
+    <label for="ref">Reference code (optional)</label><input type="text" id="ref">`;
+  $('#ref').oninput = (e) => { state.reference = e.target.value; };
+}
+step1();
+</script>
+</body>
+</html>

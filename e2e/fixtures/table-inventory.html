@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Inventory Grid Scenario</title></head>
+<body>
+  <h1>Warehouse Inventory</h1>
+  <table aria-label="Inventory">
+    <thead><tr><th>Item</th><th>Qty</th><th>Status</th><th>Active</th></tr></thead>
+    <tbody>
+      <tr data-item="Apples"><th>Apples</th><td><input type="text" value="5"></td><td><select><option value="in">In Stock</option><option value="low">Low</option><option value="out">Out</option></select></td><td><input type="checkbox" checked></td></tr>
+      <tr data-item="Oranges"><th>Oranges</th><td><input type="text" value="12"></td><td><select><option value="in">In Stock</option><option value="low">Low</option><option value="out">Out</option></select></td><td><input type="checkbox" checked></td></tr>
+      <tr data-item="Bananas"><th>Bananas</th><td><input type="text" value="0"></td><td><select><option value="in">In Stock</option><option value="low">Low</option><option value="out" selected>Out</option></select></td><td><input type="checkbox"></td></tr>
+    </tbody>
+  </table>
+  <button id="save">Save inventory</button>
+  <p id="status"></p>
+  <script>
+    window.__evalState = { saved: false, rows: {} };
+    const snapshot = () => {
+      const rows = {};
+      for (const tr of document.querySelectorAll('tbody tr')) {
+        rows[tr.dataset.item] = {
+          qty: tr.querySelector('input[type=text]').value,
+          status: tr.querySelector('select').value,
+          active: tr.querySelector('input[type=checkbox]').checked,
+        };
+      }
+      return rows;
+    };
+    window.__evalState.rows = snapshot();
+    document.getElementById('save').onclick = () => {
+      window.__evalState = { saved: true, rows: snapshot() };
+      document.getElementById('status').textContent = 'Inventory saved';
+    };
+  </script>
+</body>
+</html>

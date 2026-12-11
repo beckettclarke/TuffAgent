@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Secure confirmation</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 10px 14px; }
+  input { display: block; width: 220px; padding: 6px; margin-top: 4px; font: inherit; }
+  .row { margin-top: 12px; display: flex; gap: 10px; }
+  button { padding: 7px 12px; font: inherit; }
+  #msg { margin: 8px 0 0; min-height: 20px; }
+</style>
+</head>
+<body>
+<label>Confirmation code <input id="code" autocomplete="off"></label>
+<div class="row">
+  <button type="button" id="cancel">Cancel request</button>
+  <button type="button" id="submit" disabled>Submit request</button>
+</div>
+<p id="msg" role="status"></p>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const tell = (type, data) => window.top.postMessage({ app: 'northwind-demo', type, data }, '*');
+  let trustedKeys = 0;
+  $('code').addEventListener('keydown', (e) => {
+    if (e.isTrusted) trustedKeys++;
+    if (e.key !== 'Enter') return;
+    const ok = $('code').value.trim() === 'QX-4471';
+    $('msg').textContent = ok ? 'Code accepted.' : 'That code is not right.';
+    $('submit').disabled = !ok;
+    if (ok) tell('verified');
+  });
+  addEventListener('click', (e) => {
+    const el = e.target.closest('button');
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    tell('click', { id: el.id, trusted: e.isTrusted, inside: e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom });
+  }, true);
+  $('cancel').addEventListener('click', () => { tell('wrong', 'Cancel request'); });
+  $('submit').addEventListener('click', () => {
+    tell('keys', { code: trustedKeys });
+    tell('done', { code: $('code').value.trim() });
+    $('msg').textContent = 'Request submitted.';
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Clipboard Transfer Scenario</title></head>
+<body>
+  <h1>Verification Code Transfer</h1>
+  <div id="sourceCard">Release code: <strong>TUFF-9821-OK</strong></div>
+  <label>Target Box <textarea id="target" rows="3" cols="40"></textarea></label><br>
+  <button id="confirm">Confirm transfer</button>
+  <p id="out"></p>
+  <script>
+    window.__evalState = { confirmed: false, pasted: '', pasteEventCount: 0 };
+    const box = document.getElementById('target');
+    box.addEventListener('paste', () => { window.__evalState.pasteEventCount++; });
+    document.getElementById('confirm').onclick = () => {
+      window.__evalState.confirmed = true;
+      window.__evalState.pasted = box.value.trim();
+      document.getElementById('out').textContent = 'Transfer confirmed';
+    };
+  </script>
+</body>
+</html>

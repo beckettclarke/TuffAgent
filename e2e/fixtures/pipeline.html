@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pipeline builder</title>
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; background: #f4f5f7; color: #1c2230; }
+  header { padding: 14px 28px; background: #1c2230; color: #fff; display: flex; justify-content: space-between; }
+  main { max-width: 760px; margin: 22px auto; background: #fff; border-radius: 10px; padding: 22px 28px 26px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+  h2 { margin: 0 0 6px; font-size: 20px; }
+  svg { display: block; margin: 12px 0; border: 1px solid #c8cdd6; border-radius: 8px; background: #fbfcfe; touch-action: none; }
+  .node rect { fill: #fff; stroke: #4a5a78; stroke-width: 1.5; }
+  .node text { font: 13px system-ui, sans-serif; fill: #1c2230; pointer-events: none; }
+  .port { fill: #2f6fed; stroke: #fff; stroke-width: 2; cursor: crosshair; }
+  .edge { fill: none; stroke: #2f6fed; stroke-width: 2; pointer-events: none; }
+  .hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+  .preview { stroke: #9aa7bd; stroke-width: 2; stroke-dasharray: 5 4; pointer-events: none; }
+  button { font: inherit; padding: 7px 14px; border-radius: 7px; border: 1px solid #9aa7bd; background: #fff; cursor: pointer; margin-right: 8px; }
+  button.primary { background: #2f6fed; border-color: #2f6fed; color: #fff; }
+  input { font: inherit; padding: 6px 8px; border: 1px solid #9aa7bd; border-radius: 6px; width: 90px; }
+  canvas { display: block; margin: 12px 0; border: 1px solid #c8cdd6; border-radius: 8px; }
+  #msg { margin-top: 10px; min-height: 22px; color: #a3262a; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><strong>Northwind Data</strong><span id="clock">00:00</span></header>
+<main>
+  <section id="s1">
+    <h2>Build the pipeline</h2>
+    <p>Connect the stages so the pipeline has exactly these links. Drag from a stage's blue output dot onto the stage it feeds, then save.</p>
+    <ul>
+      <li>Source → Clean</li>
+      <li>Clean → Enrich</li>
+      <li>Clean → Review</li>
+      <li>Enrich → Publish</li>
+    </ul>
+    <svg id="editor" role="img" aria-label="Pipeline editor" width="640" height="300" viewBox="0 0 640 300">
+      <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f6fed"/></marker></defs>
+      <g id="edges"></g>
+      <g id="nodes"></g>
+      <g id="ports"></g>
+    </svg>
+    <button id="clear" type="button">Clear connections</button>
+    <button id="save" type="button" class="primary">Save pipeline</button>
+    <div id="msg" role="status"></div>
+  </section>
+  <section id="s2" hidden>
+    <h2>Check the chart</h2>
+    <p>The chart shows last week's rows per stage. How many bars rise above the dashed target line? Type the number and press Enter or Continue.</p>
+    <canvas id="chart" width="420" height="220" aria-label="Rows per stage"></canvas>
+    <form id="countForm">
+      <label>Bars above the line <input id="count" name="count" inputmode="numeric" autocomplete="off"></label>
+      <button type="submit" class="primary">Continue</button>
+    </form>
+    <div id="msg2" role="status"></div>
+  </section>
+  <section id="s3" hidden>
+    <h2>All set</h2>
+    <p id="summary"></p>
+    <button id="finish" type="button" class="primary">Finish</button>
+  </section>
+</main>
+<script>
+// A small diagram editor of the usual kind: stages are SVG groups, each with an
+// output port; a drag from a port to a stage makes a link. As in many editors,
+// the link is committed a beat after the mouse-up and every link is drawn again
+// from the state (a wide invisible path to click, a thin one to see).
+const NS = 'http://www.w3.org/2000/svg';
+const W = 120, H = 46;
+const STAGES = [['Source', 30, 36], ['Clean', 250, 36], ['Enrich', 480, 36], ['Review', 130, 210], ['Publish', 400, 210]];
+const WANT = ['Source>Clean', 'Clean>Enrich', 'Clean>Review', 'Enrich>Publish'];
+const BARS = [72, 150, 96, 171, 44, 128];   // px tall; the target line sits at 110
+const state = window.__evalState = { edges: [], drags: 0, saves: 0, wrongSaves: 0, saved: false, count: null, wrongCounts: 0, done: false };
+const el = (name, attrs = {}, parent) => { const e = document.createElementNS(NS, name); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); parent?.appendChild(e); return e; };
+const svg = document.getElementById('editor');
+for (const [name, x, y] of STAGES) {
+  const g = el('g', { class: 'node', 'data-name': name }, document.getElementById('nodes'));
+  el('rect', { x, y, width: W, height: H, rx: 8 }, g);
+  el('text', { x: x + W / 2, y: y + H / 2 + 5, 'text-anchor': 'middle' }, g).textContent = name;
+  const port = el('circle', { class: 'port', cx: x + W, cy: y + H / 2, r: 7, 'data-from': name }, document.getElementById('ports'));
+  el('title', {}, port).textContent = `${name} — output`;
+}
+const stage = (name) => STAGES.find((s) => s[0] === name);
+function route(from, to) {
+  const [, fx, fy] = stage(from), [, tx, ty] = stage(to);
+  const a = { x: fx + W, y: fy + H / 2 };
+  // Into the side of the target that faces the source.
+  const b = ty > fy + H ? { x: tx + W / 2, y: ty } : tx > fx ? { x: tx, y: ty + H / 2 } : { x: tx + W, y: ty + H / 2 };
+  const mx = (a.x + b.x) / 2;
+  return ty > fy + H ? `M${a.x} ${a.y} C${a.x + 60} ${a.y} ${b.x} ${b.y - 70} ${b.x} ${b.y}` : `M${a.x} ${a.y} C${mx} ${a.y} ${mx} ${b.y} ${b.x} ${b.y}`;
+}
+function render() {
+  const layer = document.getElementById('edges');
+  layer.replaceChildren();
+  for (const e of state.edges) {
+    const [from, to] = e.split('>');
+    const d = route(from, to);
+    const hit = el('path', { class: 'hit', d, 'data-edge': e }, layer);
+    el('title', {}, hit).textContent = 'Remove this connection';
+    el('path', { class: 'edge', d, 'marker-end': 'url(#arrow)' }, layer);
+  }
+}
+let drag = null;
+svg.addEventListener('pointerdown', (ev) => {
+  const port = ev.target.closest?.('.port');
+  if (!port) return;
+  const p = svg.getBoundingClientRect();
+  drag = { from: port.dataset.from, line: el('line', { class: 'preview', x1: port.getAttribute('cx'), y1: port.getAttribute('cy'), x2: ev.clientX - p.left, y2: ev.clientY - p.top }, svg) };
+});
+addEventListener('pointermove', (ev) => {
+  if (!drag) return;
+  const p = svg.getBoundingClientRect();
+  drag.line.setAttribute('x2', ev.clientX - p.left); drag.line.setAttribute('y2', ev.clientY - p.top);
+});
+addEventListener('pointerup', (ev) => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  d.line.remove();
+  state.drags++;
+  const node = document.elementsFromPoint(ev.clientX, ev.clientY).map((x) => x.closest?.('.node')).find(Boolean);
+  const to = node?.dataset.name;
+  if (!to || to === d.from || state.edges.includes(`${d.from}>${to}`)) return;
+  // Committed a beat later, the way a store update or a transition would.
+  setTimeout(() => { state.edges.push(`${d.from}>${to}`); render(); }, 130);
+});
+document.getElementById('edges').addEventListener('click', (ev) => {
+  const e = ev.target.dataset?.edge;
+  if (e) { state.edges.splice(state.edges.indexOf(e), 1); render(); }
+});
+document.getElementById('clear').onclick = () => { state.edges.length = 0; render(); };
+document.getElementById('save').onclick = () => {
+  state.saves++;
+  const ok = state.edges.length === WANT.length && WANT.every((w) => state.edges.includes(w));
+  if (!ok) { state.wrongSaves++; document.getElementById('msg').textContent = 'Those links do not match the list yet.'; return; }
+  state.saved = true;
+  document.getElementById('msg').textContent = 'Pipeline saved.';
+  // The next step renders a beat after its button.
+  setTimeout(() => { document.getElementById('s1').hidden = true; document.getElementById('s2').hidden = false; drawChart(); }, 160);
+};
+function drawChart() {
+  const c = document.getElementById('chart'), g = c.getContext('2d');
+  g.fillStyle = '#fbfcfe'; g.fillRect(0, 0, c.width, c.height);
+  BARS.forEach((h, i) => { g.fillStyle = ['#2f6fed', '#e0803c', '#3aa675', '#8b5fd6', '#d6477a', '#3c9ad0'][i]; g.fillRect(28 + i * 64, 200 - h, 40, h); });
+  g.strokeStyle = '#1c2230'; g.setLineDash([7, 5]); g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(10, 90); g.lineTo(410, 90); g.stroke();
+}
+document.getElementById('countForm').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const v = document.getElementById('count').value.trim();
+  if (v !== String(BARS.filter((h) => h > 110).length)) { state.wrongCounts++; document.getElementById('msg2').textContent = 'Not quite.'; return; }
+  state.count = +v;
+  setTimeout(() => {
+    document.getElementById('s2').hidden = true; document.getElementById('s3').hidden = false;
+    document.getElementById('summary').textContent = `Pipeline saved with ${state.edges.length} links; ${v} stages are above target.`;
+  }, 160);
+});
+document.getElementById('finish').onclick = () => { state.done = true; document.getElementById('summary').textContent += ' Finished.'; };
+// A clock that rewrites its text, as dashboards do.
+const t0 = Date.now();
+setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); document.getElementById('clock').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }, 250);
+</script>
+</body>
+</html>
