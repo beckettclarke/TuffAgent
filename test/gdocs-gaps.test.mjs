@@ -1,0 +1,228 @@
+// Docs pack gaps from the 1.24.0 and 1.25.0 "Feature Test Document" exports (plan F1):
+// page-level reading from the PDF export, going to a page, the scroll area's name, alt text,
+// bookmark and other command checks, comment posting, and occurrence messages.
+// The parts that need a DOMParser are in test/gdocs-forensics-checks.js.
+// Run with: node --test test/gdocs-gaps.test.mjs (test/unit.mjs runs it too).
+import './stub-chrome.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { pagesPdf } from './pdf/make.mjs';
+import { openPdf } from '../pdftext.js';
+
+globalThis.chrome = { tabs: { get: async () => ({ id: 7, url: 'https://docs.google.com/document/d/abc123/edit?tab=t.0#heading=h.x' }) } };
+const { default: gdocs, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck } = await import('../sites/gdocs.js');
+
+// Lines of one PDF page, top down.
+const page = (...lines) => lines.map((l, i) => `BT /F1 12 Tf 72 ${740 - i * 20} Td (${l}) Tj ET`).join('\n');
+const pdfPages = async (pages) => {
+  const pdf = await openPdf(pagesPdf(pages.map((p) => page(...p))));
+  const out = [];
+  for (let i = 0; i < pdf.pageCount; i++) out.push(await pdf.page(i));
+  return out;
+};
+const DOC = [
+  ['Feature Test Document', 'Feature Test Document', 'December 10, 2026', 'Section One 2', 'Section Two 2', 'Section Three 2', 'Feature testing keeps a document honest.', 'Footer text 1'],
+  ['Feature Test Document', 'Section One', 'Three numbered steps follow.', 'Section Two', 'A table follows.', 'Footer text 2'],
+  ['Feature Test Document', 'Section Three', 'The famous relationship.', 'Footer text 3'],
+];
+const OUTLINE = {
+  heads: [{ kind: 'Title', text: 'Feature Test Document', id: 'h.t' }, { kind: 'Subtitle', text: 'December 10, 2026', id: 'h.s' },
+    { kind: 'Heading 1', text: 'Section One', id: 'h.1' }, { kind: 'Heading 1', text: 'Section Two', id: 'h.2' }, { kind: 'Heading 1', text: 'Section Three', id: 'h.3' }],
+  contents: [{ text: 'Section One', page: 2, id: 'h.1' }, { text: 'Section Two', page: 2, id: 'h.2' }, { text: 'Section Three', page: 2, id: 'h.3' }],
+};
+
+test('pages: headings by page, a wrong contents number, header/footer and page numbers', async () => {
+  const pages = await pdfPages(DOC);
+  const r = pageReport(pages, OUTLINE);
+  assert.match(r, /^Pages: 3 \(Docs' PDF export, as printed\)\./);
+  assert.match(r, /Header on every page: “feature test document”\./);
+  assert.match(r, /Footer on every page: “footer text”\./);
+  assert.match(r, /Page numbers: on every page \(footer\)\./);
+  assert.match(r, /Page 1: Title “Feature Test Document” \(first line\), Subtitle “December 10, 2026”, the contents \(3 entries\); \d+ words\. Starts “Feature Test Document”\./);
+  assert.match(r, /Page 2: Heading 1 “Section One” \(first line\), Heading 1 “Section Two”;/);
+  assert.match(r, /Page 3: Heading 1 “Section Three” \(first line\);/);
+  assert.match(r, /Contents page numbers WRONG: “Section Three” says 2, is on 3\. Put the cursor in the contents and click "Update table of contents"\./);
+  // Right numbers: said so in one line.
+  const ok = pageReport(pages, { ...OUTLINE, contents: OUTLINE.contents.map((c) => (c.id === 'h.3' ? { ...c, page: 3 } : c)) });
+  assert.match(ok, /Contents page numbers: all 3 match the pages\./);
+});
+
+test('pages: one page\'s text, and a page that is not there', async () => {
+  const pages = await pdfPages(DOC);
+  const r = pageReport(pages, OUTLINE, { page: 3 });
+  assert.match(r, /^Page 3 of 3 \(Docs' PDF export, as printed\)\. Headings: Heading 1 “Section Three”:/);
+  assert.match(r, /The famous relationship\./);
+  assert.throws(() => pageReport(pages, OUTLINE, { page: 9 }), /has 3 pages; there is no page 9/);
+});
+
+test('pages: contents without page numbers repeat the heading line; the heading is the later one', async () => {
+  const pages = await pdfPages([['Title', 'Section One', 'Intro.'], ['Section One', 'Body.']]);
+  const r = pageReport(pages, { heads: [{ kind: 'Heading 1', text: 'Section One', id: 'h.1' }], contents: [{ text: 'Section One', page: 0, id: 'h.1' }] });
+  assert.match(r, /Page 2: Heading 1 “Section One” \(first line\)/);
+  assert.match(r, /The contents have no page numbers\./);
+});
+
+test('in: the way models name paragraph kinds is understood', () => {
+  for (const [v, k] of [['Heading 1', 'heading'], ['h2', 'heading'], ['title', 'heading'], ['TOC', 'contents'], ['table of contents', 'contents'],
+    ['paragraph', 'body'], ['normal text', 'body'], ['list item', 'list'], ['bullet', 'list'], ['cell', 'table'], ['footer', 'footer']]) assert.equal(normWhere(v), k, v);
+});
+
+test('menu search: an item is its label with or without a shortcut, not a longer item', () => {
+  assert.ok(sameItem('Alt text⌘+Option+Y', 'Alt text'));
+  assert.ok(sameItem('Insert bookmark', 'insert bookmark'));
+  assert.ok(!sameItem('Insert table of contents with page numbers', 'Insert table of contents'));
+  assert.ok(!sameItem('Move to previous bookmark', 'Bookmark'));
+  assert.equal(commandKind('Insert bookmark'), 'bookmark');
+  assert.equal(commandKind('Insert table of contents with page numbers'), 'toc');
+  assert.equal(commandKind('Insert table of contents with page numbers', false), 'change');
+  assert.equal(commandKind('Horizontal line'), 'hr');
+  assert.equal(commandKind('Page setup'), '');
+  assert.deepEqual(commandMeasure('bookmark', '<p><a id="id.ab12"></a><a id="cmnt1"></a></p>'), ['id.ab12']);
+  assert.equal(commandMeasure('break', '<hr style="page-break-before:always"><hr>'), 1);
+  assert.equal(commandMeasure('hr', '<hr style="page-break-before:always"><hr>'), 1);
+});
+
+test('merge check: the right range, the whole table, and nothing at all', () => {
+  const cell = (span = 1) => ({ paras: ['x'], span });
+  const before = [[cell(), cell(), cell()], [cell(), cell(), cell()]];
+  assert.equal(mergeCheck(before, [[cell(2), cell()], [cell(), cell(), cell()]], 1, 1, 1, 2), '');
+  assert.match(mergeCheck(before, [[cell(6)]], 1, 1, 1, 2), /spans 6 cells \(wanted 2\) and the table went from 6 to 1 cells/);
+  assert.equal(mergeCheck(before, before, 1, 1, 1, 2), 'the table is unchanged');
+});
+
+// The pack's api with page functions stubbed by name, and a find bar that is a counter.
+function harness({ total = 1, handlers = {}, cs = {} } = {}) {
+  let focus = 'doc', cur = 0;
+  const keys = [], texts = [], clicks = [];
+  const page = {
+    pageMenuOpen: () => false,
+    pageFocusDoc: () => { focus = 'doc'; return true; },
+    pageFocus: () => focus,
+    pageFindCount: () => ({ cur, total }),
+    pageState: () => ({ saving: false, title: 'Doc' }),
+    pageDialogText: () => '',
+    ...handlers,
+  };
+  const api = {
+    agent: { trusted: false, lockedTabId: null },
+    resolveTab: async () => 7,
+    page: async (id, fn, args = []) => (page[fn.name] ? page[fn.name](...args, { setFocus: (f) => { focus = f; } }) : null),
+    cs: async (id, what, arg) => (cs[what] ? cs[what](arg) : ''),
+    keys: async (id, k) => {
+      keys.push(k);
+      if (/\+f$/.test(k) || k === 'Alt+/') focus = 'field';
+      else if (k.includes('Backspace') && focus === 'field') cur = 0;
+      else if (k === 'Escape') focus = 'doc';
+      else if (k.startsWith('Enter') && focus === 'field') cur = ((cur - 1 + +(k.split('*')[1] || 1)) % total) + 1;
+    },
+    click: async (id, x, y) => { clicks.push([x, y]); },
+    mouseEv: async () => {},
+    insertText: async (id, t) => { texts.push(t); if (focus === 'field') cur = total ? 1 : 0; },
+    exec: async () => ({ text: '' }),
+    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 3))),
+  };
+  return { api, keys, texts, clicks, setFocus: (f) => { focus = f; } };
+}
+const err = (p) => p.then((r) => assert.fail(`expected an error, got: ${r.text}`), (e) => e.message);
+
+test('select: in with no export says how many matches there are; too high an occurrence names the range', async () => {
+  // 1.25.0 round 71–73: "Use occurrence instead of in", then occurrence 3 of 2.
+  const m = await err(gdocs.exec('gdocs_select', { text: 'Section Two', in: 'Heading 1' }, harness({ total: 2 }).api));
+  assert.match(m, /Could not work out where "Section Two" matches.*Use occurrence instead of in: Docs finds it 2 times, so occurrence 1–2, counted from the top/);
+  assert.match(m, /Nothing was changed in the document/);
+  const m2 = await err(gdocs.exec('gdocs_select', { text: 'Section Two', occurrence: 3 }, harness({ total: 2 }).api));
+  assert.match(m2, /Only 2 matches for "Section Two" \(requested occurrence 3\); occurrence counts from the top, 1–2/);
+  // "last" is the last match.
+  const r = await gdocs.exec('gdocs_select', { text: 'Section Two', occurrence: 'last' }, harness({ total: 2 }).api);
+  assert.match(r.text, /match 2 of 2/);
+});
+
+test('select page: the view goes to the page and the cursor stays; past the end is refused', async () => {
+  const seen = [];
+  const h = harness({ handlers: { pageGoTo: (t) => { seen.push(t); return t === 9 ? { err: 'past', count: 3 } : { y: 1100, max: 2500, n: t === 'top' ? null : t, count: 3 }; } } });
+  const r = await gdocs.exec('gdocs_select', { page: 2 }, h.api);
+  assert.match(r.text, /Scrolled the document to page 2 of ~3 \(scroll 1100\/2500\); the cursor did not move/);
+  assert.equal(h.keys.length, 0, 'no keys: the cursor stays');
+  const m = await err(gdocs.exec('gdocs_select', { page: 9 }, h.api));
+  assert.match(m, /about 3 pages; there is no page 9/);
+  await gdocs.exec('gdocs_select', { page: 'top' }, h.api);
+  await gdocs.exec('gdocs_select', { cursor: 'doc_start' }, h.api);
+  assert.deepEqual(seen, [2, 9, 'top', 'top'], 'doc_start scrolls to the top too');
+});
+
+test('command: a bookmark is checked and its link given; one that never appears is an error', async () => {
+  let id = null, exports = 0;
+  const h = harness({
+    handlers: { pageBookmarkState: () => ({ id, card: !!id }), pageExport: () => { exports++; return { body: '<p>x</p>' }; } },
+    cs: { menuFind: () => { id = 'id.e0jneg55h7zx'; return { x: 1, y: 1, desc: '[e9] option "Insert bookmark"', exact: true }; } },
+  });
+  const r = await gdocs.exec('gdocs_command', { query: 'Bookmark', pick: 'Insert bookmark' }, h.api);
+  assert.equal(r.text, 'Inserted bookmark id.e0jneg55h7zx (checked). Link to it: gdocs_format link:"https://docs.google.com/document/d/abc123/edit#bookmark=id.e0jneg55h7zx".');
+  // Nothing at all: retried from the keyboard once, then an honest error.
+  id = null;
+  let active = 0;
+  const none = harness({
+    handlers: { pageBookmarkState: () => ({ id: null, card: false }), pageExport: () => ({ body: '<p>x</p>' }), pageMenuSearchActive: () => (active++ ? 'Insert bookmark' : 'Bookmark') },
+    cs: { menuFind: () => ({ x: 1, y: 1, desc: '[e9] option "Insert bookmark"', exact: true }) },
+  });
+  const m = await err(gdocs.exec('gdocs_command', { query: 'Bookmark', pick: 'Insert bookmark' }, none.api));
+  assert.match(m, /Ran "Insert bookmark" \(the click did nothing; ran it again from the keyboard\), but nothing changed: no bookmark appeared/);
+  assert.ok(none.keys.includes('ArrowDown') && none.keys.includes('Enter'), 'the keyboard route made the item active and pressed Enter');
+});
+
+test('command: an insert that changed the document says so; other commands say they are unchecked', async () => {
+  let body = '<p>a</p>';
+  const h = harness({ handlers: { pageExport: () => ({ body }) }, cs: { menuFind: () => { body = '<p>a</p><p>b</p>'; return { x: 1, y: 1, desc: '[e3] option "Insert row below"', exact: true }; } } });
+  const r = await gdocs.exec('gdocs_command', { query: 'Insert row below' }, h.api);
+  assert.equal(r.text, 'Ran "Insert row below": the document changed (what changed is not checked).');
+  const u = harness({ cs: { menuFind: () => ({ x: 1, y: 1, desc: '[e4] option "Word count"', exact: true }) } });
+  const r2 = await gdocs.exec('gdocs_command', { query: 'Word count' }, u.api);
+  assert.match(r2.text, /^Ran \[e4\] option "Word count" Not checked: the tool does not verify this command's effect/);
+});
+
+test('comment: a Post button the click missed is found by name and clicked', async () => {
+  // 1.25.0 round 99: "did not post (still open in draft)"; clicking "Post Comment" by name posted it.
+  let open = false;
+  const h = harness({
+    handlers: {
+      pageCommentDraft: () => (open ? { open: true, post: { x: 900, y: 2000 }, postDisabled: false, boxText: 'Is 12 right?' } : { open: false }),
+    },
+    cs: { menuFind: (q) => (q.label === 'Post Comment' ? { x: 900, y: 600, desc: '[e593] button "Post Comment"', exact: true } : null) },
+  });
+  const click = h.api.click;
+  h.api.click = async (id, x, y) => { await click(id, x, y); if (y === 600) open = false; };
+  const keys = h.api.keys;
+  h.api.keys = async (id, k) => { await keys(id, k); if (/Alt\+m$/.test(k)) { open = true; h.setFocus('field'); } };
+  const r = await gdocs.exec('gdocs_comment', { text: 'Alpha', comment: 'Is 12 right?' }, h.api);
+  assert.match(r.text, /^Commented on “Alpha”/);
+});
+
+test('image alt: typed into the alt text box and checked in the export', async () => {
+  let alt = 'A red flower';
+  const h = harness({
+    handlers: {
+      pageAltBox: () => ({ x: 5, y: 5, name: 'Alt text', value: alt }),
+      pageExport: () => ({ body: `<p><img alt="${alt}" src="x"></p>` }),
+    },
+    cs: { menuFind: (q) => (q.label === 'Image options' ? { x: 1, y: 1, exact: true, desc: 'button' } : null) },
+  });
+  const click = h.api.click;
+  h.api.click = async (id, x, y) => { await click(id, x, y); if (x === 5) h.setFocus('field'); };
+  const insert = h.api.insertText;
+  h.api.insertText = async (id, t) => { await insert(id, t); alt = t; };
+  const r = await gdocs.exec('gdocs_image', { alt: 'Rocky cliff at sunset' }, h.api);
+  assert.equal(r.text, 'Image: alt text "Rocky cliff at sunset" (checked in the export).');
+  // The box never takes the keyboard: no select-all + Backspace in the document (it would delete the image).
+  const stuck = harness({ handlers: { pageAltBox: () => ({ x: 5, y: 5, name: 'Alt text' }) }, cs: { menuFind: (q) => (q.label === 'Image options' ? { x: 1, y: 1, exact: true } : null) } });
+  const m = await err(gdocs.exec('gdocs_image', { alt: 'x' }, stuck.api));
+  assert.match(m, /did not take the keyboard/);
+  assert.ok(!stuck.keys.some((k) => /Backspace/.test(k)));
+});
+
+test('schema and prompt: pages, page, alt; the scroll area is named', () => {
+  const props = (name) => gdocs.tools.find((t) => t.function.name === name).function.parameters.properties;
+  assert.ok(props('gdocs_read').format.enum.includes('pages'));
+  assert.ok(props('gdocs_read').page && props('gdocs_select').page && props('gdocs_image').alt);
+  assert.match(gdocs.prompt, /gdocs_read format "pages", not screenshots/);
+  assert.match(gdocs.prompt, /"Document pages" is the document/);
+});

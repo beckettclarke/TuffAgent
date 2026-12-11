@@ -3,6 +3,9 @@
 // formatted sections, find text to select it, use Docs' own shortcuts and menu
 // search, and read the document back from its HTML export.
 
+import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor } from '../expect.js';
+import { openPdf } from '../pdftext.js';
+
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);
 const M = MAC ? 'Meta' : 'Control';
 const DOC_RE = /^https:\/\/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/[\w-]+/;
@@ -13,9 +16,16 @@ const fn = (name, description, properties = {}, required = []) => ({
   type: 'function', function: { name, description, parameters: { type: 'object', properties, required } },
 });
 const occurrence = { type: 'integer', description: 'Which match, default 1' };
+// For text that is in the document more than once: the match in that kind of paragraph.
+const where = { type: 'string', enum: ['heading', 'body', 'list', 'table', 'contents'], description: 'Only a match in this kind of paragraph' };
 
 // ── Page-side helpers (run in the tab through chrome.scripting) ──
 function pageFocusDoc() {
+  // The document's scroll area has no name of its own, so the scroll tool called it after
+  // the first comment card in it, and the model took it for the comment list (16 of 17
+  // scrolls in two runs). Name it.
+  const sc = document.querySelector('.kix-appview-editor');
+  if (sc && !sc.hasAttribute('aria-label')) sc.setAttribute('aria-label', 'Document pages');
   const f = document.querySelector('.docs-texteventtarget-iframe');
   const d = f?.contentDocument;
   const ed = d?.querySelector('[contenteditable="true"]') || d?.body;
@@ -46,6 +56,8 @@ function pageFindCount() {
 }
 function pageState() {
   const q = (s) => document.querySelector(s);
+  const sc = q('.kix-appview-editor');
+  if (sc && !sc.hasAttribute('aria-label')) sc.setAttribute('aria-label', 'Document pages');
   const st = q('[aria-label^="Document status"], .docs-title-save-label-text, #docs-save-indicator-badge');
   const status = (st?.getAttribute('aria-label') || st?.textContent || '').replace(/\s+/g, ' ').trim();
   const md = q('#docs-toolbar-mode-switcher');
@@ -72,11 +84,13 @@ function pageFontSize(focus) {
   if (focus) { el.focus(); el.select(); }
   return el.value;
 }
-// A color palette swatch by its name ("yellow", "dark cornflower blue 2").
-function pageSwatch(name) {
+// A color palette swatch by its name ("yellow", "dark cornflower blue 2"), or by the hex
+// newer palettes end their names with ("Whitish azure #cfe2f3").
+function pageSwatch(name, hex) {
   for (const e of document.querySelectorAll('[title], [aria-label]')) {
     const n = (e.getAttribute('aria-label') || e.getAttribute('title') || '').trim().toLowerCase();
-    if (n !== name) continue;
+    const byHex = hex && n.endsWith(' ' + hex) && n.split(/\s+/).length <= 5 && !e.closest('[role=toolbar], #docs-toolbar');
+    if (n !== name && !byHex) continue;
     const r = e.getBoundingClientRect();
     if (r.width < 4 || r.width > 48 || r.height < 4 || r.height > 48 || getComputedStyle(e).visibility === 'hidden') continue;
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
@@ -107,6 +121,17 @@ function pageToast() {
   }
   return '';
 }
+// Close a banner Docs left up, so the next check reads only what the next paste brings.
+function pageCloseToast() {
+  let closed = false;
+  for (const bar of document.querySelectorAll('.jfk-butterBar-shown, .docs-butterbar-container [role=alert]')) {
+    if (!bar.getClientRects().length) continue;
+    const x = [...bar.querySelectorAll('[role=button], button, a, span')]
+      .find((e) => /^(?:close|dismiss)$/i.test((e.getAttribute('aria-label') || e.innerText || '').trim()));
+    if (x) { for (const t of ['mousedown', 'mouseup', 'click']) x.dispatchEvent(new MouseEvent(t, { bubbles: true })); closed = true; }
+  }
+  return closed;
+}
 // Open comment composer (unposted draft), so gdocs_comment clicks Post and verifies it submitted.
 function pageCommentDraft() {
   const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
@@ -116,6 +141,12 @@ function pageCommentDraft() {
   const box = [...document.querySelectorAll('[aria-label="Comment draft"], .docos-anchoreddocoview .docos-input-textarea')]
     .find((b) => vis(b) && !b.closest('.docos-replyview-input'));
   if (!post && !box) return { open: false };
+  // A card next to a passage low on the page has its Post button below the window: a click
+  // at its centre then hits nothing ("did not post (still open in draft)", 1.25.0).
+  if (post) {
+    const r = post.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) post.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
   return {
     open: true,
     post: post ? at(post) : null,
@@ -195,6 +226,53 @@ function pageLinkDialog() {
     applyDisabled: apply ? (apply.disabled || apply.getAttribute('aria-disabled') === 'true') : false,
   };
 }
+// Open Page setup dialog: reads orientation radios, paper size selector, margins, and OK button.
+function pageSetupDialog() {
+  const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const at = (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const dlg = [...document.querySelectorAll('[role=dialog], .modal-dialog')].find((d) => vis(d) && /page setup/i.test(d.innerText || ''));
+  if (!dlg) return { open: false };
+  // The margin boxes are named by aria-labelledby or a <label for>, not aria-label:
+  // one run got "Could not find the top margin input" with Top/Bottom/Left/Right on screen.
+  const named = (i) => [
+    i.getAttribute('aria-label'),
+    (i.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((x) => document.getElementById(x)?.innerText || '').join(' '),
+    [...(i.labels || [])].map((l) => l.innerText).join(' '),
+    i.closest('label')?.innerText, i.name, i.id,
+  ].filter(Boolean).join(' ').trim();
+  const findInput = (re) => [...dlg.querySelectorAll('input')].find((i) => vis(i) && re.test(named(i)));
+  const radio = (re) => [...dlg.querySelectorAll('input[type="radio"], [role="radio"]')].find((r) => {
+    if (!vis(r)) return false;
+    const lbl = (r.getAttribute('aria-label') || r.closest('label')?.innerText || r.innerText || '').trim();
+    return re.test(lbl);
+  }) || [...dlg.querySelectorAll('div, span, label')].find((e) => vis(e) && re.test((e.innerText || '').trim()) && (e.innerText || '').trim().length < 12);
+  const checked = (el) => !!(el && (el.checked || el.getAttribute('aria-checked') === 'true'));
+  const portrait = radio(/portrait/i);
+  const landscape = radio(/landscape/i);
+  // The Paper size dropdown by name: the dialog also has an "Apply to" dropdown first,
+  // which a run took for it ("Letter was not found" on a Letter page).
+  const drops = [...dlg.querySelectorAll('[role=listbox], [role=combobox], select, [aria-label*="Paper size" i]')].filter(vis);
+  const paper = drops.find((e) => /paper/i.test(e.getAttribute('aria-label') || ''))
+    || drops.find((e) => /letter|legal|tabloid|statement|executive|folio|\bA[3-5]\b|\bB[45]\b/i.test(e.innerText || e.value || ''));
+  const margins = {};
+  for (const side of ['top', 'bottom', 'left', 'right']) {
+    const el = findInput(new RegExp(`\\b${side}\\b`, 'i'));
+    if (el) margins[side] = { value: el.value, ...at(el) };
+  }
+  const ok = [...dlg.querySelectorAll('button, [role=button]')].find((b) => vis(b) && /^ok$/i.test((b.getAttribute('aria-label') || b.innerText || '').trim()));
+  const cancel = [...dlg.querySelectorAll('button, [role=button]')].find((b) => vis(b) && /^cancel$/i.test((b.getAttribute('aria-label') || b.innerText || '').trim()));
+  return {
+    open: true,
+    orientation: checked(landscape) ? 'landscape' : checked(portrait) ? 'portrait' : '',
+    portrait: portrait ? at(portrait) : null,
+    landscape: landscape ? at(landscape) : null,
+    paperText: paper ? (paper.innerText || paper.value || '').replace(/\s+/g, ' ').trim() : '',
+    paper: paper ? at(paper) : null,
+    margins,
+    ok: ok ? at(ok) : null,
+    cancel: cancel ? at(cancel) : null,
+  };
+}
 function pagePressed(label) {
   const ids = { 'Numbered list': 'addNumberedBulletButton', 'Bulleted list': 'addBulletButton', 'Checklist': 'addChecklistButton' };
   const b = document.getElementById(ids[label] || label.toLowerCase() + 'Button') || document.querySelector(`[role=button][aria-label^="${label}"]`);
@@ -208,6 +286,87 @@ async function pageExport(fmt) {
     const r = await fetch(url, { credentials: 'include' });
     return r.ok ? { body: await r.text() } : { err: 'HTTP ' + r.status, url };
   } catch (e) { return { err: String(e?.message || e), url }; }
+}
+// The same export as bytes (base64), for the PDF: same origin, with the user's cookies.
+async function pageExportBytes(fmt) {
+  const m = location.pathname.match(/^(.*?\/d\/[^/]+)/);
+  if (!m) return { err: 'not a document URL' };
+  const url = location.origin + m[1] + '/export?format=' + fmt;
+  try {
+    const r = await fetch(url, { credentials: 'include' });
+    if (!r.ok) return { err: 'HTTP ' + r.status, url };
+    const b = new Uint8Array(await r.arrayBuffer());
+    let s = '';
+    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+    return { b64: btoa(s) };
+  } catch (e) { return { err: String(e?.message || e), url }; }
+}
+// Scroll the document's own scroll area to the top, the bottom, or page n (its top edge).
+// The cursor does not move. Pages are .kix-page-paginated boxes; the ones not drawn yet
+// are placed by the distance between two that are.
+function pageGoTo(target) {
+  let sc = document.querySelector('.kix-appview-editor');
+  if (!sc) {
+    for (let e = document.querySelector('.kix-page-paginated'); e; e = e.parentElement) {
+      if (e.scrollHeight > e.clientHeight + 4 && /(auto|scroll)/.test(getComputedStyle(e).overflowY)) { sc = e; break; }
+    }
+  }
+  if (!sc) return { err: 'no editor' };
+  if (!sc.hasAttribute('aria-label')) sc.setAttribute('aria-label', 'Document pages');
+  const max = Math.max(0, sc.scrollHeight - sc.clientHeight);
+  const top0 = sc.getBoundingClientRect().top;
+  const tops = [...new Set([...sc.querySelectorAll('.kix-page-paginated')]
+    .filter((p) => p.getBoundingClientRect().height > 50)
+    .map((p) => Math.round(p.getBoundingClientRect().top - top0 + sc.scrollTop)))].sort((a, b) => a - b);
+  let pitch = 0;
+  for (let i = 1; i < tops.length; i++) { const d = tops[i] - tops[i - 1]; if (d > 50 && (!pitch || d < pitch)) pitch = d; }
+  const count = pitch ? Math.max(1, Math.round((sc.scrollHeight - (tops[0] % pitch)) / pitch)) : tops.length;
+  let y, n = null;
+  if (target === 'top') y = 0;
+  else if (target === 'bottom') y = max;
+  else {
+    n = Math.max(1, Math.floor(+target || 1));
+    if (!tops.length) return { err: 'pageless' };
+    if (count && n > count) return { err: 'past', count };
+    const idx = (top) => (pitch ? Math.floor((top + pitch / 2) / pitch) : tops.indexOf(top));
+    const near = tops.reduce((b, t) => (Math.abs(idx(t) - (n - 1)) < Math.abs(idx(b) - (n - 1)) ? t : b), tops[0]);
+    y = pitch ? near + (n - 1 - idx(near)) * pitch : tops[n - 1];
+    if (y == null) return { err: 'past', count };
+    y = Math.max(0, y - 12);
+  }
+  sc.scrollTop = Math.min(max, y);
+  sc.dispatchEvent(new Event('scroll'));
+  return { y: Math.round(sc.scrollTop), max: Math.round(max), n, count };
+}
+// After Insert bookmark: Docs puts the new bookmark's id in the address (#bookmark=id.…)
+// and/or shows its card (Bookmark · Copy link · Remove).
+function pageBookmarkState() {
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const words = (e) => `${e.innerText || ''} ${[...e.querySelectorAll('[aria-label]')].map((x) => x.getAttribute('aria-label')).join(' ')}`;
+  const card = [...document.querySelectorAll('[class*="BookmarkToolbar"], [class*="bookmark-bubble"], [role=toolbar], [role=dialog]')]
+    .some((e) => vis(e) && /copy link/i.test(words(e)) && /remove/i.test(words(e)) && (/bookmark/i.test(e.className || '') || /bookmark/i.test(words(e))));
+  return { id: (location.hash.match(/bookmark=(id\.[\w-]+)/) || [])[1] || null, card };
+}
+// The option the focused menu-search box has active (aria-activedescendant).
+function pageMenuSearchActive() {
+  const a = document.activeElement;
+  const ref = a?.getAttribute?.('aria-activedescendant');
+  const el = ref && document.getElementById(ref);
+  return el ? (el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim() : null;
+}
+// The alt text box: the Alt text dialog's Description, or the Image options side sheet's field.
+function pageAltBox() {
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const named = (e) => [e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('title'),
+    ...[...(e.labels || [])].map((l) => l.innerText),
+    (e.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((x) => document.getElementById(x)?.innerText || '').join(' ')].filter(Boolean).join(' ');
+  const all = [...document.querySelectorAll('textarea, input[type=text], input:not([type]), [contenteditable=true], [role=textbox]')]
+    .filter((e) => vis(e) && !e.closest('.docs-texteventtarget-iframe, #docs-toolbar, [role=toolbar]') && /\balt\b|alt text|description/i.test(named(e)));
+  const box = all.find((e) => /description|alt text/i.test(named(e))) || all[0];
+  if (!box) return null;
+  box.scrollIntoView({ block: 'nearest' });
+  const r = box.getBoundingClientRect();
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2, name: named(box).replace(/\s+/g, ' ').trim().slice(0, 60), value: box.value ?? box.innerText ?? '' };
 }
 
 // ── Export → compact structured summary ──
@@ -224,6 +383,28 @@ export function markdownChecks(md) {
   }
   return out;
 }
+// Text as gdocs_read prints it: comment and footnote markers ("[a]", "[1]") left out.
+const isRef = (n) => n.nodeType === 1 && n.matches('a[href^="#cmnt"], a[href^="#ftnt"]');
+const textOf = (el) => {
+  let s = '';
+  const walk = (n) => {
+    if (n.nodeType === 3) { s += n.nodeValue; return; }
+    if (n.nodeType !== 1 || isRef(n)) return;
+    if (n.tagName === 'BR') s += '\n';
+    for (const c of n.childNodes) walk(c);
+  };
+  walk(el);
+  return s.replace(/[ \t ]+/g, ' ').trim();
+};
+// A table-of-contents line: all of its text sits in links to headings ("Section One" + its page number).
+const isContents = (el) => {
+  const links = [...el.querySelectorAll('a[href^="#h."]')];
+  return links.length > 0 && links.map(textOf).join('').replace(/\s+/g, '') === textOf(el).replace(/\s+/g, '');
+};
+// A paragraph's kind, as gdocs_read labels it.
+const kindOf = (el) => (/^H[1-6]$/.test(el.tagName) ? 'Heading ' + el.tagName[1]
+  : el.classList.contains('title') ? 'Title' : el.classList.contains('subtitle') ? 'Subtitle' : isContents(el) ? 'Contents entry' : 'Normal');
+const isPageBreak = (hr) => /page-break/.test(hr.getAttribute('style') || '');
 export function summarize(html, st = {}, { full = false, max = 16000, checks = null } = {}) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const css = new Map();
@@ -262,18 +443,6 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
   };
   const pt = (v) => parseFloat(v) || 0;
   const inch = (v) => +(pt(v) / 72).toFixed(2);
-  const isRef = (n) => n.nodeType === 1 && n.matches('a[href^="#cmnt"], a[href^="#ftnt"]');
-  const textOf = (el) => {
-    let s = '';
-    const walk = (n) => {
-      if (n.nodeType === 3) { s += n.nodeValue; return; }
-      if (n.nodeType !== 1 || isRef(n)) return;
-      if (n.tagName === 'BR') s += '\n';
-      for (const c of n.childNodes) walk(c);
-    };
-    walk(el);
-    return s.replace(/[ \t ]+/g, ' ').trim();
-  };
   const realUrl = (h) => {
     try { const u = new URL(h); if (u.hostname.endsWith('google.com') && u.pathname === '/url') return u.searchParams.get('q') || h; } catch {}
     return h;
@@ -282,8 +451,46 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
   const quoted = (arr) => arr.slice(0, 4).map((t) => `"${clip(t, 40)}"`).join(', ') + (arr.length > 4 ? ` +${arr.length - 4}` : '');
   const cap = full ? 1e9 : 200;
 
-  // Inline formatting summary for a paragraph or cell.
-  function inlineInfo(el, total) {
+  // Where each heading and bookmark sits (id → "¶9 Heading 1"), so an in-doc link and a
+  // contents entry can say what they point at: a bookmark put on the wrong "Section Two"
+  // (its contents entry, or the sentence that links to it) reads the same otherwise.
+  // minPage: 1 + the page breaks before a heading, the lowest page it can be on.
+  // flags: what in the export is very likely not what was meant, said once at the top, where
+  // a final check can't read past it (a link to a bookmark in the link's own paragraph, …).
+  const targets = new Map(), minPage = new Map(), stray = [], flags = [];
+  {
+    let n = 0, tb = 0, breaks = 0, waiting = [];
+    const marks = (el) => [...el.querySelectorAll('a[id^="id."]')].map((a) => a.id);
+    // A bookmark in an empty paragraph, or between blocks, is on no line gdocs_read prints.
+    const land = (label) => { for (const [id, how] of waiting) { targets.set(id, `bookmark ${how} ${label}`); stray.push(id); } waiting = []; };
+    for (const el of doc.body.children) {
+      const tag = el.tagName;
+      if (tag === 'HR') { if (isPageBreak(el)) breaks++; continue; }
+      if (tag === 'A' && /^id\./.test(el.id || '')) { waiting.push([el.id, 'just before']); continue; }
+      let label = '';
+      if (tag === 'P' || /^H[1-6]$/.test(tag)) {
+        breaks += [...el.querySelectorAll('hr')].filter(isPageBreak).length;
+        if (!textOf(el) && !el.querySelector('img')) { waiting.push(...marks(el).map((id) => [id, 'in an empty paragraph before'])); continue; }
+        label = `¶${++n} ${kindOf(el)}`;
+        if (el.id) { targets.set(el.id, label); minPage.set(el.id, 1 + breaks); }
+        for (const id of marks(el)) {
+          targets.set(id, `bookmark in ${label}`);
+          if (label.endsWith('Contents entry')) flags.push(`bookmark ${id} is on a contents entry (¶${n}), not on the heading that entry lists`);
+        }
+      } else if (tag === 'UL' || tag === 'OL') {
+        label = 'the list';
+        for (const id of marks(el)) targets.set(id, 'bookmark in a list item');
+      } else if (tag === 'TABLE') {
+        label = `Table ${++tb}`;
+        for (const id of marks(el)) targets.set(id, `bookmark in ${label}`);
+      } else continue;
+      land(label);
+    }
+    for (const [id] of waiting) { targets.set(id, 'bookmark at the very end, on no text'); stray.push(id); }
+  }
+
+  // Inline formatting summary for a paragraph or cell. self: the paragraph's own label.
+  function inlineInfo(el, total, self = '') {
     const runs = { bold: [], italic: [], underline: [], strike: [], color: [], highlight: [] };
     const len = { bold: 0, italic: 0, underline: 0, strike: 0 };
     const sizes = new Map(), fonts = new Map(), sizeRuns = new Map(), fontRuns = new Map();
@@ -319,7 +526,11 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
     for (const a of el.querySelectorAll('a[href]')) {
       if (isRef(a) || !textOf(a)) continue;
       const h = a.getAttribute('href');
-      out.push(`link "${clip(textOf(a), 40)}" → ${h.startsWith('#') ? `#${h.slice(1)} (in-doc)` : clip(realUrl(h), 90)}`);
+      const to = h.startsWith('#') ? targets.get(h.slice(1)) : '';
+      const here = to && self && to.endsWith(self) ? ', this same paragraph' : '';
+      if (here) flags.push(`link "${clip(textOf(a), 40)}" in ${self.split(' ')[0]} points at a bookmark in that same paragraph, not somewhere else`);
+      else if (h.startsWith('#') && !to) flags.push(`link "${clip(textOf(a), 40)}" points at #${h.slice(1)}, which is not in the document`);
+      out.push(`link "${clip(textOf(a), 40)}" → ${h.startsWith('#') ? `#${h.slice(1)} (${to ? to + here : 'in-doc; no such heading or bookmark in the export'})` : clip(realUrl(h), 90)}`);
     }
     for (const a of el.querySelectorAll('a[id^="id."]')) out.push(`bookmark ${a.id}`);
     for (const img of el.querySelectorAll('img')) {
@@ -380,8 +591,19 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
     pn++;
     words += t.split(/\s+/).filter(Boolean).length;
     collectAnchors(el, `¶${pn}`);
+    if (kind === 'Contents entry') {
+      // One short line instead of two links' worth of formatting; "2" at the end is the page it lists.
+      const id = (el.querySelector('a[href^="#h."]').getAttribute('href') || '').slice(1);
+      // The page number is set off from the heading's text by a tab or a run of spaces; "Chapter 2" alone has none.
+      const page = +((el.textContent || '').match(/(?:\t|[\u00a0 ]{2,})(\d+)\s*$/) || [])[1] || 0;
+      const stale = page && minPage.get(id) > page ? ` — stale page number: that heading comes after a page break. Put the cursor in the contents and click "Update table of contents"` : '';
+      const marks = [...el.querySelectorAll('a[id^="id."]')].map((a) => `; bookmark ${a.id}`).join('');
+      lines.push(`¶${pn} Contents entry: ${clip(t.replace(/\n/g, ' '), cap)}  [→ ${targets.get(id) || 'a heading that is gone'}${marks}]${stale}`);
+      if (stale && !flags.some((f) => f.startsWith('the contents'))) flags.push('the contents list a page number that the page breaks rule out (see "stale" below)');
+      return;
+    }
     const al = ALIGN[prop(el, 'text-align')];
-    const extra = inlineInfo(el, t.length);
+    const extra = inlineInfo(el, t.length, `¶${pn} ${kind}`);
     lines.push(`¶${pn} ${kind}${al ? ', ' + al : ''}${el.id ? ` #${el.id}` : ''}: ${clip(t.replace(/\n/g, ' ⏎ '), cap)}${extra.length ? `  [${extra.join('; ')}]` : ''}`);
   }
 
@@ -436,8 +658,7 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
 
   for (const el of doc.body.children) {
     const t = el.tagName;
-    if (t === 'P') paragraph(el, el.classList.contains('title') ? 'Title' : el.classList.contains('subtitle') ? 'Subtitle' : 'Normal');
-    else if (/^H[1-6]$/.test(t)) paragraph(el, 'Heading ' + t[1]);
+    if (t === 'P' || /^H[1-6]$/.test(t)) paragraph(el, kindOf(el));
     else if (t === 'UL' || t === 'OL') list(el);
     else if (t === 'TABLE') table(el);
     else if (t === 'HR') lines.push(/page-break/.test(el.getAttribute('style') || '') ? '— page break —' : '— horizontal line —');
@@ -487,12 +708,14 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
     }
   }
   if (notes.length) tail.push('', 'Footnotes:', ...notes.map((n) => '  ' + clip(n, 160)));
+  if (stray.length) tail.push('', `Bookmarks on no text: ${stray.map((id) => `${id} (${targets.get(id).replace(/^bookmark /, '')})`).join(', ')}`);
   if (st.threads?.length) {
     tail.push('', `Comment/suggestion cards on screen (${st.threads.length}):`, ...st.threads.map((t, i) => `  ${i + 1}. ${t}`));
     if (st.threads.some((t) => /\b(?:Add|Delete|Replace|Format):/.test(t))) {
       tail.push('  (The paragraphs above come from the export, which shows the text without pending suggestions. Check suggested text in these cards, not in the paragraphs.)');
     }
   }
+  if (flags.length) head.push('Worth checking:', ...flags.map((f) => '  ! ' + f));
   let out = head.join('\n') + '\n\n' + lines.join('\n') + tail.join('\n');
   if (out.length > max) out = out.slice(0, max) + '\n… (truncated)';
   return out;
@@ -536,6 +759,248 @@ export function occurrenceOf(blocks, q, i) {
   }
   return n + 1;
 }
+// Where each match of Docs' find bar for q sits, in document order and in gdocs_read's
+// own labels: [{ n, kind, label, ctx }]. A heading's text is rarely unique (its contents
+// entry repeats it, the intro mentions it), and "match 2 of 3" alone does not say which
+// one was hit. null when the export can't stand in for the find bar: the text also
+// matches in a header, footer or footnote, whose place in the find order is not known.
+export const MATCH_KINDS = ['heading', 'body', 'list', 'table', 'contents'];
+export function matchPlaces(html, q) {
+  const needle = norm(q).toLowerCase();
+  if (!needle) return null;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const out = [];
+  let pn = 0, tb = 0, unsure = false;
+  const hits = (text) => { const hay = text.toLowerCase(), at = []; for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + needle.length)) at.push(i); return at; };
+  const add = (text, kind, label) => {
+    for (const i of hits(text)) {
+      // Words around the match, when the block is more than the match itself.
+      const a = Math.max(0, i - 18), b = Math.min(text.length, i + needle.length + 18);
+      const ctx = text.length > needle.length + 6 ? `${a ? '…' : ''}${text.slice(a, b)}${b < text.length ? '…' : ''}` : '';
+      out.push({ n: out.length + 1, kind, label, ctx });
+    }
+  };
+  for (const el of doc.body.children) {
+    const tag = el.tagName;
+    if (tag === 'P' || /^H[1-6]$/.test(tag)) {
+      const t = norm(textOf(el));
+      if (!t && !el.querySelector('img')) continue;
+      const k = kindOf(el);
+      add(t, k === 'Normal' ? 'body' : k === 'Contents entry' ? 'contents' : 'heading', `¶${++pn} ${k === 'Contents entry' ? 'contents entry' : k}`);
+    } else if (tag === 'UL' || tag === 'OL') {
+      for (const li of el.children) if (li.tagName === 'LI') add(norm(textOf(li)), 'list', 'list item');
+    } else if (tag === 'TABLE') {
+      tb++;
+      [...el.querySelectorAll('tr')].filter((tr) => tr.closest('table') === el).forEach((tr, r) => [...tr.children].forEach((td, c) => {
+        const ps = [...td.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li')];
+        for (const t of ps.length ? ps.map((x) => norm(textOf(x))) : [norm(textOf(td))]) add(t, 'table', `Table ${tb} r${r + 1}c${c + 1}`);
+      }));
+    } else if (tag === 'DIV') {
+      // Comments are not searched; a header, footer or footnote is, somewhere in the order.
+      if (el.querySelector('a[id^="cmnt"]:not([id^="cmnt_ref"])')) continue;
+      if (hits(norm(textOf(el))).length) unsure = true;
+    }
+  }
+  return unsure ? null : out;
+}
+const placeText = (p) => `${p.label}${p.ctx ? ` “${p.ctx}”` : ''}`;
+const placeList = (places) => places.slice(0, 8).map((p) => `${p.n} ${placeText(p)}`).join(' · ') + (places.length > 8 ? ` · +${places.length - 8} more` : '');
+// What a model writes for in ("Heading 1", "toc", "paragraph") → a MATCH_KINDS name, or the input.
+export function normWhere(v) {
+  const s = String(v ?? '').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  if (/^(heading|headings|header ?\d?|h[1-6]|heading ?[1-6]|title|subtitle|section heading)$/.test(s)) return 'heading';
+  if (/^(contents?|toc|table of contents|contents entry|contents entries)$/.test(s)) return 'contents';
+  if (/^(body|normal|normal text|paragraph|paragraphs|text|body text|intro)$/.test(s)) return 'body';
+  if (/^(list|lists|list item|bullet|bullets|bulleted|numbered|checklist)$/.test(s)) return 'list';
+  if (/^(table|tables|cell|table cell)$/.test(s)) return 'table';
+  return s;
+}
+
+// ── Pages (gdocs_read format "pages", from Docs' PDF export) ──
+// Headings (Title, Subtitle, Heading 1–6) and contents entries in document order, from the HTML export.
+export function docOutline(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const heads = [], contents = [];
+  for (const el of doc.body.children) {
+    if (!(el.tagName === 'P' || /^H[1-6]$/.test(el.tagName))) continue;
+    const t = norm(textOf(el));
+    if (!t) continue;
+    const kind = kindOf(el);
+    if (kind === 'Contents entry') {
+      const raw = el.textContent || '';
+      const m = raw.match(/(?:\t|[  ]{2,})(\d+)\s*$/);
+      contents.push({ text: norm(m ? raw.slice(0, m.index) : raw), page: m ? +m[1] : 0, id: (el.querySelector('a[href^="#h."]')?.getAttribute('href') || '').slice(1) });
+    } else if (kind !== 'Normal') heads.push({ kind, text: t, id: el.id || '' });
+  }
+  return { heads, contents };
+}
+// pages: [{ text, state, images }] (pdftext page objects, page 1 first). Says which page each
+// heading is on, whether the contents' page numbers are right, what repeats as header/footer,
+// and whether each page shows its number. page: one page's full text instead.
+export function pageReport(pages, { heads = [], contents = [] } = {}, { page = 0, total = pages.length, max = 8000 } = {}) {
+  const n = pages.length;
+  const key = (s) => norm(s).toLowerCase();
+  const lines = pages.map((p) => String(p.text || '').split('\n').map(key).filter(Boolean));
+  // Header/footer: the same line near the top or bottom of most pages (a page number stripped).
+  // Only the page's own number is stripped: "Section Three 2" on the contents page is not "Section Three".
+  const bare = (l, i) => l.replace(new RegExp(`^(?:page )?${i + 1}(?: of \\d+)?\\s+|\\s+(?:page )?${i + 1}(?: of \\d+)?$`), '').trim();
+  const count = new Map();
+  const edges = (ls) => ({ top: ls.slice(0, Math.min(3, Math.ceil(ls.length / 2))), bottom: ls.slice(-Math.min(3, Math.floor(ls.length / 2))) });
+  if (n >= 2) {
+    lines.forEach((ls, i) => {
+      const { top, bottom } = edges(ls);
+      for (const [side, part] of [['top', top], ['bottom', bottom]]) {
+        for (const k of new Set(part.map((l) => bare(l, i)).filter((x) => x && !/^\d+$/.test(x)))) count.set(`${side}\n${k}`, (count.get(`${side}\n${k}`) || 0) + 1);
+      }
+    });
+  }
+  const need = Math.max(2, Math.ceil(n * 0.6));
+  // A heading's own text near the top of every page (the contents on page 1, the heading on
+  // page 2) is not a header unless some page has it twice (a header that repeats the Title).
+  const named = new Set([...heads, ...contents].map((h) => key(h.text)));
+  const twice = (t) => lines.some((ls) => ls.filter((l) => l === t).length > 1);
+  const running = { top: new Set(), bottom: new Set() };
+  for (const [k, c] of count) { const [side, t] = k.split('\n'); if (c >= need && (!named.has(t) || twice(t))) running[side].add(t); }
+  // Page numbers: a line at the top or bottom that is, starts or ends with the page's number.
+  const numAt = (ls, i) => {
+    const num = String(i + 1), re = new RegExp(`^(?:page )?${num}(?: of \\d+)?$|^(?:page )?${num}(?: of \\d+)?\\s|\\s(?:page )?${num}(?: of \\d+)?$`);
+    const { top, bottom } = edges(ls);
+    return bottom.some((l) => re.test(l)) ? 'footer' : top.some((l) => re.test(l)) ? 'header' : '';
+  };
+  // Body lines: the page without its header, footer and page-number lines.
+  const body = lines.map((ls, i) => {
+    const out = ls.slice();
+    const drop = (idx) => { out[idx] = null; };
+    const used = { top: new Set(), bottom: new Set() };
+    for (let k = 0; k < Math.min(3, out.length); k++) { const b = bare(out[k], i); if ((running.top.has(b) && !used.top.has(b)) || out[k] === String(i + 1)) { used.top.add(b); drop(k); } }
+    for (let k = out.length - 1; k >= Math.max(0, out.length - 3); k--) { if (out[k] == null) continue; const b = bare(out[k], i); if ((running.bottom.has(b) && !used.bottom.has(b)) || out[k] === String(i + 1) || new RegExp(`^(?:page )?${i + 1} of \\d+$`).test(out[k])) { used.bottom.add(b); drop(k); } }
+    return out.filter((l) => l != null);
+  });
+  // Each heading on the first page at or after the previous heading's where a line (or up to
+  // three lines run together, for a heading that wraps) is exactly its text. A contents
+  // entry without a page number is the same line, so then the second such line is the heading.
+  const found = [];
+  let from = 0;
+  for (const h of heads) {
+    const k = key(h.text);
+    const tocCopy = contents.some((c) => !c.page && key(c.text) === k);
+    const hits = [];
+    for (let p = 0; p < n && hits.length < 2; p++) {
+      const ls = lines[p];
+      for (let i = 0; i < ls.length && hits.length < 2; i++) {
+        let s = '';
+        for (let j = i; j < Math.min(ls.length, i + 3); j++) {
+          s = j > i ? `${s} ${ls[j]}` : ls[j];
+          if (s === k) { hits.push({ p, first: body[p][0] === ls[i] }); break; }
+          if (s.length >= k.length) break;
+        }
+      }
+    }
+    const later = hits.filter((x) => x.p >= from);
+    const pick = (tocCopy && later.length > 1 ? later[1] : later[0]) || (tocCopy && hits.length > 1 ? hits[1] : hits[0]);
+    found.push(pick ? { ...h, page: pick.p + 1, first: pick.first } : { ...h, page: 0 });
+    if (pick && pick.p >= from) from = pick.p;
+  }
+  const quote = (s, k = 50) => `“${clip(s, k)}”`;
+  if (page) {
+    const p = pages[page - 1];
+    if (!p) throw new Error(`The document has ${total} page${total === 1 ? '' : 's'}; there is no page ${page}.`);
+    const on = found.filter((h) => h.page === page).map((h) => `${h.kind} ${quote(h.text)}`);
+    const text = String(p.text || '').trim();
+    return `Page ${page} of ${total} (Docs' PDF export, as printed)${on.length ? `. Headings: ${on.join(', ')}` : ''}${p.images ? `. ${p.images} image${p.images === 1 ? '' : 's'}` : ''}:\n\n${text ? clip(text, max) : p.state && p.state !== 'text' ? `(no text: ${p.state})` : '(blank page)'}`;
+  }
+  const out = [`Pages: ${total} (Docs' PDF export, as printed)${total > n ? `; the first ${n} read` : ''}.`];
+  const side = (s) => [...running[s]].map((t) => quote(t, 60)).join(', ');
+  const ends = [];
+  if (running.top.size) ends.push(`Header on every page: ${side('top')}.`);
+  if (running.bottom.size) ends.push(`Footer on every page: ${side('bottom')}.`);
+  const nums = lines.map((ls, i) => numAt(ls, i));
+  if (n >= 1) {
+    const where = [...new Set(nums.filter(Boolean))];
+    const missing = nums.map((w, i) => (w ? 0 : i + 1)).filter(Boolean);
+    if (!missing.length) ends.push(`Page numbers: on every page (${where.join(' and ')}).`);
+    else if (missing.length < n) ends.push(`Page numbers: on pages ${nums.map((w, i) => (w ? i + 1 : 0)).filter(Boolean).join(', ')} (${where.join(' and ')}); none on ${missing.join(', ')}.`);
+    else ends.push('Page numbers: none found at the top or bottom of the pages.');
+  }
+  if (ends.length) out.push(ends.join(' '));
+  // Where the contents are: the page with most "entry … N" lines.
+  let tocPage = 0;
+  if (contents.length) {
+    let best = 0;
+    lines.forEach((ls, i) => {
+      const hit = contents.filter((c) => ls.some((l) => l.startsWith(key(c.text)) && /^[\s.·…]*\d*$/.test(l.slice(key(c.text).length)))).length;
+      if (hit > best) { best = hit; tocPage = i + 1; }
+    });
+  }
+  for (let i = 0; i < n; i++) {
+    const p = pages[i];
+    const parts = found.filter((h) => h.page === i + 1).map((h) => `${h.kind} ${quote(h.text, 40)}${h.first ? ' (first line)' : ''}`);
+    if (tocPage === i + 1) parts.push(`the contents (${contents.length} entr${contents.length === 1 ? 'y' : 'ies'})`);
+    const words = body[i].join(' ').split(/\s+/).filter(Boolean).length;
+    const facts = [`${words} words`];
+    if (p.images) facts.push(`${p.images} image${p.images === 1 ? '' : 's'}`);
+    if (p.state && p.state !== 'text' && p.state !== 'blank') facts.push(`no text layer (${p.state})`);
+    const raw = String(p.text || '').split('\n').map(norm).filter(Boolean);
+    const firstBody = raw.find((l) => key(l) === body[i][0]) || '';
+    out.push(`Page ${i + 1}: ${parts.length ? parts.join(', ') + '; ' : ''}${facts.join(', ')}.${firstBody ? ` Starts ${quote(firstBody, 60)}.` : words ? '' : ' Empty apart from header/footer.'}`);
+  }
+  const checked = contents.filter((c) => c.page);
+  if (checked.length) {
+    const wrong = [];
+    for (const c of checked) {
+      const h = found.find((x) => x.id && x.id === c.id) || found.find((x) => key(x.text) === key(c.text));
+      if (h?.page && h.page !== c.page) wrong.push(`${quote(c.text, 40)} says ${c.page}, is on ${h.page}`);
+    }
+    out.push(wrong.length
+      ? `Contents page numbers WRONG: ${wrong.join('; ')}. Put the cursor in the contents and click "Update table of contents".`
+      : `Contents page numbers: all ${checked.length} match the pages.`);
+  } else if (contents.length) out.push('The contents have no page numbers.');
+  const lost = found.filter((h) => !h.page);
+  if (lost.length) out.push(`Not found in the PDF text: ${lost.map((h) => `${h.kind} ${quote(h.text, 40)}`).join(', ')}.`);
+  out.push('page: N gives one page\'s full text.');
+  return out.join('\n');
+}
+
+// Per cell of table t (1-based, top-level tables in order): { text, bold, italic, underline, bg },
+// where bold/italic/underline mean all of the cell's text. null when there is no such table.
+export function cellLooks(html, t) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const css = new Map();
+  for (const s of doc.querySelectorAll('style')) {
+    for (const m of s.textContent.matchAll(/([^{}]+)\{([^}]*)\}/g)) for (const sel of m[1].split(',')) css.set(sel.trim(), (css.get(sel.trim()) || '') + ';' + m[2]);
+  }
+  const prop = (el, p) => {
+    const st = [...el.classList].map((c) => css.get('.' + c) || '').join(';') + ';' + (el.getAttribute('style') || '');
+    const all = [...st.matchAll(new RegExp(`(?:^|;)\\s*${p}\\s*:\\s*([^;]+)`, 'g'))];
+    return all.length ? all[all.length - 1][1].trim().toLowerCase() : '';
+  };
+  const table = [...doc.body.querySelectorAll('table')].filter((x) => !x.parentElement?.closest('table'))[t - 1];
+  if (!table) return null;
+  return [...table.querySelectorAll('tr')].filter((tr) => tr.closest('table') === table).map((tr) => [...tr.children].map((td) => {
+    const spans = [...td.querySelectorAll('span')].filter((sp) => !sp.querySelector('span') && textOf(sp));
+    const all = (f) => spans.length > 0 && spans.every(f);
+    const bg = prop(td, 'background-color');
+    return {
+      text: spans.length > 0,
+      bold: all((sp) => { const w = prop(sp, 'font-weight'); return w === 'bold' || +w >= 600; }),
+      italic: all((sp) => prop(sp, 'font-style') === 'italic'),
+      underline: all((sp) => /underline/.test(prop(sp, 'text-decoration'))),
+      bg: bg && !/^(transparent|inherit|initial|#ffffff|#fff|white)$/.test(bg) ? bg : '',
+    };
+  }));
+}
+// Which way a merge went wrong, from the cell grids (docBlocks tables) before and after.
+export function mergeCheck(before, after, row, col, r2, c2) {
+  const cells = (g) => (g || []).reduce((n, r) => n + r.length, 0);
+  const area = (r2 - row + 1) * (c2 - col + 1);
+  const got = after?.[row - 1]?.[col - 1];
+  if (!after) return 'the table is gone';
+  if (cells(after) === cells(before)) return 'the table is unchanged';
+  if (got?.span === area && cells(after) === cells(before) - (area - 1)) return '';
+  return `the cell at r${row}c${col} now spans ${got?.span ?? '?'} cell${got?.span === 1 ? '' : 's'} (wanted ${area}) and the table went from ${cells(before)} to ${cells(after)} cells`;
+}
+
 // How to put the caret in a cell: find its own text (select it, so typing
 // replaces it), or find a neighbour cell's text in the same table and Tab over.
 // Returns { find, occurrence, tabs, select } or throws (nothing changed yet).
@@ -562,6 +1027,73 @@ export function cellRoute({ blocks, tables }, table, row, col) {
   const i = at(best.ri, best.ci);
   return { find: best.c.paras[0], occurrence: occurrenceOf(blocks, best.c.paras[0], i), tabs: target - best.k, select: false };
 }
+// A replacement narrowed to the words that change: [{ replace, text }] pieces,
+// each found once in docText, or null to replace the whole passage. Retyping a
+// whole sentence loses the formatting inside it: in one run a suggested rewrite
+// of a sentence holding a Roboto Mono phrase came out all monospace, and the
+// rewritten text could no longer be found to fix it (90 s of the run). The
+// unchanged words stay as they are, and a suggestion shows only the real edits.
+export function narrowEdit(oldText, newText, docText) {
+  const O = String(oldText ?? ''), N = String(newText ?? '');
+  if (!O.trim() || O === N || /\n/.test(O + N) || /\s$/.test(O) || /\s$/.test(N)) return null;
+  // Docs' find ignores case, so uniqueness is judged the same way.
+  const doc = String(docText ?? '').replace(/\u00a0/g, ' ').replace(/\r/g, '').toLowerCase();
+  const count = (q) => { q = q.toLowerCase(); let n = 0; for (let i = doc.indexOf(q); i >= 0; i = doc.indexOf(q, i + 1)) n++; return n; };
+  if (count(O) !== 1) return null;
+  // Words with the space before them, so joining them gives the text back.
+  const a = O.match(/\s*\S+/g) || [], b = N.match(/\s*\S+/g) || [];
+  if (a.length > 300 || b.length > 300) return null;
+  // Longest common subsequence of words.
+  const L = Array.from({ length: a.length + 1 }, () => new Int16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const same = [];
+  for (let i = 0, j = 0; i < a.length && j < b.length;) {
+    if (a[i] === b[j]) { same.push([i, j]); i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
+  }
+  same.push([a.length, b.length]);
+  const regions = [];
+  let pi = 0, pj = 0;
+  for (const [i, j] of same) {
+    if (i > pi || j > pj) regions.push({ i0: pi, i1: i, j0: pj, j1: j });
+    pi = i + 1; pj = j + 1;
+  }
+  if (!regions.length || regions.length > 6) return null;
+  const changed = regions.reduce((n, r) => n + a.slice(r.i0, r.i1).join('').length, 0);
+  if (changed > O.length * 0.8) return null;
+  const pieces = [];
+  for (let k = 0; k < regions.length; k++) {
+    let { i0, i1, j0, j1 } = regions[k];
+    const lo = k ? regions[k - 1].i1 : 0, hi = k + 1 < regions.length ? regions[k + 1].i0 : a.length;
+    const make = () => {
+      let o = a.slice(i0, i1).join(''), n = b.slice(j0, j1).join('');
+      // A shared leading space stays put; a piece never starts with one.
+      const ws = /^\s*/.exec(o)[0];
+      if (ws && n.startsWith(ws)) { o = o.slice(ws.length); n = n.slice(ws.length); }
+      return { o, n };
+    };
+    let p = make();
+    // An insertion has nothing to find: take a word on one side along. So does a piece found elsewhere too.
+    for (let grow = 0; !p.o.trim() || count(p.o) !== 1; grow++) {
+      if (grow % 2 === 0 && i0 > lo) { i0--; j0--; } else if (i1 < hi) { i1++; j1++; } else if (i0 > lo) { i0--; j0--; } else return null;
+      p = make();
+    }
+    pieces.push({ replace: p.o, text: p.n });
+  }
+  // Each piece is found after the ones before it are in: no earlier new text may hold it.
+  for (let k = 1; k < pieces.length; k++) if (pieces.slice(0, k).some((q) => q.text.includes(pieces[k].replace))) return null;
+  return pieces;
+}
+
+// Shift+ArrowRight presses from the start of cell c1 to the start of cell c2 in row
+// r1: inside a cell they move one character, so each cell passed costs its text
+// plus one. One press per cell selected only the first character of a filled
+// cell, and Merge cells was then not offered.
+export function cellSteps(grid, r1, c1, c2) {
+  const row = grid?.[r1 - 1] || [];
+  let steps = 0;
+  for (let c = c1; c < c2; c++) steps += (row[c - 1]?.paras || []).join('\n').length + 1;
+  return steps;
+}
 const TABLE_COMMANDS = {
   insert_row_above: 'Insert row above', insert_row_below: 'Insert row below',
   insert_column_left: 'Insert column left', insert_column_right: 'Insert column right',
@@ -569,6 +1101,14 @@ const TABLE_COMMANDS = {
 };
 
 let lastEdit = 0;
+// Comments this panel posted: { tab, comment, text, occurrence }. A later reply or
+// resolve that names the thread by its words finds the passage here when no text is
+// given (cards are drawn only near the visible page; one run lost a round to that).
+const postedComments = [];
+const anchorOf = (tab, thread) => {
+  const want = String(thread || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  return want ? postedComments.findLast((c) => c.tab === tab && c.comment.toLowerCase().replace(/\s+/g, ' ').includes(want)) : null;
+};
 // Whether the current tool call has sent anything that can change the document
 // (set by the api wrapper in exec), so a failure can say what state it left.
 let edited = false;
@@ -584,13 +1124,13 @@ async function until(api, id, func, want, ms = 1500, args = []) {
 }
 // Export the document, backing off briefly on HTTP 429 instead of immediately
 // firing a second request from the sidepanel (which makes Docs rate-limiting worse).
-async function exportDoc(api, id, fmt) {
+async function exportDoc(api, id, fmt, tries = 3) {
   let r;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < tries; attempt++) {
     r = await api.page(id, pageExport, [fmt]);
     if (r?.body) return r;
     if (r?.err === 'HTTP 429') {
-      if (attempt < 2) { await sleep((attempt + 1) * 1500); continue; }
+      if (attempt < tries - 1) { await sleep((attempt + 1) * 1500); continue; }
       return r;
     }
     if (r?.url) {
@@ -601,14 +1141,55 @@ async function exportDoc(api, id, fmt) {
   }
   return r;
 }
-// Export the doc and summarize it, after recent edits reach Drive: a short beat for
-// "Saving…" to show up, then wait it out.
-async function readDoc(api, id, opts = false) {
-  const { full = false, checks: wantChecks = true } = typeof opts === 'object' && opts ? opts : { full: !!opts };
+// Recent edits reach Drive: a short beat for "Saving…" to show up, then wait it out.
+async function saved(api, id, polls = 40) {
   const wait = 400 - (Date.now() - lastEdit);
   if (wait > 0) await sleep(wait);
   let st = null;
-  for (let t = 0; t < 40; t++) { st = await api.page(id, pageState); if (!st?.saving) break; await sleep(120); }
+  for (let t = 0; t < polls; t++) { st = await api.page(id, pageState); if (!st?.saving) break; await sleep(120); }
+  return st;
+}
+// Where the find bar's matches for text are (matchPlaces), from one export try: a 429
+// or a panel without a DOM just means no map, and the caller goes on without it.
+async function placesOf(api, id, text) {
+  if (typeof DOMParser === 'undefined') return null;
+  try {
+    await saved(api, id, 25);
+    // Two tries: a 429 right after other exports cost a run "Use occurrence instead of in".
+    const r = await exportDoc(api, id, 'html', 2);
+    return r?.body ? matchPlaces(r.body, text) : null;
+  } catch { return null; }
+}
+// Docs' PDF export, read page by page (pdftext.js): [{ text, state, images }], and the page count.
+const PAGES_MAX = 60;
+async function readPdfPages(api, id, { only = 0 } = {}) {
+  let r = await api.page(id, pageExportBytes, ['pdf']);
+  if (r?.err === 'HTTP 429') { await sleep(1500); r = await api.page(id, pageExportBytes, ['pdf']); }
+  let bytes = r?.b64 ? Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)) : null;
+  if (!bytes && r?.url) {
+    try { const x = await fetch(r.url, { credentials: 'include' }); if (x.ok) bytes = new Uint8Array(await x.arrayBuffer()); } catch {}
+  }
+  if (!bytes) throw new Error(`Could not export the document as PDF (${r?.err || 'no response'}).`);
+  if (String.fromCharCode(...bytes.subarray(0, 5)) !== '%PDF-') throw new Error('The PDF export did not return a PDF (a sign-in or error page came back). Try again in a moment.');
+  const pdf = await openPdf(bytes);
+  if (only && only > pdf.pageCount) throw new Error(`The document has ${pdf.pageCount} page${pdf.pageCount === 1 ? '' : 's'}; there is no page ${only}.`);
+  const pages = [];
+  for (let i = 0; i < Math.min(pdf.pageCount, Math.max(PAGES_MAX, only)); i++) pages.push(await pdf.page(i));
+  return { pages, total: pdf.pageCount };
+}
+// Which way the page lies, from the export's page width ('' when unknown). Every
+// common paper size but Tabloid/A3 is under 10in wide upright and over it on its side.
+export function orientationOf(summary) {
+  const m = /^Page: ([\d.]+)in wide/m.exec(String(summary || ''));
+  return m ? (+m[1] < 10 ? 'portrait' : 'landscape') : '';
+}
+async function exportOrientation(api, id) {
+  try { return orientationOf((await readDoc(api, id, { checks: false })).text); } catch { return ''; }
+}
+// Export the doc and summarize it, once recent edits are saved.
+async function readDoc(api, id, opts = false) {
+  const { full = false, checks: wantChecks = true } = typeof opts === 'object' && opts ? opts : { full: !!opts };
+  const st = await saved(api, id);
   const r = await exportDoc(api, id, 'html');
   if (!r?.body) throw new Error(`Could not export the document (${r?.err || 'no response'}).`);
   // Lists present: the Markdown export tells checklists from bullets (the HTML one can't).
@@ -626,21 +1207,54 @@ async function focusDoc(api, id) {
   if (!(await api.page(id, pageFocusDoc))) throw new Error('Could not find the Docs editor — is the document fully loaded?');
 }
 async function fieldOpened(api, id, what) {
-  if (!(await until(api, id, pageFocus, (v) => v === 'field'))) throw new Error(`${what} did not open — click into the document text and retry.`);
+  if (await until(api, id, pageFocus, (v) => v === 'field')) return;
+  // Usually a dialog left open takes the shortcut: name it, so it gets closed rather than clicked around.
+  const dlg = await api.page(id, pageDialogText).catch(() => '');
+  throw new Error(dlg
+    ? `${what} did not open: a dialog is open ("${clip(dlg, 120)}"). Close it (its Cancel or Close button, or key Escape), then retry.`
+    : `${what} did not open — click into the document text and retry.`);
 }
 async function closeMenus(api, id) {
   for (let i = 0; i < 3 && (await api.page(id, pageMenuOpen)); i++) { await api.keys(id, 'Escape'); await sleep(60); }
 }
 // Select a match with Docs' find bar; leaves the selection (or caret) on it.
-async function select(api, id, text, n = 1, cursor = 'select') {
+// opt.where: only matches in that kind of paragraph (MATCH_KINDS); n then counts among those.
+// opt.strict: text that matches in several places, with neither n nor where given, is
+//   refused with the places listed rather than acted on at its first match.
+// opt.map: false skips looking up where the matches are (callers that computed n themselves).
+async function select(api, id, text, n, cursor = 'select', opt = {}) {
   finding = true;
-  try { return await selectMatch(api, id, text, n, cursor); } finally { finding = false; }
+  try { return await selectMatch(api, id, text, n, cursor, opt); } finally { finding = false; }
 }
-async function selectMatch(api, id, text, n, cursor) {
+async function selectMatch(api, id, text, n, cursor, { where = null, strict = false, map = true } = {}) {
+  const named = n != null && n !== '';
+  // "last" (or -1): the last match, once the find bar says how many there are.
+  const last = /^(last|-1)$/i.test(String(n ?? '').trim());
+  n = last ? 1 : Math.max(1, +n || 1);
+  const q = `"${clip(text, 60)}"`;
+  let places = null, unmapped = false;
+  if (where) {
+    // Asked for by kind ("the heading"): work out which match that is before touching the find bar.
+    where = normWhere(where);
+    if (!MATCH_KINDS.includes(where)) throw new Error(`in: ${MATCH_KINDS.join(', ')}`);
+    places = await placesOf(api, id, text);
+    // No map: still count the matches with the find bar, so the refusal can say which occurrences exist.
+    if (!places) unmapped = true;
+  }
+  if (where && places) {
+    const of = places.filter((p) => p.kind === where);
+    if (of.length < n) throw new Error(`${q} has ${of.length ? `only ${of.length} match${of.length === 1 ? '' : 'es'}` : 'no match'} in a ${where} paragraph${places.length ? `. It matches: ${placeList(places)}` : ' (it is not in the saved document at all)'}.`);
+    n = of[n - 1].n;
+  }
   await closeMenus(api, id);
   await focusDoc(api, id);
   await api.keys(id, `${M}+f`);
-  await fieldOpened(api, id, 'The find bar');
+  if (!(await until(api, id, pageFocus, (v) => v === 'field'))) {
+    // A dialog that is still closing takes the shortcut (seen right after Share › Done): once more.
+    await focusDoc(api, id);
+    await api.keys(id, `${M}+f`);
+    await fieldOpened(api, id, 'The find bar');
+  }
   // Empty the box first: otherwise the "1 of 1" read below can be the previous
   // search's count, and the selection stays on the previous match.
   await api.keys(id, `${M}+a Backspace`);
@@ -653,12 +1267,38 @@ async function selectMatch(api, id, text, n, cursor) {
     // "0 of 0" can linger from the empty box for a moment, so trust it only after a beat.
     if (c && (c.cur > 0 || (c.total === 0 && t >= 5) || (c.total < 0 && t > 8))) break;
   }
-  if (c?.total === 0) { await api.keys(id, 'Escape'); throw new Error(`"${clip(text, 60)}" is not in the document.`); }
-  n = Math.max(1, +n || 1);
+  if (c?.total === 0) { await api.keys(id, 'Escape'); throw new Error(`${q} is not in the document.`); }
+  const unplaced = `Could not work out where ${q} matches (no export just now, or it also matches in a header or footer). Use occurrence instead of in`;
+  if (where && !(c?.total > 0)) {
+    // No count to hold the export against: stepping blind from wherever the bar started is a guess.
+    await api.keys(id, 'Escape');
+    throw new Error(unmapped ? `${unplaced}.` : `Docs' find bar showed no match count for ${q}, so in can't be checked. Use occurrence instead.`);
+  }
+  if (c?.total > 0 && last) n = c.total;
   if (c?.total > 0) {
+    if (unmapped) {
+      // The model then asked for occurrence 3 of 2 (1.25.0): say how many there are.
+      await api.keys(id, 'Escape');
+      throw new Error(`${unplaced}: Docs finds it ${c.total} time${c.total === 1 ? '' : 's'}, so occurrence ${c.total === 1 ? '1' : `1–${c.total}`}, counted from the top of the document (a contents entry comes before the heading it lists).`);
+    }
+    if (where && c.total !== places.length) {
+      await api.keys(id, 'Escape');
+      throw new Error(`Docs finds ${q} ${c.total} time${c.total === 1 ? '' : 's'} but the saved document has it ${places.length} (a pending suggestion, or an edit not saved yet). Use occurrence instead of in.`);
+    }
     if (n > c.total) {
       await api.keys(id, 'Escape');
-      throw new Error(`Only ${c.total} match${c.total === 1 ? '' : 'es'} for "${clip(text, 60)}" (requested occurrence ${n}).`);
+      const at = map && c.total > 1 ? await placesOf(api, id, text) : null;
+      const list = at && at.length === c.total ? `: ${placeList(at)}` : '';
+      throw new Error(`Only ${c.total} match${c.total === 1 ? '' : 'es'} for ${q} (requested occurrence ${n}); occurrence counts from the top, ${c.total === 1 ? '1' : `1–${c.total}`}${list}.`);
+    }
+    if (c.total > 1 && map && !places) {
+      places = await placesOf(api, id, text);
+      // The export must agree with the find bar, or its order says nothing about the bar's.
+      if (places && places.length !== c.total) places = null;
+    }
+    if (c.total > 1 && strict && !named && !where && places) {
+      await api.keys(id, 'Escape');
+      throw new Error(`${q} matches in ${c.total} places: ${placeList(places)}. Say which: occurrence (the number), or in ("${[...new Set(places.map((p) => p.kind))].join('", "')}").`);
     }
     // Docs starts searching from the current cursor position, not the top of the doc,
     // so step modularly from c.cur to the exact requested occurrence n.
@@ -666,6 +1306,11 @@ async function selectMatch(api, id, text, n, cursor) {
       const steps = (n - c.cur + c.total) % c.total;
       await api.keys(id, steps === 1 ? 'Enter' : `Enter*${steps}`);
       c = (await until(api, id, pageFindCount, (v) => v && v.cur === n, 600)) || (await api.page(id, pageFindCount));
+    }
+    // Still on another match: say so instead of editing that one.
+    if (c?.cur > 0 && c.cur !== n) {
+      await api.keys(id, 'Escape');
+      throw new Error(`Docs' find stayed on match ${c.cur} of ${c.total} for ${q} instead of ${n}.`);
     }
   } else if (n > 1) {
     await api.keys(id, `Enter*${n - 1}`);
@@ -680,7 +1325,10 @@ async function selectMatch(api, id, text, n, cursor) {
   }
   if (cursor === 'start') await api.keys(id, 'ArrowLeft');
   else if (cursor === 'end') await api.keys(id, 'ArrowRight');
-  return c?.total > 0 ? `match ${c.cur} of ${c.total}` : 'match';
+  if (!(c?.total > 0)) return 'match';
+  const at = places?.[c.cur - 1];
+  const rest = places ? places.filter((p) => p.n !== c.cur) : [];
+  return `match ${c.cur} of ${c.total}${at ? ` — ${placeText(at)}; the other${rest.length === 1 ? '' : 's'}: ${placeList(rest)}` : ''}`;
 }
 async function clickFound(api, id, p) {
   await api.mouseEv(id, 'mouseMoved', p.x, p.y, {});
@@ -834,12 +1482,12 @@ async function setColor(api, id, button, value) {
     await clickLabel(api, id, 'None', ['button', 'menuitem', 'option'], { exact: true });
     return 'none';
   }
-  const sw = SWATCH[hex] && (await until(api, id, pageSwatch, Boolean, 400, [SWATCH[hex]]));
+  const sw = await until(api, id, pageSwatch, Boolean, 400, [SWATCH[hex] || '', hex]);
   if (sw) {
     await clickFound(api, id, sw);
     await api.cs(id, 'settle', 60, 400);
     await focusDoc(api, id);
-    return `${hex} (${SWATCH[hex]})`;
+    return SWATCH[hex] ? `${hex} (${SWATCH[hex]})` : hex;
   }
   await clickLabel(api, id, 'Custom', ['button', 'menuitem'], { exact: true });
   const box = await findLabel(api, id, 'Hex color', ['textbox'], { wait: 1500 });
@@ -871,14 +1519,21 @@ export function ensureTableBorders(html) {
 // Docs sizes a pasted <img> from inline style width AND height (as its own clipboard
 // HTML does) and ignores width/height attributes, so the image lands at its natural size.
 // Turn the requested size into both style values, getting the missing one from the
-// image's natural aspect ratio. natural(src) → { w, h } or null. Returns the new HTML
+// image's natural aspect ratio. natural(src) → { w, h }, { err } or null. Returns the new HTML
 // and the sizes asked for (px), in document order.
+// An image whose URL answers with an HTTP error, or with something that is not an image,
+// is left out of the HTML (dropped): Docs can't fetch it either, and pasted it stays in the
+// document as a blank box that then has to be found and replaced by hand. A URL that only
+// failed to connect is kept and reported (broken), since Docs fetches from elsewhere.
 const LEN = { px: 1, pt: 96 / 72, in: 96, cm: 96 / 2.54, mm: 96 / 25.4 };
 const toPx = (v) => { const m = String(v ?? '').trim().match(/^([\d.]+)\s*(px|pt|in|cm|mm)?$/i); return m ? +m[1] * LEN[(m[2] || 'px').toLowerCase()] : 0; };
 export async function sizeImages(html, natural) {
   const tags = [...String(html).matchAll(/<img\b[^>]*>/gi)];
   const wanted = [];
-  const broken = [];
+  const broken = [], dropped = [];
+  const seen = new Map();
+  const probe = (src) => { if (!seen.has(src)) seen.set(src, Promise.resolve().then(() => natural(src)).catch(() => null)); return seen.get(src); };
+  const dead = (n) => /^HTTP \d|^unreadable image/.test(n?.err || '');
   let out = '', at = 0;
   for (const t of tags) {
     const tag = t[0];
@@ -889,12 +1544,17 @@ export async function sizeImages(html, natural) {
     let next = tag;
     const src = attr('src')?.replace(/&amp;/g, '&');
     let failed = false;
+    // Every remote image is looked at once, also one given both sizes.
+    const n = (src && /^https?:/i.test(src)) || ((w || h) && !(w && h)) ? await probe(src) : null;
+    if (dead(n)) {
+      dropped.push({ src, err: n.err });
+      out += html.slice(at, t.index);
+      at = t.index + tag.length;
+      continue;
+    }
     if (w || h) {
-      if (!w || !h) {
-        const n = await natural(src).catch(() => null);
-        if (n?.err) { broken.push({ src, err: n.err }); failed = true; }
-        else if (n?.w && n?.h) { if (!h) h = (w * n.h) / n.w; else w = (h * n.w) / n.h; }
-      }
+      if (n?.err) { broken.push({ src, err: n.err }); failed = true; }
+      else if ((!w || !h) && n?.w && n?.h) { if (!h) h = (w * n.h) / n.w; else w = (h * n.w) / n.h; }
       if (w && h) {
         w = Math.round(w); h = Math.round(h);
         const rest = style.replace(/(?:^|;)\s*(?:width|height)\s*:[^;]*/gi, '').replace(/^;+/, '');
@@ -905,16 +1565,13 @@ export async function sizeImages(html, natural) {
       }
       wanted.push(failed ? null : { w: Math.round(w), h: Math.round(h) });
     } else {
-      if (src && /^https?:/i.test(src)) {
-        const n = await natural(src).catch(() => null);
-        if (n?.err) broken.push({ src, err: n.err });
-      }
+      if (n?.err) broken.push({ src, err: n.err });
       wanted.push(null);
     }
     out += html.slice(at, t.index) + next;
     at = t.index + tag.length;
   }
-  return { html: out + String(html).slice(at), wanted, broken };
+  return { html: out + String(html).slice(at), wanted, broken, dropped };
 }
 async function naturalSize(src) {
   if (!src || !/^(https?:|data:)/i.test(src)) return null;
@@ -936,14 +1593,186 @@ const LIST_SPEC = {
   checklist: ['9', 'Checklist'], check: ['9', 'Checklist'],
 };
 
+async function readToolbarState(api, id) {
+  const [paragraph_style, font, sizeRaw, bold, italic, underline] = await Promise.all([
+    api.page(id, pageToolbar, ['Styles']).catch(() => null),
+    api.page(id, pageToolbar, ['Font']).catch(() => null),
+    api.page(id, pageFontSize, [false]).catch(() => null),
+    api.page(id, pagePressed, ['Bold']).catch(() => null),
+    api.page(id, pagePressed, ['Italic']).catch(() => null),
+    api.page(id, pagePressed, ['Underline']).catch(() => null),
+  ]);
+  const font_size = sizeRaw != null && Number.isFinite(+sizeRaw) ? Math.round(+sizeRaw) : null;
+  return { paragraph_style, font, font_size, bold, italic, underline };
+}
+
 async function run(name, a, api) {
   const id = await api.resolveTab(a);
   const tab = await chrome.tabs.get(id);
   if (!DOC_RE.test(tab.url || '')) throw new Error(api.agent.lockedTabId != null ? 'The locked tab is not a Google Doc.' : 'The current tab is not a Google Doc. Switch to it (tab_switch) first.');
+  const expSpec = a.expect != null ? (() => {
+    const cleaned = cleanExpect(a.expect);
+    return cleaned === undefined ? null : validateExpect(cleaned, name);
+  })() : null;
+  let beforeExport = null;
+  if (expSpec?.export_contains != null) {
+    beforeExport = (await exportDoc(api, id, 'txt').catch(() => null))?.body ?? null;
+  }
+  const attachExpect = async (res) => {
+    if (!expSpec) return res;
+    let afterExport = null, toolbarStyle = null;
+    if (expSpec.export_contains != null) {
+      await sleep(300);
+      afterExport = (await exportDoc(api, id, 'txt').catch(() => null))?.body ?? null;
+    }
+    if (expSpec.toolbar_style) {
+      toolbarStyle = await readToolbarState(api, id);
+    }
+    const ev = evaluateExpect(expSpec, { beforeExport, afterExport, toolbarStyle });
+    return { ...res, text: (res.text || '') + formatExpectReport(ev) };
+  };
   switch (name) {
     case 'gdocs_read': {
+      const fmt = String(a.format || (a.page != null ? 'pages' : 'outline')).toLowerCase();
+      if (!['outline', 'text', 'html', 'pages'].includes(fmt)) throw new Error('gdocs_read format must be outline, text, html, or pages.');
+      if (fmt === 'pages') {
+        // As printed: which page each heading is on, the contents' page numbers, header,
+        // footer and page numbers per page. One run spent 32 screenshots, 6 run_js exports
+        // and 2 PDF tabs working this out.
+        const st = await saved(api, id);
+        const one = a.page != null ? Math.max(1, Math.floor(+a.page || 1)) : 0;
+        const h = await exportDoc(api, id, 'html');
+        const outline = h?.body && typeof DOMParser !== 'undefined' ? docOutline(h.body) : { heads: [], contents: [] };
+        const { pages, total } = await readPdfPages(api, id, { only: one });
+        const text = pageReport(pages, outline, { page: one, total, max: a.max_chars ? Math.max(200, Math.min(+a.max_chars, 30000)) : 8000 });
+        return { text: h?.body ? text : `${text}\n(Headings unknown: the HTML export failed (${h?.err || 'no response'}).)`, label: one ? `Read page ${one} of “${clip(st?.title || 'document', 30)}”` : `Read the pages of “${clip(st?.title || 'document', 30)}”` };
+      }
+      const offset = Math.max(0, Math.floor(+a.offset || 0));
+      const maxChars = a.max_chars != null ? Math.max(200, Math.min(+a.max_chars || 20000, 100000)) : (fmt === 'outline' ? null : 20000);
+      const sliceText = (fullText, kindLabel) => {
+        if (!offset && (maxChars == null || fullText.length <= maxChars)) return fullText;
+        const total = fullText.length;
+        const lim = maxChars ?? total;
+        if (offset >= total && total > 0) return `(offset ${offset} is past end of ${kindLabel}; total ${total} chars)`;
+        const slice = fullText.slice(offset, offset + lim);
+        const rem = total - (offset + slice.length);
+        const meta = offset > 0 ? `[${kindLabel} chars ${offset}–${offset + slice.length} of ${total}]\n` : '';
+        const more = rem > 0 ? `\n… (${rem} more chars; pass offset:${offset + slice.length} or larger max_chars)` : '';
+        return `${meta}${slice}${more}`;
+      };
+      if (fmt === 'text' || fmt === 'html') {
+        const wait = 400 - (Date.now() - lastEdit);
+        if (wait > 0) await sleep(wait);
+        const r = await exportDoc(api, id, fmt === 'text' ? 'txt' : 'html');
+        if (!r?.body) throw new Error(`Could not export document as ${fmt} (${r?.err || 'no response'}).`);
+        const st = await api.page(id, pageState).catch(() => null);
+        return { text: sliceText(r.body, fmt), label: `Read “${clip(st?.title || 'document', 34)}” (${fmt})` };
+      }
       const { text, st } = await readDoc(api, id, !!a.full);
-      return { text, label: `Read “${clip(st?.title || 'document', 40)}”` };
+      return { text: sliceText(text, 'outline'), label: `Read “${clip(st?.title || 'document', 40)}”` };
+    }
+
+    case 'gdocs_page_setup': {
+      const wantOrient = a.orientation ? String(a.orientation).toLowerCase() : null;
+      if (wantOrient && !['portrait', 'landscape'].includes(wantOrient)) {
+        throw new Error('gdocs_page_setup orientation must be "portrait" or "landscape". Nothing was changed.');
+      }
+      const wantPaper = a.paper_size ? String(a.paper_size).trim() : null;
+      const rawMargins = a.margins && typeof a.margins === 'object' ? a.margins : {};
+      const wantMargins = {};
+      for (const side of ['top', 'bottom', 'left', 'right']) {
+        const v = a[`margin_${side}`] ?? rawMargins[side];
+        if (v != null) {
+          const n = +v;
+          if (!Number.isFinite(n) || n < 0 || n > 10) throw new Error(`margin_${side} must be a number between 0 and 10 inches. Nothing was changed.`);
+          wantMargins[side] = n;
+        }
+      }
+      if (!wantOrient && !wantPaper && !Object.keys(wantMargins).length) {
+        throw new Error('gdocs_page_setup needs at least one of orientation, paper_size, or margin_top/margin_bottom/margin_left/margin_right. Nothing was changed.');
+      }
+      await closeMenus(api, id);
+      await run('gdocs_command', { query: 'Page setup', pick: 'Page setup', quiet: true }, api);
+      let dlg = await until(api, id, pageSetupDialog, (d) => d?.open, 2000);
+      if (!dlg?.open) throw new Error('The Page setup dialog did not open. Nothing was changed.');
+      const changed = [], verified = [];
+      try {
+        // A dialog whose orientation radios can't be read: the export's page width says
+        // which way the page lies. One run failed here on a page that was already portrait.
+        let orient = dlg.orientation;
+        if (wantOrient && !orient) orient = await exportOrientation(api, id);
+        if (wantOrient && orient !== wantOrient) {
+          const pt = wantOrient === 'landscape' ? dlg.landscape : dlg.portrait;
+          if (!pt) throw new Error(`Could not find the ${wantOrient} orientation control in Page setup.`);
+          await clickFound(api, id, pt);
+          await sleep(120);
+          changed.push(`orientation=${wantOrient}`);
+        } else if (wantOrient) {
+          verified.push(`orientation=${wantOrient} (already set)`);
+        }
+        if (wantPaper && !dlg.paperText.toLowerCase().includes(wantPaper.toLowerCase())) {
+          if (!dlg.paper) throw new Error('Could not find the Paper size dropdown in Page setup.');
+          await clickFound(api, id, dlg.paper);
+          const opt = await findLabel(api, id, wantPaper, ITEM_ROLES, { wait: 1200 });
+          if (!opt) { await api.keys(id, 'Escape'); throw new Error(`Paper size "${wantPaper}" was not found in the Paper size dropdown.`); }
+          await clickFound(api, id, opt);
+          await sleep(120);
+          changed.push(`paper_size="${wantPaper}"`);
+        } else if (wantPaper) {
+          verified.push(`paper_size="${wantPaper}" (already set)`);
+        }
+        for (const [side, num] of Object.entries(wantMargins)) {
+          dlg = await api.page(id, pageSetupDialog);
+          const cur = dlg?.margins?.[side];
+          if (!cur) throw new Error(`Could not find the ${side} margin input in Page setup.`);
+          if (Math.abs(parseFloat(cur.value) - num) < 0.005) {
+            verified.push(`margin_${side}=${num}in (already set)`);
+            continue;
+          }
+          await clickFound(api, id, cur);
+          await sleep(50);
+          await api.keys(id, `${M}+a Backspace`);
+          await api.insertText(id, String(num));
+          await sleep(80);
+          changed.push(`margin_${side}=${num}in`);
+        }
+        // Verify all requested fields inside the dialog before clicking OK.
+        const check = await api.page(id, pageSetupDialog);
+        if (wantOrient && check?.orientation && check.orientation !== wantOrient) {
+          throw new Error(`Orientation shows "${check.orientation}" instead of "${wantOrient}" before OK.`);
+        }
+        if (wantPaper && check?.paperText && !check.paperText.toLowerCase().includes(wantPaper.toLowerCase())) {
+          throw new Error(`Paper size shows "${check.paperText}" instead of "${wantPaper}" before OK.`);
+        }
+        for (const [side, num] of Object.entries(wantMargins)) {
+          const got = parseFloat(check?.margins?.[side]?.value);
+          if (Number.isFinite(got) && Math.abs(got - num) >= 0.02) {
+            throw new Error(`Margin ${side} shows ${got} instead of ${num} before OK.`);
+          }
+        }
+        if (!changed.length) {
+          if (check?.cancel) await clickFound(api, id, check.cancel); else await api.keys(id, 'Escape');
+          return { text: `Page setup already matched (${verified.join(', ')}); nothing was changed.`, label: 'Page setup already matched' };
+        }
+        if (!check?.ok) throw new Error('Could not find the OK button in Page setup.');
+        await clickFound(api, id, check.ok);
+        const closed = await until(api, id, pageSetupDialog, (d) => !d?.open, 2000);
+        if (!closed) throw new Error('Page setup dialog did not close after clicking OK.');
+        lastEdit = Date.now();
+        return {
+          text: `Updated Page setup (${changed.join(', ')}${verified.length ? `; unchanged: ${verified.join(', ')}` : ''}); verified in dialog before OK.`,
+          label: 'Updated page setup',
+        };
+      } catch (e) {
+        // Leave no dialog behind: an open Page setup took the next tool's find shortcut.
+        await api.keys(id, 'Escape').catch(() => {});
+        const still = await api.page(id, pageSetupDialog).catch(() => null);
+        if (still?.open) {
+          if (still.cancel) await clickFound(api, id, still.cancel); else await api.keys(id, 'Escape');
+          await until(api, id, pageSetupDialog, (d) => !d?.open, 1000);
+        }
+        throw e;
+      }
     }
 
     case 'gdocs_header': {
@@ -1004,7 +1833,7 @@ async function run(name, a, api) {
       // Select the image: an inline image is one character, so step onto it with the keyboard
       // from the start of the paragraph right after it (e.g. its caption).
       if (a.before) {
-        await select(api, id, a.before, a.occurrence, 'start');
+        await select(api, id, a.before, a.occurrence, 'start', { strict: true });
         await api.keys(id, 'ArrowLeft');
         await api.keys(id, 'Shift+ArrowLeft');
         await api.cs(id, 'settle', 60, 400);
@@ -1028,6 +1857,59 @@ async function run(name, a, api) {
         if (close) { await clickFound(api, id, close); await api.cs(id, 'settle', 60, 400); }
         out.push(`width ${a.width}in${shown ? ` (box shows ${shown})` : ''}`);
       }
+      if (a.alt != null) {
+        // Alt text: the Alt text dialog (Ctrl/⌘+Alt+Y), or the Image options side sheet's Alt
+        // text section. In 1.25.0 the model found the section but clicked it open in vain
+        // for 18 rounds; here it is opened with real clicks and the result checked in the export.
+        const want = String(a.alt).replace(/\s+/g, ' ').trim();
+        const boxNow = (ms = 0) => until(api, id, pageAltBox, Boolean, ms);
+        let box = await boxNow();
+        if (!box) { await api.keys(id, `${M}+Alt+y`); box = await boxNow(900); }
+        if (!box) {
+          const o = await findLabel(api, id, 'Image options', ['button'], { wait: 300, exact: true });
+          if (o && !(await findLabel(api, id, 'Alt text', ['button', 'tab', 'heading'], { wait: 300 }))) { await clickFound(api, id, o); await api.cs(id, 'settle', 60, 600); }
+          box = await boxNow(300);
+          const sec = !box && (await findLabel(api, id, 'Alt text', ['button', 'tab', 'heading'], { wait: 600 }));
+          if (sec) { await clickFound(api, id, sec); await api.cs(id, 'settle', 60, 500); box = await boxNow(1200); }
+        }
+        if (!box) {
+          await closeMenus(api, id);
+          throw new Error(`Could not find the alt text box (tried ${M}+Alt+Y and Image options › Alt text).${out.length ? ' Already done: ' + out.join(', ') + '.' : ''}`);
+        }
+        await clickFound(api, id, box);
+        // Select-all + Backspace in the document would delete the image: only in the box.
+        if (!(await until(api, id, pageFocus, (v) => v === 'field', 600))) {
+          throw new Error(`Clicked the alt text box ("${box.name}") but it did not take the keyboard.${out.length ? ' Already done: ' + out.join(', ') + '.' : ''}`);
+        }
+        await api.keys(id, `${M}+a Backspace`);
+        if (want) await api.insertText(id, want);
+        // Docs saves the field on a key event or when it loses focus; an old-style dialog has OK.
+        await api.keys(id, 'Space Backspace');
+        await api.keys(id, 'Tab');
+        const ok = await findLabel(api, id, 'OK', ['button'], { wait: 250, exact: true });
+        if (ok) await clickFound(api, id, ok);
+        const close = await findLabel(api, id, 'Close side sheet', ['button'], { wait: 250 });
+        if (close) { await clickFound(api, id, close); await api.cs(id, 'settle', 60, 400); }
+        lastEdit = Date.now();
+        // Checked in the export: an <img alt="…"> (Docs writes the alt text's description there).
+        await saved(api, id);
+        const r = await exportDoc(api, id, 'html');
+        const alts = r?.body ? [...r.body.matchAll(/<img\b[^>]*>/gi)].map((m) => (m[0].match(/\balt="([^"]*)"/i)?.[1] ?? '').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()) : null;
+        const titles = r?.body ? [...r.body.matchAll(/<img\b[^>]*\btitle="([^"]*)"/gi)].map((m) => m[1].trim()) : [];
+        if (alts && !alts.includes(want) && !titles.includes(want)) {
+          throw new Error(`Typed the alt text into "${box.name || 'the alt text box'}", but the export does not show it: image alt text is ${alts.length ? alts.map((x) => `"${clip(x, 40)}"`).join(', ') : 'missing (no images in the export)'}.${out.length ? ' Already done: ' + out.join(', ') + '.' : ''}`);
+        }
+        out.push(`alt text "${clip(want, 60)}"${alts ? ` (checked in the export${!alts.includes(want) ? ', as the title' : ''})` : ' (export unavailable, not checked)'}`);
+        if (a.wrap) {
+          // The image may have lost its selection to the side sheet: select it again the same way.
+          if (a.before && !(await findLabel(api, id, 'Wrap text options', ['button'], { wait: 300, exact: true }))) {
+            await select(api, id, a.before, a.occurrence, 'start', { strict: true });
+            await api.keys(id, 'ArrowLeft');
+            await api.keys(id, 'Shift+ArrowLeft');
+            await api.cs(id, 'settle', 60, 400);
+          }
+        }
+      }
       if (a.wrap) {
         const label = { inline: 'In line', wrap: 'Wrap text', break: 'Break text', behind: 'Behind text', front: 'In front of text' }[String(a.wrap).toLowerCase()];
         if (!label) throw new Error('wrap: inline, wrap, break, behind or front');
@@ -1050,20 +1932,82 @@ async function run(name, a, api) {
     }
 
     case 'gdocs_write': {
+      // A plain-text replace goes through the edits path, where it can be narrowed.
+      if (!Array.isArray(a.edits) && a.replace && a.text != null && a.html == null && a.markdown == null && !a.in && a.occurrence == null) {
+        a = { ...a, edits: [{ replace: a.replace, text: a.text }] };
+      }
+      if (Array.isArray(a.edits)) {
+        if (a.edits.length < 1 || a.edits.length > 200) {
+          throw new Error('gdocs_write edits must contain 1–200 {replace, text} objects. Nothing was changed.');
+        }
+        // Validate every edit before touching the document.
+        for (let i = 0; i < a.edits.length; i++) {
+          const e = a.edits[i];
+          if (!e || typeof e !== 'object' || !String(e.replace || '').trim() || e.text == null) {
+            throw new Error(`edits[${i}] needs non-empty replace and text. Nothing was changed.`);
+          }
+        }
+        // Only the words that change are replaced (narrowEdit), from one text export.
+        let docText = null, narrowed = 0;
+        const edits = [];
+        for (const e of a.edits) {
+          let pieces = null;
+          if (e.occurrence == null && !/\n/.test(String(e.text)) && String(e.text) !== String(e.replace)) {
+            if (docText == null) { await saved(api, id, 25); docText = (await exportDoc(api, id, 'txt', 2).catch(() => null))?.body || ''; }
+            pieces = narrowEdit(e.replace, e.text, docText);
+          }
+          if (pieces) { narrowed++; edits.push(...pieces.map((p) => ({ ...p, of: e }))); } else edits.push({ ...e, of: e });
+        }
+        const applied = [];
+        for (let i = 0; i < edits.length; i++) {
+          const e = edits[i];
+          try {
+            const m = await select(api, id, e.replace, e.occurrence, 'select', { strict: true });
+            const parts = String(e.text).split('\n');
+            if (!parts.join('')) await api.keys(id, 'Backspace');
+            for (let k = 0; k < parts.length; k++) {
+              if (k) await api.keys(id, 'Enter');
+              if (parts[k]) await api.insertText(id, parts[k]);
+            }
+            lastEdit = Date.now();
+            applied.push(`${i + 1}. "${clip(e.replace, 28)}" → "${clip(String(e.text), 28)}" (${m})`);
+          } catch (err) {
+            throw new Error(`Multi-edit replace stopped at edit ${i + 1} of ${edits.length} ("${clip(e.replace, 32)}"): ${err.message} appliedCount=${applied.length}.`);
+          }
+        }
+        const narrowNote = narrowed ? `\n${narrowed} of ${a.edits.length} passage${a.edits.length === 1 ? ' was' : 's were'} edited word by word: only the changed words were replaced, so the rest keeps its formatting.` : '';
+        return attachExpect({
+          text: `Applied ${applied.length}/${edits.length} replacements (appliedCount=${applied.length}):\n${applied.slice(0, 20).join('\n')}${applied.length > 20 ? `\n… (${applied.length - 20} more)` : ''}${narrowNote}`,
+          label: `Replaced ${applied.length} passage${applied.length === 1 ? '' : 's'}`,
+        });
+      }
       let where = 'at the cursor';
-      if (a.replace) where = `replacing “${clip(a.replace, 30)}” (${await select(api, id, a.replace, a.occurrence)})`;
-      else if (a.after) where = `after “${clip(a.after, 30)}” (${await select(api, id, a.after, a.occurrence, 'end')})`;
-      else if (a.before) where = `before “${clip(a.before, 30)}” (${await select(api, id, a.before, a.occurrence, 'start')})`;
+      if (a.replace) where = `replacing “${clip(a.replace, 30)}” (${await select(api, id, a.replace, a.occurrence, 'select', { strict: true, where: a.in })})`;
+      else if (a.after) where = `after “${clip(a.after, 30)}” (${await select(api, id, a.after, a.occurrence, 'end', { strict: true, where: a.in })})`;
+      else if (a.before) where = `before “${clip(a.before, 30)}” (${await select(api, id, a.before, a.occurrence, 'start', { strict: true, where: a.in })})`;
       else {
         await focusDoc(api, id);
         if (a.at === 'end') { await api.keys(id, MAC ? 'Meta+ArrowDown' : 'Control+End'); where = 'at the end'; }
         else if (a.at === 'start') { await api.keys(id, MAC ? 'Meta+ArrowUp' : 'Control+Home'); where = 'at the start'; }
       }
       let html = a.html != null ? ensureTableBorders(String(a.html)) : a.markdown != null ? ensureTableBorders(api.mdToHtml(a.markdown)) : null;
-      let wanted = [], broken = [];
-      if (html != null && /<img\b/i.test(html)) ({ html, wanted, broken } = await sizeImages(html, api.naturalSize || naturalSize));
+      let wanted = [], broken = [], dropped = [];
+      if (html != null && /<img\b/i.test(html)) ({ html, wanted, broken, dropped } = await sizeImages(html, api.naturalSize || naturalSize));
       if (html == null && a.text == null) throw new Error('gdocs_write needs markdown, html or text');
+      const lost = dropped.map((b) => `${clip(b.src, 80)} → ${b.err}`).join(', ');
+      // Only the image was asked for: nothing is left to paste.
+      if (dropped.length && !/<(?:img|hr|table)\b/i.test(html) && !html.replace(/<[^>]*>|&nbsp;/g, '').trim()) throw new Error(`The image URL did not load (${lost}), so nothing was pasted. Use a working public image URL.`);
       const chunks = html != null ? html.split(/<!--\s*pagebreak\s*-->/i) : String(a.text).split(/^\s*\\pagebreak\s*$/m);
+      // A banner from an earlier paste stays up until closed; one run read an old
+      // "problem retrieving the image" as the new image failing, tried again and
+      // deleted the image that had worked. Close it, and remember any that stays.
+      const hasImg = html != null && /<img\b/i.test(html);
+      let toastBefore = '';
+      if (hasImg && (await api.page(id, pageToast))) {
+        await api.page(id, pageCloseToast);
+        await sleep(150);
+        toastBefore = await api.page(id, pageToast);
+      }
       let last = '';
       for (let i = 0; i < chunks.length; i++) {
         if (i) await api.keys(id, `${M}+Enter`);
@@ -1082,12 +2026,22 @@ async function run(name, a, api) {
       lastEdit = Date.now();
       const count = (re) => (html?.match(re) || []).length;
       const imgCount = count(/<img\s/gi);
-      let warn = '';
+      let warn = dropped.length ? ` Left out ${dropped.length} image${dropped.length === 1 ? '' : 's'} whose URL did not load (${lost}): nothing was pasted in ${dropped.length === 1 ? 'its' : 'their'} place. Add ${dropped.length === 1 ? 'it' : 'them'} with another gdocs_write (before/after a text match) and a working public image URL.` : '';
       if (imgCount) {
         await sleep(450);
-        const toast = await api.page(id, pageToast);
-        if (toast) warn = ` Warning: Docs showed "${toast}" — try a different public image URL.`;
-        else if (broken.length) warn = ` Warning: image URL failed to load (${broken.map((b) => `${clip(b.src, 80)} → ${b.err}`).join(', ')}) — Docs will not display it; replace it with a working public image URL.`;
+        const shown = await api.page(id, pageToast);
+        const toast = shown && shown !== toastBefore ? shown : '';
+        // Only images were pasted and Docs couldn't fetch them: undo the paste so no
+        // empty image box is left behind, and say nothing is in the document.
+        const onlyImages = chunks.length === 1 && !html.replace(/<img\b[^>]*>|<\/?(?:p|div|span|br|figure)\b[^>]*>|&nbsp;|\s/gi, '');
+        if (toast && onlyImages && /retriev|load|fetch|insert/i.test(toast)) {
+          await api.keys(id, `${M}+z`);
+          await api.page(id, pageCloseToast);
+          lastEdit = Date.now();
+          throw new Error(`Docs could not fetch the image (it showed "${toast}"), so the paste was undone. Docs fetches the URL from Google's servers: use a direct public .jpg or .png link from another site (e.g. upload.wikimedia.org). Nothing was changed in the document.`);
+        }
+        if (toast) warn += ` Warning: Docs showed "${toast}" — try a different public image URL.`;
+        else if (broken.length) warn += ` Warning: image URL failed to load (${broken.map((b) => `${clip(b.src, 80)} → ${b.err}`).join(', ')}) — Docs will not display it; replace it with a working public image URL.`;
         // Sizes asked for: check the export (HTML only), since Docs may still keep the natural size.
         if (!toast && !broken.length && wanted.some(Boolean)) {
           try {
@@ -1107,27 +2061,68 @@ async function run(name, a, api) {
         imgCount && `${imgCount} images`, chunks.length > 1 && `${chunks.length - 1} page breaks`].filter(Boolean);
       const via = /clipboard/.test(last) ? ' via clipboard' : '';
       const verb = html != null ? 'Pasted' : 'Typed';
-      return { text: `${verb} ${where}${parts.length ? ': ' + parts.join(', ') : ''}${via}.${warn}`, label: `Wrote ${where}` };
+      return attachExpect({ text: `${verb} ${where}${parts.length ? ': ' + parts.join(', ') : ''}${via}.${warn}`, label: `Wrote ${where}` });
     }
 
     case 'gdocs_select': {
+      if (a.page != null && !a.text) {
+        // Show a page: the view moves, the cursor stays.
+        const p = String(a.page).trim().toLowerCase();
+        const target = /^(top|first|start)$/.test(p) ? 'top' : /^(bottom|last|end)$/.test(p) ? 'bottom' : Math.floor(+p);
+        if (target !== 'top' && target !== 'bottom' && !(target >= 1)) throw new Error('page: a page number (1 = the first), or "top" / "bottom".');
+        await closeMenus(api, id);
+        const r = await api.page(id, pageGoTo, [target]);
+        if (!r || r.err === 'no editor') throw new Error('Could not find the document\'s scroll area. Nothing was changed.');
+        if (r.err === 'pageless') throw new Error('This document is pageless (no pages to go to): use page "top" / "bottom", or gdocs_select text to go to a passage. Nothing was changed.');
+        if (r.err === 'past') throw new Error(`The document has about ${r.count} page${r.count === 1 ? '' : 's'}; there is no page ${target}. Nothing was changed.`);
+        await api.cs(id, 'settle', 80, 600);
+        const what = r.n ? `page ${r.n}${r.count ? ` of ~${r.count}` : ''}` : target === 'top' ? 'the top' : 'the bottom';
+        return { text: `Scrolled the document to ${what} (scroll ${r.y}/${r.max}); the cursor did not move. A screenshot shows it; gdocs_read format "pages" reads what is on each page.`, label: `Showing ${what}` };
+      }
       if (a.cursor === 'doc_start' || a.cursor === 'doc_end') {
         await closeMenus(api, id);
         await focusDoc(api, id);
         const start = a.cursor === 'doc_start';
         await api.keys(id, start ? (MAC ? 'Meta+ArrowUp' : 'Control+Home') : (MAC ? 'Meta+ArrowDown' : 'Control+End'));
-        return { text: `Cursor at the ${start ? 'start' : 'end'} of the document.`, label: `Cursor at document ${start ? 'start' : 'end'}` };
+        // Bring the view along too: in one run the caret moved and the page on screen did not.
+        await api.page(id, pageGoTo, [start ? 'top' : 'bottom']).catch(() => null);
+        return { text: `Cursor at the ${start ? 'start' : 'end'} of the document (scrolled there).`, label: `Cursor at document ${start ? 'start' : 'end'}` };
       }
       if (!a.text) throw new Error('gdocs_select needs text (or cursor "doc_start" / "doc_end").');
-      const m = await select(api, id, a.text, a.occurrence, a.cursor || 'select');
+      const m = await select(api, id, a.text, a.occurrence, a.cursor || 'select', { strict: true, where: a.in });
       const style = await api.page(id, pageToolbar, ['Styles']).catch(() => null);
       const what = a.cursor === 'start' ? 'Cursor before' : a.cursor === 'end' ? 'Cursor after' : 'Selected';
-      return { text: `${what} “${clip(a.text, 60)}” (${m}${style ? `, style: ${style}` : ''}).`, label: `${what} “${clip(a.text, 30)}”` };
+      // The place, when known, already names the paragraph's style.
+      return { text: `${what} “${clip(a.text, 60)}” (${m}${style && !m.includes(' — ') ? `, style: ${style}` : ''}).`, label: `${what} “${clip(a.text, 30)}”` };
     }
 
     case 'gdocs_format': {
+      if (Array.isArray(a.edits)) {
+        if (a.edits.length < 1 || a.edits.length > 50) {
+          throw new Error('gdocs_format edits must contain 1–50 format objects. Nothing was changed.');
+        }
+        for (let i = 0; i < a.edits.length; i++) {
+          const e = a.edits[i];
+          if (!e || typeof e !== 'object' || !String(e.text || '').trim()) {
+            throw new Error(`gdocs_format edits[${i}] needs text and at least one format attribute. Nothing was changed.`);
+          }
+        }
+        const applied = [];
+        for (let i = 0; i < a.edits.length; i++) {
+          try {
+            const r = await run('gdocs_format', { ...a.edits[i], tab_id: id }, api);
+            applied.push(`${i + 1}. ${r.text}`);
+          } catch (err) {
+            throw new Error(`Multi-edit format stopped at edit ${i + 1} of ${a.edits.length} ("${clip(a.edits[i].text, 30)}"): ${err.message} appliedCount=${applied.length}.`);
+          }
+        }
+        return attachExpect({
+          text: `Applied ${applied.length}/${a.edits.length} format edits (appliedCount=${applied.length}):\n${applied.slice(0, 20).join('\n')}${applied.length > 20 ? `\n… (${applied.length - 20} more)` : ''}`,
+          label: `Formatted ${applied.length} passage${applied.length === 1 ? '' : 's'}`,
+        });
+      }
       const done = [];
-      if (a.text) done.push(`selected “${clip(a.text, 30)}” (${await select(api, id, a.text, a.occurrence)})`);
+      if (a.text) done.push(`selected “${clip(a.text, 30)}” (${await select(api, id, a.text, a.occurrence, 'select', { strict: true, where: a.in })})`);
       else await focusDoc(api, id);
       if (a.clear_formatting) { await api.keys(id, `${M}+\\`); done.push('cleared formatting'); }
       if (a.style) {
@@ -1219,14 +2214,14 @@ async function run(name, a, api) {
         const shown = await api.page(id, pageToolbar, ['Font']);
         if (shown && !(await toolbarIs(api, id, 'Font', a.font))) throw new Error(`The font box shows "${shown}", not ${a.font}. Already done: ${done.join(', ')}.`);
       }
-      return { text: `Done: ${done.join(', ') || 'nothing to change'}. Style, bold/italic/underline, font and size were checked against the toolbar.`, label: `Formatted${a.text ? ` “${clip(a.text, 30)}”` : ''}` };
+      return attachExpect({ text: `Done: ${done.join(', ') || 'nothing to change'}. Style, bold/italic/underline, font and size were checked against the toolbar.`, label: `Formatted${a.text ? ` “${clip(a.text, 30)}”` : ''}` });
     }
 
     case 'gdocs_comment': {
       const out = [];
       if (a.comment) {
         if (!a.text) throw new Error('A new comment needs text (the passage to anchor it to).');
-        const m = await select(api, id, a.text, a.occurrence);
+        const m = await select(api, id, a.text, a.occurrence, 'select', { strict: true, where: a.in });
         await api.keys(id, `${M}+Alt+m`);
         await fieldOpened(api, id, 'The comment box');
         // An @mention opens a people picker that covers the Post button; pick the person
@@ -1262,12 +2257,24 @@ async function run(name, a, api) {
           }
         }
         if (!closed) {
+          // By its name, scrolled into view first: in 1.25.0 a click on "Post Comment" by
+          // name posted the draft this tool had left open.
+          const btn = (await findLabel(api, id, 'Post Comment', ['button'], { wait: 300, exact: true }))
+            || (await findLabel(api, id, 'Comment', ['button'], { wait: 200, exact: true }));
+          if (btn) {
+            await clickFound(api, id, btn);
+            closed = await until(api, id, pageCommentDraft, (d) => !d?.open, 1500);
+          }
+        }
+        if (!closed) {
           draft = await api.page(id, pageCommentDraft);
           const dlg = await api.page(id, pageDialogText);
           throw new Error(`The comment did not post (still open in draft: "${clip(draft?.boxText || a.comment, 60)}")${dlg ? `. A dialog is open: "${dlg}"` : ''}.`);
         }
         await sleep(150);
         const dlg = await api.page(id, pageDialogText);
+        postedComments.push({ tab: id, comment: String(a.comment), text: String(a.text), occurrence: a.occurrence });
+        if (postedComments.length > 50) postedComments.shift();
         out.push(`Commented on “${clip(a.text, 40)}” (${m}): "${clip(a.comment, 80)}"${mentions.length ? ` — ${mentions.join(', ')} picked from the people list (mention chip)` : ''}.${dlg ? ` A dialog opened after posting: "${dlg}" — answer it.` : ''}`);
       }
       if (a.reply || a.resolve) {
@@ -1277,7 +2284,14 @@ async function run(name, a, api) {
         await closeMenus(api, id);
         const card = async () => { const c = await api.page(id, pageCard, [thread]); if (c?.err) throw new Error(c.err); return c; };
         // Docs only draws cards near the visible page: go to the anchored passage first when given.
-        if (!a.comment && a.text) { await select(api, id, a.text, a.occurrence); await api.cs(id, 'settle', 60, 400); }
+        if (!a.comment && a.text) { await select(api, id, a.text, a.occurrence, 'select', { map: false }); await api.cs(id, 'settle', 60, 400); }
+        else if (!a.comment) {
+          // A thread this panel started: its passage is known, so go there (the text may have changed since).
+          const known = anchorOf(id, thread);
+          if (known && !(await api.page(id, pageCard, [thread]))?.head) {
+            try { await select(api, id, known.text, known.occurrence, 'select', { map: false }); await api.cs(id, 'settle', 60, 400); } catch {}
+          }
+        }
         let c = (a.comment ? await until(api, id, pageCard, (v) => v && !v.err, 1500, [thread]) : null) || await api.page(id, pageCard, [thread]);
         if (c?.err) {
           if (/^No comment card/.test(c.err) && !a.text) throw new Error(`${c.err} Cards are drawn only near the visible part of the document: pass text = the passage the comment is on, so the tool goes there first.`);
@@ -1331,20 +2345,33 @@ async function run(name, a, api) {
     }
 
     case 'gdocs_equation': {
-      if (a.after) await select(api, id, a.after, a.occurrence, 'end');
+      if (a.after) await select(api, id, a.after, a.occurrence, 'end', { strict: true });
       else { await closeMenus(api, id); await focusDoc(api, id); }
       // The equation toolbar's "New equation" button inserts one at the cursor.
       let btn = await findLabel(api, id, 'New equation', ['button']);
       if (!btn) {
+        // Insert › Equation adds an equation at the cursor and shows the toolbar (this
+        // worked in a run where the menu search and the toolbar route both failed).
+        try { await api.exec('menu', { path: ['Insert', 'Equation'], tab_id: id }); btn = { inserted: true }; }
+        catch { await closeMenus(api, id); }
+      }
+      if (!btn) {
         await api.keys(id, 'Alt+/');
         await fieldOpened(api, id, 'The menu search');
         await api.insertText(id, 'equation');
-        const show = await findLabel(api, id, 'Show equation toolbar', ITEM_ROLES, { wait: 800 });
-        if (show) await clickFound(api, id, show); else await api.keys(id, 'Escape');
-        btn = await findLabel(api, id, 'New equation', ['button'], { wait: 800 });
+        const show = await findLabel(api, id, 'Show equation toolbar', ITEM_ROLES, { wait: 1500 });
+        if (show) {
+          await clickFound(api, id, show);
+          btn = await findLabel(api, id, 'New equation', ['button'], { wait: 1500 });
+        } else {
+          // No toolbar item listed (one run failed here, then worked a minute later):
+          // Insert › Equation adds one at the cursor and opens the toolbar itself.
+          const ins = await findLabel(api, id, 'Equation', ITEM_ROLES, { wait: 300, exact: true });
+          if (ins) { await clickFound(api, id, ins); btn = { inserted: true }; } else await api.keys(id, 'Escape');
+        }
       }
       if (!btn) throw new Error('Could not open the equation toolbar (View › Show equation toolbar).');
-      await clickFound(api, id, btn);
+      if (!btn.inserted) await clickFound(api, id, btn);
       await sleep(250);
       // The equation box drops keys sent too fast, so type with gaps. ^ and _ start a
       // super/subscript; \\name followed by a space inserts a symbol (\\alpha, \\sum).
@@ -1369,15 +2396,17 @@ async function run(name, a, api) {
       const t = Math.max(1, Math.round(+a.table || 1));
       const action = a.action || (a.cells ? 'set' : '');
       const cells = Array.isArray(a.cells) ? a.cells : [];
+      let lastHtml = '';
       const exported = async () => {
         const r = await exportDoc(api, id, 'html');
         if (!r?.body) throw new Error(`Could not export the document (${r?.err || 'no response'}).`);
+        lastHtml = r.body;
         return docBlocks(r.body);
       };
       // Put the caret in a cell (its text selected when it has some).
       const goTo = async (model, row, col) => {
         const route = cellRoute(model, t, row, col);
-        await select(api, id, route.find, route.occurrence, route.select ? 'select' : 'start');
+        await select(api, id, route.find, route.occurrence, route.select ? 'select' : 'start', { map: false });
         if (route.tabs) await api.keys(id, `${route.tabs > 0 ? 'Tab' : 'Shift+Tab'}${Math.abs(route.tabs) > 1 ? `*${Math.abs(route.tabs)}` : ''}`);
         return route;
       };
@@ -1385,7 +2414,7 @@ async function run(name, a, api) {
       if (wait > 0) await sleep(wait);
       let model = await exported();
       if (action === 'set') {
-        if (!cells.length) throw new Error('set needs cells: [{row, col, text}]. Nothing was changed.');
+        if (!cells.length || cells.length > 100) throw new Error('set needs cells: 1–100 [{col, row, text}] entries. Nothing was changed.');
         // Check every address before typing anything.
         for (const c of cells) cellRoute(model, t, +c.row, +c.col);
         const done = [];
@@ -1413,54 +2442,325 @@ async function run(name, a, api) {
         const wrong = cells.filter((c) => norm((grid[+c.row - 1]?.[+c.col - 1]?.paras || []).join(' ')) !== norm(String(c.text ?? '').replace(/\n/g, ' ')))
           .map((c) => `r${c.row}c${c.col} shows “${clip((grid[+c.row - 1]?.[+c.col - 1]?.paras || []).join(' / '), 60)}”`);
         if (wrong.length) throw new Error(`Typed into ${done.join(', ')} of table ${t}, but the export shows: ${wrong.join('; ')}.`);
-        return { text: `Set ${cells.length} cell${cells.length === 1 ? '' : 's'} of table ${t} (${done.join(', ')}); checked against the export.`, label: `Edited table ${t}` };
+        return attachExpect({ text: `Set ${cells.length} cell${cells.length === 1 ? '' : 's'} of table ${t} (${done.join(', ')}); checked against the export.`, label: `Edited table ${t}` });
       }
-      const command = TABLE_COMMANDS[action];
-      if (!command) throw new Error(`Unknown table action "${action}". Use set, ${Object.keys(TABLE_COMMANDS).join(', ')}. Nothing was changed.`);
       const row = Math.max(1, Math.round(+a.row || 1)), col = Math.max(1, Math.round(+a.col || 1));
       const before = model.tables[t - 1];
+      if (!before) throw new Error(`Table ${t} does not exist (document has ${model.tables.length}). Nothing was changed.`);
+      const maxCols = Math.max(0, ...before.map((r) => r.length));
+
+      // Helper to select a rectangular cell range starting at (r1, c1) through (r2, c2).
+      const selectRange = async (r1, c1, r2, c2) => {
+        const route = await goTo(model, r1, c1);
+        // goTo selects a cell's text; collapse to its start. (A cell reached by Tab
+        // has only a caret, and ArrowLeft there would step back into the cell before.)
+        if (route.select) await api.keys(id, 'ArrowLeft');
+        const dr = Math.max(0, r2 - r1);
+        const steps = cellSteps(model.tables[t - 1], r1, c1, c2);
+        if (steps) await api.keys(id, `Shift+ArrowRight${steps > 1 ? `*${steps}` : ''}`);
+        if (dr) await api.keys(id, `Shift+ArrowDown${dr > 1 ? `*${dr}` : ''}`);
+        await sleep(120);
+      };
+
+      if (action === 'merge' || action === 'unmerge') {
+        const r2 = a.end_row != null ? Math.max(row, Math.round(+a.end_row)) : row;
+        const c2 = a.end_col != null ? Math.max(col, Math.round(+a.end_col)) : col;
+        if (action === 'merge' && r2 === row && c2 === col) {
+          throw new Error('merge needs end_row and/or end_col defining at least 2 cells. Nothing was changed.');
+        }
+        if (action === 'merge') await selectRange(row, col, r2, c2);
+        else { cellRoute(model, t, row, col); await goTo(model, row, col); }
+        const cmd = action === 'merge' ? 'Merge cells' : 'Unmerge cells';
+        await run('gdocs_command', { query: cmd, pick: cmd, quiet: true }, api);
+        lastEdit = Date.now();
+        // Checked in the export. Cell selection by Shift+Arrow is not something this tool can
+        // see; a format that went through it in 1.25.0 bolded the whole table.
+        await saved(api, id);
+        const now = (await exported().catch(() => null))?.tables?.[t - 1];
+        let check = '';
+        if (action === 'merge' && now !== undefined) {
+          const bad = mergeCheck(before, now, row, col, r2, c2);
+          if (bad) {
+            const changed = bad !== 'the table is unchanged';
+            if (changed) { await focusDoc(api, id); await api.keys(id, `${M}+z`); }
+            throw new Error(`${cmd} on table ${t} r${row}c${col}..r${r2}c${c2} did not merge that range: ${bad}.${changed ? ` Undone (${M}+Z); gdocs_read to check.` : ''}`);
+          }
+          check = '; checked in the export';
+        } else if (now) {
+          const span = (g) => g?.[row - 1]?.[col - 1]?.span ?? 1;
+          if (span(now) >= span(before) && span(before) > 1) throw new Error(`Unmerge cells ran, but r${row}c${col} of table ${t} still spans ${span(now)} cells.`);
+          check = '; checked in the export';
+        }
+        return {
+          text: `${cmd} on table ${t} (${action === 'merge' ? `r${row}c${col}..r${r2}c${c2}` : `r${row}c${col}`})${check}.`,
+          label: `${cmd} (table ${t})`,
+        };
+      }
+
+      if (action === 'format') {
+        const scope = String(a.scope || 'cell').toLowerCase();
+        if (!['cell', 'row', 'column', 'table'].includes(scope)) {
+          throw new Error('gdocs_table format scope must be cell, row, column, or table. Nothing was changed.');
+        }
+        const r1 = scope === 'column' || scope === 'table' ? 1 : row;
+        const c1 = scope === 'row' || scope === 'table' ? 1 : col;
+        const r2 = scope === 'column' || scope === 'table' ? before.length : (a.end_row ? Math.round(+a.end_row) : row);
+        const c2 = scope === 'row' || scope === 'table' ? maxCols : (a.end_col ? Math.round(+a.end_col) : col);
+        const fmtKeys = ['align', 'bold', 'color', 'font', 'highlight', 'italic', 'size', 'underline'];
+        const fmtArgs = {};
+        for (const k of fmtKeys) if (a[k] != null) fmtArgs[k] = a[k];
+        const textFmt = Object.keys(fmtArgs).length > 0;
+        if (!textFmt && !a.background) throw new Error('gdocs_table format needs background and/or text formatting attributes (bold, color, font, size, align, etc.). Nothing was changed.');
+        // One cell at a time, each found by its own text, so nothing outside the range is
+        // touched. In 1.25.0 a Shift+Arrow selection of row 1 bolded the whole table, and
+        // turning row 2 back off reached into the next heading ("Bold did not turn off": 17 rounds).
+        const cells = [];
+        for (let r = r1; r <= Math.min(r2, before.length); r++) {
+          for (let c = c1; c <= Math.min(c2, before[r - 1].length); c++) cells.push([r, c]);
+        }
+        if (!cells.length) throw new Error(`Table ${t} has no cells in r${r1}c${c1}..r${r2}c${c2} (it is ${before.length}×${maxCols}). Nothing was changed.`);
+        const looksBefore = typeof DOMParser !== 'undefined' && lastHtml ? cellLooks(lastHtml, t) : null;
+        const blocksOf = (r, c) => model.blocks.map((b, i) => ({ ...b, i })).filter((b) => b.table === t && b.r === r - 1 && b.c === c - 1 && b.text);
+        const empty = [];
+        let sheet = false;
+        // Docs renamed Table properties to Table options (a side sheet). The menu search
+        // doesn't list it with cells selected, so it goes through Format › Table; older
+        // builds still have the old name in the search. The sheet is reused while it stays open.
+        const background = async () => {
+          if (!(sheet && (await findLabel(api, id, 'Cell background color', ['button', 'listbox', 'combobox'], { wait: 150 })))) {
+            try { await api.exec('menu', { path: ['Format', 'Table', 'Table options'], tab_id: id }); }
+            catch (e) {
+              await closeMenus(api, id);
+              try { await run('gdocs_command', { query: 'Table properties', pick: 'Table properties', quiet: true }, api); }
+              catch { throw new Error(`Could not open Format › Table › Table options: ${e.message}`); }
+            }
+            sheet = true;
+            await sleep(250);
+            if (!(await findLabel(api, id, 'Cell background color', ['button', 'listbox', 'combobox'], { wait: 200 }))) {
+              const colorSec = await findLabel(api, id, 'Color', ['button', 'tab', 'heading'], { wait: 600 });
+              if (colorSec) { await clickFound(api, id, colorSec); await sleep(150); }
+            }
+          }
+          await setColor(api, id, 'Cell background color', a.background);
+        };
+        try {
+          for (const [r, c] of cells) {
+            const bl = blocksOf(r, c);
+            if (!bl.length) empty.push(`r${r}c${c}`);
+            if (textFmt) {
+              for (const b of bl) {
+                await select(api, id, b.text, occurrenceOf(model.blocks, b.text, b.i), 'select', { map: false });
+                await run('gdocs_format', { ...fmtArgs, tab_id: id }, api);
+              }
+            }
+            if (a.background) {
+              if (!textFmt || !bl.length) {
+                if (bl.length) await select(api, id, bl[0].text, occurrenceOf(model.blocks, bl[0].text, bl[0].i), 'select', { map: false });
+                else await goTo(model, r, c);
+              }
+              await background();
+            }
+            lastEdit = Date.now();
+          }
+        } finally {
+          if (sheet) { const close = await findLabel(api, id, 'Close side sheet', ['button'], { wait: 300 }).catch(() => null); if (close) await clickFound(api, id, close); }
+        }
+        // Read back: bold/italic/underline and background per cell, inside the range and out.
+        const range = `r${r1}c${c1}${r2 !== r1 || c2 !== c1 ? `..r${r2}c${c2}` : ''}`;
+        const applied = [...(textFmt ? [Object.keys(fmtArgs).join(', ')] : []), ...(a.background ? [`background=${a.background}`] : [])];
+        let checkNote = '';
+        if (looksBefore) {
+          await saved(api, id);
+          await exported().catch(() => null);
+          const after = cellLooks(lastHtml, t);
+          const wantBg = a.background ? (/^(none|clear|transparent|off)$/i.test(String(a.background).trim()) ? '' : toHex(a.background)) : null;
+          const keys = ['bold', 'italic', 'underline'].filter((k) => a[k] != null);
+          const wrong = [], spill = [];
+          after?.forEach((row, ri) => row.forEach((cell, ci) => {
+            const r = ri + 1, c = ci + 1, inside = cells.some(([x, y]) => x === r && y === c), was = looksBefore[ri]?.[ci];
+            for (const k of keys) {
+              if (inside && cell.text && cell[k] !== !!a[k]) wrong.push(`r${r}c${c} is ${cell[k] ? '' : 'not '}${k}`);
+              if (!inside && was && was[k] !== cell[k]) spill.push(`r${r}c${c} turned ${cell[k] ? '' : 'not '}${k}`);
+            }
+            if (wantBg != null) {
+              if (inside && cell.bg !== wantBg) wrong.push(`r${r}c${c} background ${cell.bg || 'none'}`);
+              if (!inside && was && was.bg !== cell.bg) spill.push(`r${r}c${c} background became ${cell.bg || 'none'}`);
+            }
+          }));
+          if (!after) wrong.push('the table is no longer in the export');
+          if (wrong.length || spill.length) {
+            throw new Error(`Formatted table ${t} ${scope} (${range}) cell by cell, but the export shows: ${[...wrong, ...spill].slice(0, 12).join('; ')}.`);
+          }
+          if (keys.length || wantBg != null) checkNote = ` ${[...keys, ...(wantBg != null ? ['background'] : [])].join(', ')} checked in the export for every cell${spill.length ? '' : ', and nothing outside the range changed'}.`;
+        }
+        return {
+          text: `Formatted table ${t} ${scope} (${range}), ${cells.length} cell${cells.length === 1 ? '' : 's'} one by one: ${applied.join('; ')}.${empty.length && textFmt ? ` Empty cells (no text to format): ${empty.join(', ')}.` : ''}${checkNote}`,
+          label: `Formatted table ${t}`,
+        };
+      }
+
+      const command = TABLE_COMMANDS[action];
+      if (!command) throw new Error(`Unknown table action "${action}". Use set, format, merge, unmerge, ${Object.keys(TABLE_COMMANDS).join(', ')}. Nothing was changed.`);
+      const count = action === 'delete_table' ? 1 : Math.max(1, Math.min(20, Math.round(+a.count || 1)));
       cellRoute(model, t, row, col);
       await goTo(model, row, col);
-      const ran = await run('gdocs_command', { query: command }, api);
+      let ran;
+      for (let i = 0; i < count; i++) {
+        ran = await run('gdocs_command', { query: command, quiet: true }, api);
+        if (i < count - 1) await sleep(150);
+      }
       await sleep(400);
       const now = (await exported()).tables;
       const size = (g) => (g ? `${g.length}×${Math.max(0, ...g.map((r) => r.length))}` : 'gone');
-      const want = { insert_row_above: [1, 0], insert_row_below: [1, 0], insert_column_left: [0, 1], insert_column_right: [0, 1], delete_row: [-1, 0], delete_column: [0, -1] }[action];
+      const unit = { insert_row_above: [1, 0], insert_row_below: [1, 0], insert_column_left: [0, 1], insert_column_right: [0, 1], delete_row: [-1, 0], delete_column: [0, -1] }[action];
+      const want = unit ? [unit[0] * count, unit[1] * count] : null;
       const g = action === 'delete_table' ? null : now[t - 1];
       const ok = action === 'delete_table' ? now.length === model.tables.length - 1
         : g && g.length === before.length + want[0] && Math.max(...g.map((r) => r.length)) === Math.max(...before.map((r) => r.length)) + want[1];
       if (!ok) throw new Error(`${ran.text}, but table ${t} went from ${size(before)} to ${size(action === 'delete_table' ? now[t - 1] : g)} instead.`);
-      return { text: `${command} at r${row}c${col} of table ${t}: ${size(before)} → ${action === 'delete_table' ? 'deleted' : size(g)}.`, label: `${command} (table ${t})` };
+      return { text: `${command}${count > 1 ? ` ×${count}` : ''} at r${row}c${col} of table ${t}: ${size(before)} → ${action === 'delete_table' ? 'deleted' : size(g)}.`, label: `${command} (table ${t})` };
     }
 
     case 'gdocs_command': {
-      await closeMenus(api, id);
-      await focusDoc(api, id);
-      await api.keys(id, 'Alt+/');
-      await fieldOpened(api, id, 'The menu search');
-      await api.insertText(id, String(a.query));
-      await sleep(350);
-      let text;
-      try {
-        // Exact label first: a loose match once ran "Move to previous bookmark" for "Bookmark".
-        const p = await api.cs(id, 'menuFind', { label: a.pick || a.query, roles: ['menuitem', 'menuitemcheckbox', 'menuitemradio', 'option'], strict: true });
-        await clickFound(api, id, p);
-        text = `Ran ${p.desc}`;
-      } catch (e) {
-        // Nothing listed at all (results not rendered as menu items): Enter runs the top one.
-        if (a.pick || !/^No visible menu item/.test(e.message) || / Open menu has:/.test(e.message)) {
-          await api.keys(id, 'Escape');
-          throw new Error(`${e.message}${a.pick ? '' : ' Give pick = the exact result label.'}`);
-        }
-        await api.keys(id, 'Enter');
-        text = `Ran the top menu-search result for "${a.query}" (no result was listed to check it against)`;
+      // Effect checks for the commands that leave something to check: "Ran option …" came back
+      // for a table of contents and a bookmark that were never inserted (1.25.0: ~40 rounds).
+      const label = String(a.pick || a.query || '');
+      const kind = a.quiet ? '' : commandKind(label, typeof DOMParser !== 'undefined');
+      let before = null, bmBefore = null;
+      if (kind) {
+        if (kind === 'bookmark') bmBefore = await api.page(id, pageBookmarkState).catch(() => null);
+        await saved(api, id, 25);
+        const r = await exportDoc(api, id, 'html', 2).catch(() => null);
+        before = r?.body ? commandMeasure(kind, r.body) : null;
       }
-      text += (await api.cs(id, 'settle', 80, 700)) || '';
+      const dlgBefore = a.quiet || kind ? '' : await api.page(id, pageDialogText).catch(() => '');
+      const ranText = await menuSearchRun(api, id, a);
       lastEdit = Date.now();
-      return { text, label: `Ran “${clip(a.pick || a.query, 40)}”` };
+      if (a.quiet) return { text: ranText, label: `Ran “${clip(label, 40)}”` };
+      if (!kind) {
+        const dlg = await api.page(id, pageDialogText).catch(() => '');
+        const note = dlg && dlg !== dlgBefore ? ` It opened: "${clip(dlg, 160)}".` : ' Not checked: the tool does not verify this command\'s effect, so look before relying on it.';
+        return { text: ranText + note, label: `Ran “${clip(label, 40)}”` };
+      }
+      const verify = async () => {
+        if (kind === 'bookmark') {
+          const st = await until(api, id, pageBookmarkState, (s) => s && ((s.id && s.id !== bmBefore?.id) || (s.card && !bmBefore?.card)), 2000);
+          if (st?.id && st.id !== bmBefore?.id) return { ok: true, id: st.id, card: st.card };
+          await saved(api, id, 25);
+          const r = await exportDoc(api, id, 'html', 2).catch(() => null);
+          const fresh = r?.body && before ? commandMeasure(kind, r.body).filter((x) => !before.includes(x)) : [];
+          if (fresh.length) return { ok: true, id: fresh[0], card: st?.card };
+          return { ok: !!st?.card, card: !!st?.card };
+        }
+        await saved(api, id, 25);
+        const r = await exportDoc(api, id, 'html', 2).catch(() => null);
+        if (!r?.body || before == null) return { ok: null };
+        const after = commandMeasure(kind, r.body);
+        return { ok: typeof after === 'number' ? after > before : after !== before, after };
+      };
+      let v = await verify();
+      let retried = false;
+      if (v.ok === false) {
+        // The same item run from the keyboard (its result made active, then Enter): that route
+        // inserted the table of contents the click had not.
+        retried = await menuSearchEnter(api, id, label);
+        if (retried) { await api.cs(id, 'settle', 80, 700); lastEdit = Date.now(); v = await verify(); }
+      }
+      const how = retried ? ' (the click did nothing; ran it again from the keyboard)' : '';
+      if (v.ok === null) return { text: `${ranText} Not checked: the export could not be read to confirm it.`, label: `Ran “${clip(label, 40)}”` };
+      if (!v.ok) {
+        if (kind === 'update') return { text: `${ranText} The document did not change: the contents were already up to date.`, label: `Ran “${clip(label, 40)}”` };
+        const hint = {
+          bookmark: 'Select the heading\'s text (gdocs_select text, in:"heading", cursor "select") and run it again.',
+          toc: 'Put the cursor at the end of a paragraph (gdocs_select cursor "end"), then run it again.',
+        }[kind] || 'Check where the cursor is, then run it again.';
+        throw new Error(`Ran "${label}"${how}, but nothing changed: ${{ bookmark: 'no bookmark appeared (the address has no #bookmark=, no bookmark card showed, the export has no new bookmark)', toc: 'the export has no new table of contents', hr: 'the export has no new horizontal line', break: 'the export has no new page break' }[kind] || 'the export is the same as before'}. ${hint}`);
+      }
+      if (kind === 'bookmark') {
+        if (v.card) await api.keys(id, 'Escape');
+        const base = tab.url.replace(/[?#].*$/, '');
+        return {
+          text: v.id ? `Inserted bookmark ${v.id}${how} (checked). Link to it: gdocs_format link:"${base}#bookmark=${v.id}".`
+            : `Inserted a bookmark${how} (checked: its card showed), but Docs did not give its id. To link to it, gdocs_read after linking, or pick it in the link box under Headings, bookmarks and tabs.`,
+          label: 'Inserted bookmark',
+        };
+      }
+      const what = { toc: `the document now has a table of contents (${v.after} entr${v.after === 1 ? 'y' : 'ies'})`, hr: 'one more horizontal line in the export', break: 'one more page break in the export', update: 'the contents changed', change: 'the document changed (what changed is not checked)' }[kind];
+      return { text: `Ran "${label}"${how}: ${what}.`, label: `Ran “${clip(label, 40)}”` };
     }
   }
   throw new Error(`Unknown tool ${name}`);
+}
+
+// What a menu command should leave behind, for the ones that can be checked from the export.
+export function commandKind(label, dom = true) {
+  const s = normName(label);
+  if (/^(insert )?bookmark$/.test(s)) return 'bookmark';
+  if (/^update table of contents$/.test(s)) return 'update';
+  if (/^(insert )?table of contents\b/.test(s)) return dom ? 'toc' : 'change';
+  if (/^(insert )?horizontal line$/.test(s)) return 'hr';
+  if (/^(insert )?page break$/.test(s)) return 'break';
+  if (/^(insert|delete|merge|unmerge|remove|split)\b/.test(s)) return 'change';
+  return '';
+}
+export function commandMeasure(kind, html) {
+  if (kind === 'bookmark') return [...html.matchAll(/<a\b[^>]*\bid="(id\.[^"]+)"/g)].map((m) => m[1]);
+  if (kind === 'toc') return docOutline(html).contents.length;
+  if (kind === 'hr') return (html.match(/<hr\b(?![^>]*page-break)[^>]*>/gi) || []).length;
+  if (kind === 'break') return (html.match(/<hr\b[^>]*page-break[^>]*>/gi) || []).length;
+  return html.replace(/<head>[\s\S]*?<\/head>/i, '');
+}
+// A menu-search result ("Alt text⌘+Option+Y") is the item labelled want, its shortcut aside.
+export function sameItem(shown, want) {
+  const x = normName(shown), w = normName(want);
+  if (x === w) return true;
+  if (!x.startsWith(w)) return false;
+  const rest = x.slice(w.length).trim();
+  return rest.length <= 18 && /[+⌘⌥⇧⌃]/.test(rest) && /^(?:[⌘⌥⇧⌃+]|ctrl|alt|option|shift|cmd|[a-z0-9/\\.,;'[\]-]|\s)+$/.test(rest);
+}
+// Run a menu-search result by keyboard: type its label, make it the active result, Enter.
+async function menuSearchEnter(api, id, label) {
+  await closeMenus(api, id);
+  await focusDoc(api, id);
+  await api.keys(id, 'Alt+/');
+  if (!(await until(api, id, pageFocus, (v) => v === 'field'))) return false;
+  await api.insertText(id, label);
+  await sleep(350);
+  for (let i = 0; i < 10; i++) {
+    const act = await api.page(id, pageMenuSearchActive);
+    if (act != null && sameItem(act, label)) { await api.keys(id, 'Enter'); return true; }
+    if (act == null && i > 1) break;
+    await api.keys(id, 'ArrowDown');
+    await sleep(80);
+  }
+  await api.keys(id, 'Escape');
+  return false;
+}
+// The menu search: type the query, click the result labelled pick (or query).
+async function menuSearchRun(api, id, a) {
+  await closeMenus(api, id);
+  await focusDoc(api, id);
+  await api.keys(id, 'Alt+/');
+  await fieldOpened(api, id, 'The menu search');
+  await api.insertText(id, String(a.query));
+  await sleep(350);
+  let text;
+  try {
+    // Exact label first: a loose match once ran "Move to previous bookmark" for "Bookmark".
+    const p = await api.cs(id, 'menuFind', { label: a.pick || a.query, roles: ['menuitem', 'menuitemcheckbox', 'menuitemradio', 'option'], strict: true });
+    await clickFound(api, id, p);
+    text = `Ran ${p.desc}`;
+  } catch (e) {
+    // Nothing listed at all (results not rendered as menu items): Enter runs the top one.
+    if (a.pick || !/^No visible menu item/.test(e.message) || / Open menu has:/.test(e.message)) {
+      await api.keys(id, 'Escape');
+      throw new Error(`${e.message}${a.pick ? '' : ' Give pick = the exact result label.'}`);
+    }
+    await api.keys(id, 'Enter');
+    text = `Ran the top menu-search result for "${a.query}" (no result was listed to check it against)`;
+  }
+  text += (await api.cs(id, 'settle', 80, 700)) || '';
+  return text;
 }
 
 export default {
@@ -1470,22 +2770,23 @@ export default {
   prompt: `Google Docs tools (gdocs_*) are on. Docs draws text on a canvas: never type it key by key, format it by clicking through menus and toolbars, search document text with find or scroll(find), or read it from screenshots.
 - Order of operations: (1) gdocs_rename + the whole body in ONE gdocs_write; (2) all gdocs_format fix-ups in ONE response; (3) gdocs_image, gdocs_header, comments, suggestions, table of contents, bookmark, equation and other inserts — batching independent calls per response; (4) one gdocs_read, fix only what is actually off; (5) the summary. Don't interleave reading with writing.
 - Fastest path: put as much styling as possible into the ONE initial gdocs_write (HTML). Inline CSS carries over directly: font-family (any Google font, e.g. Roboto, Merriweather, 'Roboto Mono'), font-size in pt, color, background-color (highlight), <b> <i> <u> <s>, <a href>, <h1>–<h6>, <ul>/<ol>, <hr>, tables (default borders added automatically; use colspan/rowspan for merged cells, <td style="background-color:…"><b> header cells), <img src width height alt>, and <!--pagebreak-->. You rarely need manual table cell merging or separate color/italic/underline fix-ups if you write them in HTML up front.
-- Fix-ups: gdocs_format on a text match. One call sets style, font, size, color, highlight, bold/italic/underline, list (numbered/bulleted/checklist), checked (checks off a checklist item), align and link together — and opens the toolbar "More" overflow automatically on narrow viewports. Fonts not in the menu are added from More fonts for you. Title/Subtitle exist only as gdocs_format style; a style resets the paragraph's font, so give style and font in the same call.
+- Fix-ups: gdocs_format on a text match. One call sets style, font, size, color, highlight, bold/italic/underline, list (numbered/bulleted/checklist), checked (checks off a checklist item), align and link together. Fonts not in the menu are added from More fonts for you. Title/Subtitle exist only as gdocs_format style; a style resets the paragraph's font, so give style and font in the same call.
 - Put independent fix-ups in ONE response (several gdocs_format calls); they run in order and each re-finds its text. Same for comments (multiple gdocs_comment calls, or comment + reply/resolve in one call) and suggestions (gdocs_mode suggesting + all gdocs_write after/before/replace calls + gdocs_mode editing in ONE response).
 - gdocs tools check their own work (toolbar state, title, posted comment cards) and return an error when something didn't take. A result without an error is done: don't screenshot, re-read or redo it.
-- gdocs_read lists page size/margins (check before opening Page setup — Letter, 1-inch, portrait is already the default), every font and size run per paragraph, checklists (☐/☑), grouped comment threads, and header/footer. Call it once after the body and fix-ups, and once at the end; not after each edit, and never screenshots to read text.
+- gdocs_read lists page size/margins (check before opening Page setup — Letter, 1-inch, portrait is already the default), every font and size run per paragraph, checklists (☐/☑), grouped comment threads, and header/footer. Call it once after the body and fix-ups, and once at the end; not after each edit, and never screenshots to read text. Page questions (which page a heading is on, contents page numbers, page breaks, page numbers): gdocs_read format "pages", not screenshots. To show a page on screen: gdocs_select page N; the scroll area named "Document pages" is the document.
 - Rename: gdocs_rename. Equation: gdocs_equation (e.g. "E=mc^2"). Comments: gdocs_comment posts, replies to (reply + thread) and resolves (resolve + thread) — no clicking on comment cards. To resolve or reply to the comment you are adding, do it in the SAME call (text + comment + resolve). For a later reply/resolve, also pass text = the passage it is on (cards are only drawn near the visible page). @mentions in comment text are picked from the people list automatically.
-- Inserts happen at the cursor: place it first with gdocs_select (cursor start/end; occurrence is 1-based from the top of the document). Fast exact commands (gdocs_command) and menus (batch predictable follow-up steps in one response):
+- Inserts happen at the cursor: place it first with gdocs_select (cursor start/end). Text that is in the document more than once needs occurrence (1-based from the top) or in (the kind of paragraph, e.g. "heading"); without one the call is refused and lists the places. Fast exact commands (gdocs_command) and menus (batch predictable follow-up steps in one response):
   Header / footer / page numbers: ONE gdocs_header call (header:"…", footer:"…", page_numbers:"footer") — it inserts, types, and checks the export. Don't use menus or clicks for these.
-  Table of contents: insert AFTER page breaks so page numbers are right (gdocs_select cursor end on subtitle/title, then gdocs_command query:"Table of contents" pick:"Insert table of contents with page numbers"). Note: a TOC adds a 1st occurrence of every heading.
-  Bookmark: gdocs_select cursor end on the target heading (check its reported style is Heading 1, not Normal text) + gdocs_command query:"Bookmark" pick:"Insert bookmark" + key Escape (in one response). Link to it: gdocs_format link = this document's URL + "#bookmark=<id>" or "#heading=<id>" (ids are in gdocs_read).
-  Named version: gdocs_command "Name current version", then type name + click Save + click Close.
-  Page setup: gdocs_command "Page setup" (skip if gdocs_read already shows the required paper size/margins).
-  Image: put <img src width alt> in gdocs_write (width in px, 96px = 1in; height is worked out from the image) with a caption paragraph right after it (if Docs warns it couldn't fetch the URL, switch URL). The result says whether the size took. For wrapping (or a size that didn't take): ONE gdocs_image call, before = the caption's first words, width (inches), wrap ("wrap"). It selects the image itself, no screenshots or clicks. Alt text from the HTML alt carries over (gdocs_read shows alt=).
+  Table of contents: insert AFTER page breaks so page numbers are right (gdocs_select cursor end on subtitle/title, then gdocs_command query:"Table of contents" pick:"Insert table of contents with page numbers"). It repeats every heading: target the real one with in:"heading".
+  Bookmark: gdocs_select the heading's text with in:"heading" and cursor end + gdocs_command query:"Bookmark" pick:"Insert bookmark" (in one response); the result checks it and gives the gdocs_format link to it. Heading links: this document's URL + "#heading=<id>" (ids are in gdocs_read).
+  Horizontal line: <hr> in the gdocs_write HTML. Later: gdocs_select cursor start on the paragraph or heading it goes above + gdocs_command "Insert horizontal line" (in a list it leaves an empty bullet).
+  Named version: menu ["File","Version history","Name current version"], then type name + click Save.
+  Page setup: gdocs_page_setup (orientation, paper_size, margins; skip if gdocs_read already matches). Batch edits: gdocs_write edits (1–200) and gdocs_format edits (1–50).
+  Image: put <img src width alt> in gdocs_write (width in px, 96px = 1in; height is worked out from the image) with a caption paragraph right after it (an image whose URL fails is left out and reported). The result says whether the size took. For wrapping (or a size that didn't take): ONE gdocs_image call, before = the caption's first words, width (inches), wrap ("wrap"). It selects the image itself, no screenshots or clicks. Alt text from the HTML alt carries over (gdocs_read shows alt=); to change it later, gdocs_image alt.
   Sharing: Share button › "Restricted change general access" › "Anyone with the link", then role › "Commenter" + Done.
   Suggestions: gdocs_mode suggesting, gdocs_write (after/before/replace), gdocs_mode editing — all in one response. gdocs_read's paragraphs leave out pending suggestions; its suggestion cards show them.
-  Existing tables: gdocs_table (table number from gdocs_read; set cells by row/col, insert or delete rows and columns), not select-and-type per cell.
-  Table narrower than the page (gdocs_read prints each table's width): Distribute columns only evens out the columns and does not widen the table. Put the cursor in a cell and run gdocs_command "Table options" (side panel: column width / table size), or delete the table (Format › Table › Delete table) and write it again with gdocs_write: pasted tables are full width with header styles kept. Comments on a deleted table are lost, so add them after.
+  Existing tables: gdocs_table (table number from gdocs_read; set up to 100 cells, format cell/row/column/table + background, insert/delete rows or columns with count, merge/unmerge cells), not select-and-type per cell.
+  Table narrower than the page (gdocs_read prints each table's width): Distribute columns does not widen it. Delete it (gdocs_table delete_table) and write it again with gdocs_write: pasted tables are full width with header styles kept. Comments on a deleted table are lost, so add them after.
 - Shortcuts: page break ${M}+Enter, check off checklist item ${M}+Alt+Enter (or gdocs_format checked:true), undo ${M}+z, find and replace ${M}+Shift+h (type Find + type Replace with + click "Replace all" + click Close in one response).`,
   // Read automatically before the run ends, so the final answer is checked against the document.
   finalCheck: 'gdocs_read',
@@ -1493,7 +2794,7 @@ export default {
     switch (name) {
       case 'gdocs_read': return 'file-magnifying-glass';
       case 'gdocs_write': return a.replace ? 'pen-to-square' : 'pen-nib';
-      case 'gdocs_select': return a.cursor && a.cursor !== 'select' ? 'i-cursor' : 'highlighter-line';
+      case 'gdocs_select': return a.page != null && !a.text ? 'file-lines' : a.cursor && a.cursor !== 'select' ? 'i-cursor' : 'highlighter-line';
       case 'gdocs_format':
         if (a.list) return { numbered: 'list-ol', bulleted: 'list-ul', checklist: 'list-check' }[a.list] || 'list';
         if (a.style) return 'heading';
@@ -1516,45 +2817,96 @@ export default {
       case 'gdocs_header': return 'heading';
       case 'gdocs_image': return 'image';
       case 'gdocs_table': return 'table';
+      case 'gdocs_page_setup': return 'sliders';
     }
   },
   tools: [
-    fn('gdocs_read', 'Structured state of the open Google Doc (from its export): page size and margins, each paragraph with style (Title/Heading…), alignment and inline formatting, tables as rows with merged cells and colors, images (size, alt, wrap), links, bookmarks, page breaks, header/footer, comments, on-screen comment/suggestion cards, save status, mode.', {
-      full: { type: 'boolean', description: 'Full paragraph text (default clipped)' },
+    fn('gdocs_read', 'Structured state of the open Google Doc (from its export): outline (default), raw text, or raw html, with optional offset and max_chars pagination. Outline includes page size/margins, paragraph styles, formatting, tables, images, links, bookmarks, header/footer, comments, save status, and mode. pages: the doc as printed (its PDF export) — headings per page, contents page numbers checked, header/footer and page numbers; with page, that page\'s text.', {
+      format: { type: 'string', enum: ['outline', 'text', 'html', 'pages'], description: 'Default outline' },
+      full: { type: 'boolean', description: 'Full paragraph text in outline (default clipped)' },
+      max_chars: { type: 'integer', minimum: 200, maximum: 100000 },
+      offset: { type: 'integer', minimum: 0 },
+      page: { type: 'integer', minimum: 1, description: 'pages: one page\'s full text' },
     }),
-    fn('gdocs_write', 'Insert content into the Doc in one paste. markdown or html: headings, bold/italic, links, lists, tables ("||" merges a cell into the previous one; or HTML colspan/rowspan, cell background-color), images by public URL (![alt](url =300x200)). Inline CSS keeps font-family, font-size, color and background-color. A "\\pagebreak" line (or <!--pagebreak-->) inserts a page break. Position: cursor (default), at start/end, after/before a text match, or replace a match.', {
-      markdown: { type: 'string' }, html: { type: 'string' }, text: { type: 'string', description: 'Plain text' },
-      at: { type: 'string', enum: ['cursor', 'start', 'end'] }, after: { type: 'string' }, before: { type: 'string' }, replace: { type: 'string' }, occurrence,
+    fn('gdocs_page_setup', 'Set paper size, orientation, and/or margins (inches) via the Page setup dialog. Changes only mismatched fields and verifies each in the dialog before clicking OK.', {
+      margin_bottom: { type: 'number', description: 'Bottom margin in inches' },
+      margin_left: { type: 'number', description: 'Left margin in inches' },
+      margin_right: { type: 'number', description: 'Right margin in inches' },
+      margin_top: { type: 'number', description: 'Top margin in inches' },
+      orientation: { type: 'string', enum: ['portrait', 'landscape'] },
+      paper_size: { type: 'string', description: 'e.g. "Letter", "A4", "Legal"' },
+    }),
+    fn('gdocs_write', 'Insert content into the Doc in one paste, or apply 1–200 exact text replacements in one call via edits:[{replace, text}]. markdown or html: headings, bold/italic, links, lists, tables ("||" merges a cell into the previous one; or HTML colspan/rowspan, cell background-color), images by public URL (![alt](url =300x200)). Inline CSS keeps font-family, font-size, color and background-color. A "\\pagebreak" line (or <!--pagebreak-->) inserts a page break. Position: cursor (default), at start/end, after/before a text match, or replace a match.', {
+      after: { type: 'string' }, at: { type: 'string', enum: ['cursor', 'start', 'end'] }, before: { type: 'string' },
       clipboard: { type: 'boolean', description: 'Paste through the real clipboard (if a normal paste did nothing)' },
+      edits: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'object', additionalProperties: false, required: ['replace', 'text'], properties: { occurrence, replace: { type: 'string' }, text: { type: 'string' } } }, description: 'Apply 1–200 exact replacements sequentially' },
+      expect: expectSchemaFor('gdocs_write'),
+      html: { type: 'string' }, in: where, markdown: { type: 'string' }, occurrence, replace: { type: 'string' }, text: { type: 'string', description: 'Plain text' },
     }),
-    fn('gdocs_table', 'Edit an existing table, addressed by its number in gdocs_read ("Table 2") and 1-based row/col: set cell text (cells:[{row,col,text}], each found and replaced, then checked against the export), or insert/delete a row or column at a cell, or delete the table.', {
+    fn('gdocs_table', 'Edit an existing table, addressed by its number in gdocs_read ("Table 2") and 1-based row/col: set 1–100 cells (cells:[{col, row, text}]), format cell/row/column/table including background color, merge or unmerge cells (row/col to end_row/end_col), insert/delete rows or columns (with count 1–20), or delete the table.', {
+      action: { type: 'string', enum: ['set', 'format', 'merge', 'unmerge', ...Object.keys(TABLE_COMMANDS)] },
+      align: { type: 'string', enum: ['left', 'center', 'right', 'justify'] },
+      background: { type: 'string', description: 'Cell background color: hex (#e8f0fe), CSS name, or "none"' },
+      bold: { type: 'boolean' },
+      cells: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: false, properties: { col: { type: 'integer' }, row: { type: 'integer' }, text: { type: 'string' } }, required: ['col', 'row', 'text'] } },
+      col: { type: 'integer' },
+      color: { type: 'string' },
+      count: { type: 'integer', minimum: 1, maximum: 20, description: 'Number of rows/columns to insert or delete (default 1)' },
+      end_col: { type: 'integer', description: 'End column for merge or format range' },
+      end_row: { type: 'integer', description: 'End row for merge or format range' },
+      expect: expectSchemaFor('gdocs_table'),
+      font: { type: 'string' },
+      highlight: { type: 'string' },
+      italic: { type: 'boolean' },
+      row: { type: 'integer' },
+      scope: { type: 'string', enum: ['cell', 'row', 'column', 'table'], description: 'Target region for format (default cell)' },
+      size: { type: 'number' },
       table: { type: 'integer', description: 'Table number from gdocs_read' },
-      action: { type: 'string', enum: ['set', ...Object.keys(TABLE_COMMANDS)] },
-      cells: { type: 'array', items: { type: 'object', properties: { row: { type: 'integer' }, col: { type: 'integer' }, text: { type: 'string' } }, required: ['row', 'col', 'text'] } },
-      row: { type: 'integer' }, col: { type: 'integer' },
+      underline: { type: 'boolean' },
     }, ['table']),
-    fn('gdocs_select', 'Select a text match in the Doc (case-insensitive find), or put the cursor at its start/end; cursor "doc_start"/"doc_end" (no text) puts it at the start or end of the whole document. Later key/type/paste calls act there.', {
-      text: { type: 'string' }, occurrence, cursor: { type: 'string', enum: ['select', 'start', 'end', 'doc_start', 'doc_end'] },
+    fn('gdocs_select', 'Select a text match in the Doc (case-insensitive find), or put the cursor at its start/end; cursor "doc_start"/"doc_end" (no text) puts it at the start or end of the whole document. Later key/type/paste calls act there. page (no text): scroll the view to that page; the cursor stays.', {
+      cursor: { type: 'string', enum: ['select', 'start', 'end', 'doc_start', 'doc_end'] }, in: where, occurrence, page: { type: 'integer', minimum: 1 }, text: { type: 'string' },
     }),
-    fn('gdocs_format', 'Format a text match (or the current selection) in one call: paragraph style, list, checked (check/uncheck a checklist item), bold/italic/underline (true/false: set, not toggled), strikethrough (toggles), font family (any Google font), size, text color, highlight, align, link URL, clear_formatting. Styles and lists act on whole paragraphs. Order applied: style, list, checked, B/I/U, align, link, then font, size, color, highlight.', {
-      text: { type: 'string' }, occurrence, style: { type: 'string', description: STYLE_HINT },
-      list: { type: 'string', enum: ['numbered', 'bulleted', 'checklist'] },
+    fn('gdocs_format', 'Format a text match (or the current selection) in one call, or apply 1–50 format edits via edits:[{...}]. Sets paragraph style, list, checked (check/uncheck a checklist item), bold/italic/underline (true/false: set, not toggled), strikethrough (toggles), font family (any Google font), size, text color, highlight, align, link URL, clear_formatting.', {
+      align: { type: 'string', enum: ['left', 'center', 'right', 'justify'] },
+      bold: { type: 'boolean' },
       checked: { type: 'boolean', description: 'Check or uncheck a checklist item (toggles via shortcut)' },
-      font: { type: 'string', description: 'e.g. "Playfair Display", "Roboto Mono"' }, size: { type: 'number', description: 'Points' },
-      color: { type: 'string', description: 'Text color: hex (#1155cc) or CSS name' }, highlight: { type: 'string', description: 'Hex, CSS name, or "none"' },
-      bold: { type: 'boolean' }, italic: { type: 'boolean' }, underline: { type: 'boolean' }, strikethrough: { type: 'boolean' },
-      align: { type: 'string', enum: ['left', 'center', 'right', 'justify'] }, link: { type: 'string' }, clear_formatting: { type: 'boolean' },
+      clear_formatting: { type: 'boolean' },
+      color: { type: 'string', description: 'Text color: hex (#1155cc) or CSS name' },
+      edits: {
+        type: 'array', minItems: 1, maxItems: 50,
+        description: 'Apply 1–50 formatting edits sequentially',
+        items: {
+          type: 'object', additionalProperties: false, required: ['text'],
+          properties: {
+            align: { type: 'string', enum: ['left', 'center', 'right', 'justify'] },
+            bold: { type: 'boolean' }, checked: { type: 'boolean' }, clear_formatting: { type: 'boolean' },
+            color: { type: 'string' }, font: { type: 'string' }, highlight: { type: 'string' },
+            in: where, italic: { type: 'boolean' }, link: { type: 'string' },
+            list: { type: 'string', enum: ['numbered', 'bulleted', 'checklist'] },
+            occurrence, size: { type: 'number' }, strikethrough: { type: 'boolean' },
+            style: { type: 'string' }, text: { type: 'string' }, underline: { type: 'boolean' },
+          },
+        },
+      },
+      expect: expectSchemaFor('gdocs_format'),
+      font: { type: 'string', description: 'e.g. "Playfair Display", "Roboto Mono"' },
+      highlight: { type: 'string', description: 'Hex, CSS name, or "none"' },
+      in: where, italic: { type: 'boolean' }, link: { type: 'string' },
+      list: { type: 'string', enum: ['numbered', 'bulleted', 'checklist'] },
+      occurrence, size: { type: 'number', description: 'Points' }, strikethrough: { type: 'boolean' },
+      style: { type: 'string', description: STYLE_HINT }, text: { type: 'string' }, underline: { type: 'boolean' },
     }),
     fn('gdocs_comment', 'Comments in one call: add one (text = passage to anchor it to, comment = its text), reply to a thread, and/or resolve a thread. thread = words from the thread\'s comment (defaults to the comment added in this call). Each step is checked on the comment card.', {
-      text: { type: 'string' }, comment: { type: 'string' }, occurrence,
+      text: { type: 'string' }, comment: { type: 'string' }, in: where, occurrence,
       thread: { type: 'string' }, reply: { type: 'string' }, resolve: { type: 'boolean' },
     }),
     fn('gdocs_header', 'Header text, footer text and/or page numbers in one call; each is checked against the export.', {
       header: { type: 'string', description: 'Text for the page header' }, footer: { type: 'string', description: 'Text for the page footer' },
       page_numbers: { type: 'string', enum: ['footer', 'header'], description: 'Add page numbers there, starting on the first page' },
     }),
-    fn('gdocs_image', 'Resize and/or set text wrapping of an image. before = text that starts the paragraph right after an inline image (e.g. its caption) so the tool selects the image; omit it to act on an image already selected by a click. Width before wrap: wrapped images can no longer be selected from the keyboard.', {
-      before: { type: 'string' }, occurrence,
+    fn('gdocs_image', 'Resize, set alt text and/or set text wrapping of an image (checked). before = text that starts the paragraph right after an inline image (e.g. its caption) so the tool selects the image; omit it to act on an image already selected by a click. Width and alt before wrap: wrapped images can no longer be selected from the keyboard.', {
+      alt: { type: 'string', description: 'Alt text' }, before: { type: 'string' }, occurrence,
       width: { type: 'number', description: 'Inches; height follows (aspect ratio kept)' },
       wrap: { type: 'string', enum: ['inline', 'wrap', 'break', 'behind', 'front'] },
     }),
@@ -1565,16 +2917,16 @@ export default {
     fn('gdocs_mode', 'Switch to editing, suggesting (edits become suggestions) or viewing mode.', {
       mode: { type: 'string', enum: ['editing', 'suggesting', 'viewing'] },
     }, ['mode']),
-    fn('gdocs_command', 'Run a Docs menu command by name through the menu search, e.g. "Page setup", "Page numbers", "Name current version", "Merge cells", or query:"Bookmark" pick:"Insert bookmark", query:"Table of contents" pick:"Insert table of contents with page numbers", query:"Alt text" pick:"Alt text". The result labeled exactly like query (or pick) runs; if none is, the error lists the results — then give pick = the exact label.', {
+    fn('gdocs_command', 'Run a Docs menu command by name through the menu search, e.g. "Page setup", "Page numbers", "Merge cells", or query:"Bookmark" pick:"Insert bookmark", query:"Table of contents" pick:"Insert table of contents with page numbers". The result labeled exactly like query (or pick) runs; if none is, the error lists the results — then give pick = the exact label. Inserts (bookmark, contents, lines, breaks) are checked; other commands say they are unchecked.', {
       query: { type: 'string' }, pick: { type: 'string' },
     }, ['query']),
   ],
   preLabel(name, a = {}) {
     const q = (s) => `“${clip(String(s ?? ''), 36)}”`;
     switch (name) {
-      case 'gdocs_read': return 'Reading document';
+      case 'gdocs_read': return a.format === 'pages' || a.page != null ? (a.page != null ? `Reading page ${a.page}` : 'Reading the pages') : 'Reading document';
       case 'gdocs_write': return a.replace ? `Replacing ${q(a.replace)}` : 'Writing to document';
-      case 'gdocs_select': return a.text ? `Selecting ${q(a.text)}` : `Cursor to document ${a.cursor === 'doc_end' ? 'end' : 'start'}`;
+      case 'gdocs_select': return a.text ? `Selecting ${q(a.text)}` : a.page != null ? `Going to page ${a.page}` : `Cursor to document ${a.cursor === 'doc_end' ? 'end' : 'start'}`;
       case 'gdocs_format': return a.text ? `Formatting ${q(a.text)}` : 'Formatting selection';
       case 'gdocs_comment': return a.comment ? `Commenting on ${q(a.text)}` : a.resolve ? 'Resolving comment' : 'Replying to comment';
       case 'gdocs_rename': return `Renaming to ${q(a.title)}`;
@@ -1583,7 +2935,8 @@ export default {
       case 'gdocs_command': return `Running ${q(a.pick || a.query)}`;
       case 'gdocs_header': return 'Setting header/footer';
       case 'gdocs_image': return 'Setting image options';
-      case 'gdocs_table': return a.action && a.action !== 'set' ? `${TABLE_COMMANDS[a.action] || 'Editing table'} (table ${a.table || 1})` : `Editing table ${a.table || 1}`;
+      case 'gdocs_table': return a.action && a.action !== 'set' ? `${TABLE_COMMANDS[a.action] || a.action} (table ${a.table || 1})` : `Editing table ${a.table || 1}`;
+      case 'gdocs_page_setup': return 'Setting page setup';
     }
     return name;
   },

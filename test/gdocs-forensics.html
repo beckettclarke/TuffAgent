@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runGdocsForensicsChecks">
+<title>Docs pack: match places and readback</title>
+</head>
+<body>
+<p>Checks for <code>sites/gdocs.js</code> that need a real DOMParser: where the find bar's matches
+are (<code>matchPlaces</code>), targeting by paragraph kind, and what <code>gdocs_read</code> says about
+contents entries, in-doc links and bookmarks. The document under test is a string in
+<code>gdocs-forensics-checks.js</code>, shaped like the Docs export of the logged
+"Feature Test Document" runs. Run <code>await runGdocsForensicsChecks()</code> in the console.</p>
+<script>window.__tuff = window.__tuff || { standIn: true };</script>
+<script type="module" src="gdocs-forensics-checks.js"></script>
+</body>
+</html>
