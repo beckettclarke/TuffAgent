@@ -13,7 +13,7 @@ It reads pages, clicks, types, drags and works your tabs, with any tool-calling 
 
 <br>
 
-![Version](https://img.shields.io/badge/version-1.27.0-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Chrome](https://img.shields.io/badge/Chrome-121%2B-0a0a0a?style=flat-square&logo=googlechrome&logoColor=white&labelColor=0a0a0a&color=3a3a3a) ![Firefox](https://img.shields.io/badge/Firefox-128%2B-0a0a0a?style=flat-square&logo=firefoxbrowser&logoColor=white&labelColor=0a0a0a&color=3a3a3a) ![Manifest](https://img.shields.io/badge/Manifest-V3-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Models](https://img.shields.io/badge/models-any%20provider-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Build](https://img.shields.io/badge/build-none-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a)
+![Version](https://img.shields.io/badge/version-1.29.0-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Chrome](https://img.shields.io/badge/Chrome-121%2B-0a0a0a?style=flat-square&logo=googlechrome&logoColor=white&labelColor=0a0a0a&color=3a3a3a) ![Firefox](https://img.shields.io/badge/Firefox-128%2B-0a0a0a?style=flat-square&logo=firefoxbrowser&logoColor=white&labelColor=0a0a0a&color=3a3a3a) ![Manifest](https://img.shields.io/badge/Manifest-V3-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Models](https://img.shields.io/badge/models-any%20provider-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Build](https://img.shields.io/badge/build-none-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a)
 
 [Install](#install) · [Features](#features) · [Site packs](#site-packs) · [How it works](#how-it-works) · [Settings](#settings) · [Development](#development)
 
@@ -321,6 +321,14 @@ node scripts/pack.mjs
 ```
 
 Writes `dist/tuffagent-<version>-chrome.zip` and `dist/tuffagent-<version>-firefox.zip`, each with a manifest trimmed for its browser. [`STORE.md`](STORE.md) has the listing copy, permission justifications, privacy answers and the review risks to expect.
+
+### README images
+
+```bash
+node scripts/readme-shots/shoot.mjs && node scripts/readme-shots/compose.mjs
+```
+
+Remakes the screenshots in `.github/assets` from this checkout's real panel, in dark and light. A scripted mock model runs real tools on stand-in pages served locally, so no key is needed and nothing is billed. It needs Chrome for Testing (`npx playwright install chromium`) and network access for OpenRouter's public model list.
 
 ### Tests
 
