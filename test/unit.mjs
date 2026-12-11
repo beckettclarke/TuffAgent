@@ -2591,6 +2591,27 @@ await test('gdocs_header: overwrites existing header idempotently, retries 429, 
   } finally { globalThis.chrome = oldChrome; globalThis.DOMParser = oldDP; }
 });
 
+await test('gdocs: Shift+coordinate click on Google Docs canvas is refused before sending input', async () => {
+  const oldChrome = globalThis.chrome;
+  const oldTab = agent.tabId;
+  let sentInput = false;
+  globalThis.chrome = {
+    tabs: {
+      get: async () => ({ id: 101, url: 'https://docs.google.com/document/d/abc123/edit' }),
+      sendMessage: async () => { sentInput = true; return {}; },
+    },
+    debugger: { sendCommand: async () => { sentInput = true; return {}; } },
+  };
+  agent.tabId = 101;
+  try {
+    await assert.rejects(
+      exec('click', { x: 450, y: 610, modifiers: 'shift' }),
+      /UNSUPPORTED_DOCS_CANVAS_CLICK|Shift\+clicking coordinates on the Google Docs canvas/,
+    );
+    assert.equal(sentInput, false, 'no input or page message dispatched');
+  } finally { globalThis.chrome = oldChrome; agent.tabId = oldTab; }
+});
+
 await test('gdocs_write: plain text is typed in, keeping its leading space and line breaks', async () => {
   const oldChrome = globalThis.chrome;
   globalThis.chrome = { tabs: { get: async () => ({ id: 101, url: 'https://docs.google.com/document/d/abc123/edit' }) } };

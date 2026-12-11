@@ -234,6 +234,11 @@ window.runGdocsForensicsChecks = async () => {
   });
   await check('read: a document with nothing odd has no such section', () =>
     lacks(summarize('<html><body><p><a href="#h.a">Intro</a></p><h1 id="h.a">Intro</h1><p>Text with a <a href="#id.b">link</a>.</p><h2 id="h.c">More<a id="id.b"></a></h2></body></html>'), 'Worth checking'));
+  await check('read: duplicate table-of-contents entries are flagged under Worth checking', () => {
+    const dup = EXPORT({ header: 'Draft' }).replace('Section Three</a></span><span class="c4"><a class="c7" href="#h.gxfmzgv3isyl">&nbsp;&nbsp;&nbsp;2</a></span></p>',
+      'Section Three</a></span><span class="c4"><a class="c7" href="#h.gxfmzgv3isyl">&nbsp;&nbsp;&nbsp;2</a></span></p>' + toc('h.3gbn9yp98eqe', 'Section One', 2));
+    return has(summarize(dup).split('\n\n')[0], 'Worth checking:', 'duplicate table-of-contents entries');
+  });
   await check('read: paragraph numbers are the ones the places use', () => {
     const s = summarize(EXPORT({ header: 'Draft' }));
     return has(s, '¶6 Normal: Google Docs has become', '¶9 Heading 1 #h.e70fw76qd5ib: Section Two', '¶10 Normal: The table below records');

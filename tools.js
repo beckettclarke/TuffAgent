@@ -39,6 +39,8 @@ export const agent = {
   follow: false,
   // The tab the user was last brought to (reset at the start of each run).
   shown: null,
+  // Incremented on non-gdocs mutating tools and run resets so the Docs pack invalidates cached exports.
+  editSeq: 0,
   // What the page pill says while a tool runs (set by the panel per step).
   label: '',
   touched: new Set(),
@@ -520,7 +522,7 @@ const takeNotes = () => (notes.length ? '\n\n' + notes.splice(0).join('\n') : ''
 // only printed against a full snapshot the model can still read.
 const deltas = new SnapshotDeltas();
 let viewCtx = null;
-export function resetSnapshots() { deltas.reset(); resetPdfCache(); }
+export function resetSnapshots() { deltas.reset(); resetPdfCache(); agent.editSeq = (agent.editSeq || 0) + 1; }
 
 // A tab showing a PDF is read from the file (pdftab.js), not the viewer's DOM,
 // which holds no text. The tab, or null for a web page.
@@ -2186,6 +2188,10 @@ async function finishView(id, a, { spatial = false, surface = false, baseline = 
 
 async function refuseWithView(id, e) {
   if (!['NO_VIEW', 'STALE_VIEW', 'AMBIGUOUS_VIEW'].includes(e.code)) throw e;
+  const tab = await chrome.tabs.get(id).catch(() => null);
+  if (packsForUrl(tab?.url).some((p) => p.id === 'gdocs')) {
+    e.message += '\nOn Google Docs, do not coordinate-click document text or table cells on the paginated canvas — use gdocs_select, gdocs_write, gdocs_format, or gdocs_table instead.';
+  }
   try {
     const shot = await captureView(id, { detail: 'normal', labels: true, deltas: false });
     e.message += `\nFresh view ${shot.view_id} follows. Re-measure explicitly against this new view_id; no input was sent.`;
@@ -2788,7 +2794,10 @@ export async function exec(name, a = {}, hooks = {}) {
     if (guarded) await screenAfterMiss(e, a);
     if (tr && e && typeof e === 'object') e.metrics = { ...(e.metrics || {}), trace: traceText(tr, performance.now() - since) };
     throw clean(e);
-  } finally { if (tr && tracing === tr) tracing = null; }
+  } finally {
+    if (guarded && !name.startsWith('gdocs_') && mutates(name, a)) agent.editSeq = (agent.editSeq || 0) + 1;
+    if (tr && tracing === tr) tracing = null;
+  }
   // Dialogs the page raised along the way, and downloads it started.
   const said = takeNotes() + downloadsStartedSince(since);
   if (said) r.text = (r.text || '') + said;
@@ -3204,6 +3213,15 @@ async function run(name, a, hooks = {}) {
       }
       const id = await resolveTab(a);
       if (burst.points) return clickBurst(id, a, burst, t0);
+      const hasShiftMod = Array.isArray(a.modifiers)
+        ? a.modifiers.some((m) => /^shift$/i.test(String(m).trim()))
+        : /\bshift\b/i.test(String(a.modifiers || ''));
+      if ((a.x != null || a.y != null) && hasShiftMod) {
+        const tab = await chrome.tabs.get(id).catch(() => null);
+        if (packsForUrl(tab?.url).some((p) => p.id === 'gdocs')) {
+          throw visualError('UNSUPPORTED_DOCS_CANVAS_CLICK', 'Shift+clicking coordinates on the Google Docs canvas is unsupported and causes stale-view loops. Use gdocs_select for text ranges or gdocs_table (merge/format/set) for table cells; no input was sent.');
+        }
+      }
       const exp = await prepareExpect(id, 'click', a, hooks);
       if (agent.trusted) await ready(id);
       const prepared = await prepareCoordinates(id, a);

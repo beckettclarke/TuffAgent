@@ -84,18 +84,53 @@ function pageFontSize(focus) {
   if (focus) { el.focus(); el.select(); }
   return el.value;
 }
-// A color palette swatch by its name ("yellow", "dark cornflower blue 2"), or by the hex
-// newer palettes end their names with ("Whitish azure #cfe2f3").
+// A color palette swatch by its name ("yellow", "dark cornflower blue 2"), by the hex
+// newer palettes end their names with ("Whitish azure #cfe2f3"), or by its rendered RGB color.
 function pageSwatch(name, hex) {
-  for (const e of document.querySelectorAll('[title], [aria-label]')) {
-    const n = (e.getAttribute('aria-label') || e.getAttribute('title') || '').trim().toLowerCase();
-    const byHex = hex && n.endsWith(' ' + hex) && n.split(/\s+/).length <= 5 && !e.closest('[role=toolbar], #docs-toolbar');
-    if (n !== name && !byHex) continue;
+  const rgb = hex && /^#[0-9a-f]{6}$/i.test(hex)
+    ? `rgb(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)})`
+    : '';
+  for (const e of document.querySelectorAll('[title], [aria-label], [data-color], [role=gridcell], .docs-material-colorpalette-cell')) {
     const r = e.getBoundingClientRect();
     if (r.width < 4 || r.width > 48 || r.height < 4 || r.height > 48 || getComputedStyle(e).visibility === 'hidden') continue;
+    const n = (e.getAttribute('aria-label') || e.getAttribute('title') || '').trim().toLowerCase();
+    const inToolbar = !!e.closest('[role=toolbar], #docs-toolbar');
+    const byName = !!name && n === name;
+    const byHex = !inToolbar && hex && ((n.endsWith(' ' + hex) && n.split(/\s+/).length <= 5) || (e.getAttribute('data-color') || '').trim().toLowerCase() === hex);
+    let byRgb = false;
+    if (!inToolbar && rgb && !byName && !byHex) {
+      const bg = getComputedStyle(e).backgroundColor;
+      const inner = !bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent' ? e.querySelector('div, span') : null;
+      byRgb = bg === rgb || (!!inner && getComputedStyle(inner).backgroundColor === rgb);
+    }
+    if (!byName && !byHex && !byRgb) continue;
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
   }
   return null;
+}
+// The "+" / "Add a custom color" / "Custom" button inside an open Docs color palette.
+function pageCustomColorBtn() {
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const at = (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const els = [...document.querySelectorAll('button, [role=button], [role=menuitem], [role=option], .docs-material-colorpalette-custom-button, .goog-menuitem')]
+    .filter((e) => vis(e) && !e.closest('[role=toolbar], #docs-toolbar') && e.getAttribute('aria-disabled') !== 'true');
+  const labelOf = (e) => [e.getAttribute('aria-label'), e.getAttribute('data-tooltip'), e.getAttribute('title'), e.innerText].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  const hit = els.find((e) => /\badd a? custom color\b/i.test(labelOf(e)))
+    || els.find((e) => /^custom(?:\s*color)?\.{0,3}$/i.test(labelOf(e)));
+  return hit ? at(hit) : null;
+}
+// The Hex color input inside Docs' Custom color dialog.
+function pageHexBox() {
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const at = (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const roots = [...document.querySelectorAll('[role=dialog], .modal-dialog, .docs-material-hsv-color-picker, .docs-material-colorpalette-dialog')].filter(vis);
+  const inputs = (roots.length ? roots : [document]).flatMap((r) => [...r.querySelectorAll('input')]).filter((i) => vis(i) && i.type !== 'hidden' && !i.closest('[role=toolbar], #docs-toolbar'));
+  const named = (i) => [i.getAttribute('aria-label'), i.getAttribute('placeholder'), i.getAttribute('title'),
+    ...[...(i.labels || [])].map((l) => l.innerText),
+    (i.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((x) => document.getElementById(x)?.innerText || '').join(' ')].filter(Boolean).join(' ');
+  const box = inputs.find((i) => /\bhex\b/i.test(named(i)))
+    || inputs.find((i) => /^#?[0-9a-f]{6}$/i.test((i.value || '').trim()));
+  return box ? at(box) : null;
 }
 // Docs collapses formatting buttons into a "More" overflow toolbar on narrow viewports (e.g. side panel).
 function pageMoreToolbar() {
@@ -360,9 +395,19 @@ function pageAltBox() {
   const named = (e) => [e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('title'),
     ...[...(e.labels || [])].map((l) => l.innerText),
     (e.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((x) => document.getElementById(x)?.innerText || '').join(' ')].filter(Boolean).join(' ');
-  const all = [...document.querySelectorAll('textarea, input[type=text], input:not([type]), [contenteditable=true], [role=textbox]')]
-    .filter((e) => vis(e) && !e.closest('.docs-texteventtarget-iframe, #docs-toolbar, [role=toolbar]') && /\balt\b|alt text|description/i.test(named(e)));
-  const box = all.find((e) => /description|alt text/i.test(named(e))) || all[0];
+  const fields = [...document.querySelectorAll('textarea, input[type=text], input:not([type]), [contenteditable=true], [role=textbox]')]
+    .filter((e) => vis(e) && !e.closest('.docs-texteventtarget-iframe, #docs-toolbar, [role=toolbar]'));
+  const direct = fields.filter((e) => /\balt\b|alt text|description/i.test(named(e)));
+  let box = direct.find((e) => /description|alt text/i.test(named(e))) || direct[0];
+  if (!box) {
+    // Fallback: a textarea/textbox inside an open Alt text dialog or expanded Alt text side-sheet section.
+    const scope = [...document.querySelectorAll('[role=dialog], .modal-dialog, [role=complementary], .docs-sidebar-container, .kix-sidebar')]
+      .find((c) => vis(c) && /\balt text\b/i.test(c.innerText || ''));
+    if (scope) {
+      const inScope = fields.filter((e) => scope.contains(e));
+      box = inScope.find((e) => e.tagName === 'TEXTAREA') || inScope[inScope.length - 1] || null;
+    }
+  }
   if (!box) return null;
   box.scrollIntoView({ block: 'nearest' });
   const r = box.getBoundingClientRect();
@@ -459,33 +504,44 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
   // a final check can't read past it (a link to a bookmark in the link's own paragraph, …).
   const targets = new Map(), minPage = new Map(), stray = [], flags = [];
   {
-    let n = 0, tb = 0, breaks = 0, waiting = [];
+    let n = 0, tb = 0, breaks = 0, waiting = [], tocBlocks = 0, inToc = false;
+    const seenTocIds = new Set();
+    let dupToc = false;
     const marks = (el) => [...el.querySelectorAll('a[id^="id."]')].map((a) => a.id);
     // A bookmark in an empty paragraph, or between blocks, is on no line gdocs_read prints.
     const land = (label) => { for (const [id, how] of waiting) { targets.set(id, `bookmark ${how} ${label}`); stray.push(id); } waiting = []; };
     for (const el of doc.body.children) {
       const tag = el.tagName;
-      if (tag === 'HR') { if (isPageBreak(el)) breaks++; continue; }
+      if (tag === 'HR') { inToc = false; if (isPageBreak(el)) breaks++; continue; }
       if (tag === 'A' && /^id\./.test(el.id || '')) { waiting.push([el.id, 'just before']); continue; }
       let label = '';
       if (tag === 'P' || /^H[1-6]$/.test(tag)) {
         breaks += [...el.querySelectorAll('hr')].filter(isPageBreak).length;
         if (!textOf(el) && !el.querySelector('img')) { waiting.push(...marks(el).map((id) => [id, 'in an empty paragraph before'])); continue; }
-        label = `¶${++n} ${kindOf(el)}`;
+        const kind = kindOf(el);
+        label = `¶${++n} ${kind}`;
+        if (kind === 'Contents entry') {
+          if (!inToc) { tocBlocks++; inToc = true; }
+          const tid = (el.querySelector('a[href^="#h."]')?.getAttribute('href') || '').slice(1);
+          if (tid) { if (seenTocIds.has(tid)) dupToc = true; else seenTocIds.add(tid); }
+        } else inToc = false;
         if (el.id) { targets.set(el.id, label); minPage.set(el.id, 1 + breaks); }
         for (const id of marks(el)) {
           targets.set(id, `bookmark in ${label}`);
           if (label.endsWith('Contents entry')) flags.push(`bookmark ${id} is on a contents entry (¶${n}), not on the heading that entry lists`);
         }
       } else if (tag === 'UL' || tag === 'OL') {
+        inToc = false;
         label = 'the list';
         for (const id of marks(el)) targets.set(id, 'bookmark in a list item');
       } else if (tag === 'TABLE') {
+        inToc = false;
         label = `Table ${++tb}`;
         for (const id of marks(el)) targets.set(id, `bookmark in ${label}`);
       } else continue;
       land(label);
     }
+    if (tocBlocks > 1 || dupToc) flags.push(`the document appears to have duplicate table-of-contents entries (${tocBlocks > 1 ? `${tocBlocks} separate contents blocks` : 'headings listed more than once'})`);
     for (const [id] of waiting) { targets.set(id, 'bookmark at the very end, on no text'); stray.push(id); }
   }
 
@@ -841,17 +897,27 @@ export function docOutline(html) {
 export function pageReport(pages, { heads = [], contents = [] } = {}, { page = 0, total = pages.length, max = 8000 } = {}) {
   const n = pages.length;
   const key = (s) => norm(s).toLowerCase();
-  const lines = pages.map((p) => String(p.text || '').split('\n').map(key).filter(Boolean));
+  const rawLines = pages.map((p) => String(p.text || '').split('\n').map(norm).filter(Boolean));
+  const lines = rawLines.map((ls) => ls.map(key));
   // Header/footer: the same line near the top or bottom of most pages (a page number stripped).
   // Only the page's own number is stripped: "Section Three 2" on the contents page is not "Section Three".
-  const bare = (l, i) => l.replace(new RegExp(`^(?:page )?${i + 1}(?: of \\d+)?\\s+|\\s+(?:page )?${i + 1}(?: of \\d+)?$`), '').trim();
+  const bare = (l, i) => l.replace(new RegExp(`^(?:page )?${i + 1}(?: of \\d+)?\\s+|\\s+(?:page )?${i + 1}(?: of \\d+)?$`, 'i'), '').trim();
   const count = new Map();
+  const display = new Map();
   const edges = (ls) => ({ top: ls.slice(0, Math.min(3, Math.ceil(ls.length / 2))), bottom: ls.slice(-Math.min(3, Math.floor(ls.length / 2))) });
   if (n >= 2) {
-    lines.forEach((ls, i) => {
-      const { top, bottom } = edges(ls);
+    rawLines.forEach((rls, i) => {
+      const { top, bottom } = edges(rls);
       for (const [side, part] of [['top', top], ['bottom', bottom]]) {
-        for (const k of new Set(part.map((l) => bare(l, i)).filter((x) => x && !/^\d+$/.test(x)))) count.set(`${side}\n${k}`, (count.get(`${side}\n${k}`) || 0) + 1);
+        const seen = new Set();
+        for (const raw of part) {
+          const disp = bare(raw, i);
+          const k = key(disp);
+          if (!k || /^\d+$/.test(k) || seen.has(k)) continue;
+          seen.add(k);
+          if (!display.has(k)) display.set(k, disp);
+          count.set(`${side}\n${k}`, (count.get(`${side}\n${k}`) || 0) + 1);
+        }
       }
     });
   }
@@ -911,7 +977,7 @@ export function pageReport(pages, { heads = [], contents = [] } = {}, { page = 0
     return `Page ${page} of ${total} (Docs' PDF export, as printed)${on.length ? `. Headings: ${on.join(', ')}` : ''}${p.images ? `. ${p.images} image${p.images === 1 ? '' : 's'}` : ''}:\n\n${text ? clip(text, max) : p.state && p.state !== 'text' ? `(no text: ${p.state})` : '(blank page)'}`;
   }
   const out = [`Pages: ${total} (Docs' PDF export, as printed)${total > n ? `; the first ${n} read` : ''}.`];
-  const side = (s) => [...running[s]].map((t) => quote(t, 60)).join(', ');
+  const side = (s) => [...running[s]].map((t) => quote(display.get(t) || t, 60)).join(', ');
   const ends = [];
   if (running.top.size) ends.push(`Header on every page: ${side('top')}.`);
   if (running.bottom.size) ends.push(`Footer on every page: ${side('bottom')}.`);
@@ -956,6 +1022,10 @@ export function pageReport(pages, { heads = [], contents = [] } = {}, { page = 0
       ? `Contents page numbers WRONG: ${wrong.join('; ')}. Put the cursor in the contents and click "Update table of contents".`
       : `Contents page numbers: all ${checked.length} match the pages.`);
   } else if (contents.length) out.push('The contents have no page numbers.');
+  const tocKeys = contents.map((c) => c.id || key(c.text));
+  if (contents.length > 1 && new Set(tocKeys).size < contents.length) {
+    out.push(`Warning: duplicate table-of-contents entries detected (${contents.length} entries for ${new Set(tocKeys).size} unique headings — possible second table of contents).`);
+  }
   const lost = found.filter((h) => !h.page);
   if (lost.length) out.push(`Not found in the PDF text: ${lost.map((h) => `${h.kind} ${quote(h.text, 40)}`).join(', ')}.`);
   out.push('page: N gives one page\'s full text.');
@@ -1101,6 +1171,25 @@ const TABLE_COMMANDS = {
 };
 
 let lastEdit = 0;
+// Revision-scoped export cache keyed per agent instance (WeakMap so test harnesses stay
+// isolated). Cleared on every Docs edit (markEdited), whenever a core mutating tool bumps
+// agent.editSeq, when Docs is actively saving, or after EXPORT_CACHE_TTL_MS.
+const EXPORT_CACHE_TTL_MS = 30_000;
+const exportCaches = new WeakMap();
+const tabDocUrl = new Map();
+function getExportCache(api) {
+  if (!api?.agent) return null;
+  let c = exportCaches.get(api.agent);
+  if (!c) { c = new Map(); exportCaches.set(api.agent, c); }
+  return c;
+}
+function invalidateExportCache(api) {
+  if (api?.agent) exportCaches.delete(api.agent);
+}
+function markEdited(api) {
+  lastEdit = Date.now();
+  invalidateExportCache(api);
+}
 // Comments this panel posted: { tab, comment, text, occurrence }. A later reply or
 // resolve that names the thread by its words finds the passage here when no text is
 // given (cards are drawn only near the visible page; one run lost a round to that).
@@ -1122,20 +1211,37 @@ async function until(api, id, func, want, ms = 1500, args = []) {
     await sleep(40);
   }
 }
-// Export the document, backing off briefly on HTTP 429 instead of immediately
-// firing a second request from the sidepanel (which makes Docs rate-limiting worse).
+// Export the document, reusing a clean cached export when nothing changed and backing off
+// on HTTP 429 instead of immediately firing a second request from the sidepanel.
 async function exportDoc(api, id, fmt, tries = 3) {
+  const cache = getExportCache(api);
+  const editSeq = api?.agent?.editSeq || 0;
+  const cacheKey = `${id}|${tabDocUrl.get(id) || ''}|${fmt}`;
+  if (cache) {
+    const hit = cache.get(cacheKey);
+    if (hit && hit.editSeq === editSeq && Date.now() - hit.at < EXPORT_CACHE_TTL_MS) return hit.res;
+  }
   let r;
   for (let attempt = 0; attempt < tries; attempt++) {
     r = await api.page(id, pageExport, [fmt]);
-    if (r?.body) return r;
+    if (r?.body) {
+      if (cache) cache.set(cacheKey, { res: r, at: Date.now(), editSeq });
+      return r;
+    }
     if (r?.err === 'HTTP 429') {
       if (attempt < tries - 1) { await sleep((attempt + 1) * 1500); continue; }
       return r;
     }
     if (r?.url) {
       // The panel can fetch it too (host permission), e.g. if the export redirects cross-origin.
-      try { const x = await fetch(r.url, { credentials: 'include' }); if (x.ok) return { body: await x.text() }; } catch {}
+      try {
+        const x = await fetch(r.url, { credentials: 'include' });
+        if (x.ok) {
+          const res = { body: await x.text() };
+          if (cache) cache.set(cacheKey, { res, at: Date.now(), editSeq });
+          return res;
+        }
+      } catch {}
     }
     return r;
   }
@@ -1145,8 +1251,14 @@ async function exportDoc(api, id, fmt, tries = 3) {
 async function saved(api, id, polls = 40) {
   const wait = 400 - (Date.now() - lastEdit);
   if (wait > 0) await sleep(wait);
-  let st = null;
-  for (let t = 0; t < polls; t++) { st = await api.page(id, pageState); if (!st?.saving) break; await sleep(120); }
+  let st = null, sawSaving = false;
+  for (let t = 0; t < polls; t++) {
+    st = await api.page(id, pageState);
+    if (!st?.saving) break;
+    sawSaving = true;
+    await sleep(120);
+  }
+  if (sawSaving) invalidateExportCache(api);
   return st;
 }
 // Where the find bar's matches for text are (matchPlaces), from one export try: a 429
@@ -1163,14 +1275,31 @@ async function placesOf(api, id, text) {
 // Docs' PDF export, read page by page (pdftext.js): [{ text, state, images }], and the page count.
 const PAGES_MAX = 60;
 async function readPdfPages(api, id, { only = 0 } = {}) {
-  let r = await api.page(id, pageExportBytes, ['pdf']);
-  if (r?.err === 'HTTP 429') { await sleep(1500); r = await api.page(id, pageExportBytes, ['pdf']); }
-  let bytes = r?.b64 ? Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)) : null;
-  if (!bytes && r?.url) {
-    try { const x = await fetch(r.url, { credentials: 'include' }); if (x.ok) bytes = new Uint8Array(await x.arrayBuffer()); } catch {}
+  const cache = getExportCache(api);
+  const editSeq = api?.agent?.editSeq || 0;
+  const cacheKey = `${id}|${tabDocUrl.get(id) || ''}|pdf`;
+  let bytes = null, r = null;
+  if (cache) {
+    const hit = cache.get(cacheKey);
+    if (hit && hit.editSeq === editSeq && Date.now() - hit.at < EXPORT_CACHE_TTL_MS) bytes = hit.bytes;
   }
-  if (!bytes) throw new Error(`Could not export the document as PDF (${r?.err || 'no response'}).`);
-  if (String.fromCharCode(...bytes.subarray(0, 5)) !== '%PDF-') throw new Error('The PDF export did not return a PDF (a sign-in or error page came back). Try again in a moment.');
+  if (!bytes) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      r = await api.page(id, pageExportBytes, ['pdf']);
+      if (r?.b64) { bytes = Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)); break; }
+      if (r?.err === 'HTTP 429') {
+        if (attempt < 2) { await sleep((attempt + 1) * 1500); continue; }
+        break;
+      }
+      if (r?.url) {
+        try { const x = await fetch(r.url, { credentials: 'include' }); if (x.ok) { bytes = new Uint8Array(await x.arrayBuffer()); break; } } catch {}
+      }
+      break;
+    }
+    if (!bytes) throw new Error(`Could not export the document as PDF (${r?.err || 'no response'}).`);
+    if (String.fromCharCode(...bytes.subarray(0, 5)) !== '%PDF-') throw new Error('The PDF export did not return a PDF (a sign-in or error page came back). Try again in a moment.');
+    if (cache) cache.set(cacheKey, { bytes, at: Date.now(), editSeq });
+  }
   const pdf = await openPdf(bytes);
   if (only && only > pdf.pageCount) throw new Error(`The document has ${pdf.pageCount} page${pdf.pageCount === 1 ? '' : 's'}; there is no page ${only}.`);
   const pages = [];
@@ -1473,13 +1602,18 @@ const SWATCH = {
   '#980000': 'red berry', '#ff0000': 'red', '#ff9900': 'orange', '#ffff00': 'yellow', '#00ff00': 'green', '#00ffff': 'cyan',
   '#4a86e8': 'cornflower blue', '#0000ff': 'blue', '#9900ff': 'purple', '#ff00ff': 'magenta', '#1155cc': 'dark cornflower blue 2',
 };
-// Text or highlight color: a palette swatch when one matches, else the Custom… hex box.
+// Text, highlight, or cell background color: a palette swatch when one matches, else the Custom hex dialog.
 async function setColor(api, id, button, value) {
   const none = /^(none|clear|transparent|off)$/i.test(String(value).trim());
   const hex = none ? null : toHex(value);
   await clickToolbar(api, id, button, ['button', 'listbox', 'combobox']);
   if (none) {
-    await clickLabel(api, id, 'None', ['button', 'menuitem', 'option'], { exact: true });
+    try {
+      await clickLabel(api, id, 'None', ['button', 'menuitem', 'option'], { exact: true });
+    } catch (e) {
+      await closeMenus(api, id).catch(() => {});
+      throw e;
+    }
     return 'none';
   }
   const sw = await until(api, id, pageSwatch, Boolean, 400, [SWATCH[hex] || '', hex]);
@@ -1489,13 +1623,36 @@ async function setColor(api, id, button, value) {
     await focusDoc(api, id);
     return SWATCH[hex] ? `${hex} (${SWATCH[hex]})` : hex;
   }
-  await clickLabel(api, id, 'Custom', ['button', 'menuitem'], { exact: true });
-  const box = await findLabel(api, id, 'Hex color', ['textbox'], { wait: 1500 });
-  if (!box) { await api.keys(id, 'Escape'); throw new Error('The custom color box did not open.'); }
+  const customBtn = (await findLabel(api, id, 'Add a custom color', ['button', 'menuitem', 'option'], { wait: 350, exact: true }))
+    || (await findLabel(api, id, 'Add custom color', ['button', 'menuitem', 'option'], { wait: 150, exact: true }))
+    || (await findLabel(api, id, 'Custom', ['button', 'menuitem', 'option'], { wait: 150, exact: true }))
+    || (await until(api, id, pageCustomColorBtn, Boolean, 250));
+  if (!customBtn) {
+    await closeMenus(api, id).catch(() => {});
+    throw new Error(`Could not find "Add a custom color" or "Custom" in the ${button} picker.`);
+  }
+  await clickFound(api, id, customBtn);
+  await api.cs(id, 'settle', 60, 500);
+  const box = (await findLabel(api, id, 'Hex color', ['textbox'], { wait: 900 }))
+    || (await findLabel(api, id, 'Hex', ['textbox'], { wait: 250, exact: true }))
+    || (await until(api, id, pageHexBox, Boolean, 400));
+  if (!box) {
+    await api.keys(id, 'Escape').catch(() => {});
+    await closeMenus(api, id).catch(() => {});
+    throw new Error('The custom color box did not open.');
+  }
   await clickFound(api, id, box);
   await api.keys(id, `${M}+a`);
   await api.insertText(id, hex);
-  await clickLabel(api, id, 'OK', ['button'], { exact: true });
+  const confirm = (await findLabel(api, id, 'OK', ['button'], { wait: 400, exact: true }))
+    || (await findLabel(api, id, 'Save', ['button'], { wait: 300, exact: true }));
+  if (!confirm) {
+    await api.keys(id, 'Escape').catch(() => {});
+    await closeMenus(api, id).catch(() => {});
+    throw new Error('Could not find OK or Save in the custom color dialog.');
+  }
+  await clickFound(api, id, confirm);
+  await api.cs(id, 'settle', 60, 500);
   await focusDoc(api, id);
   return hex;
 }
@@ -1610,6 +1767,7 @@ async function run(name, a, api) {
   const id = await api.resolveTab(a);
   const tab = await chrome.tabs.get(id);
   if (!DOC_RE.test(tab.url || '')) throw new Error(api.agent.lockedTabId != null ? 'The locked tab is not a Google Doc.' : 'The current tab is not a Google Doc. Switch to it (tab_switch) first.');
+  tabDocUrl.set(id, (tab.url || '').replace(/[?#].*$/, ''));
   const expSpec = a.expect != null ? (() => {
     const cleaned = cleanExpect(a.expect);
     return cleaned === undefined ? null : validateExpect(cleaned, name);
@@ -1758,7 +1916,7 @@ async function run(name, a, api) {
         await clickFound(api, id, check.ok);
         const closed = await until(api, id, pageSetupDialog, (d) => !d?.open, 2000);
         if (!closed) throw new Error('Page setup dialog did not close after clicking OK.');
-        lastEdit = Date.now();
+        markEdited(api);
         return {
           text: `Updated Page setup (${changed.join(', ')}${verified.length ? `; unchanged: ${verified.join(', ')}` : ''}); verified in dialog before OK.`,
           label: 'Updated page setup',
@@ -1793,7 +1951,7 @@ async function run(name, a, api) {
         await api.insertText(id, String(text));
         await sleep(120);
         await api.keys(id, 'Escape');
-        lastEdit = Date.now();
+        markEdited(api);
         written.push([which, String(text)]);
       }
       let pageNumWhere = null;
@@ -1807,7 +1965,7 @@ async function run(name, a, api) {
         await clickFound(api, id, pick);
         await api.cs(id, 'settle', 60, 600);
         await api.keys(id, 'Escape');
-        lastEdit = Date.now();
+        markEdited(api);
       }
       // Verify header, footer and page numbers in ONE HTML-only export (avoids Docs' /export 429 limit).
       const { text: doc } = await readDoc(api, id, { checks: false });
@@ -1819,7 +1977,8 @@ async function run(name, a, api) {
           if (inBody && written.length === 1 && !pageNumWhere) await api.keys(id, `${M}+z`);
           throw new Error(`The ${which.toLowerCase()} does not show "${clip(text, 40)}" (${which}: ${line || 'none'})${inBody && written.length === 1 && !pageNumWhere ? '; the text landed in the body and was undone' : ''}. Click inside the ${which.toLowerCase()} area, then type the text.${out.length ? ' Already done: ' + out.join(', ') : ''}`);
         }
-        out.push(`${which.toLowerCase()} "${clip(text, 40)}" (checked)`);
+        const exactCase = line.includes(text.slice(0, 40));
+        out.push(`${which.toLowerCase()} ${line || `"${clip(text, 40)}"`} (checked${exactCase ? '' : ' — note: case differs from requested'})`);
       }
       if (pageNumWhere) {
         if (pageNumWhere === 'footer' && !/^Footer: /m.test(doc)) throw new Error(`Clicked the footer page-number option but the export shows no footer.${out.length ? ' Already done: ' + out.join(', ') : ''}`);
@@ -1840,12 +1999,14 @@ async function run(name, a, api) {
       }
       const opts = await findLabel(api, id, 'Image options', ['button'], { wait: 600, exact: true });
       if (!opts) throw new Error(a.before ? `No image got selected right before "${clip(a.before, 40)}" (it may not be inline). Click the image once, then call gdocs_image without before.` : 'No image is selected. Click the image once (or pass before = the text right after it), then call gdocs_image.');
+      let sideSheetOpen = false;
       if (a.width) {
         const widthBox = () => findLabel(api, id, 'Width', ['spinbutton', 'textbox'], { wait: 500, exact: true });
         await clickFound(api, id, opts);
         await api.cs(id, 'settle', 60, 600);
+        sideSheetOpen = true;
         let box = await widthBox();
-        if (!box) { await clickLabel(api, id, 'Size & rotation', ['button', 'tab', 'heading']); box = await widthBox(); }
+        if (!box) { await clickLabel(api, id, 'Size & rotation', ['button', 'tab', 'heading'], { offscreen: true }); box = await widthBox(); }
         if (!box) throw new Error('The Width box did not show in Image options › Size & rotation.');
         await clickFound(api, id, box);
         await api.keys(id, `${M}+a`);
@@ -1853,28 +2014,48 @@ async function run(name, a, api) {
         await api.keys(id, 'Enter');
         await api.cs(id, 'settle', 60, 500);
         const shown = ((await widthBox())?.desc || '').match(/value="([^"]*)"/)?.[1];
-        const close = await findLabel(api, id, 'Close side sheet', ['button'], { wait: 300 });
-        if (close) { await clickFound(api, id, close); await api.cs(id, 'settle', 60, 400); }
+        // Keep the side sheet open when alt text runs next so we don't drop image selection or re-open it.
+        if (a.alt == null) {
+          const close = await findLabel(api, id, 'Close side sheet', ['button'], { wait: 300 });
+          if (close) { await clickFound(api, id, close); await api.cs(id, 'settle', 60, 400); sideSheetOpen = false; }
+        }
         out.push(`width ${a.width}in${shown ? ` (box shows ${shown})` : ''}`);
       }
       if (a.alt != null) {
-        // Alt text: the Alt text dialog (Ctrl/⌘+Alt+Y), or the Image options side sheet's Alt
-        // text section. In 1.25.0 the model found the section but clicked it open in vain
-        // for 18 rounds; here it is opened with real clicks and the result checked in the export.
+        // Alt text: the Image options side sheet's Alt text section (scrolled into view via
+        // offscreen:true when Size & rotation sits above it), Ctrl/⌘+Alt+Y, or Format › Alt text.
         const want = String(a.alt).replace(/\s+/g, ' ').trim();
         const boxNow = (ms = 0) => until(api, id, pageAltBox, Boolean, ms);
         let box = await boxNow();
-        if (!box) { await api.keys(id, `${M}+Alt+y`); box = await boxNow(900); }
         if (!box) {
-          const o = await findLabel(api, id, 'Image options', ['button'], { wait: 300, exact: true });
-          if (o && !(await findLabel(api, id, 'Alt text', ['button', 'tab', 'heading'], { wait: 300 }))) { await clickFound(api, id, o); await api.cs(id, 'settle', 60, 600); }
-          box = await boxNow(300);
-          const sec = !box && (await findLabel(api, id, 'Alt text', ['button', 'tab', 'heading'], { wait: 600 }));
+          if (!sideSheetOpen) {
+            const o = await findLabel(api, id, 'Image options', ['button'], { wait: 300, exact: true });
+            if (o && !(await findLabel(api, id, 'Alt text', ['button', 'tab', 'heading'], { wait: 250, offscreen: true }))) {
+              await clickFound(api, id, o);
+              await api.cs(id, 'settle', 60, 600);
+              sideSheetOpen = true;
+            }
+          }
+          box = await boxNow(250);
+          const sec = !box && (await findLabel(api, id, 'Alt text', ['button', 'tab', 'heading'], { wait: 600, offscreen: true }));
           if (sec) { await clickFound(api, id, sec); await api.cs(id, 'settle', 60, 500); box = await boxNow(1200); }
         }
         if (!box) {
+          await focusDoc(api, id).catch(() => {});
+          await api.keys(id, `${M}+Alt+y`);
+          box = await boxNow(900);
+        }
+        if (!box) {
+          try { await api.exec('menu', { path: ['Format', 'Alt text'], tab_id: id }); box = await boxNow(900); }
+          catch { await closeMenus(api, id).catch(() => {}); }
+        }
+        if (!box) {
+          if (sideSheetOpen) {
+            const close = await findLabel(api, id, 'Close side sheet', ['button'], { wait: 250 }).catch(() => null);
+            if (close) await clickFound(api, id, close).catch(() => {});
+          }
           await closeMenus(api, id);
-          throw new Error(`Could not find the alt text box (tried ${M}+Alt+Y and Image options › Alt text).${out.length ? ' Already done: ' + out.join(', ') + '.' : ''}`);
+          throw new Error(`Could not find the alt text box (tried Image options › Alt text, ${M}+Alt+Y, and Format › Alt text).${out.length ? ' Already done: ' + out.join(', ') + '.' : ''}`);
         }
         await clickFound(api, id, box);
         // Select-all + Backspace in the document would delete the image: only in the box.
@@ -1890,7 +2071,7 @@ async function run(name, a, api) {
         if (ok) await clickFound(api, id, ok);
         const close = await findLabel(api, id, 'Close side sheet', ['button'], { wait: 250 });
         if (close) { await clickFound(api, id, close); await api.cs(id, 'settle', 60, 400); }
-        lastEdit = Date.now();
+        markEdited(api);
         // Checked in the export: an <img alt="…"> (Docs writes the alt text's description there).
         await saved(api, id);
         const r = await exportDoc(api, id, 'html');
@@ -1927,7 +2108,7 @@ async function run(name, a, api) {
         if (again && !again.checked) throw new Error(`"${label}" is not checked after clicking it.${out.length ? ' Already done: ' + out.join(', ') : ''}`);
         out.push(`wrap "${label}"${again ? ' (checked)' : ''}`);
       }
-      lastEdit = Date.now();
+      markEdited(api);
       return { text: `Image: ${out.join(', ') || 'selected'}.`, label: 'Image options' };
     }
 
@@ -1969,7 +2150,7 @@ async function run(name, a, api) {
               if (k) await api.keys(id, 'Enter');
               if (parts[k]) await api.insertText(id, parts[k]);
             }
-            lastEdit = Date.now();
+            markEdited(api);
             applied.push(`${i + 1}. "${clip(e.replace, 28)}" → "${clip(String(e.text), 28)}" (${m})`);
           } catch (err) {
             throw new Error(`Multi-edit replace stopped at edit ${i + 1} of ${edits.length} ("${clip(e.replace, 32)}"): ${err.message} appliedCount=${applied.length}.`);
@@ -2023,7 +2204,7 @@ async function run(name, a, api) {
           if (parts[k]) await api.insertText(id, parts[k]);
         }
       }
-      lastEdit = Date.now();
+      markEdited(api);
       const count = (re) => (html?.match(re) || []).length;
       const imgCount = count(/<img\s/gi);
       let warn = dropped.length ? ` Left out ${dropped.length} image${dropped.length === 1 ? '' : 's'} whose URL did not load (${lost}): nothing was pasted in ${dropped.length === 1 ? 'its' : 'their'} place. Add ${dropped.length === 1 ? 'it' : 'them'} with another gdocs_write (before/after a text match) and a working public image URL.` : '';
@@ -2037,7 +2218,7 @@ async function run(name, a, api) {
         if (toast && onlyImages && /retriev|load|fetch|insert/i.test(toast)) {
           await api.keys(id, `${M}+z`);
           await api.page(id, pageCloseToast);
-          lastEdit = Date.now();
+          markEdited(api);
           throw new Error(`Docs could not fetch the image (it showed "${toast}"), so the paste was undone. Docs fetches the URL from Google's servers: use a direct public .jpg or .png link from another site (e.g. upload.wikimedia.org). Nothing was changed in the document.`);
         }
         if (toast) warn += ` Warning: Docs showed "${toast}" — try a different public image URL.`;
@@ -2200,7 +2381,7 @@ async function run(name, a, api) {
       // A failure here keeps what already worked in the message.
       const step = async (f) => {
         try { done.push(await f()); }
-        catch (e) { lastEdit = Date.now(); await closeMenus(api, id).catch(() => {}); throw new Error(`${e.message}${done.length ? ` Already done: ${done.join(', ')}.` : ''}`); }
+        catch (e) { markEdited(api); await closeMenus(api, id).catch(() => {}); throw new Error(`${e.message}${done.length ? ` Already done: ${done.join(', ')}.` : ''}`); }
       };
       if (a.font) await step(async () => `${await setFont(api, id, a.font)} ${a.font}`);
       if (a.size) await step(async () => { await setSize(api, id, a.size); return `size ${a.size}`; });
@@ -2208,7 +2389,7 @@ async function run(name, a, api) {
       if (a.highlight) await step(async () => `highlight ${await setColor(api, id, 'Highlight color', a.highlight)}`);
       // Hand the keyboard back to the document for whatever runs next.
       if (a.font || a.size || a.color || a.highlight) await focusDoc(api, id);
-      lastEdit = Date.now();
+      markEdited(api);
       // Check the toolbar against what was asked, so the result can be trusted without a re-read.
       if (a.font) {
         const shown = await api.page(id, pageToolbar, ['Font']);
@@ -2227,6 +2408,7 @@ async function run(name, a, api) {
         // An @mention opens a people picker that covers the Post button; pick the person
         // from it so the mention becomes a real chip (and the picker closes).
         const mentions = [];
+        const plainMentions = [];
         for (const part of String(a.comment).split(/(@[^\s@]+(?:@[^\s,;:!?)]+)?)/)) {
           if (!part) continue;
           if (!part.startsWith('@')) { await api.insertText(id, part); continue; }
@@ -2235,6 +2417,7 @@ async function run(name, a, api) {
           await api.keys(id, 'Space Backspace');
           const opt = await until(api, id, pageMentionOption, Boolean, 1500, [who]);
           if (opt) { await clickFound(api, id, opt); await sleep(150); mentions.push(who); }
+          else plainMentions.push(who);
           if (part.length > who.length) await api.insertText(id, part.slice(who.length));
         }
         // Docs enables the "Post Comment" button on key events, which inserted text doesn't send.
@@ -2275,7 +2458,11 @@ async function run(name, a, api) {
         const dlg = await api.page(id, pageDialogText);
         postedComments.push({ tab: id, comment: String(a.comment), text: String(a.text), occurrence: a.occurrence });
         if (postedComments.length > 50) postedComments.shift();
-        out.push(`Commented on “${clip(a.text, 40)}” (${m}): "${clip(a.comment, 80)}"${mentions.length ? ` — ${mentions.join(', ')} picked from the people list (mention chip)` : ''}.${dlg ? ` A dialog opened after posting: "${dlg}" — answer it.` : ''}`);
+        const mentionNote = [
+          mentions.length ? `${mentions.join(', ')} picked from the people list (mention chip)` : '',
+          plainMentions.length ? `${plainMentions.join(', ')} stayed plain text (no matching contact in people list)` : '',
+        ].filter(Boolean).join('; ');
+        out.push(`Commented on “${clip(a.text, 40)}” (${m}): "${clip(a.comment, 80)}"${mentionNote ? ` — ${mentionNote}` : ''}.${dlg ? ` A dialog opened after posting: "${dlg}" — answer it.` : ''}`);
       }
       if (a.reply || a.resolve) {
         // The thread: one named by its comment text, else the comment just added.
@@ -2325,7 +2512,7 @@ async function run(name, a, api) {
         }
       }
       if (!out.length) throw new Error('Nothing to do: give comment (new), reply, or resolve.');
-      lastEdit = Date.now();
+      markEdited(api);
       return { text: out.join(' '), label: a.comment ? `Commented on “${clip(a.text, 30)}”` : a.resolve ? 'Resolved comment' : 'Replied to comment' };
     }
 
@@ -2378,7 +2565,7 @@ async function run(name, a, api) {
       await typeKeys(api, id, a.equation, 90);
       await sleep(200);
       await api.keys(id, 'Escape');
-      lastEdit = Date.now();
+      markEdited(api);
       return { text: `Inserted an equation and typed “${clip(a.equation, 60)}”${a.after ? ` after “${clip(a.after, 30)}”` : ''}. gdocs_read can't show equation contents; one screenshot confirms it.`, label: 'Inserted equation' };
     }
 
@@ -2426,7 +2613,7 @@ async function run(name, a, api) {
             if (k) await api.keys(id, 'Enter');
             if (lines[k]) await api.insertText(id, lines[k]);
           }
-          lastEdit = Date.now();
+          markEdited(api);
           // Later cells are found by text, so keep the model in step with the edit.
           const cell = model.tables[t - 1][+c.row - 1][+c.col - 1];
           cell.paras = lines.map(norm);
@@ -2472,7 +2659,7 @@ async function run(name, a, api) {
         else { cellRoute(model, t, row, col); await goTo(model, row, col); }
         const cmd = action === 'merge' ? 'Merge cells' : 'Unmerge cells';
         await run('gdocs_command', { query: cmd, pick: cmd, quiet: true }, api);
-        lastEdit = Date.now();
+        markEdited(api);
         // Checked in the export. Cell selection by Shift+Arrow is not something this tool can
         // see; a format that went through it in 1.25.0 bolded the whole table.
         await saved(api, id);
@@ -2511,6 +2698,7 @@ async function run(name, a, api) {
         for (const k of fmtKeys) if (a[k] != null) fmtArgs[k] = a[k];
         const textFmt = Object.keys(fmtArgs).length > 0;
         if (!textFmt && !a.background) throw new Error('gdocs_table format needs background and/or text formatting attributes (bold, color, font, size, align, etc.). Nothing was changed.');
+        if (a.background && !/^(none|clear|transparent|off)$/i.test(String(a.background).trim())) toHex(a.background);
         // One cell at a time, each found by its own text, so nothing outside the range is
         // touched. In 1.25.0 a Shift+Arrow selection of row 1 bolded the whole table, and
         // turning row 2 back off reached into the next heading ("Bold did not turn off": 17 rounds).
@@ -2560,7 +2748,7 @@ async function run(name, a, api) {
               }
               await background();
             }
-            lastEdit = Date.now();
+            markEdited(api);
           }
         } finally {
           if (sheet) { const close = await findLabel(api, id, 'Close side sheet', ['button'], { wait: 300 }).catch(() => null); if (close) await clickFound(api, id, close); }
@@ -2635,7 +2823,7 @@ async function run(name, a, api) {
       }
       const dlgBefore = a.quiet || kind ? '' : await api.page(id, pageDialogText).catch(() => '');
       const ranText = await menuSearchRun(api, id, a);
-      lastEdit = Date.now();
+      markEdited(api);
       if (a.quiet) return { text: ranText, label: `Ran “${clip(label, 40)}”` };
       if (!kind) {
         const dlg = await api.page(id, pageDialogText).catch(() => '');
@@ -2664,7 +2852,7 @@ async function run(name, a, api) {
         // The same item run from the keyboard (its result made active, then Enter): that route
         // inserted the table of contents the click had not.
         retried = await menuSearchEnter(api, id, label);
-        if (retried) { await api.cs(id, 'settle', 80, 700); lastEdit = Date.now(); v = await verify(); }
+        if (retried) { await api.cs(id, 'settle', 80, 700); markEdited(api); v = await verify(); }
       }
       const how = retried ? ' (the click did nothing; ran it again from the keyboard)' : '';
       if (v.ok === null) return { text: `${ranText} Not checked: the export could not be read to confirm it.`, label: `Ran “${clip(label, 40)}”` };
@@ -2685,8 +2873,9 @@ async function run(name, a, api) {
           label: 'Inserted bookmark',
         };
       }
+      const dupTocNote = kind === 'toc' && before > 0 ? ` Warning: the document already had ${before} contents entries before this insert — check for a duplicate table of contents.` : '';
       const what = { toc: `the document now has a table of contents (${v.after} entr${v.after === 1 ? 'y' : 'ies'})`, hr: 'one more horizontal line in the export', break: 'one more page break in the export', update: 'the contents changed', change: 'the document changed (what changed is not checked)' }[kind];
-      return { text: `Ran "${label}"${how}: ${what}.`, label: `Ran “${clip(label, 40)}”` };
+      return { text: `Ran "${label}"${how}: ${what}.${dupTocNote}`, label: `Ran “${clip(label, 40)}”` };
     }
   }
   throw new Error(`Unknown tool ${name}`);
@@ -2963,6 +3152,9 @@ export default {
         e.message += edited ? ' The document may be partly edited: gdocs_read it, then fix forward rather than redoing everything.' : ' Nothing was changed in the document.';
       }
       throw e;
-    } finally { api.agent.trusted = prev; }
+    } finally {
+      if (edited) invalidateExportCache(api);
+      api.agent.trusted = prev;
+    }
   },
 };

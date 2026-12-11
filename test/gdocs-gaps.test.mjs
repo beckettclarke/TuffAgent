@@ -35,8 +35,8 @@ test('pages: headings by page, a wrong contents number, header/footer and page n
   const pages = await pdfPages(DOC);
   const r = pageReport(pages, OUTLINE);
   assert.match(r, /^Pages: 3 \(Docs' PDF export, as printed\)\./);
-  assert.match(r, /Header on every page: “feature test document”\./);
-  assert.match(r, /Footer on every page: “footer text”\./);
+  assert.match(r, /Header on every page: “Feature Test Document”\./);
+  assert.match(r, /Footer on every page: “Footer text”\./);
   assert.match(r, /Page numbers: on every page \(footer\)\./);
   assert.match(r, /Page 1: Title “Feature Test Document” \(first line\), Subtitle “December 10, 2026”, the contents \(3 entries\); \d+ words\. Starts “Feature Test Document”\./);
   assert.match(r, /Page 2: Heading 1 “Section One” \(first line\), Heading 1 “Section Two”;/);
@@ -217,6 +217,114 @@ test('image alt: typed into the alt text box and checked in the export', async (
   const m = await err(gdocs.exec('gdocs_image', { alt: 'x' }, stuck.api));
   assert.match(m, /did not take the keyboard/);
   assert.ok(!stuck.keys.some((k) => /Backspace/.test(k)));
+});
+
+test('pages: duplicate contents entries warn about a possible second table of contents', async () => {
+  const pages = await pdfPages(DOC);
+  const dup = pageReport(pages, { ...OUTLINE, contents: [...OUTLINE.contents, ...OUTLINE.contents] });
+  assert.match(dup, /Warning: duplicate table-of-contents entries detected \(6 entries for 3 unique headings/);
+});
+
+test('custom color: finds "Add a custom color", "Hex" box, and "Save" confirm button', async () => {
+  const clicked = [];
+  const h = harness({
+    cs: {
+      menuFind: (q) => {
+        if (q.label === 'Highlight color') return { x: 10, y: 10, exact: true, desc: 'Highlight color' };
+        if (q.label === 'Add a custom color') return { x: 20, y: 20, exact: true, desc: 'Add a custom color' };
+        if (q.label === 'Hex') return { x: 30, y: 30, exact: true, desc: 'Hex' };
+        if (q.label === 'Save') return { x: 40, y: 40, exact: true, desc: 'Save' };
+        return null;
+      },
+    },
+  });
+  const origClick = h.api.click;
+  h.api.click = async (id, x, y) => { clicked.push([x, y]); return origClick(id, x, y); };
+  const r = await gdocs.exec('gdocs_format', { highlight: '#e8f0fe' }, h.api);
+  assert.match(r.text, /highlight #e8f0fe/);
+  assert.deepEqual(clicked, [[10, 10], [20, 20], [30, 30], [40, 40]]);
+  assert.ok(h.texts.includes('#e8f0fe'));
+});
+
+test('image width + alt: keeps Image options side sheet open and finds offscreen Alt text section', async () => {
+  let alt = '';
+  let altOpen = false;
+  let closedCount = 0;
+  let sawOffscreenAlt = false;
+  const h = harness({
+    handlers: {
+      pageAltBox: () => (altOpen ? { x: 50, y: 50, name: 'Description', value: alt } : null),
+      pageExport: () => ({ body: `<p><img alt="${alt}" src="x"></p>` }),
+    },
+    cs: {
+      menuFind: (q) => {
+        if (q.label === 'Image options') return { x: 1, y: 1, exact: true, desc: 'button' };
+        if (q.label === 'Width') return { x: 2, y: 2, exact: true, desc: 'spinbutton value="3"' };
+        if (q.label === 'Alt text') {
+          if (q.offscreen) sawOffscreenAlt = true;
+          return q.offscreen ? { x: 3, y: 3, exact: true, desc: 'Alt text' } : null;
+        }
+        if (q.label === 'Close side sheet') return { x: 4, y: 4, exact: true, desc: 'Close side sheet' };
+        return null;
+      },
+    },
+  });
+  const origClick = h.api.click;
+  h.api.click = async (id, x, y) => {
+    await origClick(id, x, y);
+    if (x === 3) altOpen = true;
+    if (x === 4) closedCount++;
+    if (x === 50) h.setFocus('field');
+  };
+  const origInsert = h.api.insertText;
+  h.api.insertText = async (id, t) => { await origInsert(id, t); if (altOpen) alt = t; };
+  const r = await gdocs.exec('gdocs_image', { width: 3, alt: 'Mountain landscape sample image' }, h.api);
+  assert.ok(sawOffscreenAlt, 'looked for Alt text with offscreen:true');
+  assert.equal(closedCount, 1, 'closed side sheet once after alt, not between width and alt');
+  assert.match(r.text, /width 3in.*alt text "Mountain landscape sample image" \(checked in the export\)/);
+});
+
+test('export cache: consecutive reads reuse export; edits and editSeq bumps invalidate immediately', async () => {
+  let exports = 0;
+  let textBody = 'Version 1';
+  const h = harness({
+    handlers: {
+      pageExport: () => { exports++; return { body: textBody }; },
+    },
+  });
+  const r1 = await gdocs.exec('gdocs_read', { format: 'text' }, h.api);
+  const r2 = await gdocs.exec('gdocs_read', { format: 'text' }, h.api);
+  assert.equal(r1.text, 'Version 1');
+  assert.equal(r2.text, 'Version 1');
+  assert.equal(exports, 1, 'second read without edits reused cached export');
+  // A gdocs edit invalidates the cache.
+  textBody = 'Version 2';
+  await gdocs.exec('gdocs_write', { text: ' extra' }, h.api);
+  const r3 = await gdocs.exec('gdocs_read', { format: 'text' }, h.api);
+  assert.equal(r3.text, 'Version 2');
+  assert.equal(exports, 2, 'read after gdocs edit exported fresh');
+  // A core tool editSeq bump also invalidates the cache.
+  textBody = 'Version 3';
+  h.api.agent.editSeq = (h.api.agent.editSeq || 0) + 1;
+  const r4 = await gdocs.exec('gdocs_read', { format: 'text' }, h.api);
+  assert.equal(r4.text, 'Version 3');
+  assert.equal(exports, 3, 'read after editSeq bump exported fresh');
+});
+
+test('comment: reports unmatched @mentions as plain text instead of silently omitting them', async () => {
+  let open = false;
+  const h = harness({
+    handlers: {
+      pageCommentDraft: () => (open ? { open: true, post: { x: 10, y: 10 }, postDisabled: false, boxText: 'hi' } : { open: false }),
+      pageMentionOption: () => null,
+    },
+  });
+  const click = h.api.click;
+  h.api.click = async (id, x, y) => { await click(id, x, y); open = false; };
+  const keys = h.api.keys;
+  h.api.keys = async (id, k) => { await keys(id, k); if (/Alt\+m$/.test(k)) { open = true; h.setFocus('field'); } };
+  const r = await gdocs.exec('gdocs_comment', { text: 'Alpha', comment: 'Please check @nobody@example.com' }, h.api);
+  assert.match(r.text, /@nobody@example\.com stayed plain text \(no matching contact in people list\)/);
 });
 
 test('schema and prompt: pages, page, alt; the scroll area is named', () => {

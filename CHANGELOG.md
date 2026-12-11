@@ -2,6 +2,17 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.27.1 (2026-12-11)
+
+Fixes from a Google Docs run postmortem (1.27.0). No live model runs were made.
+
+### Agent behaviour
+- **Google Docs color picker (`setColor` / `gdocs_table format`):** matches palette swatches by rendered RGB and `data-color` in addition to swatch label/hex, looks up `"Add a custom color"` / `"Add custom color"` / `"Custom"`, finds `"Hex color"` / `"Hex"` / dialog hex inputs, accepts `"OK"` or `"Save"`, closes the picker on failure, and validates `gdocs_table` `background` colors before mutating. Fixes 3× `"Could not find \"Custom\" on screen"` failures that tripped `DOCS_FAILURE_CIRCUIT`.
+- **`gdocs_image` `width` + `alt`:** keeps the Image options side sheet open between `width` and `alt`, searches for `"Alt text"` with `offscreen: true` so it scrolls into view below `Size & rotation`, focuses the doc before `Meta/Ctrl+Alt+Y`, falls back to `Format › Alt text`, and broadens `pageAltBox` detection.
+- **Revision-scoped Docs export cache (`EXPORT_CACHE_TTL_MS` 30 s):** caches clean HTML, text, Markdown, and PDF exports per agent session and invalidates on any Docs edit (`markEdited`), any non-Docs mutating tool (`agent.editSeq`), active `"Saving…"` state, or run reset. PDF export also backs off across 3 tries on HTTP 429.
+- **Google Docs canvas clicks:** Shift+coordinate clicks on `docs.google.com/document/*` are refused before input (`UNSUPPORTED_DOCS_CANVAS_CLICK`) and `STALE_VIEW` refusals on Docs steer to `gdocs_select` / `gdocs_table`.
+- **Docs readback accuracy:** `gdocs_read format:"pages"` (`pageReport`) preserves original header/footer casing instead of printing lowercased strings; `gdocs_header` reports the actual header/footer text read back and notes case mismatches; `gdocs_read` (`summarize` / `pageReport`) and `gdocs_command` warn on duplicate table-of-contents entries; `gdocs_comment` reports unmatched `@mentions` as plain text.
+
 ## 1.27.0 (2026-12-11)
 
 `IMPROVEMENT-PLAN-3.md`, sections A–G and H1/H4. Parts of this were already in the 1.26.0 build, unfinished and not listed there. No live model runs were made. The C4 budget was simulated over all 25 exports and fires only in the 1.25.0 Docs runaway: first note at round 154, firm note at 160. Per-round saves: `bench-panel` long run, 1 run, 0.3–3.3 ms each; loop median 2.6 ms/round.
