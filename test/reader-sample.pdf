@@ -1,0 +1,6 @@
+%PDF-1.4
+% A stand-in for test/reader-checks.js: only the header matters to the reader,
+% which hands the bytes to whichever PDF extractor is connected.
+1 0 obj << /Type /Catalog >> endobj
+trailer << /Root 1 0 R >>
+%%EOF

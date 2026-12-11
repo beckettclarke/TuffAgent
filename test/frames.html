@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runFrameChecks">
+<title>TuffAgent frames fixture</title>
+<!-- Cross-origin iframes for the page runtime (content.js): open it through a
+     local server (node scripts/run-browser-checks.mjs --only frames). The child
+     pages come from the same server under its other loopback name (127.0.0.1 ↔
+     localhost), which is another origin to the browser. -->
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0; padding: 12px 16px; }
+  iframe { display: block; margin: 8px 0; }
+  #form { border: 7px solid #789; padding: 5px; margin-left: 30px; width: 320px; height: 150px; }
+  #scaledBox { height: 110px; }
+  #scaled { border: 0; width: 400px; height: 200px; transform: scale(0.5); transform-origin: 0 0; }
+  #tiny { width: 30px; height: 30px; }
+  #far { margin-top: 2400px; border: 2px solid #c84; width: 300px; height: 120px; }
+  #cover { position: fixed; display: none; background: rgba(0, 0, 0, .6); z-index: 9; }
+</style>
+</head>
+<body>
+<h1>Frames</h1>
+<button id="topBtn">Top button</button>
+<p>Text on the page itself.</p>
+<iframe id="form" title="Signup form"></iframe>
+<div id="scaledBox"><iframe id="scaled" title="Half size"></iframe></div>
+<iframe id="adslot" title="Advertisement" width="300" height="60"></iframe>
+<iframe id="tiny"></iframe>
+<iframe id="hidden" style="display:none"></iframe>
+<iframe id="same" srcdoc="<button>Same-origin button</button>" width="220" height="50"></iframe>
+<!-- Same-origin frames, one inside the other, each with a border and padding. -->
+<iframe id="outer" style="border:4px solid #496;padding:11px;margin-left:20px;width:300px;height:120px"
+  srcdoc="<body style='margin:0'><p style='margin:0'>Outer text</p><iframe id='innerSame' style='border:3px solid #964;padding:6px;margin:5px 0 0 15px;width:220px;height:60px' srcdoc=&quot;<body style='margin:0'><button id='deep' style='margin:9px 0 0 13px' onclick='this.textContent=`Deep clicked`'>Deep button</button></body>&quot;></iframe></body>"></iframe>
+<div id="shadowHost"></div>
+<div id="late"></div>
+<div id="cover" role="dialog" aria-label="Cookie notice"></div>
+<iframe id="far" title="Far below"></iframe>
+<script>
+  window.OTHER = `${location.protocol}//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}`;
+  const child = (q) => `${OTHER}/test/frames-child.html?${q}`;
+  for (const id of ['form', 'scaled', 'adslot', 'tiny', 'hidden', 'far']) document.getElementById(id).src = child(id);
+  const root = document.getElementById('shadowHost').attachShadow({ mode: 'open' });
+  root.innerHTML = `<iframe id="inShadow" title="In a shadow tree" style="border:0;width:260px;height:70px" src="${child('shadow')}"></iframe>`;
+</script>
+<script src="../keys.js"></script>
+<script src="../content.js"></script>
+<script type="module" src="frames-checks.js"></script>
+</body>
+</html>

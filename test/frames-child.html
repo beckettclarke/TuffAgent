@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Child form</title>
+<!-- Loaded cross-origin by frames.html. It runs the page runtime itself, and
+     answers the parent's test calls (frames-checks.js) by message. -->
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0; }
+  #name { position: absolute; left: 20px; top: 12px; width: 140px; }
+  #save { position: absolute; left: 20px; top: 50px; }
+  #low { position: absolute; left: 20px; top: 700px; }
+</style>
+</head>
+<body>
+<label for="name" style="position:absolute;left:180px;top:14px">Your name</label>
+<input id="name">
+<button id="save" onclick="this.textContent = 'Saved'">Save details</button>
+<p id="low">Far down in the child.</p>
+<script src="../keys.js"></script>
+<script src="../content.js"></script>
+<script>
+  addEventListener('message', async (e) => {
+    const d = e.data;
+    if (!d || !d.tuffTest) return;
+    let out;
+    try { out = { v: d.m === '__eval' ? await (0, eval)(d.a[0]) : await window.__tuff[d.m](...d.a) }; }
+    catch (err) { out = { err: String(err?.message || err) }; }
+    e.source.postMessage({ tuffTestReply: d.id, ...out }, '*');
+  });
+</script>
+</body>
+</html>

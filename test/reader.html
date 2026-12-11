@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runReaderChecks">
+<title>TuffAgent reader fixture</title>
+<style>body { font: 14px system-ui, sans-serif; margin: 16px; max-width: 760px; }</style>
+</head>
+<body>
+<!-- reader-checks.js parses page sources (strings) with reader.js, and reads the
+     pages under e2e/fixtures/research/ through fetch. This page itself is the
+     "open tab": its links are what refs and relative URLs are resolved against. -->
+<h1>Reader fixture</h1>
+<ul>
+  <li>The <a href="../e2e/fixtures/research/dune-13-air.html">Dune 13 Air</a> is the light one, the <a href="../e2e/fixtures/research/ember-16.html">Ember 16</a> the heavy one.</li>
+</ul>
+<h2 id="headlink"><a href="../e2e/fixtures/research/aster-13.html">Aster 13 review</a></h2>
+<p>Battery life of the light one is sixteen hours.</p>
+<p>The heavy one weighs more than two kilograms and has every port.</p>
+<p>Nothing here mentions the third word.</p>
+<script src="../keys.js"></script>
+<script src="../content.js"></script>
+<script type="module" src="reader-checks.js"></script>
+</body>
+</html>

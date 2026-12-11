@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runObstacleChecks">
+<title>TuffAgent obstacles fixture</title>
+<!-- A plain shop page. obstacles-checks.js mounts one obstacle at a time into #stage:
+     replicas of consent platforms' DOM (their real container ids, classes and button
+     ids), banners of no known platform, and the dialogs and pages that must be left
+     alone. The styles below are the stand-ins' own; nothing here is a platform's code. -->
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0; }
+  header.site { position: sticky; top: 0; background: #fff; border-bottom: 1px solid #ddd; padding: 8px 16px; z-index: 5; }
+  main { padding: 16px; }
+  .row { margin: 10px 0; }
+  .spacer { height: 1400px; }
+  /* Layers the stand-ins use */
+  .bar-bottom { position: fixed; left: 0; right: 0; bottom: 0; background: #222; color: #fff; padding: 12px 16px; z-index: 1000; }
+  .bar-top { position: fixed; left: 0; right: 0; top: 0; background: #114; color: #fff; padding: 10px 16px; z-index: 1000; }
+  .box-corner { position: fixed; right: 16px; bottom: 16px; width: 340px; background: #fff; border: 1px solid #888; padding: 14px; z-index: 1000; }
+  .veil { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); z-index: 900; }
+  .modal-box { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 420px; max-width: 90vw; background: #fff; border: 1px solid #444; padding: 18px; z-index: 1000; }
+  .modal-full { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); z-index: 1000; display: flex; align-items: center; justify-content: center; }
+  .modal-full > .inner { background: #fff; padding: 18px; width: 440px; max-width: 90vw; }
+  .fade { transition: opacity .3s; }
+  .gone { opacity: 0; pointer-events: none; }
+  button, a.btn { font: inherit; padding: 6px 12px; margin: 2px; cursor: pointer; }
+  a.btn { display: inline-block; border: 1px solid #888; text-decoration: none; color: inherit; }
+  #onetrust-banner-sdk { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 2px solid #2a7; padding: 12px 16px; z-index: 2147483645; }
+  #onetrust-pc-sdk { position: fixed; left: 0; top: 0; bottom: 0; width: 380px; background: #fff; border-right: 1px solid #888; padding: 14px; z-index: 2147483647; overflow: auto; }
+  .onetrust-pc-dark-filter { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); z-index: 2147483646; }
+  #CybotCookiebotDialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 520px; max-width: 92vw; background: #fff; border: 1px solid #555; padding: 16px; z-index: 2147483631; }
+  #CybotCookiebotDialogBodyUnderlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .4); z-index: 2147483630; }
+  #didomi-popup { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); z-index: 2147483600; display: flex; align-items: center; justify-content: center; }
+  .didomi-popup-container { background: #fff; padding: 18px; width: 480px; max-width: 92vw; position: relative; }
+  .didomi-continue-without-agreeing { position: absolute; right: 12px; top: 8px; cursor: pointer; text-decoration: underline; }
+  #qc-cmp2-container .qc-cmp2-main, .qc-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); z-index: 2147483000; display: flex; align-items: center; justify-content: center; }
+  #qc-cmp2-ui { background: #fff; padding: 18px; width: 520px; max-width: 92vw; }
+  #truste-consent-track, #iubenda-cs-banner, .cky-consent-container, .osano-cm-dialog, .cmplz-cookiebanner, #cookie-law-info-bar, .cc-window, .klaro .cookie-notice
+    { position: fixed; left: 0; right: 0; bottom: 0; background: #f4f4f4; border-top: 1px solid #888; padding: 12px 16px; z-index: 99999; }
+  .cmplz-cookiebanner { display: none; } .cmplz-cookiebanner.cmplz-show { display: block; }
+  div[id^="sp_message_container_"] { position: fixed; inset: 0; z-index: 2147483640; background: rgba(0, 0, 0, .4); }
+  div[id^="sp_message_container_"] iframe { position: absolute; left: 10%; top: 20%; width: 80%; height: 50%; border: 0; background: #fff; }
+</style>
+</head>
+<body>
+<header class="site"><b>Maple Outfitters</b> · <a href="#shop">Shop</a> · <a href="#about">About</a> · <a href="#policy">Cookie policy</a></header>
+<main>
+  <h1>Winter jackets</h1>
+  <p id="intro">Three jackets rated to −30 °C. Free returns within 30 days.</p>
+  <div class="row"><label for="q">Search</label> <input id="q" type="search" placeholder="Search products"> <button id="go">Search</button></div>
+  <div class="row"><button id="buy">Add to cart</button> <button id="next">Next page</button> <span id="log">Nothing clicked</span></div>
+  <div class="row"><label for="note">Gift note</label> <input id="note" type="text"> <label for="locked">Locked field</label> <input id="locked" type="text" disabled></div>
+  <div class="spacer"></div>
+  <p id="bottomText">End of the list.</p>
+  <button id="footerBtn" style="position:fixed; left:20px; bottom:8px; z-index:1">Footer help</button>
+</main>
+<div id="stage"></div>
+<script>
+  window.clicks = { buy: 0, next: 0, footer: 0, go: 0 };
+  const say = (s) => { document.getElementById('log').textContent = s; };
+  document.getElementById('buy').onclick = () => { clicks.buy++; say('Added to cart ×' + clicks.buy); };
+  document.getElementById('next').onclick = () => { clicks.next++; say('Next page ×' + clicks.next); };
+  document.getElementById('go').onclick = () => { clicks.go++; };
+  document.getElementById('footerBtn').onclick = () => { clicks.footer++; say('Footer help ×' + clicks.footer); };
+</script>
+<script src="../keys.js"></script>
+<script src="../obstacles.js"></script>
+<script src="../content.js"></script>
+<script src="obstacles-checks.js"></script>
+</body>
+</html>
