@@ -2553,3 +2553,48 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .fb-input { width: 150px; height: 30px; padding: 0 9px; border: 1px solid var(--line-2); background: var(--surface); border-radius: 10px; outline: 0; color: var(--fg-strong); font: 10.5px var(--mono); }
 .fb-input:focus { border-color: var(--focus); }
 @media (prefers-reduced-motion: reduce) { .changes, .stop-ask, .sa-card { animation: none; } }
+
+/* ── Composer inputs: images, files to upload, edit and resend (inputs.js) ── */
+.msg-acts { display: flex; justify-content: flex-end; align-items: center; gap: 2px; margin: 4px -4px -10px 0; }
+.msg-user .msg-acts .copy { margin: 0; align-self: auto; }
+.msg-again { display: none; }
+.msg-user.last .msg-again { display: inline-flex; }
+body.running .msg-edit, body.running .msg-again { display: none; }
+.msg-user.editing .bubble { outline: 1.5px dashed var(--focus); outline-offset: 2px; }
+.bubble-imgs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; margin-bottom: 5px; }
+.bubble-imgs img { width: 72px; height: 72px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); }
+.thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.thumb { position: relative; width: 52px; height: 52px; border-radius: 11px; overflow: hidden; border: 1px solid var(--line-2); background: var(--surface); animation: rise .25s var(--out) both; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb button {
+  position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center;
+  background: var(--tooltip-bg); color: var(--fg-strong); font-size: 9px; box-shadow: var(--tooltip-shadow); opacity: .9;
+}
+.thumb button:hover { opacity: 1; }
+.thumb-warn { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--warn-fg); }
+.editing { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 12px; border-radius: 12px; background: var(--focus-surface); color: var(--fg-2); font-size: 11.5px; }
+.editing[hidden] { display: none; }
+.editing small { flex: 1; min-width: 0; }
+.editing > i { color: var(--focus-fg); }
+
+/* History: star, ⋯ menu, rename, Undo */
+.hist { position: relative; }
+.hact.star.on, .hact[aria-expanded="true"] { opacity: 1; }
+.hact.star.on { color: var(--warn); }
+.hact.star.on svg { fill: currentColor; }
+.hist-menu { position: fixed; left: auto; bottom: auto; z-index: 60; width: 210px; transform-origin: top right; }
+.hrename {
+  flex: 1; min-width: 0; height: 34px; margin: 6px 4px 6px 6px; padding: 0 10px; border-radius: 9px;
+  border: 1px solid var(--focus); background: var(--surface); color: var(--fg-strong); font: 550 13px var(--font); outline: 0;
+}
+.toast-undo { display: inline-flex; align-items: center; gap: 12px; pointer-events: auto; padding: 5px 6px 5px 14px; max-width: calc(100vw - 32px); }
+.toast-undo span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toast-undo button { flex: none; height: 24px; padding: 0 10px; border-radius: 999px; font: 600 11.5px var(--font); color: var(--focus-fg); background: var(--hover); }
+.toast-undo button:hover { background: var(--selected); }
+
+/* Settings: saved prompts, backup */
+.prompt-row .mem-sites { font-weight: 600; }
+.prompt-row .mem-text { max-height: 4.4em; overflow: hidden; }
+.backup-ask { display: flex; flex-direction: column; gap: 8px; padding: 10px 11px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); }
+.backup-ask > small { font-size: 12px; line-height: 1.45; color: var(--fg); }
+.mem-acts { gap: 6px; }

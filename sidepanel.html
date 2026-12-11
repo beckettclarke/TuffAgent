@@ -86,6 +86,12 @@
         <div id="planBar" class="plan-bar" hidden aria-label="Current task plan"></div>
         <div id="rules" class="rules" hidden aria-label="Pinned rules for this chat"></div>
         <div id="files" class="rules" hidden aria-label="Files the agent can read in this chat"></div>
+        <div id="thumbs" class="thumbs" hidden aria-label="Images to send with your message"></div>
+        <div id="editing" class="editing" hidden role="status">
+          <i class="ic" aria-hidden="true"><svg><use href="#i-pen"/></svg></i>
+          <small>Editing a message: sending it replaces that message and everything after it</small>
+          <button type="button" class="btn ghost sm" id="editCancel">Cancel</button>
+        </div>
         <div id="queued" class="queued" hidden role="status">
           <div class="q-head">
             <i class="ic" aria-hidden="true"><svg><use href="#i-message-square-share"/></svg></i>
@@ -134,7 +140,7 @@
             </button>
           </div>
           <div class="attach-wrap">
-            <button id="attachBtn" class="attach-btn" type="button" title="Attach a file for the agent to work from (style guide, notes)" aria-label="Attach a context file" aria-haspopup="menu" aria-expanded="false" aria-controls="attachMenu">
+            <button id="attachBtn" class="attach-btn" type="button" title="Attach files: notes to read, images to see, files to upload" aria-label="Attach a file or image" aria-haspopup="menu" aria-expanded="false" aria-controls="attachMenu">
               <i class="ic" aria-hidden="true"><svg><use href="#i-paperclip"/></svg></i>
             </button>
             <div id="attachMenu" class="mode-menu attach-menu" role="menu" aria-label="Context files" hidden></div>
@@ -223,11 +229,11 @@
       <div class="sheet-head">
         <div class="search">
           <i class="ic" aria-hidden="true"><svg><use href="#i-search"/></svg></i>
-          <input id="histQ" placeholder="Search chats…" spellcheck="false" autocomplete="off" aria-label="Search chats">
+          <input id="histQ" placeholder="Search chats and messages…" spellcheck="false" autocomplete="off" aria-label="Search chats">
         </div>
       </div>
       <div id="histList" class="hist-list"></div>
-      <p class="hist-hint">Exports are JSON logs with every message, tool call, result and timing. API keys are never included.</p>
+      <p class="hist-hint">Exports are JSON logs with every message, tool call, result and timing, or Markdown from a chat’s ⋯ menu. API keys are never included.</p>
     </section>
 
     <section id="settings" class="sheet" role="dialog" aria-modal="true" aria-label="Settings" aria-hidden="true">
@@ -418,6 +424,21 @@
           <div class="mem-acts"><small id="ctxCount"></small><button class="btn ghost sm" id="ctxAdd" type="button">Add file</button></div>
           <p class="set-warn" id="ctxErr" hidden></p>
         </div>
+        <div class="set-col">
+          <b><i class="set-ic ic" aria-hidden="true"><svg><use href="#i-bookmark"/></svg></i>Saved prompts</b>
+          <small class="set-note">Prompts you reuse. Type <kbd>/</kbd> and the name to fill one in. Write <em>{name}</em> for a part to fill each time; <kbd>Tab</kbd> moves between them.</small>
+          <div id="promptList" class="mem-list"></div>
+          <form id="promptForm" class="mem-form">
+            <input id="promptName" type="text" spellcheck="false" autocomplete="off" placeholder="Name, e.g. weekly-report" aria-label="Prompt name">
+            <textarea id="promptText" rows="3" placeholder="e.g. Open {site}, find this week's numbers and summarise them in a table." aria-label="Prompt"></textarea>
+            <div class="mem-acts"><small id="promptCount"></small><button class="btn ghost sm" type="button" id="promptCancel" hidden>Cancel</button><button class="btn ghost sm" type="submit" id="promptSave">Save prompt</button></div>
+            <p class="set-warn" id="promptErr" hidden></p>
+          </form>
+          <div class="mem-acts">
+            <button class="btn ghost sm" id="promptImport" type="button">Import</button>
+            <button class="btn ghost sm" id="promptExport" type="button">Export</button>
+          </div>
+        </div>
         </div>
         <div class="set-pane" data-cat="expert" role="tabpanel" hidden>
         <label class="set-row">
@@ -457,6 +478,22 @@
         <div class="set-row">
           <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-archive"/></svg></i><div><b>Chat history</b><small id="setChats">—</small></div>
           <button class="btn ghost sm danger" id="clearChats" type="button">Delete all</button>
+        </div>
+        <div class="set-col">
+          <b><i class="set-ic ic" aria-hidden="true"><svg><use href="#i-archive"/></svg></i>Backup</b>
+          <small class="set-note">Settings, site notes, saved prompts and files in one JSON file, to keep or move to another browser. Provider keys are never included, and importing keeps the ones on this device.</small>
+          <div class="mem-acts">
+            <button class="btn ghost sm" id="backupExport" type="button">Export</button>
+            <button class="btn ghost sm" id="backupImport" type="button">Import…</button>
+            <button class="btn ghost sm danger" id="settingsReset" type="button">Reset settings</button>
+          </div>
+          <div id="backupAsk" class="backup-ask" hidden>
+            <small id="backupAskText"></small>
+            <label class="ctx-every" id="resetKeysRow" hidden><small>Also remove provider keys</small><input type="checkbox" class="switch" id="resetKeys"></label>
+            <div class="mem-acts"><button class="btn ghost sm" id="backupNo" type="button">Cancel</button><button class="btn ghost sm danger" id="backupYes" type="button">Replace</button></div>
+          </div>
+          <p class="set-warn" id="backupErr" hidden></p>
+          <input id="jsonFile" type="file" accept=".json,application/json" hidden>
         </div>
         </div>
         <div class="set-pane" data-cat="keys" role="tabpanel" hidden>

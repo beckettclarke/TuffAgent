@@ -514,7 +514,8 @@ export function buildHistory(messages, { squeeze = 0, imgFloor = 0, marks = fals
       const cap = i < lastUser || n < briefFrom ? 300 : n < fullFrom ? midCap : Infinity;
       if (c.content.length > cap) c.content = c.content.slice(0, cap) + TRIMMED;
     }
-    if (m._img && imgOrd.get(i) < imgFrom) c.content = '[earlier screenshot omitted]';
+    // Images the user attached stay for the run they came with; after it they go as screenshots do.
+    if (m._img && imgOrd.get(i) < imgFrom && !(m._userImg && i > lastUser)) c.content = m._userImg ? '[earlier image from the user omitted]' : '[earlier screenshot omitted]';
     return c;
   });
   const shape = out.map(shapeOf);

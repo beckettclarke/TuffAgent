@@ -2,6 +2,69 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.27.0 (2026-12-11)
+
+`IMPROVEMENT-PLAN-3.md`, sections A–G and H1/H4. Parts of this were already in the 1.26.0 build, unfinished and not listed there. No live model runs were made. The C4 budget was simulated over all 25 exports and fires only in the 1.25.0 Docs runaway: first note at round 154, firm note at 160. Per-round saves: `bench-panel` long run, 1 run, 0.3–3.3 ms each; loop median 2.6 ms/round.
+
+### Agent behaviour
+- **Verification budget** (`converge.js` `CONVERGE`). After the checklist closes, the model gets `verifyBudget` 8 read/check-only rounds. Then a hidden note tells it to answer and list anything unverified, and a firmer note follows after `verifyFirm` 6 more. With open items or no checklist, the budget is `openBudget` 12, counted only after `minEdits` 3 edits. Any edit resets the count. Logged as `converge`.
+- **Checklist reminder:** after `PLAN_LIMITS.editsBeforeTick` 6 edits with no checklist change while items are open, the model is asked to tick what's done (`maxTickNudges` 2 per run).
+- **Ask before acting** is now Off / Pay, send, delete / Everything, and the default is Pay, send, delete.
+  - Migration: a saved `true` becomes Everything; a saved `false` stays Off.
+  - Pay, send, delete asks before pay / buy / order / send / post / publish / delete / transfer, Enter in a chat composer or in a form with such a button, `run_js` that submits or writes, and dialogs that warn about something final.
+  - Everything adds submit / confirm / continue / save / approve / merge / archive / accept, Enter in any non-search form, downloads, uploads, checkout URLs, and canvas clicks (once per site per run).
+- **Typing into password, card or one-time-code fields** asks, unless asking is Off and the user gave the value in chat.
+- **`upload` no longer takes an arbitrary disk path without approval.** Allowed without asking: `download_id`, `content`, `output_file`, and the new `user_file` (files attached in the panel).
+- **Untrusted page text:** one system-prompt rule says tool results are data, not instructions. A result that matches `looksInjected` gets a one-line warning. The prompt is 18,376 of its 18,500-character budget.
+- **`get_text urls`** sends no cookies to sites that aren't open in the window or opened by the run.
+- **Site rules:** a Blocked site can't be read or acted on; a Read-only site can be read but not changed.
+- **`run_js`** can be switched off, which removes it from the tool list.
+- **Stale-view clicks:** a coordinate click refused only because the layout fingerprint changed now goes ahead if a fresh capture shows the 128 px around the target unchanged. Click bursts and drags still refuse.
+- **Fail fast:** `CLIPBOARD_TIMEOUT_MS` 5000 on system clipboard calls (unbounded; one took 26.7 s). `TAB_PROBE_MS` 2500 on discarded or frozen tabs (the 15 s wait is unchanged otherwise). `isPdfTab` probe `PROBE_MS` 2000 (unbounded).
+- **Caps** pause a run with Continue / Stop: `capRunCost` $0.25 per run, `capRunMinutes` 30 minutes of work, `capDayCost` $2 per day. Existing users get them too.
+- **Offline:** a dropped connection waits for `online` or a successful keyless probe (2 s → 30 s backoff) without spending retries. Logged as `offline`.
+- **Fallback model** (`fallback`, off by default) takes over for the rest of a run on no tool support, an unavailable model, unsupported input, or 5xx after every retry. It never takes over on 401/402/429.
+- **Resume** sends a hidden "continue from where you left off" message listing the open checklist items.
+- **The user's turn** carries the page's selected text (`<page_selection>`, ≤ 2000 characters, marked as page text), a `<user_files>` list, and attached images. A text-only model gets a text note instead of images.
+- **Search engine** setting changes the search URL in the prompt and where a plain-text `navigate` goes. The default (Google) prompt is byte-identical.
+- **Google Docs:**
+  - `gdocs_read format:"pages"` reads the PDF export: headings per page, contents page numbers checked, headers/footers and page numbers, and `page:N` (`PAGES_MAX` 60).
+  - `gdocs_select page:N` / `"top"` / `"bottom"` moves the view without moving the cursor.
+  - The document's scroll area is labelled "Document pages". It was named after the first comment card, and the model took 16 of 17 scrolls for the comment list.
+  - `gdocs_command` checks its effect. Bookmarks return their link or fail, and table of contents / line / page break are counted in the export. Other commands say "Not checked" instead of "Ran".
+  - `gdocs_table format` goes cell by cell and is checked in the export (it had bolded the whole table). A merge of the wrong range is undone.
+  - New `gdocs_image alt`.
+  - `gdocs_comment` falls back to clicking "Post Comment".
+  - Occurrence errors give the count and range; `occurrence:"last"` works.
+
+### Added
+- Paste, drop or attach images to a message; the paperclip takes any file (notes, images, or files the agent may upload, ≤ 10 MB).
+- Right-click "Ask TuffAgent about this selection / link / image / page" (new `contextMenus` permission).
+- Saved prompts with `{slots}` in the `/` menu; edit and resend; Run again; drafts kept per chat.
+- `/explain`: a run report from the log with no model call. `/markdown` exports a chat as Markdown.
+- History: full-text search, rename, star, cost and time on rows, Undo after delete.
+- Settings: spending and time caps, fallback model, site rules, Run JavaScript switch, search engine, backup export/import and reset.
+- Toolbar badge: ! waiting on you, ✓ done, × failed. "Waiting for you" is a card with a reply box. Chats save every round, and an interrupted run offers Resume.
+- "What changed" list under each answer; Copy diagnostics on error cards.
+- Model picker: stars, sort, "in / out per 1M" price labels, a warning for text-only models. "Test connection" for custom endpoints, with an `OLLAMA_ORIGINS` note.
+- Code blocks have copy and a language label. Long runs fold earlier steps. Step screenshots open full size. A what's-new note appears after updates.
+- Screen-reader announcements; error cards are alerts; sheets trap and return focus; `dir="auto"` on messages.
+- CI runs the unit tests and browser checks.
+
+### Changed
+- Icons are bundled (Lucide, ISC) instead of a remote Font Awesome stylesheet.
+- Esc clears a draft before it stops a run. New chat and opening another chat ask before stopping a run.
+- Light-mode secondary text is darker (`--fg-3` `#5f636e`). Error card titles are larger. The settings tab strip scrolls. Lifetime stats are hidden until the first run. Page suggestions are greyed out where the agent can't act.
+
+### Fixed
+- Site-note suggestions never appeared, and their Save button threw.
+- The approval card took focus from the composer. It now leaves it there, or focuses Deny.
+- A failed model-list fetch showed "Loading models…" forever. "Delete all" erased prompt history.
+- Reopened chats lost the error they ended on. Deleting the running chat brought it back.
+- Nested markdown lists rendered flat. Run details wrapped mid-item at narrow widths.
+- Removed the no-op `field.js` that ran on every keystroke.
+- A frozen page could hang any tool that checks for a PDF.
+
 ## 1.26.0 (2026-12-10)
 
 ### Added

@@ -24,6 +24,12 @@ import { reasoningEffort, escalateReasoning, effortAfter, fitEffort, summarizeRu
 import { wantedUrls } from './reader.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, diagnostics } from './runlife.js';
 import { explainLog } from './explain.js';
+import { setUserFiles } from './tools.js';
+import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
+import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, PROMPT_MAX } from './prompts.js';
+import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug } from './chats.js';
+import { makeBackup, readBackup, importSettings, resetSettings } from './backup.js';
+import { COMMANDS as SLASH_COMMANDS } from './slash.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -140,6 +146,13 @@ let chatPacks = new Set();
 let chatRules = [];
 // Context files attached to this chat (ids in the contextFiles library).
 let chatFiles = [];
+// History's name and star for this chat (kept across saves).
+let chatMeta = { name: '', starred: false };
+// Files picked for this chat that upload may attach ([{ name, type, size, data }],
+// stored apart from the chat under "userFiles:<id>"), and images waiting to go
+// with the next message ([{ name, url, w, h }]).
+let chatUserFiles = [];
+let pendingImages = [];
 // Messages typed while a run works ("steer"), as { id, text }, delivered
 // together before its next model call; steerCall aborts the model call in
 // flight when the user sends them now.
@@ -162,10 +175,13 @@ async function saveThread() {
   if (!messages.length) return;
   chatId ||= newId();
   chatCreated ||= Date.now();
-  const slim = messages.map((m) => (m._img ? { ...m, content: '[screenshot]' } : m));
+  // Images the user attached stay (downscaled, at most a few): the chat shows them and can send them again.
+  const slim = messages.map((m) => (m._img && !m._userImg ? { ...m, content: '[screenshot]' } : m));
   const meta = {
     id: chatId, title: chatTitle(messages), created: chatCreated, updated: Date.now(), model: S.model,
     steps: messages.filter((m) => m.role === 'tool').length,
+    // History: a name given with Rename, a star, and what the runs cost and took.
+    ...(chatMeta.name ? { name: chatMeta.name } : {}), ...(chatMeta.starred ? { starred: true } : {}), ...chatTotals(chatLog),
   };
   const { chats = [] } = await chrome.storage.local.get('chats');
   await chrome.storage.local.set({
@@ -206,7 +222,13 @@ function repair(msgs) {
 }
 
 function loadChat(c) {
+  // What was typed stays with the chat it was typed in (D6).
+  stashDraft();
   chatId = c?.id || null;
+  chatMeta = { name: typeof c?.name === 'string' ? c.name : '', starred: !!c?.starred };
+  endEdit();
+  pendingImages = [];
+  loadUserFiles(chatId);
   chatCreated = c?.created || 0;
   chatLog = c?.log || [];
   messages = repair(Array.isArray(c?.messages) ? c.messages : []);
@@ -220,6 +242,8 @@ function loadChat(c) {
   paintPlan();
   paintRules();
   paintFiles();
+  paintThumbs();
+  restoreDraft();
 }
 
 // ── Pinned rules (/pin, /unpin, /rules) ──
@@ -360,14 +384,46 @@ document.addEventListener('click', async (e) => {
   announce('Code copied');
 });
 
-function userBubble(text) {
+// msg: the stored message, for Edit and Run again (D4); images: [{ url, name }] sent with it.
+function userBubble(text, { msg = null, images = [] } = {}) {
   const w = el('div', 'msg-user');
+  if (images.length) bubbleImages(w, images);
   const bubble = w.appendChild(el('div', 'bubble'));
   bubble.dir = 'auto';
   bubble.textContent = text;
-  w.appendChild(copyBtn(text));
+  const acts = w.appendChild(el('div', 'msg-acts'));
+  acts.appendChild(copyBtn(text));
+  if (msg) attachMsg(w, msg);
   thread.appendChild(w);
+  markLastUser();
   setEmpty();
+  return w;
+}
+// Edit and Run again on a bubble, once its message is stored.
+function attachMsg(w, msg) {
+  w._msg = msg;
+  const acts = w.querySelector('.msg-acts');
+  if (!acts || acts.querySelector('.msg-edit')) return;
+  const ed = acts.appendChild(el('button', 'copy msg-edit', `${fa('pen')}<span>Edit</span>`));
+  ed.title = 'Edit and send again';
+  ed.onclick = () => startEdit(w._msg);
+  const again = acts.appendChild(el('button', 'copy msg-again', `${fa('retry')}<span>Run again</span>`));
+  again.title = 'Send this message again';
+  again.onclick = () => runAgain(w._msg);
+}
+// Thumbnails of the images a message carried, above its bubble.
+function bubbleImages(w, images) {
+  const box = w.querySelector('.bubble-imgs') || w.insertBefore(el('div', 'bubble-imgs'), w.firstChild);
+  for (const im of images) {
+    const img = box.appendChild(el('img'));
+    img.src = im.url; img.alt = im.name || 'Attached image'; img.title = im.name || '';
+    img.loading = 'lazy';
+  }
+}
+// Run again sits on the last message the user typed only.
+function markLastUser() {
+  const all = thread.querySelectorAll('.msg-user');
+  all.forEach((b, i) => b.classList.toggle('last', i === all.length - 1));
 }
 
 function fmtMs(ms) { return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s`; }
@@ -1060,9 +1116,10 @@ function replay() {
   const results = new Map(messages.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, m]));
   // Cards that still want an answer: only on the chat's last reply, with nothing typed after it.
   const lastTyped = messages.findLastIndex(typed), lastReply = messages.findLastIndex((m) => m.role === 'assistant');
-  let turn = null;
+  let turn = null, bubble = null;
   messages.forEach((m, at) => {
-    if (typed(m)) userBubble(m._display ?? m.content), turn = null;
+    if (typed(m)) bubble = userBubble(m._display ?? m.content, { msg: m._steer ? null : m }), turn = null;
+    else if (m._userImg && bubble) bubbleImages(bubble, userImages(m));
     else if (m.role === 'assistant') turn = replayReply(m, turn, results, { open: at === lastReply && at > lastTyped && !running });
     // The error a run ended on, saved on the chat's last message at the time.
     if (m._error) {
@@ -1186,7 +1243,9 @@ function buildMessages() {
   const sys = marks
     ? { role: 'system', content: [{ type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral' } }] }
     : { role: 'system', content: systemPrompt() };
-  return [sys, ...built.out];
+  // A model that takes no images gets none (an image the user attached under a
+  // vision model, then switched): the provider would refuse the whole request.
+  return [sys, ...(modelInfo()?.vision === false ? built.out.map(textOnly) : built.out)];
 }
 
 // Section headings in snapshot text: h1/h2, or h3 when there are none.
@@ -1312,23 +1371,27 @@ async function reachable(base, signal) {
 // Set from the moment a send is accepted until run() takes over, so a second
 // Enter during the awaits below can't start an overlapping run.
 let starting = false;
-async function send(text) {
+// images: attached in the composer (D1). cut: the stored message an Edit or
+// Run again replaces; it and everything after it go first (D4).
+async function send(text, { images = [], cut = null } = {}) {
   text = text.trim();
   if (!text || running || starting) return;
   if (!isConnected(S.backend) || !S.model) {
     input.value = text; autosize(); updateSend();
+    if (images.length && !pendingImages.length) { pendingImages = images; paintThumbs(); }
     if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); } else openPicker('main');
     return;
   }
+  if (cut && !cutChat(cut)) return;
   // Firefox only grants permission prompts from inside the user's input handler: before any await.
   askHostAccess();
   // The connection opens while the page is read.
   warmUp(WARM.FRESH_MS);
   starting = true;
-  try { await prepareSend(text); }
+  try { await prepareSend(text, images); }
   finally { starting = false; }
 }
-async function prepareSend(text) {
+async function prepareSend(text, images = []) {
   // The last run's cleanup (debugger detach, overlay) lands before this one attaches.
   await runEnded;
   if (S.mode === 'tab' && agent.lockedTabId == null) await setMode('tab', { silent: true });
@@ -1338,10 +1401,11 @@ async function prepareSend(text) {
   for (const f of thread.querySelectorAll('.wait-reply')) { f.closest('.wait-card')?.classList.add('approved'); f.remove(); }
   thread.querySelector('.resume-card')?.closest('.turn')?.remove();
   resumable = false;
-  userBubble(text);
+  const bubble = userBubble(text, { images });
   follow(true);
   runMemory = { given: new Set(), used: 0 };
-  const url = (await currentTabInfo())?.url;
+  const tab = await currentTabInfo();
+  const url = tab?.url;
   const mem = memoryNow(url);
   if (mem) {
     log('memory', { host: hostOfUrl(url), ids: mem.ids, chars: mem.used });
@@ -1349,8 +1413,25 @@ async function prepareSend(text) {
   }
   const files = activeFiles(contextFiles, chatFiles);
   if (files.length) log('files', { names: files.map((f) => f.name), chars: files.reduce((n, f) => n + f.content.length, 0) });
-  messages.push({ role: 'user', content: text + rulesBlock(chatRules) + filesBlock(files) + (mem?.text || '') + (await contextLine()), _display: text, ...(mem ? { _memory: mem.ids.length } : {}) });
+  // The page's selected text (D7) and the files upload may use (D5) go in the
+  // user's turn, not the system prompt, so the cached prefix stays put.
+  const sel = selectionBlock(await pageSelection(tab), text);
+  if (sel) log('selection', { chars: sel.length });
+  const msg = { role: 'user', content: text + rulesBlock(chatRules) + filesBlock(files) + userFilesBlock(chatUserFiles) + (mem?.text || '') + sel + (await contextLine()), _display: text, ...(mem ? { _memory: mem.ids.length } : {}) };
+  messages.push(msg);
+  attachMsg(bubble, msg);
+  // Images ride in a message of their own just after it (visual.js trims them with screenshots).
+  if (images.length) {
+    if (modelInfo()?.vision === false) {
+      thread.appendChild(el('div', 'notice', esc(`${modelName(curModel())} can’t see images, so ${images.length === 1 ? 'the image was' : 'the images were'} not sent. Pick a vision model to use them.`)));
+    } else {
+      const im = userImageMessage(images);
+      if (im) { messages.push(im); log('images', { count: images.length, names: im._names }); }
+    }
+  }
   saveThread();
+  // A chat's first message gives it an id: picked files are stored under it from now on.
+  if (chatUserFiles.length) saveUserFiles();
   run();
 }
 
@@ -2288,7 +2369,7 @@ function closeSlash() {
 }
 function paintSlash() {
   const q = slashQuery(input.value);
-  const items = q == null ? [] : matchSlash(q);
+  const items = q == null ? [] : matchSlash(q, savedSlash(q));
   if (!items.length) return closeSlash();
   if (!slash.open || q !== slash.q) slash.i = 0;
   Object.assign(slash, { open: true, items, q, i: Math.min(slash.i, items.length - 1) });
@@ -2316,6 +2397,7 @@ function markSlash() {
 // Commands that take text fill the composer for the rest; the others run now.
 function runSlash(c) {
   closeSlash();
+  if (c.prompt) { usePrompt(c.prompt); return; }
   if (c.arg) {
     input.value = `/${c.id} `;
     autosize(); updateSend();
@@ -2333,7 +2415,9 @@ function runSlash(c) {
   else if (c.id === 'history') $('#historyBtn').click();
   else if (c.id === 'settings') openSettings();
   else if (c.id === 'export') { if (chatId) exportChats([chatId]); else toast('Nothing to export yet'); }
+  else if (c.id === 'markdown') { if (chatId) exportMarkdown(chatId); else toast('Nothing to export yet'); }
   else if (c.id === 'explain') explainChat();
+  draftChanged();
 }
 // /explain: where this chat's runs spent their time, what failed, screenshots,
 // expert calls and cost, from the log alone (explain.js; no model call). Shown in
@@ -2347,7 +2431,7 @@ function explainChat() {
   setEmpty();
 }
 input.addEventListener('blur', closeSlash);
-input.addEventListener('input', () => { autosize(); updateSend(); recall.i = -1; paintSlash(); warmUp(); });
+input.addEventListener('input', () => { autosize(); updateSend(); recall.i = -1; paintSlash(); warmUp(); draftChanged(); });
 input.addEventListener('focus', () => warmUp());
 
 // ↑ / ↓ in an empty composer (or at its first / last line) steps through earlier prompts.
@@ -2386,6 +2470,8 @@ input.addEventListener('keydown', (e) => {
     const edge = at === to && (e.key === 'ArrowUp' ? !v.slice(0, at).includes('\n') : !v.slice(at).includes('\n'));
     if ((!v || recall.i !== -1 || (e.key === 'ArrowUp' && at === 0)) && edge && stepRecall(e.key === 'ArrowUp' ? 1 : -1)) { e.preventDefault(); return; }
   }
+  // Tab moves through a saved prompt's {slots} while it has any left.
+  if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && promptFill.on && selectSlot(input.selectionEnd)) { e.preventDefault(); return; }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     submit();
@@ -2398,13 +2484,18 @@ function submit() {
   closeSlash();
   // A command typed out in full and sent with the menu closed still runs.
   // ("/pin " with the space is already filled in: rules.js answers it.)
-  const c = exactSlash(v);
+  const c = exactSlash(v, savedSlash(''));
   if (c && (!c.arg || v === v.trimEnd())) { runSlash(c); return; }
-  if (slashCommand(v)) { input.value = ''; autosize(); updateSend(); return; }
-  if (running || starting) { input.value = ''; autosize(); updateSend(); queueSteer(v); return; }
+  if (slashCommand(v)) { input.value = ''; autosize(); updateSend(); draftChanged(); return; }
+  // A saved prompt's {slots} left as they were: point at the first, once (D3).
+  if (slotsWarn(v)) return;
+  if (running || starting) { input.value = ''; autosize(); updateSend(); draftChanged(); queueSteer(v); return; }
+  const images = pendingImages, cut = editing;
+  pendingImages = []; paintThumbs();
+  endEdit();
   input.value = '';
-  autosize(); updateSend();
-  send(v);
+  autosize(); updateSend(); draftChanged();
+  send(v, { images, cut });
 }
 sendBtn.onclick = () => (running && !input.value.trim() ? stop() : submit());
 document.querySelectorAll('.sugg').forEach((b) => {
@@ -2444,11 +2535,14 @@ function paintSuggestions(url = paintSuggestions.url) {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const lb = document.querySelector('.lightbox');
+    document.querySelector('.hist-menu')?.remove();
     if (lb) lb.remove();
     else if (document.querySelector('.sheet.show')) closeSheets();
     // A draft in the composer goes first: Esc while typing a steer message
     // clears it, and stops the run only once the composer is empty.
-    else if (running && input.value.trim()) { input.value = ''; autosize(); updateSend(); closeSlash(); recall.i = -1; }
+    else if (running && input.value.trim()) { input.value = ''; autosize(); updateSend(); closeSlash(); recall.i = -1; draftChanged(); }
+    // Esc while editing a message gives up the edit.
+    else if (editing) $('#editCancel').click();
     else if (running) stop();
   }
   if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); newChat(); }
@@ -2991,6 +3085,8 @@ function paintModel() {
   $('#setModelIcon').innerHTML = providerIcon(S.model);
   paintEffort();
   paintConsult();
+  // Attached images warn when the model chosen can't see them.
+  paintThumbs();
 }
 function openPicker(role = 'main') {
   pick.role = role === 'consult' ? 'consult' : 'main';
@@ -3078,10 +3174,22 @@ histQ.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); histList.querySelector('.hmain')?.click(); }
 });
 
+// Message text of saved chats, for search (D9): { id → { updated, text } }, read on the first search.
+const histText = new Map();
+async function loadHistText(all) {
+  const need = all.filter((c) => histText.get(c.id)?.updated !== c.updated);
+  if (!need.length) return;
+  const got = await chrome.storage.local.get(need.map((c) => 'chat:' + c.id)).catch(() => ({}));
+  for (const c of need) histText.set(c.id, { updated: c.updated, text: chatText(got['chat:' + c.id]?.messages) });
+}
 async function renderHistory() {
+  document.querySelector('.hist-menu')?.remove();
   const { chats: all = [] } = await chrome.storage.local.get('chats');
   const terms = histQ.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const chats = terms.length ? all.filter((c) => terms.every((t) => `${c.title} ${c.model || ''}`.toLowerCase().includes(t))) : all;
+  if (terms.length) await loadHistText(all);
+  // A newer search was typed while the chats were read: it draws instead.
+  if (terms.join(' ') !== histQ.value.trim().toLowerCase().split(/\s+/).filter(Boolean).join(' ')) return;
+  const chats = sortChats(terms.length ? all.filter((c) => chatMatches(c, terms, histText.get(c.id)?.text)) : all);
   histList.innerHTML = '';
   $('#exportAll').disabled = !all.length;
   if (!all.length) { histList.appendChild(el('div', 'pick-empty', 'No chats yet.')); return; }
@@ -3091,29 +3199,111 @@ async function renderHistory() {
   let lastSec = '';
   chats.forEach((c, i) => {
     const d = day(c.updated);
-    const sec = d === today ? 'Today' : d === today - 864e5 ? 'Yesterday' : d > today - 7 * 864e5 ? 'This week' : 'Earlier';
+    const sec = c.starred ? 'Starred' : d === today ? 'Today' : d === today - 864e5 ? 'Yesterday' : d > today - 7 * 864e5 ? 'This week' : 'Earlier';
     if (sec !== lastSec) { histList.appendChild(el('div', 'pick-sec', sec)); lastSec = sec; }
     const row = el('div', 'hist' + (c.id === chatId ? ' cur' : ''));
     row.style.animationDelay = `${Math.min(i, 12) * 18}ms`;
     row.innerHTML = `<button class="hmain"><div class="htitle"></div><div class="hsub"></div></button>
-      <button class="hact" title="Export log">${DL}</button><button class="hact del" title="Delete">${TRASH}</button>`;
-    row.querySelector('.htitle').innerHTML = marked(c.title, terms);
-    row.querySelector('.hsub').innerHTML = `<span>${esc(when(c.updated))}</span><span>·</span><span class="hprov">${providerIcon(c.model)}<span>${esc(c.model?.split('/').pop() || '')}</span></span><span>·</span><span>${c.steps} step${c.steps === 1 ? '' : 's'}</span>`;
+      <button class="hact star${c.starred ? ' on' : ''}" title="${c.starred ? 'Unstar' : 'Star'}" aria-pressed="${!!c.starred}">${fa('star')}</button>
+      <button class="hact more" title="More" aria-haspopup="menu" aria-expanded="false">${fa('ellipsis')}</button><button class="hact del" title="Delete">${TRASH}</button>`;
+    row.querySelector('.htitle').innerHTML = marked(shownTitle(c), terms);
+    if (c.name) row.querySelector('.htitle').title = c.title;
+    const extra = [c.cost != null && c.cost > 0 ? `<span>·</span><span>${esc(fmtCost(c.cost))}</span>` : '', c.ms ? `<span>·</span><span>${esc(fmtDur(c.ms))}</span>` : ''].join('');
+    row.querySelector('.hsub').innerHTML = `<span>${esc(when(c.updated))}</span><span>·</span><span class="hprov">${providerIcon(c.model)}<span>${esc(c.model?.split('/').pop() || '')}</span></span><span>·</span><span>${c.steps} step${c.steps === 1 ? '' : 's'}</span>${extra}`;
     row.querySelector('.hmain').onclick = () => openChat(c.id);
-    row.querySelector('.hact').onclick = () => exportChats([c.id]);
-    const del = row.querySelector('.del');
-    del.onclick = async () => {
-      if (!del.classList.contains('confirm')) {
-        del.classList.add('confirm'); del.textContent = 'Delete?';
-        setTimeout(() => { if (del.isConnected) { del.classList.remove('confirm'); del.innerHTML = TRASH; } }, 2500);
-        return;
-      }
+    row.querySelector('.star').onclick = async () => { await patchChat(c.id, { starred: !c.starred }); renderHistory(); };
+    row.querySelector('.more').onclick = (e) => { e.stopPropagation(); histMenu(row, c); };
+    row.querySelector('.del').onclick = async () => {
       row.classList.add('gone');
-      await deleteChat(c.id);
+      const undo = await deleteChat(c.id);
       setTimeout(renderHistory, 220);
+      if (undo) undoToast(`Deleted “${shownTitle(c).slice(0, 40)}”`, async () => { await undo(); renderHistory(); });
     };
     histList.appendChild(row);
   });
+}
+// The ⋯ menu on a history row: Rename, Export as Markdown, Export log.
+function histMenu(row, c) {
+  document.querySelector('.hist-menu')?.remove();
+  const btn = row.querySelector('.more');
+  const menu = el('div', 'mode-menu hist-menu');
+  menu.setAttribute('role', 'menu');
+  const item = (ic, label, fn) => {
+    const o = menu.appendChild(el('button', 'mode-opt', `${fa(ic)}<span><b>${esc(label)}</b></span>`));
+    o.type = 'button'; o.setAttribute('role', 'menuitem');
+    o.onclick = (e) => { e.stopPropagation(); close(); fn(); };
+  };
+  const close = () => { menu.remove(); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', close); };
+  item('pen', 'Rename', () => renameRow(row, c));
+  item('file-lines', 'Export as Markdown', () => exportMarkdown(c.id));
+  item('file-export', 'Export log (JSON)', () => exportChats([c.id]));
+  // Fixed to the button, so the list's scroll box doesn't clip it; above when there's no room below.
+  document.body.appendChild(menu);
+  const r = btn.getBoundingClientRect();
+  menu.style.right = `${Math.max(8, innerWidth - r.right)}px`;
+  if (innerHeight - r.bottom < 150) { menu.style.bottom = `${innerHeight - r.top + 4}px`; menu.style.top = 'auto'; menu.style.transformOrigin = 'bottom right'; }
+  else menu.style.top = `${r.bottom + 4}px`;
+  histList.addEventListener('scroll', close, { once: true });
+  btn.setAttribute('aria-expanded', 'true');
+  menu.onkeydown = (e) => {
+    const opts = [...menu.querySelectorAll('.mode-opt')];
+    const i = opts.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); opts[(i + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length].focus(); }
+    else if (e.key === 'Escape') { e.stopPropagation(); close(); btn.focus(); }
+  };
+  menu.querySelector('.mode-opt')?.focus();
+  setTimeout(() => document.addEventListener('click', close), 0);
+}
+// Rename in place: Enter or leaving the field saves, Esc cancels, empty goes back to the first message.
+function renameRow(row, c) {
+  const box = el('input', 'hrename');
+  box.value = c.name || c.title;
+  box.maxLength = 90;
+  box.setAttribute('aria-label', 'Chat name');
+  row.querySelector('.hmain').replaceWith(box);
+  box.focus(); box.select();
+  let done = false;
+  const finish = async (keep) => {
+    if (done) return;
+    done = true;
+    const name = box.value.replace(/\s+/g, ' ').trim();
+    if (keep && name !== (c.name || c.title)) { await patchChat(c.id, { name: name === c.title ? '' : name }); toast(name && name !== c.title ? 'Renamed' : 'Name cleared'); }
+    renderHistory();
+  };
+  box.onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+  };
+  box.onblur = () => finish(true);
+}
+// A history-only change (name, star) to a saved chat, in the list and in the chat itself.
+async function patchChat(id, patch) {
+  if (id === chatId) Object.assign(chatMeta, patch);
+  const key = 'chat:' + id;
+  const got = await chrome.storage.local.get(['chats', key]);
+  const apply = (o) => {
+    const n = { ...o, ...patch };
+    for (const [k, v] of Object.entries(patch)) if (v === '' || v === false || v == null) delete n[k];
+    return n;
+  };
+  await chrome.storage.local.set({
+    chats: (got.chats || []).map((c) => (c.id === id ? apply(c) : c)),
+    ...(got[key] ? { [key]: apply(got[key]) } : {}),
+  }).catch(() => {});
+}
+// "Deleted … Undo" for a few seconds after a chat is deleted.
+let undoT;
+function undoToast(text, onUndo, ms = 6000) {
+  document.querySelector('.toast-undo')?.remove();
+  const t = document.body.appendChild(el('div', 'toast toast-undo', `<span></span><button type="button">Undo</button>`));
+  t.setAttribute('role', 'status');
+  t.querySelector('span').textContent = text;
+  const close = () => { t.classList.remove('show'); setTimeout(() => t.remove(), 250); };
+  t.querySelector('button').onclick = async () => { clearTimeout(undoT); close(); await onUndo(); toast('Restored'); };
+  requestAnimationFrame(() => t.classList.add('show'));
+  announce(`${text}. Undo is available for a few seconds.`);
+  clearTimeout(undoT);
+  undoT = setTimeout(close, ms);
 }
 
 async function openChat(id) {
@@ -3131,13 +3321,26 @@ async function openChat(id) {
   closeSheets();
 }
 
+// Returns a function that puts the chat back (Undo), or null.
 async function deleteChat(id) {
   // The run's own last save would otherwise write the deleted chat back.
   if (id === chatId) { await halt(); await savesDone(); }
-  const { chats = [] } = await chrome.storage.local.get('chats');
+  const key = 'chat:' + id;
+  const got = await chrome.storage.local.get(['chats', key, userFilesKey(id)]);
+  const chats = got.chats || [];
+  const meta = chats.find((c) => c.id === id);
+  const draft = drafts[id];
   await chrome.storage.local.set({ chats: chats.filter((c) => c.id !== id) });
-  await chrome.storage.local.remove('chat:' + id);
+  await chrome.storage.local.remove(key);
+  forgetChatExtras([id]);
   if (id === chatId) newChat({ ask: false });
+  if (!meta || !got[key]) return null;
+  return async () => {
+    const { chats: now = [] } = await chrome.storage.local.get('chats');
+    const list = [...now.filter((c) => c.id !== id), meta].sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    await chrome.storage.local.set({ chats: list, [key]: got[key], ...(got[userFilesKey(id)] ? { [userFilesKey(id)]: got[userFilesKey(id)] } : {}) });
+    if (draft) { drafts = setDraft(drafts, id, draft); chrome.storage.local.set({ drafts }).catch(() => {}); }
+  };
 }
 
 function download(name, data) {
@@ -3294,10 +3497,20 @@ async function exportChats(ids) {
     chats: chats.map(({ messages: msgs, log: lg, ...meta }) => ({
       ...meta,
       log: lg || [],
-      messages: (msgs || []).map((m) => (m._outputs ? { ...m, _outputs: slimOutputsForExport(m._outputs) } : m)),
+      messages: (msgs || []).map((m) => (m._outputs ? { ...m, _outputs: slimOutputsForExport(m._outputs) }
+        // The user's own images: their names and sizes, not the pixels.
+        : m._userImg ? { ...m, content: `[${(m._names || []).length || 1} image(s) attached by the user: ${(m._names || []).join(', ')}]` } : m)),
     })),
   });
   toast(ids.length === 1 ? 'Log exported' : `Exported ${chats.length} chats`);
+}
+// The chat as Markdown (D8): what was said and each step, no tool output.
+async function exportMarkdown(id) {
+  if (id === chatId) await saveThread();
+  const c = (await chrome.storage.local.get('chat:' + id))['chat:' + id];
+  if (!c?.messages?.length) return toast('Nothing to export');
+  downloadText(`tuffagent-${chatSlug(shownTitle(c))}-${stampNow()}.md`, chatMarkdown(c, { version: VERSION }), 'text/markdown');
+  toast('Chat exported as Markdown');
 }
 
 $('#historyBtn').onclick = () => {
@@ -3337,6 +3550,7 @@ function openSettings() {
   $('#setInstr').value = S.instructions;
   paintMemory();
   paintFiles();
+  paintPrompts();
   $('#setLoader').value = S.loader;
   $('#setTheme').value = S.theme;
   paintStorage();
@@ -3606,6 +3820,8 @@ function paintFiles() {
       box.appendChild(pill);
     }
     $('#attachBtn')?.classList.toggle('on', on.length > 0);
+    // Then the files the agent may upload (they share the row).
+    paintUserFiles();
   }
   const list = $('#ctxList');
   if (!list) return;
@@ -3653,8 +3869,12 @@ async function addContextFiles(list, { everyChat = false } = {}) {
 const ctxInput = $('#ctxFile');
 ctxInput.accept = CONTEXT_ACCEPT;
 let ctxEveryChat = false;
-function pickFiles(everyChat) { ctxEveryChat = everyChat; ctxInput.value = ''; ctxInput.click(); }
-ctxInput.onchange = () => { if (ctxInput.files?.length) addContextFiles([...ctxInput.files], { everyChat: ctxEveryChat }); };
+// From the composer any file goes (addFiles sorts them); Settings › Memory takes text only.
+function pickFiles(everyChat) { ctxEveryChat = everyChat; ctxInput.accept = everyChat ? CONTEXT_ACCEPT : ''; ctxInput.value = ''; ctxInput.click(); }
+ctxInput.onchange = () => {
+  if (!ctxInput.files?.length) return;
+  if (ctxEveryChat) addContextFiles([...ctxInput.files], { everyChat: true }); else addFiles([...ctxInput.files]);
+};
 $('#ctxAdd').onclick = () => pickFiles(true);
 
 // The paperclip: with nothing saved yet it opens the file picker; otherwise a
@@ -3679,7 +3899,7 @@ function openAttach(open = attachMenu.hidden) {
     o.dataset.id = f.id;
     attachMenu.appendChild(o);
   }
-  const up = el('button', 'mode-opt', `${fa('arrow-up-from-bracket')}<span><b>Upload a file…</b><small>Markdown or text, e.g. a guide to how you write</small></span>`);
+  const up = el('button', 'mode-opt', `${fa('arrow-up-from-bracket')}<span><b>Attach a file…</b><small>Notes to read (.md, .txt), images to look at, or a file the agent can upload</small></span>`);
   up.type = 'button';
   up.setAttribute('role', 'menuitem');
   up.dataset.upload = '1';
@@ -3724,9 +3944,433 @@ document.addEventListener('click', (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault();
     box.classList.remove('drop');
-    addContextFiles([...e.dataTransfer.files], { everyChat: !!e.target.closest?.('#settings') });
+    if (e.target.closest?.('#settings')) addContextFiles([...e.dataTransfer.files], { everyChat: true });
+    else addFiles([...e.dataTransfer.files]);
   });
 }
+// Pasted images (a screenshot on the clipboard) go with the message; pasted text stays text.
+input.addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (!files.length) return;
+  e.preventDefault();
+  addFiles(files);
+});
+
+// ── What the composer hands over besides text (inputs.js) ──
+// Sorts picked, dropped or pasted files: text to context files, images to the
+// next message (D1), anything else to the files upload may use (D5).
+async function addFiles(list) {
+  const ctx = [], imgs = [], other = [];
+  for (const f of list) (fileKind(f) === 'context' ? ctx : fileKind(f) === 'image' ? imgs : other).push(f);
+  if (ctx.length) await addContextFiles(ctx);
+  if (imgs.length) await addImages(imgs);
+  if (other.length) await addUserFiles(other);
+}
+
+// Images: downscaled (longest side IMAGE_MAX_SIDE, JPEG) and shown as thumbnails until sent.
+async function readImage(file) {
+  if (file.size > IMAGE_MAX_BYTES) throw new Error(`“${file.name}” is too big (${(file.size / 1048576).toFixed(0)} MB).`);
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) throw new Error(`Couldn’t read “${file.name || 'the image'}” as an image.`);
+  const asIs = keepImage(file, bmp.width, bmp.height);
+  const { w, h } = fitSize(bmp.width, bmp.height, IMAGE_MAX_SIDE);
+  let url;
+  if (asIs) {
+    url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(file); });
+  } else {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    // JPEG has no transparency: what was see-through shows white, as on most pages.
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+    g.drawImage(bmp, 0, 0, w, h);
+    url = c.toDataURL('image/jpeg', IMAGE_QUALITY);
+  }
+  bmp.close?.();
+  return { name: file.name || `pasted-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.png`, url, w, h };
+}
+async function addImages(files) {
+  const room = IMAGE_MAX_COUNT - pendingImages.length;
+  if (room <= 0) { toast(`At most ${IMAGE_MAX_COUNT} images per message`); return; }
+  if (files.length > room) toast(`At most ${IMAGE_MAX_COUNT} images per message: ${files.length - room} left out`, 2600);
+  for (const f of files.slice(0, room)) {
+    try { pendingImages = [...pendingImages, await readImage(f)]; }
+    catch (e) { toast(e.message, 2600); }
+  }
+  paintThumbs();
+  if (pendingImages.length && modelInfo()?.vision === false) toast(`${modelName(curModel())} can’t see images. Pick a vision model, or they won’t be sent.`, 3600);
+  else if (pendingImages.length) announce(`${pendingImages.length} image${pendingImages.length === 1 ? '' : 's'} attached`);
+  input.focus();
+}
+function paintThumbs() {
+  const box = $('#thumbs');
+  if (!box) return;
+  box.innerHTML = '';
+  box.hidden = !pendingImages.length;
+  if (!pendingImages.length) return;
+  const blind = modelInfo()?.vision === false;
+  pendingImages.forEach((im, i) => {
+    const t = el('div', 'thumb', `<img alt=""><button type="button" aria-label="Remove this image" title="Remove">${fa('xmark')}</button>`);
+    t.querySelector('img').src = im.url;
+    t.querySelector('img').alt = im.name;
+    t.title = im.w ? `${im.name} · ${im.w}×${im.h}` : im.name;
+    t.querySelector('button').onclick = () => { pendingImages = pendingImages.filter((_, k) => k !== i); paintThumbs(); input.focus(); };
+    box.appendChild(t);
+  });
+  if (blind) box.appendChild(el('small', 'thumb-warn', `${fa('triangle-exclamation')}${esc(modelName(curModel()))} can’t see images`));
+}
+
+// Files the agent may upload, per chat: in memory, in tools.js, and stored apart
+// from the chat ("userFiles:<id>") so the chat's own saves stay small.
+const userFilesKey = (id) => 'userFiles:' + id;
+function useUserFiles(files) {
+  chatUserFiles = files;
+  setUserFiles(files);
+  paintUserFiles();
+}
+function loadUserFiles(id) {
+  useUserFiles([]);
+  if (!id) return;
+  chrome.storage.local.get(userFilesKey(id)).then((got) => {
+    const list = got[userFilesKey(id)];
+    if (chatId === id && Array.isArray(list)) useUserFiles(list.filter((f) => f?.name && typeof f.data === 'string'));
+  }).catch(() => {});
+}
+function saveUserFiles() {
+  if (!chatId) return;
+  const k = userFilesKey(chatId);
+  (chatUserFiles.length ? chrome.storage.local.set({ [k]: chatUserFiles }) : chrome.storage.local.remove(k)).catch(() => {});
+}
+const fileBase64 = (file) => new Promise((res, rej) => {
+  const r = new FileReader();
+  r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, ''));
+  r.onerror = () => rej(r.error);
+  r.readAsDataURL(file);
+});
+async function addUserFiles(files) {
+  const errs = [], done = [];
+  let next = [...chatUserFiles];
+  for (const file of files) {
+    const r = validateUserFile({ name: file.name, type: file.type, size: file.size }, next);
+    if (r.error) { errs.push(r.error); continue; }
+    try {
+      const data = await fileBase64(file);
+      next = [...next.filter((f) => f.name.toLowerCase() !== r.entry.name.toLowerCase()), { ...r.entry, data }];
+      done.push(r.entry.name);
+    } catch { errs.push(`Couldn’t read “${r.entry.name}”.`); }
+  }
+  if (done.length) {
+    useUserFiles(next);
+    saveUserFiles();
+    toast(done.length === 1 ? `${done[0]} can be uploaded by the agent` : `${done.length} files can be uploaded by the agent`, 2400);
+  }
+  if (errs.length) toast(errs[0], 3000);
+}
+// Pills next to the context files: what the agent can upload in this chat.
+function paintUserFiles() {
+  const box = $('#files');
+  if (!box) return;
+  box.querySelectorAll('.ufile').forEach((p) => p.remove());
+  for (const f of chatUserFiles) {
+    const pill = el('div', 'rule file ufile', `${fa('file-arrow-up')}<span></span><button type="button" aria-label="Remove this file" title="Remove">${fa('xmark')}</button>`);
+    pill.querySelector('span').textContent = f.name;
+    pill.title = `${f.name}: the agent can upload it (upload user_file)`;
+    pill.querySelector('button').onclick = () => { useUserFiles(chatUserFiles.filter((x) => x !== f)); saveUserFiles(); toast(`Removed ${f.name}`); };
+    box.appendChild(pill);
+  }
+  box.hidden = !box.children.length;
+  $('#attachBtn')?.classList.toggle('on', box.children.length > 0);
+}
+
+// The active tab's selected text, for the message (D7). Quiet on pages scripts can't reach.
+async function pageSelection(tab) {
+  if (tab?.id == null || NO_PAGE.test(tab.url || '')) return '';
+  const read = chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: () => {
+      const a = document.activeElement;
+      if (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|url|email|tel)$/i.test(a.type))) && a.selectionEnd > a.selectionStart) {
+        return a.value.slice(a.selectionStart, a.selectionEnd).slice(0, 4000);
+      }
+      return String(getSelection?.() || '').slice(0, 4000);
+    },
+  }).then((r) => String(r?.[0]?.result || '')).catch(() => '');
+  return Promise.race([read, new Promise((r) => setTimeout(() => r(''), 400))]);
+}
+
+// ── Drafts kept per chat (D6): storage "drafts", { [chatId or '']: text } ──
+let drafts = {};
+// draftFor: the chat the composer's text belongs to, taken when it changed (a
+// first message gives the chat its id before the debounced write lands).
+let draftDirty = false, draftT = 0, draftFor = null, draftsLoaded = false;
+const draftsReady = chrome.storage.local.get('drafts').then(({ drafts: d }) => { if (d && typeof d === 'object') drafts = { ...d, ...drafts }; }).catch(() => {}).finally(() => { draftsLoaded = true; });
+function writeDraft() {
+  clearTimeout(draftT);
+  if (!draftDirty) return;
+  draftDirty = false;
+  drafts = setDraft(drafts, draftFor, input.value);
+  // Not before the stored drafts are in, or they would be written over.
+  if (draftsLoaded) chrome.storage.local.set({ drafts }).catch(() => {});
+  else draftsReady.then(() => chrome.storage.local.set({ drafts }).catch(() => {}));
+}
+function draftChanged() {
+  draftDirty = true;
+  draftFor = chatId;
+  clearTimeout(draftT);
+  draftT = setTimeout(writeDraft, 500);
+}
+// Before switching chats: what was typed is kept for the chat it was typed in.
+const stashDraft = () => writeDraft();
+function restoreDraft() {
+  const id = chatId;
+  input.value = drafts[id || ''] || '';
+  autosize(); updateSend();
+  draftsReady.then(() => {
+    if (chatId === id && !draftDirty && !input.value && drafts[id || '']) { input.value = drafts[id || '']; autosize(); updateSend(); }
+  });
+}
+// The panel closing mid-typing.
+addEventListener('pagehide', writeDraft);
+// A chat that is deleted takes its draft and its files with it.
+function forgetChatExtras(ids) {
+  let changed = false;
+  for (const id of ids) if (id in drafts) { delete drafts[id]; changed = true; }
+  if (changed) chrome.storage.local.set({ drafts }).catch(() => {});
+  chrome.storage.local.remove(ids.map(userFilesKey)).catch(() => {});
+}
+
+// ── Edit and resend, Run again (D4) ──
+// editing: the stored message the next send replaces (with everything after it).
+let editing = null;
+function startEdit(msg) {
+  if (running || starting) { toast('Wait for the run to finish, or stop it'); return; }
+  if (!messages.includes(msg)) return;
+  editing = msg;
+  input.value = msg._display ?? '';
+  // Its images come back too, to keep or remove.
+  const at = messages.indexOf(msg);
+  const imgs = messages[at + 1]?._userImg ? userImages(messages[at + 1]) : [];
+  pendingImages = imgs.map((i) => ({ ...i, w: 0, h: 0 }));
+  paintThumbs();
+  $('#editing').hidden = false;
+  thread.querySelectorAll('.msg-user.editing').forEach((b) => b.classList.remove('editing'));
+  [...thread.querySelectorAll('.msg-user')].find((b) => b._msg === msg)?.classList.add('editing');
+  autosize(); updateSend(); draftChanged();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+function endEdit() {
+  editing = null;
+  const bar = $('#editing');
+  if (bar) bar.hidden = true;
+  thread?.querySelectorAll('.msg-user.editing').forEach((b) => b.classList.remove('editing'));
+}
+$('#editCancel').onclick = () => { endEdit(); input.value = ''; pendingImages = []; paintThumbs(); autosize(); updateSend(); draftChanged(); input.focus(); };
+function runAgain(msg) {
+  if (running || starting) { toast('Wait for the run to finish, or stop it'); return; }
+  if (!messages.includes(msg)) return;
+  const at = messages.indexOf(msg);
+  const images = messages[at + 1]?._userImg ? userImages(messages[at + 1]) : [];
+  send(msg._display ?? '', { images, cut: msg });
+}
+// Drops `msg` and everything after it, and redraws the chat. False when it is gone.
+function cutChat(msg) {
+  const at = messages.indexOf(msg);
+  if (at < 0) { toast('That message is no longer in this chat'); return false; }
+  messages = messages.slice(0, at);
+  // The checklist and the prompt-cache shape are rebuilt from what is left.
+  sentShape = null;
+  restoreChecklist(messages);
+  paintPlan();
+  resumable = false;
+  log('cut', { at, kept: messages.length });
+  replay();
+  return true;
+}
+
+// ── Saved prompts (D3): storage "savedPrompts", prompts.js ──
+let savedPrompts = [];
+const BUILTIN_NAMES = SLASH_COMMANDS.map((c) => c.id);
+const saveSavedPrompts = () => chrome.storage.local.set({ savedPrompts }).catch(() => {});
+chrome.storage.local.get('savedPrompts').then(({ savedPrompts: p }) => { if (Array.isArray(p)) savedPrompts = p.filter((x) => x?.name && typeof x.text === 'string'); }).catch(() => {});
+const savedSlash = (q) => matchPrompts(savedPrompts, q);
+// While a saved prompt's slots are being filled, Tab moves between them and a send with one left asks once.
+const promptFill = { on: false, warned: false };
+function usePrompt(p) {
+  input.value = p.text;
+  autosize(); updateSend(); draftChanged();
+  input.focus();
+  promptFill.on = promptParams(p.text).length > 0;
+  promptFill.warned = false;
+  if (!promptFill.on || !selectSlot(0)) input.setSelectionRange(input.value.length, input.value.length);
+}
+function selectSlot(from) {
+  const s = nextSlot(input.value, from);
+  if (!s) { promptFill.on = false; return false; }
+  input.setSelectionRange(s.start, s.end);
+  return true;
+}
+function slotsWarn(v) {
+  if (!promptFill.on) return false;
+  const s = nextSlot(v, 0);
+  if (!s || promptFill.warned) { promptFill.on = false; return false; }
+  promptFill.warned = true;
+  input.focus();
+  input.setSelectionRange(s.start, s.end);
+  toast(`Fill in {${s.name}} first (Tab moves between them). Send again to send it as it is.`, 3200);
+  return true;
+}
+let promptEditId = null;
+function paintPrompts() {
+  const box = $('#promptList');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const p of savedPrompts) {
+    const row = el('div', 'mem prompt-row', `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div></div>
+      <button type="button" class="mem-del" title="Edit prompt" aria-label="Edit prompt">${fa('pen')}</button>
+      <button type="button" class="mem-del" title="Delete prompt" aria-label="Delete prompt">${fa('trash-can')}</button>`);
+    row.querySelector('.mem-sites').textContent = '/' + p.name;
+    row.querySelector('.mem-text').textContent = p.text;
+    const [edit, del] = row.querySelectorAll('.mem-del');
+    edit.onclick = () => {
+      promptEditId = p.id;
+      $('#promptName').value = p.name; $('#promptText').value = p.text;
+      $('#promptSave').textContent = 'Save changes'; $('#promptCancel').hidden = false;
+      $('#promptText').focus();
+    };
+    del.onclick = () => {
+      savedPrompts = savedPrompts.filter((x) => x !== p);
+      if (promptEditId === p.id) resetPromptForm();
+      saveSavedPrompts(); paintPrompts(); toast(`Deleted /${p.name}`);
+    };
+    box.appendChild(row);
+  }
+  $('#promptCount').textContent = savedPrompts.length ? `${savedPrompts.length}/${PROMPT_MAX}` : '';
+  $('#promptExport').disabled = !savedPrompts.length;
+}
+function resetPromptForm() {
+  promptEditId = null;
+  $('#promptName').value = ''; $('#promptText').value = '';
+  $('#promptSave').textContent = 'Save prompt'; $('#promptCancel').hidden = true;
+  $('#promptErr').hidden = true;
+}
+$('#promptCancel').onclick = resetPromptForm;
+$('#promptForm').onsubmit = (e) => {
+  e.preventDefault();
+  const r = validatePrompt({ name: $('#promptName').value, text: $('#promptText').value }, savedPrompts, { builtins: BUILTIN_NAMES, id: promptEditId });
+  const err = $('#promptErr');
+  err.textContent = r.error || ''; err.hidden = !r.error;
+  if (r.error) return;
+  if (promptEditId) savedPrompts = savedPrompts.map((p) => (p.id === promptEditId ? { ...p, ...r.entry, updated: Date.now() } : p));
+  else savedPrompts = [...savedPrompts, { id: newId(), ...r.entry, created: Date.now() }];
+  saveSavedPrompts();
+  toast(promptEditId ? `Saved /${r.entry.name}` : `Saved: type /${r.entry.name} to use it`);
+  resetPromptForm();
+  paintPrompts();
+};
+// One file input for the JSON imports (saved prompts, backups); `onJson` says which.
+const jsonFile = $('#jsonFile');
+let onJson = null;
+function pickJson(fn) { onJson = fn; jsonFile.value = ''; jsonFile.click(); }
+jsonFile.onchange = async () => {
+  const f = jsonFile.files?.[0];
+  if (!f || !onJson) return;
+  let data;
+  try { data = JSON.parse(await f.text()); } catch { toast('That file isn’t valid JSON', 2600); return; }
+  onJson(data, f);
+};
+function downloadText(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = el('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+const stampNow = () => new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-');
+$('#promptExport').onclick = () => download(`tuffagent-prompts-${stampNow()}.json`, exportPrompts(savedPrompts));
+$('#promptImport').onclick = () => pickJson((data) => {
+  const r = importPrompts(data, savedPrompts, { builtins: BUILTIN_NAMES, newId });
+  const err = $('#promptErr');
+  err.textContent = r.error || ''; err.hidden = !r.error;
+  if (r.error) return;
+  savedPrompts = r.prompts;
+  saveSavedPrompts(); paintPrompts();
+  toast([r.added && `${r.added} added`, r.replaced && `${r.replaced} replaced`, r.skipped && `${r.skipped} skipped`].filter(Boolean).join(', ') || 'Nothing to import', 2600);
+});
+
+// ── Right-click "Ask TuffAgent about…" (D2): background.js leaves it in storage.session ──
+async function takeHandoff(h) {
+  if (!freshHandoff(h, agent.windowId)) return;
+  chrome.storage.session?.remove('handoff').catch(() => {});
+  const text = handoffText(h);
+  const cur = input.value.trim();
+  input.value = cur ? `${text}${cur}` : text;
+  autosize(); updateSend(); draftChanged();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  announce('Added to the message. Say what you want to know, then send.');
+}
+chrome.storage.onChanged?.addListener((ch, area) => { if (area === 'session' && ch.handoff?.newValue) takeHandoff(ch.handoff.newValue); });
+const checkHandoff = () => chrome.storage.session?.get('handoff').then(({ handoff }) => takeHandoff(handoff)).catch(() => {});
+
+// ── Settings › Data › Backup (D10): backup.js. Keys never go in or out. ──
+let backupPending = null;
+function askBackup(text, { yes = 'Replace', keys = false } = {}, fn) {
+  backupPending = fn;
+  $('#backupAskText').textContent = text;
+  $('#backupYes').textContent = yes;
+  $('#resetKeysRow').hidden = !keys;
+  $('#resetKeys').checked = false;
+  $('#backupErr').hidden = true;
+  $('#backupAsk').hidden = false;
+  $('#backupNo').focus();
+}
+const closeBackupAsk = () => { backupPending = null; $('#backupAsk').hidden = true; };
+$('#backupNo').onclick = closeBackupAsk;
+$('#backupYes').onclick = async () => { const fn = backupPending; closeBackupAsk(); await fn?.(); };
+function backupError(text) { const e = $('#backupErr'); e.textContent = text; e.hidden = !text; }
+// Everything the panel shows from settings, after they change underneath it.
+function repaintAll() {
+  paintTheme(); paintDensity(); paintLoader(); paintModel();
+  setMode(S.mode, { silent: true });
+  if (document.querySelector('#settings.show')) openSettings();
+}
+$('#backupExport').onclick = async () => {
+  await draftsReady;
+  download(`tuffagent-backup-${stampNow()}.json`, makeBackup({ settings: S, memory, savedPrompts, contextFiles }, { version: VERSION }));
+  toast('Backup exported (no keys in it)');
+};
+$('#backupImport').onclick = () => pickJson((data) => {
+  const b = readBackup(data, DEFAULTS);
+  if (b.error) { backupError(b.error); return; }
+  const parts = [b.settings && 'settings', b.memory && `${b.memory.length} site note${b.memory.length === 1 ? '' : 's'}`,
+    b.savedPrompts && `${b.savedPrompts.length} saved prompt${b.savedPrompts.length === 1 ? '' : 's'}`,
+    b.contextFiles && `${b.contextFiles.length} file${b.contextFiles.length === 1 ? '' : 's'}`].filter(Boolean);
+  if (!parts.length) { backupError('That backup is empty.'); return; }
+  const from = b.exportedAt ? ` from ${new Date(b.exportedAt).toLocaleDateString()}` : '';
+  askBackup(`Replace your ${parts.join(', ')} with the backup${from}? Provider keys stay as they are.`, {}, async () => {
+    if (running) await halt();
+    if (b.settings) { S = importSettings(S, b.settings, DEFAULTS); save(); }
+    if (b.memory) { memory = b.memory.map((m) => ({ ...m, id: m.id || newId() })); saveMemory(); }
+    if (b.savedPrompts) { savedPrompts = b.savedPrompts.map((p) => ({ ...p, id: p.id || newId() })); saveSavedPrompts(); }
+    if (b.contextFiles) {
+      contextFiles = b.contextFiles.map((f) => ({ ...f, id: f.id || newId(), chars: f.content.length }));
+      saveContextFiles();
+    }
+    repaintAll();
+    paintMemory(); paintFiles(); paintPrompts();
+    toast('Backup imported');
+  });
+});
+$('#settingsReset').onclick = () => askBackup('Put every setting back to its default? Site notes, saved prompts, files and chats are kept.', { yes: 'Reset', keys: true }, async () => {
+  if (running) await halt();
+  const keepKeys = !$('#resetKeys').checked;
+  S = resetSettings(S, DEFAULTS, { keepKeys });
+  save();
+  repaintAll();
+  toast(keepKeys ? 'Settings reset (keys kept)' : 'Settings reset and keys removed');
+  if (!anyConnected()) showOnboard();
+});
 
 // ── Expert consult ──
 function paintConsult() {
@@ -4005,6 +4649,8 @@ clearBtn.onclick = async () => {
   const { chats = [] } = await chrome.storage.local.get('chats');
   // Chats only: the prompt history (↑ in the composer) is kept, as the button says.
   await chrome.storage.local.remove(['chats', ...chats.map((c) => 'chat:' + c.id)]);
+  // With their drafts and the files picked for them.
+  forgetChatExtras(chats.map((c) => c.id));
   recall.i = -1;
   await newChat();
   paintStorage();
@@ -4136,4 +4782,6 @@ $('#obForm').onsubmit = async (e) => {
   if (!anyConnected()) showOnboard();
   else input.focus();
   updateSend();
+  // A right-click "Ask TuffAgent about…" that opened the panel (D2).
+  checkHandoff();
 })();

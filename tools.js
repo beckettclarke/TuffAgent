@@ -2997,7 +2997,8 @@ async function readBackground(a) {
   // Cookies go only to sites open in this window or opened by this run; a page
   // read for the first time is read signed out.
   const known = new Set(runSites);
-  for (const t of (await chrome.tabs.query(agent.windowId != null ? { windowId: agent.windowId } : {}).catch(() => null)) || []) {
+  const open = await Promise.resolve().then(() => chrome.tabs.query(agent.windowId != null ? { windowId: agent.windowId } : {})).catch(() => null);
+  for (const t of Array.isArray(open) ? open : []) {
     try { known.add(siteOf(new URL(t.url).hostname)); } catch {}
   }
   return readUrls(a, {

@@ -224,5 +224,5 @@ test('schema and prompt: pages, page, alt; the scroll area is named', () => {
   assert.ok(props('gdocs_read').format.enum.includes('pages'));
   assert.ok(props('gdocs_read').page && props('gdocs_select').page && props('gdocs_image').alt);
   assert.match(gdocs.prompt, /gdocs_read format "pages", not screenshots/);
-  assert.match(gdocs.prompt, /"Document pages" is the document/);
+  assert.match(gdocs.prompt, /The "Document pages" scroll area is the document/);
 });
