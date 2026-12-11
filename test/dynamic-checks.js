@@ -119,7 +119,7 @@ window.runDynamicChecks = async (only = '') => {
         const s2 = await snap();
         const ok = has(s2, 'Vault balance: $1,204.50', 'button "Withdraw funds"');
         if (ok !== true) return ok;
-        const p = T.point({ target: 'Withdraw funds' });
+        const p = await T.point({ target: 'Withdraw funds' });
         T.changes();
         await T.click({ target: 'Withdraw funds' });
         return st.withdrawn === 1 && Number.isFinite(p.x) ? has(T.text(), 'Vault balance') : fail(`withdrawn=${st.withdrawn}`);
@@ -266,7 +266,7 @@ window.runDynamicChecks = async (only = '') => {
       const b = [...document.querySelectorAll('#scene button')].find((x) => x.dataset.n === 'Dark theme');
       scrollTo(0, b.getBoundingClientRect().top + scrollY - (innerHeight - 30));
       await sleep(30);
-      const p = T.point({ target: 'Enable dark theme' });
+      const p = await T.point({ target: 'Enable dark theme' });
       T.changes();
       return (!p.covered && hitAt(p) === b) || fail(JSON.stringify(p));
     });
@@ -282,7 +282,7 @@ window.runDynamicChecks = async (only = '') => {
       return eq(st.chosen, ['s:Student']);
     });
     await check('carousel: the point for a trusted click on a far slide is on that slide', async () => {
-      const p = T.point({ target: 'Choose Lifetime' });
+      const p = await T.point({ target: 'Choose Lifetime' });
       T.changes();
       return hitAt(p)?.dataset?.p === 's:Lifetime' && !p.covered || fail(JSON.stringify(p));
     });
@@ -299,7 +299,7 @@ window.runDynamicChecks = async (only = '') => {
       return eq(st.archived, [45]);
     });
     await check('nested scrollers: the point for a trusted click is on the row', async () => {
-      const p = T.point({ target: 'Archive entry 12' });
+      const p = await T.point({ target: 'Archive entry 12' });
       T.changes();
       return hitAt(p)?.dataset?.i === '12' && !p.covered || fail(JSON.stringify(p));
     });
@@ -372,7 +372,7 @@ window.runDynamicChecks = async (only = '') => {
       if (ok !== true) return ok;
       await T.click({ target: 'Contents button' });
       await T.click({ ref: ref(s, 'Contents link tile') });
-      const p = T.point({ target: 'Contents button' });
+      const p = await T.point({ target: 'Contents button' });
       T.changes();
       return st.clicks.includes('dcbtn') && st.clicks.includes('dclink') && p.x > 5 && p.y > 5 || fail(`${st.clicks} ${JSON.stringify(p)}`);
     });
@@ -399,9 +399,9 @@ window.runDynamicChecks = async (only = '') => {
       return eq(st.alerts, true);
     });
     await check('transform and zoom: controls in scaled, rotated and zoomed containers are hit where they are drawn', async () => {
-      const a = T.point({ target: 'Scaled action' }); T.changes();
+      const a = await T.point({ target: 'Scaled action' }); T.changes();
       const onA = hitAt(a)?.dataset?.c;
-      const b = T.point({ target: 'Zoomed action' }); T.changes();
+      const b = await T.point({ target: 'Zoomed action' }); T.changes();
       if (onA !== 'scaled' || hitAt(b)?.dataset?.c !== 'zoomed') return fail(`${onA} ${JSON.stringify(a)} ${JSON.stringify(b)}`);
       await T.click({ target: 'Scaled action' }); await T.click({ target: 'Zoomed action' });
       return st.clicks.includes('scaled') && st.clicks.includes('zoomed') || fail(st.clicks);
@@ -430,7 +430,7 @@ window.runDynamicChecks = async (only = '') => {
     await check('naming: clicking a card does not press the button that sits at its centre', async () => {
       const r = ref(s, 'Winter jacket');
       if (!r) return fail('no card ref:\n' + s);
-      const p = T.point({ ref: r }); T.changes();
+      const p = await T.point({ ref: r }); T.changes();
       await T.click({ ref: r });
       return st.fav === 0 && st.opened.includes('Winter jacket') && !hitAt(p)?.closest?.('.fav') || fail(`fav=${st.fav} opened=${st.opened} ${JSON.stringify(p)}`);
     });

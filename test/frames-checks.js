@@ -113,7 +113,7 @@ window.runFrameChecks = async () => {
     return (await callIn(form, '__eval', 'document.getElementById("save").textContent')) === 'Saved' ? has(r, `Clicked [${saveRef}] button "Save details"`) : { pass: false, detail: r };
   });
   await check('frame: the page does not know a frame\'s ref (and the frame does not know the page\'s)', async () => {
-    const mine = (() => { try { T.point({ ref: saveRef }); return 'resolved'; } catch (e) { return e.message; } })();
+    const mine = await (async () => { try { await T.point({ ref: saveRef }); return 'resolved'; } catch (e) { return e.message; } })();
     const theirs = await callIn(form, 'point', { ref: 'e1' }).then(() => 'resolved', (e) => e.message);
     return has(mine + '\n' + theirs, `Ref ${saveRef} is stale or unknown`, 'Ref e1 is stale or unknown');
   });
@@ -193,15 +193,15 @@ window.runFrameChecks = async () => {
     return { x, y, w: d.width, h: d.height };
   };
   await check('same-origin nested frames: the inner frame\'s control is in the snapshot', () => has(snap, 'Outer text', 'button "Deep button"'));
-  await check('same-origin nested frames: a point aimed at the control is on the control', () => {
+  await check('same-origin nested frames: a point aimed at the control is on the control', async () => {
     outer.scrollIntoView({ block: 'center' });
-    const p = T.point({ target: 'Deep button' }), r = trueRect();
+    const p = await T.point({ target: 'Deep button' }), r = trueRect();
     const inside = p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
     return inside && !p.covered ? true : { pass: false, detail: `point (${p.x}, ${p.y}) covered=${p.covered}; the button is at ${JSON.stringify(r)}` };
   });
-  await check('same-origin nested frames: a window point on the control resolves to it', () => {
+  await check('same-origin nested frames: a window point on the control resolves to it', async () => {
     const r = trueRect();
-    const d = T.point({ x: Math.round(r.x + r.w / 2), y: Math.round(r.y + r.h / 2) }).desc;
+    const d = (await T.point({ x: Math.round(r.x + r.w / 2), y: Math.round(r.y + r.h / 2) })).desc;
     return has(d, 'button "Deep button"');
   });
   await check('same-origin nested frames: click by label', async () => {

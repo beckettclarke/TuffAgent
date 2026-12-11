@@ -63,13 +63,13 @@ window.runToolspeedChecks = async () => {
       if (refs.length !== 2) return { pass: false, detail: s };
       const rerender = () => rows.forEach((li) => { const b = li.querySelector('button'); b.replaceWith(b.cloneNode(true)); });
       rerender();
-      const p = T.point({ ref: refs[1] });
+      const p = await T.point({ ref: refs[1] });
       if (document.elementFromPoint(p.x, p.y) !== rows[1].querySelector('button')) return { pass: false, detail: `second row's button not found again: ${p.desc}` };
       // Same spot, same name, but the row now holds another record: that is another row.
       // (One cell changing in place is the same row: dynamic-checks.js, sameRow in content.js.)
       rows[0].innerHTML = '<button>Rm</button> Invoice 77 for another customer <b>zulus</b> paid in full';
       rerender();
-      try { T.point({ ref: refs[0] }); return { pass: false, detail: 'a button in a row whose text changed was taken for the old one' }; }
+      try { await T.point({ ref: refs[0] }); return { pass: false, detail: 'a button in a row whose text changed was taken for the old one' }; }
       catch (e) { return has(e.message, 'stale'); }
     } finally { clear(); }
   });
@@ -82,7 +82,7 @@ window.runToolspeedChecks = async () => {
       const ref = /\[(e\d+)\] button "Rm"/.exec(s)[1];
       rows[0].querySelector('i').textContent = 'changed far along';
       rows.forEach((li) => { const b = li.querySelector('button'); b.replaceWith(b.cloneNode(true)); });
-      const p = T.point({ ref });
+      const p = await T.point({ ref });
       return document.elementFromPoint(p.x, p.y) === rows[0].querySelector('button') || { pass: false, detail: p.desc };
     } finally { clear(); }
   });
@@ -107,7 +107,7 @@ window.runToolspeedChecks = async () => {
       // The shadow root's stray label is page text there (it is shown); it must not name the page's #f1.
       if (/textbox "Not the page/.test(snap) || !snap.includes('textbox "Field 1"')) return { pass: false, detail: 'a label in a shadow root named a control of the page' };
       // Outside a walk (one control aimed at) the browser's own lookup still answers.
-      return has(found, 'textbox "Field 37"') === true && has(T.point({ target: 'Field 12' }).desc, 'textbox "Field 12"');
+      return has(found, 'textbox "Field 37"') === true && has((await T.point({ target: 'Field 12' })).desc, 'textbox "Field 12"');
     } finally { clear(); }
   });
   await check('screenshot legend: names come from labels, and the tags are still drawn', async () => {

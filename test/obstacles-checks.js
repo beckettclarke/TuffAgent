@@ -69,7 +69,7 @@ window.runObstacleChecks = async (only = '') => {
   await check('covered: a modal over the target is named with its close button, and nothing is clicked', async () => {
     mount(NEWSLETTER, nlHandlers);
     const before = clicks.buy;
-    const p = T.point({ target: 'Add to cart' });
+    const p = await T.point({ target: 'Add to cart' });
     if (!p.covered || !p.block) return fail(p);
     const err = await T.click({ target: 'Add to cart' }).then(() => null, (e) => e.message);
     if (clicks.buy !== before) return fail('the button under the modal was clicked');
@@ -114,14 +114,14 @@ window.runObstacleChecks = async (only = '') => {
   await check('covered: a bar over part of the page does not block; the click goes through with the bar and its close button named', async () => {
     mount('<div class="bar-bottom" id="promoBar">Free shipping this week. <button id="barX" aria-label="Close">×</button></div>');
     const before = clicks.footer;
-    const p = T.point({ target: 'Footer help' });
+    const p = await T.point({ target: 'Footer help' });
     if (!p.covered || p.block) return fail(p);
     const r = await T.click({ target: 'Footer help' });
     return clicks.footer === before + 1 ? has(r, /warning: covered by \[e\d+\] div "Free shipping this week/, /\[e\d+\] button "Close" closes it/, 'sent the click to the element itself') : fail(r);
   });
   await check('covered: an empty see-through layer (a click-catcher) does not block', async () => {
     mount('<div style="position:fixed; inset:0; z-index:50"></div>');
-    const p = T.point({ target: 'Add to cart' });
+    const p = await T.point({ target: 'Add to cart' });
     return (p.covered && !p.block) || fail(p);
   });
   await check('covered: the sticky header over a target does not block', async () => {
@@ -129,7 +129,7 @@ window.runObstacleChecks = async (only = '') => {
     document.querySelector('main').prepend(box);
     const b = $('#go'), r0 = b.getBoundingClientRect();
     b.style.cssText = 'position:fixed; top:8px; left:300px; z-index:1';
-    const p = T.point({ selector: '#go' });
+    const p = await T.point({ selector: '#go' });
     b.style.cssText = '';
     box.remove();
     return (p.block === '' && r0.width > 0) || fail(p);
@@ -139,7 +139,7 @@ window.runObstacleChecks = async (only = '') => {
     await sleep(60);
     // Aim under the frame itself (the container around it is a backdrop).
     $('#buy').style.cssText = 'position:fixed; left:30%; top:35%; z-index:1';
-    const p = T.point({ target: 'Add to cart' });
+    const p = await T.point({ target: 'Add to cart' });
     $('#buy').style.cssText = '';
     return has(p.block || JSON.stringify(p), 'is covered by', 'frame from another site', 'screenshot');
   });
@@ -184,23 +184,23 @@ window.runObstacleChecks = async (only = '') => {
 
   await check('landing: a press that goes to another element is reported with that element', async () => {
     const box = mount('<div id="tip" style="position:fixed; left:0; top:0; width:10px; height:10px"><button id="sub">Subscribe</button></div>');
-    T.point({ target: 'Next page', arm: true });
+    await T.point({ target: 'Next page', arm: true });
     // What a real press at that point would do had the tooltip come up under the mouse.
     box.querySelector('#sub').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
     const r = T.changes();
     return has(r, /^ — but the click landed on \[e\d+\] button "Subscribe"/, 'instead', 'took the click');
   });
   await check('landing: a press on the target, or inside it, reports nothing', async () => {
-    T.point({ target: 'Next page', arm: true });
+    await T.point({ target: 'Next page', arm: true });
     $('#next').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     const a = T.changes();
-    T.point({ target: 'Next page', arm: true });
+    await T.point({ target: 'Next page', arm: true });
     const b = T.changes(); // no press seen (the page navigated, or the event was swallowed): no verdict
     return (a === '' && b === '') || fail(JSON.stringify([a, b]));
   });
   await check('landing: a target that was re-rendered under the mouse is not called a miss', async () => {
     const box = mount('<button id="rr">Reload list</button>');
-    T.point({ selector: '#rr', arm: true });
+    await T.point({ selector: '#rr', arm: true });
     box.innerHTML = '<button id="rr">Reload list</button>';
     box.querySelector('#rr').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     const r = T.changes();

@@ -50,31 +50,31 @@ window.runChecks = async () => {
     return has(s, 'not shown');
   });
 
-  await check('target: label with near picks the right row', () => {
-    const p = T.point({ target: 'Delete', near: 'Bob' });
+  await check('target: label with near picks the right row', async () => {
+    const p = await T.point({ target: 'Delete', near: 'Bob' });
     const el = document.elementFromPoint(p.x, p.y);
     return el?.dataset.row === 'bob' || { pass: false, detail: p.desc };
   });
-  await check('target: ambiguous label says so', () => has(T.point({ target: 'Delete' }).desc, '3 matches'));
-  await check('target: nth picks in page order', () => {
-    const p = T.point({ target: 'Delete', nth: 3 });
+  await check('target: ambiguous label says so', async () => has((await T.point({ target: 'Delete' })).desc, '3 matches'));
+  await check('target: nth picks in page order', async () => {
+    const p = await T.point({ target: 'Delete', nth: 3 });
     return document.elementFromPoint(p.x, p.y)?.dataset.row === 'carol' || { pass: false, detail: p.desc };
   });
-  await check('target: a label passed as ref still works', () => has(T.point({ ref: 'Load results' }).desc, 'button "Load results"'));
-  await check('target: unknown label suggests close matches', () => {
-    try { T.point({ target: 'Load resuls now' }); return { pass: false, detail: 'no error' }; }
+  await check('target: a label passed as ref still works', async () => has((await T.point({ ref: 'Load results' })).desc, 'button "Load results"'));
+  await check('target: unknown label suggests close matches', async () => {
+    try { await T.point({ target: 'Load resuls now' }); return { pass: false, detail: 'no error' }; }
     catch (e) { return has(e.message, 'Nothing visible is labeled'); }
   });
 
-  await check('target: several partial matches are refused', () => {
-    try { return { pass: false, detail: T.point({ target: 'Save' }).desc }; }
+  await check('target: several partial matches are refused', async () => {
+    try { return { pass: false, detail: (await T.point({ target: 'Save' })).desc }; }
     catch (e) { return has(e.message, 'Nothing is labeled exactly "Save"', 'Save draft'); }
   });
-  await check('target: a risky partial match is not clicked', () => {
-    try { return { pass: false, detail: T.point({ target: 'Position' }).desc }; }
+  await check('target: a risky partial match is not clicked', async () => {
+    try { return { pass: false, detail: (await T.point({ target: 'Position' })).desc }; }
     catch (e) { return has(e.message, 'Lock position and appearance', 'not clicked'); }
   });
-  await check('target: a lone safe partial match says what it used', () => has(T.point({ target: 'Red T-shirt' }).desc, 'used partial match'));
+  await check('target: a lone safe partial match says what it used', async () => has((await T.point({ target: 'Red T-shirt' })).desc, 'used partial match'));
   await check('menu: strict label refuses a loose match', () => {
     $('#strict').scrollIntoView({ block: 'center' });
     try { return { pass: false, detail: T.menuFind({ label: 'Save', strict: true }).desc }; }
@@ -106,13 +106,13 @@ window.runChecks = async () => {
     const res = await T.click({ x: Math.round(r.right + 6), y: Math.round(r.top + r.height / 2) });
     return $('#tinyCount').textContent === '1' ? has(res, 'snapped') : { pass: false, detail: res };
   });
-  await check('click: partly covered button gets an uncovered spot', () => {
+  await check('click: partly covered button gets an uncovered spot', async () => {
     $('#half').style.bottom = '50px';
-    const p = T.point({ target: 'Half covered' });
+    const p = await T.point({ target: 'Half covered' });
     return (!p.covered && document.elementFromPoint(p.x, p.y) === $('#half')) || { pass: false, detail: JSON.stringify(p) };
   });
-  await check('click: fully covered button is flagged', () => {
-    const p = T.point({ target: 'Fully covered' });
+  await check('click: fully covered button is flagged', async () => {
+    const p = await T.point({ target: 'Fully covered' });
     return (p.covered && /covered by/.test(p.desc)) || { pass: false, detail: JSON.stringify(p) };
   });
 
@@ -148,7 +148,7 @@ window.runChecks = async () => {
     try { await T.type({ target: 'Products', text: 'x' }); return { pass: false, detail: 'typed somewhere' }; }
     catch (e) { return has(e.message, 'is not a text field'); }
   });
-  await check('target: the label beats a container that mentions it', () => has(T.point({ target: 'Arrival' }).desc, 'textbox "Arrival"'));
+  await check('target: the label beats a container that mentions it', async () => has((await T.point({ target: 'Arrival' })).desc, 'textbox "Arrival"'));
   await check('prepField: combobox is flagged as suggesting', () => T.prepField({ target: 'City' }).suggest === true);
 
   await check('select_option by label', async () => {
@@ -204,17 +204,17 @@ window.runChecks = async () => {
     return order === 'Beta,Gamma,Alpha' ? has(r, 'moved', 'List order', 'Beta', 'Gamma', 'Alpha') : { pass: false, detail: order + '\n' + r };
   });
   await check('reorder: validates the full desired order and reports the measured result', async () => {
-    const ref = (name) => T.point({ target: name }).desc.match(/^\[(e\d+)\]/)?.[1];
-    const plan = T.reorderPlan({ order: [ref('Alpha'), ref('Beta'), ref('Gamma')] });
+    const ref = async (name) => (await T.point({ target: name })).desc.match(/^\[(e\d+)\]/)?.[1];
+    const plan = T.reorderPlan({ order: [await ref('Alpha'), await ref('Beta'), await ref('Gamma')] });
     if (plan.operations.length !== 1) return { pass: false, detail: JSON.stringify(plan) };
     await T.drag(plan.operations[0]);
     const order = [...document.querySelectorAll('#sortable li')].map((l) => l.textContent).join(',');
-    return order === 'Alpha,Beta,Gamma' ? has(T.reorderStatus(ref('Alpha')), 'Alpha', 'Beta', 'Gamma') : { pass: false, detail: order };
+    return order === 'Alpha,Beta,Gamma' ? has(T.reorderStatus(await ref('Alpha')), 'Alpha', 'Beta', 'Gamma') : { pass: false, detail: order };
   });
   await check('reorder: incomplete lists are refused before input', async () => {
-    const ref = (name) => T.point({ target: name }).desc.match(/^\[(e\d+)\]/)?.[1];
+    const ref = async (name) => (await T.point({ target: name })).desc.match(/^\[(e\d+)\]/)?.[1];
     const before = [...document.querySelectorAll('#sortable li')].map((l) => l.textContent).join(',');
-    try { T.reorderPlan({ order: [ref('Alpha'), ref('Beta')] }); return { pass: false, detail: 'no error' }; }
+    try { T.reorderPlan({ order: [await ref('Alpha'), await ref('Beta')] }); return { pass: false, detail: 'no error' }; }
     catch (e) { return [...document.querySelectorAll('#sortable li')].map((l) => l.textContent).join(',') === before ? has(e.message, 'every visible direct child') : { pass: false, detail: 'list changed' }; }
   });
   await check('drag: HTML5 drag-and-drop', async () => {
@@ -314,7 +314,7 @@ window.runChecks = async () => {
       const s = await T.snapshot({ mode: 'all', viewportOnly: true });
       const ok = has(s, '"Port A"', '"Enter email"');
       if (ok !== true) return ok;
-      return has(T.point({ target: 'Port A' }).desc, 'Port A');
+      return has((await T.point({ target: 'Port A' })).desc, 'Port A');
     } finally { scrollTo(0, y0); }
   });
   await check('svg: wiring a port adds a connector without moving it, and that counts as done', async () => {
@@ -336,7 +336,7 @@ window.runChecks = async () => {
   await check('canvas: x/y outside the named surface ref is refused before input', async () => {
     const r = $('#pad').getBoundingClientRect();
     pad.clear();
-    try { T.point({ selector: '#pad', x: Math.max(0, r.left - 40), y: Math.max(0, r.top - 40) }); return { pass: false, detail: 'no error' }; }
+    try { await T.point({ selector: '#pad', x: Math.max(0, r.left - 40), y: Math.max(0, r.top - 40) }); return { pass: false, detail: 'no error' }; }
     catch (e) { return pad.events.length === 0 ? has(e.message, 'outside', 'no input was sent') : { pass: false, detail: 'input fired' }; }
   });
   await check('canvas: riskOf with x/y on a surface ref looks under the point', async () => {
@@ -367,6 +367,8 @@ window.runChecks = async () => {
     } finally { box.remove(); }
   });
   await check('canvas: one pointer sequence per burst point and one aggregate settle', async () => {
+    // The approval checks above focus fields added at the end of the page, which scrolls the pad away.
+    $('#pad').scrollIntoView({ block: 'center' });
     const r = $('#pad').getBoundingClientRect();
     pad.clear();
     const started = performance.now();
@@ -445,10 +447,10 @@ window.runChecks = async () => {
     return has(r, 'On screen now', 'Footer fact');
   });
   await check('find: matches text blocks', () => has(T.find({ query: 'answer is 42' }), 'text "Footer fact'));
-  await check('target: chevrons stripped for exact match and prose ignored for partial match', () => {
-    const more = T.point({ target: 'More' });
+  await check('target: chevrons stripped for exact match and prose ignored for partial match', async () => {
+    const more = await T.point({ target: 'More' });
     if (!more.desc.includes('button "More ▾"') || more.desc.includes('partial match')) return { pass: false, detail: more.desc };
-    try { return { pass: false, detail: 'should not click prose: ' + T.point({ target: 'Preferences' }).desc }; }
+    try { return { pass: false, detail: 'should not click prose: ' + (await T.point({ target: 'Preferences' })).desc }; }
     catch (e) { return has(e.message, 'Nothing visible is labeled'); }
   });
   await check('hover: dispatches mouseenter on ancestor wrappers to open nested submenus', async () => {
@@ -571,16 +573,16 @@ window.runChecks = async () => {
       const s = await T.snapshot({ mode: 'all', viewportOnly: true, maxChars: 20000 });
       const ref = /\[(e\d+)\] button "Rm"/.exec(s)[1];
       rerender();
-      const p = T.point({ ref });
+      const p = await T.point({ ref });
       if (document.elementFromPoint(p.x, p.y) !== box.querySelector('button')) return { pass: false, detail: `not found at its spot: ${p.desc}` };
       // Alpha is the second row now: the ref means Alpha's button, not whatever sits where it was.
       box.prepend(box.children[1]);
       rerender();
-      const q = T.point({ ref });
+      const q = await T.point({ ref });
       if (document.elementFromPoint(q.x, q.y) !== box.children[1].querySelector('button')) return { pass: false, detail: `after a reorder the ref did not follow its row: ${q.desc}` };
       box.children[1].remove();
       rerender();
-      try { T.point({ ref }); return { pass: false, detail: 'the ref resolved to another row\'s button once its own row was gone' }; }
+      try { await T.point({ ref }); return { pass: false, detail: 'the ref resolved to another row\'s button once its own row was gone' }; }
       catch (e) { return has(e.message, 'stale'); }
     } finally { T.changes(); box.remove(); }
   });
