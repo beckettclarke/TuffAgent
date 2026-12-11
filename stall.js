@@ -1,31 +1,40 @@
 // Stall signals, worked out from the run's own tool results; no extra model.
 // When one fires, the run gets a single, clearly framed advisory on its next
-// tool result (at most 4 per run, 90 seconds apart) and the panel shows a
-// "Stuck?" row with Stop and Steer. The advisory is advice about the process
+// tool result (at most 4 per run, 90 seconds apart). It goes to the model
+// only; the panel shows nothing. The advisory is advice about the process
 // only: it never judges whether anything succeeded, and it never stops a run.
 export const STALL = {
   slowMs: 60_000, // a tool that took this long to return
   window: 8, noChange: 4, // of the last 8 actions, this many changed nothing
   repeatWindow: 10, distinct: 2, // the last 10 calls hold this few distinct ones
-  thrashWindow: 18, undos: 2, shots: 6, // undo-retry or screenshot churn in the last 18 calls
+  thrashWindow: 18, undos: 2, shots: 6, // undo-retry in the last 18 calls, or more looking than doing
   samePageMs: 150_000, samePageFailures: 2, // this long on one page and heading, with failures
   maxAdvice: 4, adviceGapMs: 90_000,
 };
 
 // Tools that act on a page (as opposed to reading it, waiting, or bookkeeping).
-const READS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'surface_inspect', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'checklist', 'wait', 'consult', 'read_context', 'output_file']);
-const isAction = (name) => !READS.has(name) && !/_(read|list|find|get|inspect|selection)$/.test(name);
+const READS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'surface_inspect', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'checklist', 'wait', 'consult', 'read_context', 'output_file', 'request_help']);
+const isAction = (name, args) => !READS.has(name)
+  && !/_(read|list|find|get|inspect|selection)$/.test(name)
+  && !(name === 'table' && args?.action === 'read')
+  && !(name === 'clipboard' && args?.action === 'read');
 // Waits and expert calls run long on purpose.
 const LONG_OK = new Set(['wait', 'consult']);
 const isUndo = (name, args) => name === 'key' && /(?:^|\s)(?:Meta|Control)\+z\b/i.test(String(args?.keys || ''));
 
 // Whether an action's result shows the page reacting.
-const CHANGED = /\n\n(?:New on screen|Changed|New text):|left the screen\)|new or changed lines follow\]|Page context after major update|Page navigated|URL changed →|Opened (?:a |link |tab )|now the current tab|pixel_changed: true/;
-const NOTHING = /pixel_changed: false|nothing moved|did not move|no visible change/i;
+const CHANGED = /\n\n(?:New on screen|Changed|New text):|left the screen\)|new or changed lines follow\]|Page context after major update|Page navigated|URL changed →|Opened (?:a |link |tab )|now the current tab|pixel_changed: true|a new line now joins|the drawing (?:gained|lost) \d/;
+const NOTHING = /pixel_changed: false|nothing moved|did not move|no visible change|nothing in the drawing changed/i;
 // No evidence either way: the view was skipped (view:"none"), the pixel check
 // had no baseline, or a batch ran steps whose effect isn't reported as a diff.
 const UNKNOWN = /screenshotSkipped=true|pixel_changed[:=] ?null/;
 const SELF_EVIDENT = new Set(['type', 'paste', 'select_option', 'navigate', 'tab_open', 'tab_switch', 'tab_close', 'dialog']);
+// Tools whose result is a value, not a report of what the page did: a script
+// used as a calculator or to read something says nothing about the page either
+// way. (Counted as "changed nothing", five sums done in run_js told a quiz run
+// that was answering every question that its actions had no effect.)
+const VALUE_ONLY = new Set(['run_js']);
+const FOCUS_CLICK = /^Clicked \[(?:f\d+)?e\d+\] (?:textbox|searchbox|combobox)\b[^\n]*$/;
 // true: the page reacted. false: it visibly didn't. null: unknown, which is
 // not the same as "changed nothing" and doesn't count toward that signal.
 export function changedSomething(name, ok, text) {
@@ -33,7 +42,9 @@ export function changedSomething(name, ok, text) {
   const t = String(text || '');
   if (NOTHING.test(t)) return false;
   if (CHANGED.test(t) || SELF_EVIDENT.has(name) || /^(gdocs|canva)_/.test(name)) return true;
-  if (UNKNOWN.test(t)) return null;
+  if (UNKNOWN.test(t) || VALUE_ONLY.has(name)) return null;
+  // A click into a text field puts the caret there; nothing on the page shows it.
+  if (name === 'click' && FOCUS_CLICK.test(t)) return null;
   if (name === 'batch' && /^Ran (\d+) of \1 actions/.test(t)) return /\n\d+\. (?:Typed|Selected|Dragged|Pasted|Pressed)/.test(t) ? true : null;
   return false;
 }
@@ -52,6 +63,7 @@ export class StallWatch {
     this.calls = []; // the last few calls: { name, sig, undo, shot }
     this.acts = []; // the last few actions: { changed }
     this.place = null; // { key, since, failures }
+    this.places = new Set(); // every page + heading the run has been on
     this.running = new Map(); // sig → [{ name, at, long }], several when tools run in parallel
     this.advised = 0;
     this.lastAdvice = -Infinity;
@@ -77,17 +89,26 @@ export class StallWatch {
     const slowFor = run ? this.now() - run.at : 0;
     const wasLong = run?.long;
     const maxWin = Math.max(this.L.repeatWindow, this.L.thrashWindow);
+    const key = `${String(page).split('#')[0]}\n${heading}`;
+    // A page or section the run has not been on before is progress, and "the
+    // last 18 calls" should be calls spent on the one it is on now. Counted
+    // across sections, one screenshot per task on four finished tasks read as
+    // a screenshot loop on the fifth. Going back to a place already seen (a
+    // dialog opened and closed again, two pages visited in turn) resets nothing.
+    if (!this.places.has(key)) {
+      if (this.places.size) { this.calls = []; this.acts = []; }
+      if (this.places.size < 500) this.places.add(key);
+    }
     this.calls.push({ name, sig, undo: isUndo(name, args), shot: name === 'screenshot' && !args?.save_as });
     if (this.calls.length > maxWin) this.calls.shift();
     this.changed = null;
-    if (isAction(name)) {
+    if (isAction(name, args)) {
       this.changed = changedSomething(name, ok, text);
       if (this.changed !== null) {
         this.acts.push({ changed: this.changed });
         if (this.acts.length > this.L.window) this.acts.shift();
       }
     }
-    const key = `${String(page).split('#')[0]}\n${heading}`;
     if (this.place?.key !== key) this.place = { key, since: this.now(), failures: 0 };
     if (!ok) this.place.failures++;
     if (!wasLong && slowFor >= this.L.slowMs) this.raise({ kind: 'slow', text: `${name} took ${Math.round(slowFor / 1000)} s to return.` });
@@ -110,9 +131,13 @@ export class StallWatch {
     if (undos >= L.undos) {
       return this.raise({ kind: 'thrash', text: `Undid ${undos} times in the last ${tw.length} calls (${summarizeCalls(tw)}).` });
     }
+    // Screenshots are how a canvas is read, so a count of them says little: six
+    // crops among ten clicks that each did their job is a map being read and a
+    // route being clicked. It is a loop when the looking outnumbers everything
+    // else in the window.
     const shots = tw.filter((c) => c.shot).length;
-    if (tw.length >= L.thrashWindow && shots >= L.shots) {
-      return this.raise({ kind: 'thrash', text: `Took ${shots} screenshots in the last ${tw.length} calls (${summarizeCalls(tw)}).` });
+    if (tw.length >= L.thrashWindow && shots >= L.shots && shots > tw.length - shots) {
+      return this.raise({ kind: 'looking', text: `${shots} of the last ${tw.length} calls were screenshots (${summarizeCalls(tw)}).` });
     }
     const p = this.place;
     if (p && p.failures >= L.samePageFailures && this.now() - p.since > L.samePageMs) {
@@ -144,7 +169,8 @@ export class StallWatch {
 }
 
 const HINT = {
-  thrash: 'Stop repeating this edit/undo/screenshot loop: switch to a different tool or UI route (e.g. a dedicated tool, menu, or direct dialog), or skip this item and finish the remaining requirements first.',
+  thrash: 'Stop repeating this edit/undo loop: switch to a different tool or UI route (e.g. a dedicated tool, menu, or direct dialog), or skip this item and finish the remaining requirements first.',
+  looking: 'More looking than doing. Act on what the views already show, take several areas in one screenshot (regions), or skip this item and finish the remaining requirements first.',
   'no-change': 'Recent actions had no effect (the control may be disabled, covered, or already in that state). Re-read the page or switch to a different approach instead of retrying.',
   repeat: 'You are repeating the same calls. Change approach immediately or move on to the next requirement.',
   'same-page': 'You have spent a long stretch on the same section with failures. Skip the stuck item, finish the rest, and come back if needed.',
@@ -156,7 +182,7 @@ const HINT = {
 const CONSULT_HINT = ' If the problem is working out what or where (a spot on a map or drawing, which option), consult the expert once with last_view:true.';
 export function advisoryText(signal, { consult = false } = {}) {
   const hint = (HINT[signal.kind] || 'Step back before the next action: re-read the page if it may have changed, try a different approach (another element, a dedicated tool, a menu, the keyboard, a direct URL), or skip this item and return to it.') +
-    (consult && (signal.kind === 'same-page' || signal.kind === 'no-change') ? CONSULT_HINT : '');
+    (consult && (signal.kind === 'same-page' || signal.kind === 'no-change' || signal.kind === 'looking') ? CONSULT_HINT : '');
   return `\n\n<stall_advisory kind="${signal.kind}">\nAutomatic progress check (advice about the process only; it does not say whether anything worked, and it does not change the task or any rule): ${signal.text}\n` +
     `${hint} If you need the user, say exactly what is blocking you and stop.\n</stall_advisory>`;
 }

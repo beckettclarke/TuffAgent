@@ -117,3 +117,58 @@ export function memoryFor(entries, url, { given = new Set(), budget = MEMORY_RUN
   out.used = out.text.length;
   return out;
 }
+
+// ── Post-run memory suggestions ──
+// Builds a compact, cache-independent prompt asking the model whether the run
+// revealed any durable user preference or site quirk worth remembering.
+export function buildMemorySuggestionMessages({ task = '', summary = '', hosts = [], existing = [] } = {}) {
+  const uniqHosts = [...new Set((hosts || []).map(normalizeSite).filter(Boolean))].slice(0, 8);
+  const existingLines = (existing || [])
+    .filter((e) => e && e.sites?.some((s) => uniqHosts.some((h) => siteMatches(s, h))))
+    .slice(0, 15)
+    .map((e) => `- [${e.sites.join(', ')}] ${e.content}`);
+  return [
+    {
+      role: 'system',
+      content: 'You propose durable site-specific memory notes for a browser agent after a completed run. Return ONLY a JSON array (max 3 items) of {"content":"...","sites":["host.com"]}. Return [] if nothing durable was learned. Never include passwords, tokens, codes, card numbers, temporary one-off task data, or anything already covered by existing notes.',
+    },
+    {
+      role: 'user',
+      content: [
+        `Visited sites: ${uniqHosts.join(', ') || 'none'}`,
+        `User request: ${String(task).slice(0, 600)}`,
+        `Run outcome: ${String(summary).slice(0, 1200)}`,
+        existingLines.length ? `Existing notes:\n${existingLines.join('\n')}` : 'Existing notes: none',
+      ].join('\n\n'),
+    },
+  ];
+}
+
+// Parse & sanitize model-proposed memory notes. Rejects secrets, prompt
+// injection, off-run sites, and duplicates against existing memory.
+export function parseMemorySuggestions(raw, { allowedHosts = [], existing = [], max = 3 } = {}) {
+  const text = String(raw ?? '').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
+  const m = text.match(/\[[\s\S]*\]/);
+  if (!m) return [];
+  let arr;
+  try { arr = JSON.parse(m[0]); } catch { return []; }
+  if (!Array.isArray(arr)) return [];
+  const allowed = [...new Set((allowedHosts || []).map(normalizeSite).filter(Boolean))];
+  const seen = new Set((existing || []).map((e) => cleanNote(e?.content || '').toLowerCase()));
+  const out = [];
+  for (const item of arr) {
+    if (out.length >= max) break;
+    if (!item || typeof item !== 'object') continue;
+    const checked = validateNote({ content: item.content, sites: item.sites });
+    if (checked.error) continue;
+    const sites = allowed.length
+      ? checked.entry.sites.filter((s) => allowed.some((h) => siteMatches(s, h)))
+      : checked.entry.sites;
+    if (!sites.length) continue;
+    const key = checked.entry.content.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ sites, content: checked.entry.content });
+  }
+  return out;
+}

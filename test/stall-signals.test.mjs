@@ -1,0 +1,83 @@
+// Stall signals against what three real runs did (the tool sequences below are
+// cut from their exports; no page text, only tool names and result shapes).
+// The watch tells the model, and shows the user a "Stuck?" row, at most four
+// times a run: a signal spent on a run that is going well is one a stuck run
+// later doesn't get.
+// Run with: node --test test/stall-signals.test.mjs (test/unit.mjs runs it too).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { StallWatch, changedSomething, advisoryText } from '../stall.js';
+
+const feed = (w, calls) => { let last = null; for (const [name, text = 'ok', args = {}] of calls) last = w.finish({ name, args: { ...args, n: Math.random() }, ok: true, text }) || last; return w.pending; };
+const shot = ['screenshot', 'Area screenshot of Page — view_id 3; 1024×720 image'];
+const blind = (name) => [name, `${name === 'drag' ? 'Dragged' : 'Clicked'} (396, 337) on [e547] canvas\nscreenshotSkipped=true; pixel_changed=null; application outcome unknown`];
+const seen = (name) => [name, `${name === 'drag' ? 'Dragged' : 'Clicked'} (676, 617) on [e547] canvas\n\nFresh view:\nScreenshot of Page — view_id 24`];
+
+test('reading a canvas is not a loop: six crops among ten clicks that did their job say nothing', () => {
+  // Gauntlet Hard, 1.19.1, 382 s in: a road map read in crops and a route clicked,
+  // every answer so far correct. It got "Stop repeating this edit/undo/screenshot loop".
+  const w = new StallWatch({ now: () => 0 });
+  const calls = [shot, shot, shot, shot, ['consult', 'Expert answered: …'], ...Array(8).fill(blind("click")), seen('click'), ['click', 'Clicked [e553] button "Submit"\n\nNew text:\n· Correct.'], ['consult', 'Expert answered: …'], shot, shot];
+  assert.equal(calls.length, 18);
+  assert.equal(feed(w, calls), null);
+});
+
+test('more looking than doing is the loop: ten screenshots for four drags', () => {
+  // The same run, 660 s in, on the curve it never matched.
+  const w = new StallWatch({ now: () => 0, consult: true });
+  const calls = [shot, shot, ['run_js', '{"P1":[640.5,502.8]}'], blind('drag'), seen('drag'), shot, shot, ['run_js', '{"P1":[589.2,530.2]}'], blind('drag'), seen('drag'), shot, shot, shot, shot, shot, ['batch', 'Ran 2 of 2 actions in order:\n1. Typed "59" into [e556]\n2. Clicked [e558]'], shot, shot];
+  assert.equal(calls.filter((c) => c === shot).length, 11);
+  const sig = feed(w, calls);
+  assert.equal(sig.kind, 'looking');
+  assert.match(sig.text, /^11 of the last 18 calls were screenshots \(screenshot ×11, drag ×4, run_js ×2, batch ×1\)\.$/);
+  const advice = w.advice();
+  assert.match(advice, /<stall_advisory kind="looking">/);
+  assert.match(advice, /More looking than doing\. Act on what the views already show, take several areas in one screenshot \(regions\), or skip this item/);
+  assert.match(advice, /consult the expert once with last_view:true/, 'with the expert on, where and what are its questions');
+  assert.doesNotMatch(advice, /undo|dedicated tool, menu, or direct dialog/, 'the editing advice does not fit a canvas');
+  assert.doesNotMatch(advisoryText({ kind: 'looking', text: 'x' }), /consult/);
+});
+
+test('an undo loop is still thrash, with the editing advice', () => {
+  const w = new StallWatch({ now: () => 0 });
+  const undo = ['key', 'Pressed Meta+z\n\nNew on screen:\n[e1] x', { keys: 'Meta+z' }];
+  const sig = feed(w, [['gdocs_format', 'Done'], undo, ['gdocs_format', 'Done'], undo]);
+  assert.equal(sig.kind, 'thrash');
+  assert.match(w.advice(), /Stop repeating this edit\/undo loop: switch to a different tool or UI route/);
+});
+
+test('a script used as a calculator is not an action that changed nothing', () => {
+  // The quiz run of 2026-11-23 (10 of 10 right, 77 s): type an answer, Next page,
+  // work the next one out in run_js. Replayed through the 1.22.0 watch it was told
+  // at 44 s that "4 of the last 8 actions changed nothing on the page".
+  assert.equal(changedSomething('run_js', true, '893'), null);
+  assert.equal(changedSomething('run_js', true, '{\n "num": "115552256"\n}'), null);
+  assert.equal(changedSomething('run_js', false, 'Error: x is not defined'), false, 'a failed call is still a failed call');
+  const w = new StallWatch({ now: () => 0 });
+  const typed = ['type', 'Typed "43" into [e53] textbox "Answer:"\n\nChanged:\n[e53] textbox "Answer:" value="43"'];
+  const next = ['click', 'Clicked [e55] button "Next page"\n\nNew text:\n· Question 3 Not yet answered'];
+  const sum = ['run_js', '51205'];
+  assert.equal(feed(w, [typed, next, sum, typed, next, sum, sum, typed, next, sum, sum, typed, next, sum, typed, next]), null);
+});
+
+test('a click that puts the caret in a text field is not an action that changed nothing', () => {
+  assert.equal(changedSomething('click', true, 'Clicked [e47] textbox "Write your prompt"'), null);
+  assert.equal(changedSomething('click', true, 'Clicked [e9] combobox "Country"'), null);
+  assert.equal(changedSomething('click', true, 'Clicked [f1e9] textbox "Card number"'), null);
+  // A button that did nothing still counts, and so does a field click the page answered.
+  assert.equal(changedSomething('click', true, 'Clicked [e5] button "Save"'), false);
+  assert.equal(changedSomething('click', true, 'Clicked [e47] textbox "Search"\n\nNew on screen:\n[e60] option "Recent"'), true);
+  // The chat run of 2026-11-10: focus the box, paste, check, switch tab, again.
+  const w = new StallWatch({ now: () => 0 });
+  const focus = ['click', 'Clicked [e47] textbox "Write your prompt"'];
+  const tab = ['tab_switch', 'Current tab is now [1] Quiz'];
+  const js = ['run_js', '{ "files": 2 }'];
+  assert.equal(feed(w, [tab, js, tab, focus, js, tab, js, tab, focus, js, tab, js, tab, focus, js, tab, focus, js]), null);
+});
+
+test('actions that visibly did nothing still raise no-change', () => {
+  const w = new StallWatch({ now: () => 0 });
+  const dead = ['click', 'Clicked [e5] button "Save"'];
+  const sig = feed(w, Array(8).fill(dead));
+  assert.equal(sig.kind, 'no-change');
+});

@@ -2,6 +2,8 @@
 // at low reasoning reliably make one tool call per reply, so "several calls in
 // one response" rarely happens; one call with a list of actions does. This
 // module only checks and normalizes the list. tools.js runs it.
+import { cleanExpect, validateExpect } from './expect.js';
+
 export const BATCH_MAX = 20;
 // Actions that work on what is already on screen. Reads are left out (the
 // batch reports what changed), and so are menus, navigation and coordinates,
@@ -44,13 +46,21 @@ export function planBatch(a = {}, normalize = (n, x) => [n, x]) {
     if (name === 'drag' && (!aimed(s) || (s.to_ref == null && s.to_target == null && s.dx == null && s.dy == null))) {
       throw new Error(`${at}: drag needs a start (ref or target) and a destination (to_ref, to_target, or to_dx/to_dy).${got()} No actions ran.`);
     }
-    if (name === 'wait' && s.text == null && s.selector == null && s.ms == null) throw new Error(`${at}: wait needs text, selector or ms.${got()} No actions ran.`);
+    if (name === 'wait' && s.text == null && s.selector == null && s.ms == null && s.url == null && !s.idle && !s.stable) throw new Error(`${at}: wait needs text, selector, url, idle, stable or ms.${got()} No actions ran.`);
+    if (s.expect != null) {
+      const cleaned = cleanExpect(s.expect);
+      if (cleaned === undefined) delete s.expect;
+      else {
+        try { s.expect = validateExpect(cleaned, name, { batch: true }); }
+        catch (e) { throw new Error(`${at}: ${e.message} No actions ran.`); }
+      }
+    }
     return [name, s];
   });
 }
 
 // The refs a plan aims at, checked against the page before anything runs.
-export const batchRefs = (plan) => [...new Set(plan.flatMap(([, s]) => [s.ref, s.to_ref]).filter((r) => typeof r === 'string' && /^e\d+$/.test(r)))];
+export const batchRefs = (plan) => [...new Set(plan.flatMap(([, s]) => [s.ref, s.to_ref]).filter((r) => typeof r === 'string' && /^(?:f\d+)?e\d+$/.test(r)))];
 
 // A step's result that means the rest of the plan may no longer fit the page.
 // (An in-page URL change, like a tab or hash route, doesn't count.)
