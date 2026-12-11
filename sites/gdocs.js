@@ -2182,19 +2182,45 @@ async function run(name, a, api) {
       if (a.wrap) {
         const label = { inline: 'In line', wrap: 'Wrap text', break: 'Break text', behind: 'Behind text', front: 'In front of text' }[String(a.wrap).toLowerCase()];
         if (!label) throw new Error('wrap: inline, wrap, break, behind or front');
-        const btn = await findLabel(api, id, 'Wrap text options', ['button'], { wait: 600, exact: true });
-        if (!btn) throw new Error(`The image is no longer selected (no "Wrap text options" button). Click it and call gdocs_image again with only wrap.${out.length ? ' Already done: ' + out.join(', ') : ''}`);
-        await clickFound(api, id, btn);
-        const item = await findLabel(api, id, label, ['menuitemradio', 'menuitem', 'option'], { wait: 800, exact: true });
-        if (!item) { await closeMenus(api, id); throw new Error(`No "${label}" option in the wrap menu.`); }
-        await clickFound(api, id, item);
-        await api.cs(id, 'settle', 60, 500);
-        // Confirm by reopening the menu: the chosen mode is the checked one.
-        await clickFound(api, id, btn);
-        const again = await findLabel(api, id, label, ['menuitemradio', 'menuitem', 'option'], { wait: 600, exact: true });
-        await closeMenus(api, id);
-        if (again && !again.checked) throw new Error(`"${label}" is not checked after clicking it.${out.length ? ' Already done: ' + out.join(', ') : ''}`);
-        out.push(`wrap "${label}"${again ? ' (checked)' : ''}`);
+        const done = () => (out.length ? ` Already done: ${out.join(', ')}.` : '');
+        const wrapBtn = (wait = 600) => findLabel(api, id, 'Wrap text options', ['button'], { wait, exact: true });
+        const wrapItem = (wait = 1200) => findLabel(api, id, label, ['menuitemradio', 'menuitem', 'option'], { wait, exact: true, offscreen: true });
+        const openWrap = async () => {
+          let btn = await wrapBtn(800);
+          if (!btn) return { btn: null, item: null };
+          if (btn.expanded !== 'true') await clickFound(api, id, btn);
+          let item = await wrapItem(1200);
+          if (!item) {
+            // Floating image toolbar can shift after closing the Image options side sheet
+            // or lag on the first click; re-locate and try opening once more.
+            await api.cs(id, 'settle', 60, 400);
+            btn = await wrapBtn(600);
+            if (btn && btn.expanded !== 'true') await clickFound(api, id, btn);
+            item = btn ? await wrapItem(1200) : null;
+          }
+          return { btn, item };
+        };
+        const { btn, item } = await openWrap();
+        if (!btn) throw new Error(`The image is no longer selected (no "Wrap text options" button). Click it and call gdocs_image again with only wrap.${done()}`);
+        if (!item) { await closeMenus(api, id); throw new Error(`No "${label}" option in the wrap menu.${done()}`); }
+        if (!item.checked) {
+          await clickFound(api, id, item);
+          await api.cs(id, 'settle', 60, 500);
+          // Re-locate Wrap text options before confirming: switching wrap mode moves the
+          // image and adds margin/position buttons to the floating toolbar.
+          const btn2 = await wrapBtn(800);
+          let again = null;
+          if (btn2) {
+            if (btn2.expanded !== 'true') await clickFound(api, id, btn2);
+            again = await wrapItem(800);
+          }
+          await closeMenus(api, id);
+          if (again && !again.checked) throw new Error(`"${label}" is not checked after clicking it.${done()}`);
+          out.push(`wrap "${label}"${again ? ' (checked)' : ''}`);
+        } else {
+          await closeMenus(api, id);
+          out.push(`wrap "${label}" (already set)`);
+        }
       }
       markEdited(api);
       return { text: `Image: ${out.join(', ') || 'selected'}.`, label: 'Image options' };

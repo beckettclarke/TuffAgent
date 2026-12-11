@@ -2,6 +2,12 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.28.0 (2026-12-11)
+
+### Agent behaviour
+- **Site-pack discovery before navigation (`prompt.js`):** Chrome's base system prompt now notes that opening Google Docs (`docs.new`) or Canva (`canva.com`) automatically loads dedicated editor tools and tells the model to go straight there instead of bypassing them with Apps Script or external workarounds; also drops `(Google Docs etc.)` from the generic rich-editor typing hint on Chrome. Fixes runs started off-site (e.g. from Google Search) detouring to `script.new` because `gdocs_*` tools aren't loaded yet on round 1.
+- **`gdocs_image` wrap menu (`sites/gdocs.js`):** skips clicking `Wrap text options` when already `expanded="true"`, waits 1,200 ms with `offscreen: true` and retries once after settling if the floating toolbar shifted after closing the Image options side sheet, re-locates `Wrap text options` before re-opening to confirm `checked` (since wrapping moves the toolbar), skips redundant clicks when already checked, and includes `Already done:` when reporting a wrap-menu failure.
+
 ## 1.27.4 (2026-12-11)
 
 ### Fixed

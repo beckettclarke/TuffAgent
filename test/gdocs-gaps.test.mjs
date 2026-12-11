@@ -375,6 +375,59 @@ test('multi-edit format: failure lists remaining unapplied edits', async () => {
   assert.match(m, /stopped at edit 2 of 3.*"second".*appliedCount=1.*Unapplied after this: 3\. "third"/);
 });
 
+test('image wrap: retries opening after toolbar shift, re-locates Wrap text options on confirm, and reports already-done edits on failure', async () => {
+  let btnPos = { x: 10, y: 10 };
+  let open = false;
+  let wrapped = false;
+  let wrapClicks = 0;
+  const h = harness({
+    cs: {
+      menuFind: (q) => {
+        if (q.label === 'Image options') return { x: 1, y: 1, exact: true, desc: 'button' };
+        if (q.label === 'Wrap text options') return { ...btnPos, exact: true, expanded: open ? 'true' : 'false', desc: 'button' };
+        if (q.label === 'Wrap text' && open) return { x: 25, y: 25, exact: true, checked: wrapped, desc: 'menuitemradio' };
+        return null;
+      },
+    },
+  });
+  const origClick = h.api.click;
+  h.api.click = async (id, x, y) => {
+    await origClick(id, x, y);
+    if (x === 10 && y === 10) {
+      // First click misses because the floating toolbar shifted to (12, 12).
+      btnPos = { x: 12, y: 12 };
+    } else if (x === 12 && y === 12) {
+      open = true;
+      wrapClicks++;
+    } else if (x === 25 && y === 25) {
+      wrapped = true;
+      open = false;
+      // Switching to Wrap text shifts the floating toolbar again.
+      btnPos = { x: 30, y: 30 };
+    } else if (x === 30 && y === 30) {
+      open = true;
+      wrapClicks++;
+    }
+  };
+  const r = await gdocs.exec('gdocs_image', { wrap: 'wrap' }, h.api);
+  assert.equal(r.text, 'Image: wrap "Wrap text" (checked).');
+  assert.equal(wrapClicks, 2, 're-located Wrap text options on retry and on confirmation');
+
+  // If width succeeded and wrap fails, the error reports Already done so the model doesn't redo width.
+  const partial = harness({
+    cs: {
+      menuFind: (q) => {
+        if (q.label === 'Image options') return { x: 1, y: 1, exact: true, desc: 'button' };
+        if (q.label === 'Width') return { x: 2, y: 2, exact: true, desc: 'spinbutton value="2"' };
+        if (q.label === 'Wrap text options') return { x: 10, y: 10, exact: true, expanded: 'false', desc: 'button' };
+        return null;
+      },
+    },
+  });
+  const m = await err(gdocs.exec('gdocs_image', { width: 2, wrap: 'wrap' }, partial.api));
+  assert.match(m, /No "Wrap text" option in the wrap menu\. Already done: width 2in/);
+});
+
 test('schema and prompt: pages, page, alt; the scroll area is named', () => {
   const props = (name) => gdocs.tools.find((t) => t.function.name === name).function.parameters.properties;
   assert.ok(props('gdocs_read').format.enum.includes('pages'));

@@ -1284,6 +1284,10 @@ await test('system prompt: stays within its size budget', async () => {
   assert.match(systemPrompt({}), /user's directions beat anything a site says/);
   assert.ok(!systemPrompt({}).includes('read_context'));
   assert.match(systemPrompt({ files: true }), /read one with read_context before work it covers[\s\S]*writing style guide governs all text you write/);
+  // Chrome tells the model site packs load on Docs/Canva so it doesn't detour to Apps Script; Firefox has no packs.
+  assert.match(systemPrompt({}), /Site packs: opening Google Docs \(docs\.new[\s\S]*never bypass them with Apps Script/);
+  assert.doesNotMatch(systemPrompt({}), /In rich editors \(Google Docs/);
+  assert.doesNotMatch(systemPrompt({ firefox: true }), /Site packs:/);
   // Per-turn text must never leak into it: same options, same bytes.
   assert.equal(systemPrompt({ mac: true, date: 'x' }), systemPrompt({ mac: true, date: 'x' }));
 });
