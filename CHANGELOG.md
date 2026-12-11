@@ -2,6 +2,184 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.25.3 (2026-12-10)
+
+### Changed
+- The Monitored tab-access mode uses a monitor-with-down-arrow icon instead of the eye.
+
+## 1.25.2 (2026-12-10)
+
+From the exported 1.25.0 Docs run: $0.455 and 19 min of model time over 1 h 45 min of wall clock. $0.092 of it was 131 calls on Fireworks under the cap, 94% read from cache. $0.363 was 34 calls on Morph after a dropped connection at round 131 turned the cap off (fixed in 1.25.1). After 10:30 the browser lost its connection again and again: 20+ "Connection to OpenRouter failed: Load failed", gaps of 2–19 min with nothing happening, a 14 s timer that fired 460 s late, and "page did not respond in 15s" from the Docs tab. That is the machine or browser being suspended or offline, not the tools.
+
+### Agent behaviour
+- **run_js stops after `RUN_JS_TIMEOUT_MS` 30 s** and says why. A `navigator.clipboard.readText()` waited 155 s on the browser's Paste prompt. The snippet is cancelled in the page.
+- **gdocs_table background** opens Format › Table › Table options from the menu. The menu search doesn't list it while cells are selected; in the run both search names failed, and the menu path worked by hand.
+- **gdocs_equation** uses Insert › Equation when the toolbar isn't showing. The menu search route failed in the run, and Insert › Equation worked by hand.
+- **gdocs_page_setup** finds the margin boxes by `aria-labelledby` and `<label for>`. "Could not find the top margin input" while Top/Bottom/Left/Right were on screen.
+- **tab_open on a URL that downloads a file** (e.g. `/export?format=pdf`) returns as soon as the tab closes, and says it is a download. It used to wait 8–23 s and fail with "Invalid call to tabs.get(). Tab not found".
+
+## 1.25.1 (2026-12-10)
+
+### Agent behaviour
+- **The price cap stays on unless OpenRouter says no host fits it.** It was also dropped after any second failed try of a request: slow-start resends, dropped connections, anything. With the cap at the median since 1.24.0, a 1.25.0 Docs run lost it this way ("No cheap provider available, price cap off for this run"). It then ran uncapped and sorted by latency, which favours the dearest "fast" hosts: $0.455 and 8.46M tokens in 19 min. Now only a "no endpoints / no allowed providers / max price" refusal turns the cap off, and never a slow start or a transport error.
+
+## 1.25.0 (2026-12-10)
+
+From the exported Docs run on 1.24.0 (DeepSeek V4.1 Flash): $0.04 (was $0.23), 91% of 3.1M prompt tokens read from cache, after the router left Morph at round 3 for "no cache". Done in 6:25 with 9 failed tool calls in 86 steps; about 90 s went to repairing one paragraph.
+
+### Agent behaviour
+- **Replacements change only the words that differ** (`narrowEdit`, `gdocs_write` `replace` + `text` and `edits`). A suggested rewrite of a whole sentence retyped it, and its Roboto Mono phrase took over the sentence. The old text, now a pending deletion, could no longer be found to fix it: 2 failed calls and ~90 s of screenshots and triple-clicks. A word diff (one text export per call) now splits a rewrite into up to 6 pieces. Each is unique in the document (case-insensitive, as Docs' find is), widened by a word at a time until it is. A passage that is not in the document exactly once, that is over 80% changed, or that spans lines is still replaced whole. The result says how many passages were edited word by word.
+- **gdocs_page_setup** finds the Paper size dropdown by name. It had taken the "Apply to" dropdown, so it reported "Letter was not found" on a Letter page. It also reads Portrait/Landscape when Docs draws them as plain elements rather than radios. On any failure it now clicks Cancel, so the dialog is not left open. That open dialog is why the next call's find bar "did not open".
+- **A dialog in the way is named** when the find bar, comment box or menu search doesn't open ("a dialog is open: … Close it, then retry"), instead of "click into the document text".
+- **gdocs_equation**: waits up to 1.5 s (was 0.8 s) for *Show equation toolbar* and *New equation*. Without the toolbar item, it uses Insert › Equation. The first call failed, and the same call worked later.
+- **gdocs_comment reply/resolve** finds a thread this panel posted by its words, without `text`, by going to the passage it was posted on first. A reply failed once with "No comment card on screen".
+- **A busy button is waited for**: a click on a disabled control labelled like Saving / Loading / Updating… waits up to `BUSY_ENABLE_MS` 2500 for it to be enabled, then clicks it, noting the wait. The Share dialog's Done turned into a disabled "Saving" for about a second and failed a batch. Other disabled controls are still refused at once.
+- Docs prompt: named versions go through `menu ["File","Version history","Name current version"]`. The menu-search route ran the item and nothing opened. "Name current version" is dropped from the gdocs_command examples.
+
+### Fixed
+- New tests: `narrowEdit` with this run's edits, a narrowed `gdocs_write` replace.
+
+## 1.24.0 (2026-12-10)
+
+From the exported Docs run on 1.23.1 (DeepSeek V4.1 Flash via OpenRouter, stopped at 3:05): $0.23 for 66 calls, 15 failed tool calls in 72 steps.
+
+### Agent behaviour
+- **A host that ignores the prompt cache is left** (`routing.js` `noteCache`). Makora served the run's first 22 requests with nothing read from cache, though each repeated the one before word for word (checked by rebuilding the history round by round). Half the run's 2.7M prompt tokens were billed at full price, $0.20 of the $0.23. A host that lists a cache-read price and reads under `CACHE_HIT_SHARE` 25% of the previous prompt on `CACHE_MISSES` 3 such requests in a row is now left (`provider.ignore`, same `MAX_AVOID` limit). Prompts under `CACHE_MIN_PROMPT` 4000 tokens, rewritten histories and host changes don't count. Unlike a move for slowness, the run never goes back to that host. Logged as a `route` entry with `why: "no cache"`.
+- **Price cap at the median host price** (`PRICE_CAP_FACTOR` 1.5 → 1). With Fast on (sort by latency), 1.5× let the run settle on a host charging $0.15/M input, 7.5× the cheapest host for this model. DeepSeek V4.1 Flash today: cap $0.225/$1.05 → $0.15/$0.70 per M, which leaves 28 of 60 hosts.
+- **gdocs_table format background**: Docs renamed Format › Table › *Table properties* to *Table options* (a side sheet). The tool now opens *Table options*, falling back to the old name. Every background call failed before this.
+- **gdocs_table merge and range format** select the cells properly. Shift+ArrowRight moves one character inside a cell, so one press per cell selected only the first character of a filled cell, and Docs then didn't offer *Merge cells*. The presses now step over each cell's text (`cellSteps`). A cell reached by Tab no longer gets an ArrowLeft that moved the caret back into the cell before it.
+- **gdocs_write images**: a Docs banner left over from an earlier paste is closed first and no longer reported as the new image failing. In the run, the second image had worked, but the old "problem retrieving the image" banner made the model think it failed, and it deleted it. When only images were pasted and Docs can't fetch them, the paste is now undone, so no empty image box is left, and the error says nothing changed.
+- **gdocs_page_setup**: when the dialog's orientation radios can't be read, the orientation is taken from the export's page width. The run failed with "Could not find the portrait orientation control" on a page that was already Letter portrait.
+- **click** with no ref, target, selector or x/y now says what is missing ("got only space, view_id: add x and y (pixels on view 27)"). The model sent `{space, view_id}` alone 5 times and got a generic error back each time.
+- **screenshot** with a CSS `region` no longer refuses a `view_id` as stale. CSS regions are viewport coordinates, so a read-only crop didn't need a view. Image-space regions still check it.
+
+### Fixed
+- The Docs test for the image banner now raises it only after the paste, as Docs does. New tests cover the undone paste, an old banner, `cellSteps`, `orientationOf` and the cache router.
+
+## 1.23.1 (2026-12-09)
+
+### Fixed
+- Reopening a chat shows each reply's thinking again (collapsed, with "Thought for …"). It is saved with the reply as `_think`, which is display-only and never sent to the model.
+
+## 1.23.0 (2026-12-09)
+
+A wide pass by thirteen parallel work streams, merged and reviewed together: new capabilities (cross-origin iframes, PDFs, reading pages without tabs, cookie banners, real-world widgets and page structures), less time in the engine and the panel, a leaner model request path, fixes found in the exported Medium, Hard, chat and Google Docs runs, and a Firefox/Zen gate. **No live model run was made for this build**: everything below is measured on fixtures, unit tests and the scripted mock model (`scripts/bench-replay.mjs`); speed and accuracy with a real model still need a Medium run and a Docs run.
+
+### Agent behaviour
+- **Cross-origin iframes are read and used** (`frames.js`). Snapshots, the first view and "Page context after major update" list visible cross-origin frames inline, with refs that name the frame (`f1e12`). click, type, select_option, hover, key, scroll and drag work in them by ref or label; on Chrome a press is trusted input at window coordinates, sent only after the frame sees the mouse arrive. get_text, find and `expect` include frame text; settling waits for a frame's own requests; refs of a frame that navigated fail before any input. Limits: `FRAMES.MAX` 8 per view, `FRAMES.NESTED` 3, `FRAMES.DEPTH` 2; ad, tiny and hidden frames are listed, not read. The content script is injected into a frame only when a view reads it (no `all_frames`). Prompt +75 characters.
+- **PDF tabs are read** (`pdftext.js`, `pdftab.js`). get_text, read_page, find, the first view and navigation results return the PDF's text with `[page N of M]` markers instead of the empty viewer. Dependency-free extractor (xref streams, object streams, repair, ToUnicode/Type0, encodings, form XObjects, RC4 empty-password); scanned, password-protected and `file://`-without-access PDFs get exact errors that point to screenshot. `PDF_MAX_PAGES` 400, 4 documents per run. Measured against macOS PDFKit: median word recall 1.0 over 84 files.
+- **get_text reads other pages without tabs** (`reader.js`): `urls` (1–6 URLs or link refs; `url` also taken), fetched in parallel from the panel with the user's cookies, parsed with no script run. 12 s and 3 MB per URL; 15k characters for one page, 30k shared. Reports final URL, status and type, and says when a page is a JavaScript shell, a sign-in wall, a bot check or an error page. PDFs go through the same extractor. Allowed in single-tab mode. Prompt +117 characters. Replay: 5 product pages in 4 rounds and ~0.1–0.3 s of reading, against 5 rounds and ~17–20 s with tab_open.
+- **Cookie banners are cleared before the first look** (`obstacles.js`). Known platforms (OneTrust, Cookiebot, Didomi, Quantcast, TrustArc, Usercentrics, Osano, CookieYes, Complianz, Iubenda, Klaro, Google/YouTube consent) and a strict generic rule, labels in EN/FR/DE/ES/IT/NL/PT. Default declines optional cookies and never accepts; a banner with no reject, a consent-or-pay wall or a cross-origin banner is left alone with a one-line note. Bounded watch (`CONSENT_WATCH_MS` 500) only when a platform is present on a page under `CONSENT_YOUNG_MS` 8 s old. New setting Settings › Agent › Cookie banners (`cookies`: Reject where possible / Accept / Leave them alone). Prompt +22 characters.
+- **A covered target is not clicked or typed into.** The result names the dialog or overlay with a ref and its way out (close button, Escape), after up to `COVER_WAIT_MS` 600 ms for a cover that is leaving. `click force:true` clicks through. A real press that lands on another element reports "Click missed" and stops a batch.
+- **Widgets**: select_option works on custom ARIA dropdowns (Radix, MUI, React Select, Headless UI) and sets exactly "A, B" on `<select multiple>`; type moves ARIA sliders by number; one-time codes spread across boxes; masked and currency values read back correctly; maxlength and browser-invalid values are reported; disabled, read-only, inert and behind-dialog fields are refused. New click `button:"right"` and `hold` (≤ `HOLD_MAX_MS` 3000). Hover waits up to `HOVER_WAIT_MS` 900 for a tooltip and returns title tooltips. Results showing "Loading…" wait up to `BUSY_CAP_MS` 2500. Snapshots add `shows=`, `active=`, min/max/step, datalist options, readonly/required/mixed/multiple/invalid and `expanded=` for details/popovers. Widget fixture 53/106 → 106/106.
+- **Page structure**: shadow DOM read in drawn order (slots, nested and closed components), display:contents, ::before/::after text, clipped carousels; scroll text reaches virtual, lazy and infinite lists. Refs to one of several same-named controls stay bound to their row through re-renders and sorts and fail as stale when the row is gone; refs read before an SPA route change never act on the new page. Vanishing toasts are carried to the next result. The "still loading" note covers only indicators under `LOADING_NOTE_MS` 12 s old. Structure fixture 38/92 → 93/93.
+- **Less waiting inside tools**: an action no longer waits for a request whose answer has fully arrived; streams stop counting once started; a body still arriving waits until quiet (`BODY_IDLE_MS` 400 / `STREAM_IDLE_MS` 1000); long-polls are skipped for `SLOW_URL_MS`. A short page with a form or canvas whose document never finishes loading waits `SPARSE_GRACE_MS` 450 instead of 2.5 s. Snapshots on big pages are 4–47× faster (labels collected once per walk, one style lookup per element). Heavy noisy replay: engine 2.2× faster best, 2.7× median.
+- **Missed targets come back with the screen** ("On screen now:") instead of advice to read the page. In SVG drawings a drag reports what it drew ("a new line now joins the two", `DRAWN.cap` 400 ms). A canvas or SVG under half the viewport (`SURFACE_CROP_BELOW`) is auto-captured cropped. Coordinate refusals name the missing half.
+- **`wait stable:true`** waits until text stops arriving (another site's streamed reply) and returns what arrived; holds while requests are open or the page shows a busy sign; gives up at `STABLE.stall` 20 s with "may not be finished".
+- **Expert calls** end only on `CONSULT_TIMEOUT_MS`, never the two-minute idle cut; an answer cut by the budget comes back marked as cut. Expert screenshots get a `view_id`.
+- **Stall signals**: screenshots count as a loop only when they outnumber other calls (new kind `looking`); the repeat window restarts on a new page or section.
+- **Model requests**: OpenRouter requests carry `session_id` per chat (sticky host from round 1); DeepSeek gets `reasoning_effort`; the brief and full history cut-offs move together (`MID_GAP`), halving cache breaks on long runs; Claude gets one extra cache mark before a history rewrite; a model without image input gets the screenshot's text only. A reply that hits the output limit with nothing said is retried once with more room (`OUTPUT_CAP`). A request refused over a field the engine added is resent once without it (`adjusted` in the log). Retry-After honoured (`RETRY_AFTER_MAX_S` 120); out-of-credit 429s and content-filter stops are not retried.
+- **Google Docs**: a text that occurs more than once must say which (`occurrence` or the new `in`: heading/body/list/table/contents); the tools refuse and list the places instead of acting on the first match. In the logged Docs runs ambiguous targets cost ~300 s and 75 rounds and left bookmarks on the contents entry, reported as done. gdocs_read resolves in-doc links and bookmarks, flags stale contents page numbers and lists likely mistakes. Images whose URL fails are left out and reported. Docs pack prompt +79 characters, schemas +650.
+- **Firefox**: tab_open waits past about:blank; cancelled dialogs count for `expect.dialog` and stop a batch; full-page screenshots work; paste and link drags deliver their data; `system:true` clipboard writes report failure honestly.
+- Merge review fixes: frame refs (`f1e12`) count in the stall focus-click rule and in `get_text urls`; the cookie choice is fixed for the run in the system prompt (byte-stable); `wait stable` follows text arriving inside shadow roots; a PDF tab named in `get_text urls` is read from its file; the consent opening view writes cross-origin frames in; a click or drag whose frame navigated no longer fails on a null result.
+- Prompt budget in the tests 18,300 → 18,500.
+
+### Added
+- `scripts/run-firefox-checks.mjs`: headless Zen/Firefox gate (page suites, the real extension as a temporary add-on, a content-script pass, engine checks, a sidebar replay).
+- Test runners discover suites: every `test/*.test.mjs` and every `test/*.html` with `<meta name="tuff-checks">`. New suites for frames, PDF, reader, widgets, dynamic, obstacles, toolspeed, panel, LLM path, forensics, Docs and Firefox.
+- Replay scenarios: frame-form, pdf-invoice, research-read/tabs/navigate, consent-shop, widgets-flow, pipeline, chat-stream, heavy-noisy, long-run. `bench-replay` gains `--pace`, `--trace`, `--dump`, full-mode scenarios and background-traffic endpoints. `scripts/bench-panel.mjs`, `bench-page.mjs`, `analyze-rounds.mjs`, `read-urls.mjs`, `check-warmup.mjs`.
+- The connection to the configured provider is opened while the user types (a preconnect only).
+
+### Changed
+- The panel renders streamed replies incrementally and builds step details on demand: panel CPU over a 67-round run −34%, idle panel ~60 → ~2 frames/s, compositor layers 494 → 174. Request bodies are assembled around screenshot bytes (`wire.js`), byte-identical.
+
+### Known limits
+- Cookie banners inside cross-origin frames (Sourcepoint, some TrustArc) are left to the model. `wait stable` does not watch text streaming into a cross-origin frame. `upload` and `reorder` do not take frame refs. Tooltips rendered inside shadow roots are not noticed by hover.
+- Firefox gate (Zen 1.24.3b): two checks still fail there — an iframe inside a shadow tree gets a child number on the frame's side, and Gecko has no `<input type=month>`. Under heavy load one page-script timing check can also fail.
+
+## 1.22.0 (2026-12-08)
+
+Speed pass, from the 20 exported runs on hand (Gauntlet Medium and Hard, Google Docs, a chat task) and a new engine replay. Where the time goes in those runs: the model is 65–96% of it (waiting for the first token about a third of all wall time, the model writing about half), tools 5–25%. So most of what follows cuts model rounds and provider waits; the tool layer was already close to what the pages allow. **No live model run was made for this build**: the engine numbers below are measured, everything about a model's speed or accuracy still needs a Medium run.
+
+### Agent behaviour
+- **A slow host is left for another** (`routing.js`, OpenRouter only). OpenRouter keeps a run on the host that holds its prompt cache, so a host that starts queueing keeps the run. In the four slow Medium runs of 2026-12-01 the first token took 1.5–1.8 s at the median (0.7–0.9 s on a normal day) with waits of 12–37 s, and each resend went back into the same queue (6 s, 12 s, then 25 s for one reply). Now a run leaves a host (`provider.ignore`) when a reply is cut for not starting, or when the host's typical first token is over 2× the model's stored baseline and 700 ms above it after 4 replies (`ROUTE`). Only text requests of at most 25,000 tokens whose wait was the host's own are judged. At most 3 hosts a run; a move whose next host is no faster is undone. A request refused with hosts left out is resent once without them. The baseline is kept per model in storage (`routeBase`). Costs one cold prompt cache per move. Not measurable without a slow host: watch `route` entries in the log and `route` on `end`.
+- **Slow-start floor 6 s → 4 s** when every recent first token of that request class was the host's own (the model streams its reasoning, or did none), and 15 s + 3 s per image → 8 s + 2 s per image (`firstTokenLimit`, `HONEST_FLOOR_MS`). Unchanged for models that think before their first token.
+- **One sort per request** (`providerRouting`). With Nitro or Floor chosen, `sort:"latency"` was still sent beside the `:nitro` / `:floor` suffix, leaving it to OpenRouter which one it followed. The suffix now stands alone.
+- **Enter in a form with a Submit button waits for the next step** (`entersStep`, `nextStep`). `type … submit:true` and `key Enter` in a one-line input whose form or step has a Submit / Next / Continue / Finish / Done button now wait for the next heading like a click on that button does, and return it. In the 1.17.0 Medium export the model spent a `read_page` round after typing the count and pressing Enter. Chat boxes, search fields and comboboxes never wait. Costs up to 300 ms on a quiet page when nothing follows.
+- **A plain Save no longer waits 1.2 s for a heading** (`stepWatch`, `headingWait({ structural })`). The wait after a Submit-like click ends once the page is idle for 300 ms, but a clock that rewrites its text four times a second (the Gauntlet's does) kept it running to the cap. Save buttons get a 600 ms cap, and only elements that come or go count as the page moving. Buttons that move on (Submit, Next, Continue, Check, Done, Finish, Verify, Confirm, also "Save and continue") keep the full watch. Replay: the Save batch 1,695 → 684 ms.
+- **The final check can be answered with OK** (`FINAL_OK`, `confirmsAnswer`). After the automatic check the model wrote its whole summary a second time (about 300 tokens, 1–2 s). If nothing is off it now replies `OK`, the answer it already gave stands, and the check and the `OK` leave the history. Any other reply is the new answer, as before. The user also no longer sees the answer twice.
+- **Expert calls have a time budget** (`CONSULT_TIMEOUT_MS`, 3 minutes, retries included). In the 1.19.1 Hard export the expert took 557 of 1,144 s, and one call at High was still running after 4.5 minutes when the run was stopped. A call past the budget ends with an error telling the agent to decide with what it has; it does not use up one of the run's calls.
+- **Settings › Expert › Keep to that level** (`S.consult.strict`, off by default). On, an explicit expert level is the level: the `effort` argument is left out of the tool and not honoured. In the Hard export the agent raised Medium to High on all six calls. Off, the level stays a floor the agent can raise, as before.
+- The host and price lookup at the start of a run now overlaps the first page read (once per model per panel session it was a network call the run waited on).
+
+### Measured
+- `node scripts/bench-replay.mjs --compare <1.21.0 tree>`, best of 5 runs taken turn about on a busy machine:
+  - `office-flow` (local four-step form): engine time 4.73 → 4.10 s (1.15×), model rounds 13 → 11, page result identical.
+  - `gauntlet-medium` (one seed, six of seven tasks, the map task skipped): engine time 19.24 → 17.48 s best, 20.00 → 19.95 s median (within noise), model rounds 22 → 20, page result 95/115 with 0 misses on both.
+- The same replay with the mock playing a slow provider (a made-up host, shaped on the 2026-12-01 logs, so it shows the routing works end to end and not how often a real host is slow):
+  - `slow-host` (every reply starts in 1.5 s against a stored baseline of 0.4 s, one reply stuck for 30 s; another host starts in 80 ms): 30.3 → 10.4 s. The run left the host after 4 replies and its requests carried `provider.ignore`.
+  - `stuck-host` (a host that starts queueing mid-run, 20 s a reply, no baseline stored): 189 → 9.8 s. 1.21.0 resent into the same queue twice, then stopped resending and waited every reply out; 1.22.0 moved on the first reply cut.
+- Not changed, and why: tool definitions and the system prompt are about 10,400 tokens of every request, but first-token time in the exports moves only 15–35 ms per 1,000 prompt tokens on a normal day, so even halving them would save about 5% of a round, at the price of rewording every tool. Drag timing and settle windows are untouched.
+
+### Added
+- `scripts/bench-replay.mjs` with `e2e/replays/` (`office-flow`, `gauntlet-medium`, `slow-host`, `stuck-host`) and the page `e2e/fixtures/office-flow.html`: the real panel and a real tab against a scripted mock model, scored by the page. `--compare` runs an older build turn about; `--think` adds model latency; `--shot` saves the panel.
+- `scripts/analyze-latency.mjs` prints where the time went (first token, writing, tools) and what a slow provider cost.
+- Unit tests for host routing, the routing body, the slow-start floors, the expert budget and pinned level, and the step waits; page checks for the structural heading wait and `entersStep`.
+
+### Fixed
+- **`scripts/run-browser-checks.mjs` never failed.** It read a `failed` field the suites don't return, so every run printed PASS. It now counts the rows and prints each failing check. Five checks had been failing unseen, all of them wrong tests, now corrected (an object passed where its text was meant, a canvas line that now carries a name, a selector that matched the fixture's own canvas, and two settle checks that left out the animation they are about); none was a fault in the engine. 98 of 98 and 14 of 14 pass. It also finds Chrome for Testing, since branded Chrome no longer takes `--load-extension`.
+- **`scripts/analyze-latency.mjs` and `scripts/analyze-failures.mjs` printed zeros for real exports**: they looked for `log` at the top of the file, where an export has `chats[].log`.
+
+## 1.21.0 (2026-12-08)
+
+Finishes the remaining portable items from [`TUFF>CRAZY.md`](TUFF>CRAZY.md): Docs `expect`, live Plan bar, Compact/Verbose activity toggle, opt-in routing suffixes and post-run memory suggestions, browser fixture checks for v1.20.0 tools, scenario eval harness, and `docs/STATUS.md`.
+
+### Agent behaviour
+- **Google Docs postconditions (`expect`)** (`expect.js`, `sites/gdocs.js`): wired `expect.export_contains` (absent-to-present check on Docs text export) into `gdocs_write`, `gdocs_format`, and `gdocs_table`, plus `expect.toolbar_style` (`bold`, `italic`, `underline`, `font`, `font_size`, `paragraph_style`) into `gdocs_format`.
+- **Opt-in OpenRouter routing suffixes** (`backends.js`, `sidepanel.js`, `sidepanel.html`): added a Settings › Model selector (`Default` / `Nitro (:nitro)` / `Floor (:floor)`) via `applyRoutingSuffix` (default unchanged; explicit suffixes and non-OpenRouter models untouched).
+- **Opt-in post-run memory suggestions** (`memory.js`, `sidepanel.js`, `sidepanel.html`, `sidepanel.css`): added `buildMemorySuggestionMessages` and `parseMemorySuggestions` (filtering secrets, prompt injections, off-run sites, and duplicates through `validateNote`), plus a Settings › Memory toggle (off by default) and Save/Dismiss suggestion cards after completed runs.
+
+### Added
+- **Live Plan bar** (`sidepanel.html`, `sidepanel.css`, `sidepanel.js`): collapsible `#planBar` in the composer dock displaying the active checklist revision, progress count, active/blocked item, and expandable status list (`○`/`◐`/`✓`/`✗`/`⊘`).
+- **Compact / Verbose activity toggle** (`sidepanel.html`, `sidepanel.css`, `sidepanel.js`): Settings › Appearance toggle (`#setDensity`) that keeps tool step details collapsed in Compact mode (default) or expanded in Verbose mode.
+- **Browser fixture coverage for v1.20.0 tools** (`test/checks.js`): added in-browser checks for `tableRead`/`tableWrite`, hidden file inputs & synthetic `DataTransfer` upload + ambiguity index reporting, `clipboardCopy`/`pasteImage`, `menuFind` shortcut/badge stripping & `data-tooltip`, `find` `occurrence`/`reveal`, `text` `offset`, `waitFor` `idle`, `fullPageSize`, and `expectText`.
+- **Scenario evaluation harness & fixtures** (`scripts/model-eval.mjs`, `e2e/scenarios.js`, `e2e/fixtures/*.html`, `e2e/baselines/README.md`): independent page-state checkers (for `table-inventory`, `file-upload`, `clipboard-transfer`, `dialog-confirm`), run aggregation, baseline recording, and side-by-side baseline comparison.
+- **Live status & contract tests** (`docs/STATUS.md`, `test/unit.mjs`): documented subsystem invariants and port status, added standing core tool count contract test (`34`), plus unit tests for Docs `expect`, memory suggestions, routing suffixes, and the scenario evaluator.
+
+## 1.20.0 (2026-12-08)
+
+Major capability and infrastructure port from [`TUFF>CRAZY.md`](TUFF>CRAZY.md) (all portable in-extension features, zero new dependencies, Chrome CDP + Firefox fallbacks preserved).
+
+### Agent behaviour
+- **Hard loop guard & Google Docs failure circuit** (`guard.js`, `tools.js`): canonical JSON fingerprinting refuses the 4th identical mutating call (`LOOP_DETECTED`), allows up to 30 identical observation calls and 10 unmodified navigation keys (`Escape`, `Tab`, arrows, `Home`, `End`, `PageUp`, `PageDown`), resets mutation streaks on a different successful mutation, and trips `DOCS_FAILURE_CIRCUIT` after 3 consecutive failed `gdocs_*` edits (reset on `gdocs_read` or next run).
+- **New `upload` tool** (`tools.js`, `content.js`): attaches a local file (`path` or `download_id` via `chrome.downloads.search`) to `<input type="file">` (including hidden inputs, open shadow roots, and same-origin iframes) via CDP `DOM.setFileInputFiles`, with candidate index listing on ambiguity, file readback / replaced-input reporting, synthetic `DataTransfer` fallback for text uploads / Firefox, and explicit wording that attachment (not server upload) is verified.
+- **New `download` tool** (`tools.js`, `content.js`): downloads an `http(s)` URL, direct link, or Download control, waits for completion within `timeout_ms`, verifies saved file size and path, and fails closed on 0 or multiple triggered downloads.
+- **New `clipboard` tool & image paste** (`tools.js`, `content.js`): isolated agent virtual clipboard (OS clipboard opt-in via `system:true`) supporting text selection/element copy, `<canvas>`/`<img>` PNG copy, read/write/clear, and text or PNG image paste (`paste` also accepts `from_clipboard:true`).
+- **New `table` tool** (`tools.js`, `content.js`, `sidepanel.js`): reads HTML `<table>` / `[role="table"]` / `[role="grid"]` headers, row labels, values, and read-only state (runs in `PARALLEL`), and batch-writes 1–100 cells by 1-based index or exact header/row-label name with readback verification and stop-on-first-failure.
+- **Full-page & multi-region screenshots** (`tools.js`, `visual.js`, `sidepanel.js`): `screenshot` gains `scope:"full_page"` (CDP `captureBeyondViewport:true`, capped at `16384` px per side / `32MP`), `regions` (1–6 zoomed crops from one capture with viewport geometry revalidation), `to_clipboard:true`, and `delay_ms` (0–5000 ms).
+- **Model-declared postconditions (`expect`)** (`expect.js`, `tools.js`, `batch.js`): optional `expect` on `click`, `type`, `key`, and `batch` steps (`text_landed` requiring absent-to-present transition, `dialog:"open"|"closed"`, `pixel_changed:true`) with strict pre-dispatch validation (`additionalProperties:false`) and diagnostic reporting.
+- **Plan revisions & honest stops (`checklist` & `request_help`)** (`plan.js`, `tools.js`, `sidepanel.js`): `checklist` gains monotonic `revision`, `expected_revision` conflict refusal (`PLAN_REVISION_CONFLICT`), `in_progress`, `blocked` (requiring `reason`), `acknowledge_open_removal`, `user_input_needed:true`, and `PLAN_LIMITS` stale-reminder / completion-nudge budgets. New `request_help` tool pauses cleanly in a waiting-for-user state.
+- **Google Docs editing depth** (`sites/gdocs.js`): added `gdocs_page_setup` (orientation, paper size, margins — changes only mismatched fields and verifies before OK), multi-edit `edits` on `gdocs_write` (1–200 replacements) and `gdocs_format` (1–50 edits), `gdocs_table` `count` (1–20), `merge`/`unmerge`, and `format` (cell/row/column/table + native cell background color), plus `gdocs_read` `format:"outline"|"text"|"html"` with `offset`/`max_chars`.
+- **Menu matching & debugger viewport settle** (`content.js`, `tools.js`): `menuFind` strips trailing shortcut and badge suffixes and checks `data-tooltip`; `ready()` actively polls `viewport()` up to `VIEWPORT_SETTLE_MS` (500ms) after first debugger attach so coordinates wait for the debugging infobar resize.
+- **Smaller tool upgrades & turn recovery** (`tools.js`, `content.js`, `visual.js`, `llm.js`, `sidepanel.js`): `wait` adds `url` and `idle`; `tab_switch` adds `query`; `get_text` adds `offset`; `find` adds `occurrence` and `reveal`; `SnapshotDeltas` caps added lines at `DELTA.maxAdded` (20) with popup/dialog controls first; zero-action transport errors get one free retry and malformed mid-run tool replies retry cleanly.
+- **System prompt** (`prompt.js`, prompt budget in tests `17,800 → 18,300`): added concise guidance for `upload`, `download`, `clipboard`, `table`, `screenshot` full-page/multi-region/`to_clipboard`, `expect`, `request_help`, and Google Docs batch/page-setup tools.
+
+### Added
+- **Engineering scripts** (`scripts/run-browser-checks.mjs`, `scripts/analyze-latency.mjs`, `scripts/analyze-failures.mjs`): zero-dependency headless Chrome fixture runner for `/test/fixture.html` and `/test/canva.html`, plus latency and failure analyzers over exported chat JSONs.
+- **Invariant docs** (`docs/invariants/`): `targeting-and-views.md`, `site-packs.md`, `agent-loop.md`, `context-trimming.md`.
+- **Lifetime stats** (`sidepanel.js`): tracks and displays total time and longest run (`longestMs`) in Settings › Data.
+- Unit tests covering `guard.js`, `expect.js`, `plan.js`, `visual.js`, `upload`, `download`, `clipboard`, `table`, `screenshot` full-page/multi-region/`to_clipboard`, `tab_switch` query, `wait` url, `request_help`, `gdocs_page_setup`/multi-edit, and latency/failure analyzers.
+
+## 1.19.6 (2026-12-08)
+
+### Fixed
+- **Stats tooltips** (`sidepanel.js`, `sidepanel.css`): the lifetime and chat-total tooltips were nested inside a second, empty tooltip box (the stray bar under them); `costTip` / `perfTip` now return inner HTML and `tipBox()` wraps it only where needed.
+- Tooltip numbers no longer get cut to `1…` (the `.life-cell b` ellipsis rule is now scoped to `.life-cell > b`).
+- Tooltips stay inside the panel: `placeTip()` nudges them sideways (`--tip-dx`) when they would run off an edge and flips them below their anchor when there is no room above.
+
+### Changed
+- Cleaner, easier-to-read tooltips: one label/value row layout for cost and speed, sentence-case labels instead of tiny tracked caps, larger numbers, and min/max on a line under each average instead of a cramped table.
+
 ## 1.19.5 (2026-12-07)
 
 ### Fixed

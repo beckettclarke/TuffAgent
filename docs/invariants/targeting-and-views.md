@@ -1,0 +1,33 @@
+# Invariants: Targeting and Views
+
+Rules that must hold across `visual.js`, `tools.js`, `content.js`, and `expect.js`.
+
+1. **Fail closed on stale, unknown, or ambiguous views.**
+   - Every image-space coordinate (`space:"image"` or `view_id` supplied) resolves against the tab's `ViewRegistry` (bounded to 8 entries per tab) and validates tab, URL, document id, layout fingerprint, viewport size, DPR, and scroll position via `sameView()`.
+   - A mismatch throws `NO_VIEW`, `STALE_VIEW`, or `AMBIGUOUS_VIEW` *before* dispatching any input and attaches a fresh full view for explicit re-measurement.
+   - Off-screen coordinates fail with `OFF_SCREEN` before dispatch.
+   - Multi-region captures (`regions: [...]`, 1–6 boxes) crop from a single captured frame and revalidate viewport geometry around the capture; any viewport or scroll drift fails with `STALE_VIEW`.
+
+2. **Full-page capture caps.**
+   - `scope:"full_page"` enforces `FULL_PAGE_MAX_DIMENSION = 16384` px per side and `FULL_PAGE_MAX_PIXELS = 32_000_000` (`checkedFullPageSize`). Oversized pages fail closed with `CAPTURE_TOO_LARGE`.
+
+3. **Pixels are diagnostic, never proof.**
+   - `pixel_changed` compares only compatible whole-viewport frames (crops never serve as full-frame baselines). Missing or incompatible baselines produce `null`, never `false`.
+   - `view:"none"` always reports `screenshotSkipped=true` and `pixel_changed=null`.
+   - Unmet `expect` postconditions are diagnostic reports; `expect.text_landed` requires an absent-to-present transition so pre-existing text cannot verify an edit.
+
+4. **Bounded snapshot deltas.**
+   - `SnapshotDeltas` prints full snapshots on navigation, every 20 views, on >65% churn, or when the base falls behind the panel's trim floor.
+   - Delta views prioritize newly opened popup/dialog/menu controls and cap added lines at `DELTA.maxAdded` (20) with an explicit omission count.
+
+5. **Viewport settle after first debugger attach.**
+   - Attaching `chrome.debugger` displays Chrome's infobar and shrinks the viewport. `ready()` samples `viewport()` across consecutive gaps up to `VIEWPORT_SETTLE_MS` (500ms) so coordinates are measured after the resize settles.
+
+6. **Cross-browser honesty.**
+   - Chrome uses trusted CDP input where enabled; Firefox preserves CDP-free fallbacks and explicitly reports synthetic/untrusted paths (e.g. `DataTransfer` uploads) or unsupported CDP-only paths (`scope:"full_page"`).
+
+7. **Refs mean a control in a row on a route, never whatever node now sits there (`content.js`).**
+   - A ref to one of several same-named controls remembers its row text (`rowBox`/`chunksOf`) and the route (`routeKey()`: path, plus a routing fragment). Resolving it finds that row again (`sameRow`) wherever it moved; a recycled node showing another record is reissued a new ref, and the old ref fails closed with a stale message naming what it was (and, when known, the ref the node now has).
+   - After an SPA route change, refs read on the old route never resolve to a look-alike on the new one.
+   - Reading, labels and targeting walk the tree as drawn: open shadow roots, slots (unslotted children are not shown), closed roots only through the extension API (otherwise reported as opaque), `display:contents` boxes, and `::before/::after` words.
+   - Snapshots on large pages keep the lines nearest the viewport and say how many lines were left out ("… N lines not shown" adds up exactly). The change report's whole-page walk is time-budgeted; when it runs out, controls inside the mutated subtrees are still listed.

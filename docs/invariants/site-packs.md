@@ -1,0 +1,25 @@
+# Invariants: Site Packs
+
+Rules that must hold across `sites/index.js`, `sites/gdocs.js`, and `sites/canva.js`.
+
+1. **Run-scoped activation.**
+   - Site-pack tools and prompts are only injected while a matching site is open in the current run (`chatPacks` resets at run start in `sidepanel.js`). Visiting Google Docs in one run must not bloat later runs on unrelated sites.
+
+2. **Readback and honest mutation reporting.**
+   - Every Docs failure states explicitly whether nothing was changed or whether the document may be partly edited (`Nothing was changed` vs. `may be partly edited`).
+   - Multi-edit tools (`gdocs_write` `edits`, `gdocs_format` `edits`, `gdocs_table` `cells`) validate all inputs before mutating, stop on the first failure, and report `appliedCount`.
+   - `gdocs_page_setup` modifies only mismatched fields and verifies each requested value inside the dialog before clicking OK.
+   - `gdocs_read` supports `outline`, `text`, and `html` with `offset` and `max_chars` pagination.
+
+   - A text target that is in the document more than once is never acted on at its first match by default: with neither `occurrence` nor `in` (the kind of paragraph), `gdocs_select`, `gdocs_format`, `gdocs_write`, `gdocs_comment`, `gdocs_equation` and `gdocs_image` refuse it and list where each match is (`matchPlaces`, from the export). The refusal needs the export to agree with the find bar's count; without that (no export, a match in a header or footer) the call goes on as before and `in` is refused. A find bar that stays on another match than the one asked for is an error, not an edit there.
+   - `gdocs_read` says what an in-doc link points at (`bookmark in ¶6 Normal, this same paragraph`), prints contents entries as such, and lists very likely mistakes under `Worth checking:`.
+   - An image whose URL answers with an HTTP error (or is not an image) is left out of a paste and reported, not pasted as a blank box.
+
+3. **Schema discipline for constrained decoders.**
+   - Every tool schema declares all accepted keys cleanly (`additionalProperties: false` on nested items) and every JSON example in tool descriptions and prompts writes object keys in strict alphabetical order (enforced by `test/unit.mjs`).
+
+4. **Internal pack calls do not double-count in the top-level loop guard.**
+   - `API.exec` passes `_internal: true` so a pack invoking helper tools (`menu`, etc.) does not spuriously trip `callGuard` on the outer user-visible tool call.
+
+5. **Canva semantic reads stay lightweight by default.**
+   - Broad `canva_read` and automatic final checks default to `fonts: false`; targeted edits (`canva_set`) continue to verify requested font/style changes directly.

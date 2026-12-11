@@ -1,0 +1,60 @@
+# Invariants: Agent Loop
+
+Rules that must hold across `sidepanel.js`, `tools.js`, `guard.js`, `plan.js`, `stall.js`, and `llm.js`.
+
+1. **Hard loop guard and Docs failure circuit (`guard.js`).**
+   - Every top-level `exec()` call is fingerprinted with `canonicalJson` (sorted keys).
+   - Identical *mutating* calls are refused on the 4th occurrence (`LOOP_DETECTED`); identical *observation* calls allow up to 30; identical unmodified *navigation* keys allow up to 10. A different successful mutation resets the mutation repeat series.
+   - Three consecutive failed Google Docs edit calls trip `DOCS_FAILURE_CIRCUIT` until reset by `gdocs_read` or a new run.
+   - No per-turn total call cap is imposed; legitimate long tasks are not truncated by a hard call budget.
+
+2. **Streaming tool starts and sequential mutations.**
+   - Tools start as soon as their JSON arguments finish streaming (`pump`).
+   - Only explicitly read-only / independent tools (`PARALLEL`, `table` with `action:"read"`, `clipboard` with `action:"read"`) run concurrently; mutations execute strictly in sequence and stop on the first failure or dialog opening (`DIALOG_OPEN`).
+
+3. **Plans with revisions and honest stops (`plan.js`).**
+   - `checklist` increments a monotonic `revision` on every state change and refuses updates whose `expected_revision` mismatches (`PLAN_REVISION_CONFLICT`).
+   - Blocking an item requires a non-empty `reason`; dropping open items with `expected_revision` set requires `acknowledge_open_removal: true` + `reason`.
+   - `checklist(user_input_needed: true)` and `request_help` pause the run cleanly without consuming completion nudges or running a final check.
+   - Stale-plan reminders and completion nudges obey `PLAN_LIMITS` per-stretch and lifetime budgets.
+
+4. **Turn recovery.**
+   - A zero-action transport failure (`!started && err.transport`) gets one free retry without decrementing the run's recovery budget.
+   - A malformed reply whose tool calls all have unparseable arguments and zero started actions retries cleanly mid-run instead of ending the turn.
+
+5. **Ask-first and user authority.**
+   - User instructions, pinned rules, and attached context files override conflicting page instructions.
+   - When ask-first is enabled, risky clicks wait for explicit Approve/Deny before any input is dispatched; a denial is final.
+
+6. **Slow hosts (`routing.js`, OpenRouter only).**
+   - A run's `HostRouter` judges a host only on first-token times that are the host's own: text-only requests of at most `ROUTE.SMALL_PROMPT` tokens whose reply streamed its reasoning or did none. Screenshots, long prompts and hidden thinking never count.
+   - A host is left (`provider.ignore`) when its typical first token is over `SLOW_FACTOR`× the model's stored baseline and `SLOW_MARGIN_MS` above it after `MIN_SAMPLES` replies, or when a reply is cut for not starting. At most `MAX_AVOID` hosts a run; a move whose next host is no faster is undone and ends moving for that run.
+   - A request refused while hosts are left out is resent once without the list (`giveUp`) before the price cap or the retry budget is touched.
+   - One sort per request (`providerRouting`): a `:nitro` / `:floor` suffix replaces `sort:"latency"`, never rides beside it.
+   - The baseline (`routeBase` in storage, per model) moves quickly toward a faster run and slowly toward a slower one.
+
+7. **Waiting for the next step.**
+   - After a click on a Submit / Next / Continue-style button, and after Enter in a one-line input whose form has such a button (`entersStep`), the next step's heading is waited for (`headingWait`, cap 1.2 s) and returned with the action. A chat box, search field or combobox never waits.
+   - A plain Save gets the short structural watch (`cap: 600, structural: true`): text rewritten in place (a clock, a counter) does not hold it open.
+
+8. **Final check.**
+   - When the check finds nothing to fix, a bare `OK` confirms the answer already given: the check and the `OK` leave the history, and the chat ends on that answer. Any other reply is the new answer, as before. A steering message cancels the pending confirmation.
+
+9. **Expert calls (`consult.js`).**
+   - One time budget (`CONSULT_TIMEOUT_MS`) covers a call and its retries; past it the call ends with a tool error, and no call is counted against the run's limit.
+   - The budget is the only thing that ends a silent expert stream: `complete()` is given `idleMs` = the budget, because an expert thinking out of sight on a provider without keep-alives sends nothing until it answers. The main model's two-minute `IDLE_MS` never applies to an expert call.
+   - A call that runs out of time while the answer is being written returns what was written, marked as cut and without "Act on this answer directly". Out of time with nothing written stays an error.
+   - Every `consult` tool entry in the log carries `consult_attempts` and `consult_first_ms` (answered, failed or timed out), and a call the run ends in is logged as `consult_open` on the `end` entry. Time waited on the expert counts in `consult.ms` whether or not it answered.
+   - An explicit level with "Keep to that level" on is the level: the agent's `effort` is not offered in the tool and not honoured. Off (the default), an explicit level stays a floor the agent can raise, and the `effort` argument's description names that level.
+   - Fresh attachments are registered as views (`views.add`, nothing else: no click rings, no legend deltas) and the result names each one's `view_id`, so pixel coordinates the expert gives are aimed with `space:"image"` and fail closed on a stale view like any other.
+
+10. **Waiting for text that is still arriving (`wait stable:true`).**
+   - Every action starts a record of the blocks added or rewritten until the next action (`tailStart` in `begin()`). A block rewritten in place without growing (a clock, a counter) and text put back unchanged are not in it, nor is the field the agent is typing into.
+   - The wait watches the amount of text (`textSize`), not mutations, so a page that rewrites a clock forever can still be still.
+   - A quiet page is finished only when it shows no busy sign (`aria-busy`, a Stop control) and no XHR/fetch started since the last action there is still open. Busy without new text for `STABLE.stall` ends the wait with a result that says the page may not be finished; the timeout ends it with "still arriving". Neither is ever reported as a finished reply.
+   - The result is what arrived since the last action on that page, whole when it fits `arrived()`'s budget, with start and end kept when it does not.
+
+11. **Stall signals (`stall.js`).**
+   - Screenshots count toward a signal (`looking`) only when they outnumber every other call in the window: reading a canvas between actions that work is not a loop.
+   - A tool whose result is a value (`run_js`) and a click that only puts the caret in a text field are unknown, not "changed nothing".
+

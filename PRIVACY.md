@@ -46,8 +46,6 @@ TuffAgent also asks OpenRouter for the list of available models and checks your 
 
 **Expert consult (off by default).** If you turn it on, the main model can ask a second, stronger model a question. That model's provider receives only what the main model attaches to the question: the question text, any extra context, and optionally cropped or full screenshots, the latest screenshot it already received, and page text. It is sent to the provider you chose for the expert, which can differ from the main model's. Page text is passed as data and the expert has no tools, so it cannot act on your browser.
 
-**Icon stylesheet.** The side panel loads its icon font stylesheet from `beckettclarke.ca`. That request carries nothing about you or your tasks, but like any web request it shows that server your IP address and browser.
-
 **Websites you ask it to use.** When the agent clicks, types or navigates on a site, that site sees those actions the same way it would see yours, signed in as you.
 
 ## Exports
@@ -69,3 +67,7 @@ If this policy changes, the new version will be published here with a new date.
 ## Contact
 
 Questions or requests: open an issue at [github.com/beckettclarke/TuffAgent](https://github.com/beckettclarke/TuffAgent/issues) or visit [beckettclarke.ca](https://beckettclarke.ca).
+
+## Cookie banners
+
+By default TuffAgent declines optional cookies on banners that offer it and never accepts on your behalf. Settings › Agent › Cookie banners changes this (Reject where possible, Accept, or Leave them alone). Nothing about this leaves your browser.

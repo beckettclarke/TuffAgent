@@ -1,0 +1,40 @@
+# TuffAgent Status
+
+- **Current version:** `1.23.0` ([`manifest.json`](../manifest.json))
+- **Architecture:** Self-contained MV3 extension (Chrome trusted CDP + Firefox CDP-free fallbacks, zero build step, zero npm dependencies).
+- **Standing core tool count:** `34` (with vision enabled, no site packs active; enforced by contract test in [`test/unit.mjs`](../test/unit.mjs)).
+- **System prompt budget:** `18,500` characters for the heaviest setup (vision + expert + largest site pack + context files + ask-first; enforced by [`test/unit.mjs`](../test/unit.mjs)).
+
+## Subsystem Invariants
+
+- [`docs/invariants/targeting-and-views.md`](invariants/targeting-and-views.md) — `ViewRegistry`, stale-view refusal, full-page caps, multi-region geometry revalidation, bounded deltas, debugger viewport settle.
+- [`docs/invariants/site-packs.md`](invariants/site-packs.md) — run-scoped pack activation, Docs readback/multi-edit/page-setup/table depth, Docs `expect`, alphabetical key-order discipline.
+- [`docs/invariants/agent-loop.md`](invariants/agent-loop.md) — `guard.js` loop guard & Docs failure circuit, streaming tool starts, `plan.js` revisions & nudge budgets, `request_help`, turn recovery, slow-host routing (`routing.js`), next-step waits, final-check confirmation, expert time budget.
+- [`docs/invariants/context-trimming.md`](invariants/context-trimming.md) — byte-stable system prompt, `trimCutoffs`, exact-only image deduplication, upward-only Auto reasoning escalation.
+
+## `TUFF>CRAZY.md` Port Status
+
+| Area | Status | Notes |
+|---|---|---|
+| 2.1 File upload (`upload`) | Shipped (1.20.0) | CDP `DOM.setFileInputFiles`, hidden/shadow/iframe inputs, `download_id`, synthetic Firefox fallback |
+| 2.2 Clipboard & image paste (`clipboard`, `paste`) | Shipped (1.20.0) | Isolated virtual clipboard, text/canvas/img PNG copy, image paste |
+| 2.3 Download on request (`download`) | Shipped (1.20.0) | Direct URL or control click, completion polling, size verification |
+| 2.4 HTML data tables (`table`) | Shipped (1.20.0) | Parallel read; batch cell-addressed write with readback |
+| 2.5 Full-page & multi-region screenshots | Shipped (1.20.0) | `scope:"full_page"`, `regions` (1–6), `to_clipboard`, `delay_ms` |
+| 2.6 Postconditions (`expect`) | Shipped (1.20.0–1.21.0) | `text_landed`, `dialog`, `pixel_changed`, Docs `export_contains` & `toolbar_style` |
+| 2.7 Plan with revisions + live Plan bar | Shipped (1.20.0–1.21.0) | `expected_revision`, `blocked` + `reason`, `user_input_needed`, `PLAN_LIMITS`, dockbar UI |
+| 2.8 Smaller gaps (`request_help`, `wait`, `tab_switch`, pagination) | Shipped (1.20.0) | `recently_closed` omitted to avoid adding `sessions` manifest permission; range select covered by drag/shift/triple-click |
+| 3.1 Google Docs depth | Shipped (1.20.0–1.21.0) | `gdocs_page_setup`, multi-edit write/format, table count/merge/unmerge/format/bg, read `text`/`html`/pagination, Docs `expect` |
+| 3.2 Hard loop guard & Docs circuit | Shipped (1.20.0) | `guard.js`: 4th mutation `LOOP_DETECTED`, 30 obs, 10 nav keys, 3-failure `DOCS_FAILURE_CIRCUIT` |
+| 3.3 Menu suffix cleanup & viewport settle | Shipped (1.20.0) | Shortcut/badge stripping, `data-tooltip`, bounded `viewport()` settle on first attach |
+| 3.4 Bounded deltas, stats, UI polish, memory suggestions, routing | Shipped (1.20.0–1.21.0) | Popup-first 20-line delta cap, `longestMs`, Compact/Verbose toggle, opt-in `:nitro`/`:floor`, opt-in post-run memory suggestions |
+| 4.1–4.3 E2E runner, scenario eval, analyzers, invariants, turn recovery | Shipped (1.20.0–1.21.0) | `run-browser-checks.mjs`, `model-eval.mjs`, `e2e/scenarios.js`, `analyze-latency.mjs`, `analyze-failures.mjs` |
+| 5 Companion-only features | Out of scope | Per `HANDOFF.md` (no companion app or background daemon) |
+
+## Verification Gate
+
+- `node test/unit.mjs` — unit + contract + reasoning classifier tests.
+- `node scripts/run-browser-checks.mjs [--chrome /path/to/chrome]` — headless Chrome fixture gate (`/test/fixture.html` + `/test/canva.html`).
+- `node scripts/model-eval.mjs --list` — independent scenario evaluation harness.
+- `node scripts/bench-replay.mjs --scenario office-flow [--compare /path/to/older/build]` — engine replay: the real panel drives a real tab against a scripted mock model, and the page scores the result (`office-flow` is local; `gauntlet-medium` replays one seed of the Gauntlet). Measures the engine's own time and round count, not a model.
+- Live Medium benchmark (`115/115`, zero wrong submissions, zero skipped tasks) — run manually against Chrome + model credits.

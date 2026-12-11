@@ -184,7 +184,7 @@ After a click in a Canva design, the result says what got selected, for example 
 - **Clickables are found the way a person sees them.** That covers ARIA roles and native controls, elements whose only sign is `cursor: pointer` (React and Vue handlers leave no attribute), labels standing in for hidden custom checkboxes, and controls in shadow DOM and same-origin iframes. Icon-only buttons get a name from their icon (`[icon: close]`), and unlabeled fields get one from the text before them.
 - **Every element tool aims by ref or by label.** For example `target: "Add to cart"`, with `near: "Blue T-shirt"` (same row, card or list item) or `nth` when the label repeats. A label passed as a ref works too, and a stale ref can be retried by label.
 - **Exact matches come first.** That holds in `click`, `find`, `menu` and every other tool that takes a target. A partial match is used only when it's the only one, and the result names what it hit. A partial match that would lock, delete, remove or move something ("Position" → "Lock position and appearance") is never clicked; the error lists the options instead.
-- **Clicks land where the element really is.** If a sticky header or cookie banner covers its center, another visible spot is used or the element is scrolled clear. If it's covered everywhere, the click goes to the element itself and the result names what was on top. Coordinate clicks snap to the control at the point, or within a few pixels of it. An open list or menu over the target is closed with Escape first; if it won't close, the click fails instead of going through.
+- **Clicks land where the element really is.** If a sticky header or cookie banner covers its center, another visible spot is used or the element is scrolled clear. If a dialog or overlay covers it, nothing is clicked: the result names the cover and the button that closes it (`force:true` clicks through anyway). Coordinate clicks snap to the control at the point, or within a few pixels of it. An open list or menu over the target is closed with Escape first; if it won't close, the click fails instead of going through.
 - **Drag works by ref, label (`to_target`), point or offset** (`dx`/`dy` for sliders), with a slow pick-up for pointer-based sortables. Ordinary DOM drags verify movement; sortable results include the full order. Large labelled SVG editors use visual-surface semantics, reporting connector/path changes when measured instead of falsely requiring a port to move. `reorder` plans a complete desired list order, while `drag paths` handles independent surface strokes with shared validation and settling.
 - **`type` replaces a field's text** (select all, type, read back). Units, rounding and masks are allowed ("230" → "230 px"); anything else ("72" → "2", "230" → "5230 px") gets one retry with the whole value, then an error. A ref that now points at a hidden element fails. `type` also fills date, time, month and color inputs from natural values ("March 14, 2025", "1:30 PM"), picks options in a `<select>`, types short text key by key so autocompletes and masks react, and waits longer for suggestion lists.
 - **`downloads` lists recent downloads** (name, type, size, state), so "download exactly once" can be checked.
@@ -204,7 +204,7 @@ After a click in a Canva design, the result says what got selected, for example 
 - **Site edits are checked before finishing.** When a site pack made edits and the model is about to finish, the pack's read tool (`gdocs_read`, `canva_read`) runs once automatically, and the model checks its summary against it.
 - **Nothing can hang the run.** Links that open a new tab switch the agent to it, with a snapshot. An `alert` is accepted and reported. A `confirm`, `prompt` or leave-page dialog stays open and is reported back; the action that opened it ends right away instead of hanging, and the model answers it with `dialog` (accept or dismiss). In Firefox, which can't hold a dialog open, it is answered "cancel" and `dialog accept` allows the next one. Every page call times out.
 - **Rich editors get real input.** Slate, Lexical, ProseMirror, Draft and Quill editors (Discord, Slack, X, chat apps) are checked for focus, cleared with select-all and Backspace, and filled with trusted text insertion, in Chrome even with trusted input off. Lines are broken with Shift+Enter in chat composers, so a multi-line message isn't sent early, and with Enter in document editors.
-- **Stalls are noticed without another model.** A tool still running after 60 seconds, 4 of the last 8 actions changing nothing, only 2 distinct calls among the last 10, or more than 2.5 minutes failing on one page and heading adds one framed advisory to the next tool result (at most twice a run, 3 minutes apart) and shows an amber **Stuck?** row with Stop and Steer. It is advice about the process only and never stops a run.
+- **Stalls are noticed without another model.** A tool still running after 60 seconds, 4 of the last 8 actions changing nothing, only 2 distinct calls among the last 10, or more than 2.5 minutes failing on one page and heading adds one framed advisory to the next tool result (at most 4 a run, 90 seconds apart). It goes to the model only: there is no banner in the panel, it is advice about the process, and it never stops a run.
 - **Repeat views of a page print only what changed.** A full snapshot is followed by views that list new or changed lines and a count of unchanged ones. A full one is printed again on navigation, every 20 views, after more than 65% of lines change, after history is trimmed for an overflow, and before the last full one falls behind the point where old results are cut short.
 - **Coordinate aids on the model's copy.** After a coordinate click the next capture rings the clicked point, and pages with few refs or a dominant canvas get a labelled coordinate grid. The capture shown in the step stays clean.
 - **Network work is waited for.** With trusted input, actions also wait for the XHR or fetch requests they started (search results, form posts) before reporting, for up to 3 seconds. Long polls are learned and ignored.
@@ -250,7 +250,7 @@ After a click in a Canva design, the result says what got selected, for example 
 - Old tool output is trimmed in steps of 10, so earlier messages stay byte-identical and provider prompt caches keep hitting. Older screenshots are dropped.
 - Old plain reasoning text is dropped at the same cut-off. On long runs it was most of the prompt (about 120k tokens by round 200), slowing time to first token and inviting the model to re-argue settled steps. Signed or encrypted reasoning, which providers need back, is kept.
 - The system prompt has no clock time. Anthropic models get a cache breakpoint on the newest message.
-- Requests can be routed to the lowest-latency provider. Agent turns are short, so time to first token matters more than throughput.
+- Requests can be routed to the lowest-latency provider. A host that starts queueing mid-run, or is far slower than the model's usual first token, is left for another (`routing.js`).
 
 </details>
 
@@ -258,7 +258,7 @@ After a click in a Canva design, the result says what got selected, for example 
 <summary><b>Look</b></summary>
 <br>
 
-The panel is monochrome, with icons from Font Awesome Pro (Sharp Regular, loaded from `beckettclarke.ca/css/fontawesome.css`, so icons need a connection). It follows the system light or dark theme, or the one picked in Settings.
+The panel is monochrome, with icons from [Lucide](https://lucide.dev) (ISC License, bundled in `iconset.js` as inline SVG symbols, so the panel makes no outside request for them). It follows the system light or dark theme, or the one picked in Settings.
 
 On the page, the agent shows the same look: an ink frame with a paper hairline (so it reads on light and dark sites), a black cursor, and a pill at the bottom with the TuffAgent mark and the current step ("Clicking “Add to cart”"). Typed text never appears in the pill; it just says "Typing".
 
@@ -280,12 +280,13 @@ The clock button opens your chat history. Search by title or model, click a chat
 | --- | --- | --- |
 | Providers | OpenRouter | Keys for OpenRouter, Claude (Anthropic), OpenAI, Kimi (Moonshot), Qwen Cloud, DeepSeek, xAI, Mistral or any OpenAI-compatible URL. Each takes an optional base URL (Qwen keys are regional). |
 | Model | Claude Haiku 5.5 | Any tool-calling model on a connected provider. The picker is also in the composer, with a tab per provider; type an id to use a model the list leaves out. |
-| Expert consult | Off | Lets the agent ask a stronger model, which can be on a different provider than the main one. Set its model, reasoning and a calls-per-run limit. |
+| Expert consult | Off | Lets the agent ask a stronger model, which can be on a different provider than the main one. Set its model, reasoning and a calls-per-run limit. **Keep to that level** stops the agent asking it to think harder than you set (off by default; a call at High can take minutes). A call that has not answered after three minutes is ended. |
 | Prices | — | For direct providers, prices come from known rates or OpenRouter's catalog; type your own for anything else. |
 | Reasoning | Auto | Auto classifies the request: Minimal for greetings, navigation, direct actions and games, Low for reading and inspecting, Medium for synthesis, counting and complex visual work. It steps up on visual surfaces, repeated probes and new section headings, and after a stopped or unfinished run at Medium or above the next run doesn't start at Minimal. The levels offered (Off, Minimal … Max) are the ones the model lists; Off is disabled for models that always reason. |
 | Theme | System | System, Light or Dark. |
 | Loader | Line | A soft line on the composer's edge, or an ASCII meter. |
-| Fastest providers | On | Routes to the lowest-latency host. |
+| Fastest providers | On | Routes to the lowest-latency host. A run also leaves a host that starts queueing or is far slower than the model usually is on it. |
+| OpenRouter routing suffix | Default | Nitro (`:nitro`) picks hosts by how fast they write, which matters most when the model thinks a lot; the fast tiers cost more, so they are only used with Block pricey providers off. Floor (`:floor`) picks the cheapest. |
 | Page highlight | On | Glow and cursor on pages the agent controls. |
 | Technical details | Off | Steps read `Clicked "Save"`; on, they show element refs and roles too (`Clicked [e12] button "Save"`). |
 | Trusted input | On | Real mouse and keyboard events through the DevTools protocol. Chrome shows a debugging bar while the agent acts. Hidden in Firefox, which doesn't have it. A leftover attachment of TuffAgent's own is replaced; DevTools or another extension attached to the tab gives a clear error. |
@@ -335,6 +336,19 @@ To see where a run's prompt tokens go (snapshots, screenshots, tool definitions,
 node scripts/analyze-log.mjs ~/Downloads/tuffagent-*.json
 ```
 
+`node scripts/analyze-latency.mjs <export.json>` shows where the time went instead: waiting for the first token, the model writing, tools, and what a slow provider cost.
+
+To time the engine itself, with no model in the way, replay a scripted run. The real panel drives a real tab, a mock model answers at once, and the page scores the result:
+
+```bash
+node scripts/bench-replay.mjs --scenario office-flow                    # a local multi-step form
+node scripts/bench-replay.mjs --scenario office-flow --compare ../old   # turn about with an older build
+node scripts/bench-replay.mjs --scenario slow-host                      # the mock plays a slow provider host
+node scripts/run-browser-checks.mjs                                     # both fixture suites, headless
+```
+
+Both need a Chromium that still takes `--load-extension` (Chrome for Testing, Chromium or Edge; set `CHROME_BIN` if it isn't found). A replay measures tool time, waits and round count. It says nothing about a model's speed or accuracy: that still takes a live run.
+
 The page runtime and the Canva pack have browser fixtures. Serve the folder:
 
 ```bash
@@ -365,7 +379,7 @@ python3 -m http.server
 | [`content.js`](content.js) | Page runtime in the isolated world: snapshots, refs, aiming, actions |
 | [`keys.js`](keys.js) | Key-sequence parsing shared by the page and the panel |
 | [`md.js`](md.js) · [`docmd.js`](docmd.js) | Markdown for the panel, and markdown to HTML for pasting into rich editors |
-| [`activity.js`](activity.js) · [`field.js`](field.js) · [`icons.js`](icons.js) | Activity strip, ASCII field, tool icons |
+| [`activity.js`](activity.js) · [`icons.js`](icons.js) · [`iconset.js`](iconset.js) | Activity strip, tool icons, bundled Lucide icon set |
 | [`sites/`](sites) | Site packs (Google Docs, Canva) |
 | [`test/`](test) | Unit tests and browser fixtures |
 | [`scripts/pack.mjs`](scripts/pack.mjs) | Builds the Chrome and Firefox store zips |
