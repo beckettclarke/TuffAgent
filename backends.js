@@ -1,5 +1,5 @@
 // Where model calls can go. Every backend speaks either the OpenAI chat-completions
-// protocol (OpenRouter, OpenAI, Kimi, Qwen, DeepSeek, xAI, Mistral, or any custom
+// protocol (OpenRouter, OpenAI, Kimi, Qwen, DeepSeek, SubQ, xAI, Mistral, or any custom
 // base URL) or Anthropic's Messages protocol. Pure data and helpers, no browser APIs.
 
 export const OPENROUTER = 'openrouter';
@@ -9,9 +9,11 @@ export const OPENROUTER = 'openrouter';
 //   'reasoning_effort' = OpenAI's string, 'anthropic' = output_config.effort, null = not sent).
 // effortModels: model ids that take the setting when the catalog doesn't say (direct APIs).
 // effortMax: the name of the backend's top level, where it isn't OpenAI's "xhigh".
+// effortMin: lowest effort accepted when reasoning cannot be turned off ("none" is rejected).
 // maxParam: name of the output-token limit field.
 // echoReasoning: send the model's reasoning_content back on tool-call turns (required there).
 // noParallel: the provider rejects or ignores parallel_tool_calls, so it is left out.
+// publicModels: GET /models answers without checking auth, so checkBackend probes auth separately.
 export const BACKENDS = {
   openrouter: {
     id: 'openrouter', name: 'OpenRouter', kind: 'openai', base: 'https://openrouter.ai/api/v1',
@@ -56,6 +58,15 @@ export const BACKENDS = {
     effort: 'reasoning_effort', effortModels: /^deepseek/, effortMax: 'max', maxParam: 'max_tokens', echoReasoning: true, noParallel: true,
     suggest: ['deepseek-v4.1-flash'],
     blurb: 'DeepSeek models from the official API.',
+  },
+  subq: {
+    id: 'subq', name: 'SubQ', kind: 'openai', base: 'https://api.subq.ai/v1',
+    keyUrl: 'https://console.subq.ai/api-keys', billUrl: 'https://console.subq.ai', keyHint: 'sk-…',
+    // reasoning_effort: low | high | max (default high; minimal/medium/xhigh are mapped).
+    // Reasoning cannot be turned off ("none" returns 400). docs.subq.ai, read 2026-12-10.
+    effort: 'reasoning_effort', effortModels: /^subq-savant/, effortMin: 'low', effortMax: 'max', maxParam: 'max_tokens', noParallel: true, publicModels: true,
+    suggest: ['subq-savant-latest', 'subq-savant-1.4'],
+    blurb: 'SubQ Savant from Subquadratic — 4M-token reasoning model.',
   },
   xai: {
     id: 'xai', name: 'xAI (Grok)', kind: 'openai', base: 'https://api.x.ai/v1',
@@ -103,6 +114,18 @@ export function catalogMatch(catalog, model) {
   return catalog.find((m) => normId(m.id) === want) || null;
 }
 
+// Capabilities for first-party models not listed on OpenRouter, so vision, context
+// size, output headroom and reasoning limits (e.g. mandatory reasoning) still work.
+const SUBQ_SAVANT = { ctx: 4000000, vision: true, reasoning: true, efforts: ['low', 'high', 'max'], mandatory: true, maxOut: 65536 };
+export function knownModel(model = '') {
+  const n = normId(model);
+  if (n === 'subq-savant-latest') return { ...SUBQ_SAVANT, name: 'SubQ Savant Latest' };
+  const v = /^subq-savant-(\d+(?:-\d+)*)$/.exec(n);
+  if (v) return { ...SUBQ_SAVANT, name: `SubQ Savant ${v[1].replace(/-/g, '.')}` };
+  if (n.startsWith('subq-savant')) return { ...SUBQ_SAVANT, name: 'SubQ Savant' };
+  return null;
+}
+
 // ── Prices (USD per token) ──
 // First-party Claude rates, so costs are right even before the catalog loads.
 // cr = cache read per token when it differs from the default of a tenth of input.
@@ -121,6 +144,9 @@ export const KNOWN_PRICES = {
   'claude-sonnet-4-6': { in: per(3), out: per(15) },
   'claude-haiku-5-5': { in: per(0.1), out: per(0.5) },
   'claude-haiku-4-5': { in: per(1), out: per(5) },
+  // SubQ Savant preview rates (docs.subq.ai/using-the-api/models/, read 2026-12-10: free in preview).
+  'subq-savant-1-4': { in: 0, out: 0 },
+  'subq-savant-latest': { in: 0, out: 0 },
 };
 
 // How far above the median host price a host may charge before it is skipped. The

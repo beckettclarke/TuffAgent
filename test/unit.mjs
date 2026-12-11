@@ -2094,6 +2094,28 @@ await test('providers: model lists read each protocol and skip non-chat models',
   fakeFetch(() => new Response('{"error":{"message":"bad key"}}', { status: 401 }));
   const e = await checkBackend(backendOf('openai', { keys: { openai: 'x' } })).catch((x) => x);
   assert.match(e.message, /rejected by OpenAI/);
+  // SubQ: /models is public and includes non-chat Snap models; checkBackend validates the key against /chat/completions.
+  fakeFetch((url) => {
+    if (url.endsWith('/models')) {
+      return new Response(JSON.stringify({
+        data: [
+          { id: 'subq-savant-1.4', name: 'SubQ Savant 1.4', created: 0 },
+          { id: 'subq-savant-latest', name: 'SubQ Savant Latest', created: 0 },
+          { id: 'subq-snap-1.3', name: 'SubQ Snap 1.3', created: 0 },
+        ],
+      }));
+    }
+    return new Response('{"error":{"message":"Missing or invalid authentication"}}', { status: 401 });
+  });
+  const subq = backendOf('subq', { keys: { subq: 'sk-bad' } });
+  const sm = await listBackendModels(subq);
+  assert.deepEqual(sm.map((m) => [m.id, m.name]), [['subq-savant-1.4', 'SubQ Savant 1.4'], ['subq-savant-latest', 'SubQ Savant Latest']]);
+  const badSubq = await checkBackend(subq).catch((x) => x);
+  assert.match(badSubq.message, /rejected by SubQ/);
+  fakeFetch((url) => (url.endsWith('/models')
+    ? new Response(JSON.stringify({ data: [{ id: 'subq-savant-1.4', name: 'SubQ Savant 1.4' }] }))
+    : new Response('{"error":{"message":"messages is required"}}', { status: 400 })));
+  assert.deepEqual(await checkBackend(backendOf('subq', { keys: { subq: 'sk-good' } })), { models: 1 });
 });
 
 // ── Consult ──

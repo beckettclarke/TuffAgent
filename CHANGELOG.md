@@ -2,6 +2,14 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.26.0 (2026-12-10)
+
+### Added
+- **SubQ provider support** (`api.subq.ai/v1`) for SubQ Savant (`subq-savant-latest`, `subq-savant-1.4`), with its official brand icon, 4M-token context / vision / mandatory-reasoning metadata (`low`, `high`, `max` efforts, mapping `none` to `low`), non-chat `subq-snap-*` filtering, and API key verification against `/chat/completions`.
+
+### Changed
+- **Providers menu redesign:** provider entries now render as compact rounded cards collapsed by default, grouped into *Connected* and *Add a provider*, expanding one at a time on click with show/hide key toggles, Enter-to-connect, and cleaner action rows.
+
 ## 1.25.3 (2026-12-10)
 
 ### Changed

@@ -2,7 +2,7 @@ import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, TOOLS, initialView } from './tools.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
-import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
+import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, knownModel, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
 import { HostRouter, nextBase } from './routing.js';
 import { DEFAULT_MAX_CALLS } from './consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
@@ -273,7 +273,7 @@ let infoModels = null;
 function infoFor(backend, id) {
   if (infoModels !== models) { infoCache.clear(); infoModels = models; }
   const k = `${backend}\n${id}`;
-  if (!infoCache.has(k)) infoCache.set(k, (backend === OPENROUTER ? models.find((m) => m.id === id) : catalogMatch(models, id)) || undefined);
+  if (!infoCache.has(k)) infoCache.set(k, (backend === OPENROUTER ? models.find((m) => m.id === id) : catalogMatch(models, id) || knownModel(id)) || undefined);
   return infoCache.get(k);
 }
 // The model the run in progress is using: the main one, or the fallback it switched to.
@@ -2782,9 +2782,9 @@ async function loadBackendModels(id, force = false) {
 
 function modelRow(backend, m) {
   const cur = roleModel();
-  const info = backend === OPENROUTER ? m : catalogMatch(models, m.id);
+  const info = backend === OPENROUTER ? m : infoFor(backend, m.id);
   const p = backend === OPENROUTER ? { in: m.pin, out: m.pout } : priceOf(backend, m.id);
-  const name = backend === OPENROUTER ? m.name : info?.name || m.name || m.id;
+  const name = backend === OPENROUTER ? m.name : (m.name && m.name !== m.id ? m.name : info?.name || m.id);
   const b = el('button', 'pick' + (cur.backend === backend && cur.model === m.id ? ' sel' : ''));
   b.innerHTML = `<span class="pav">${providerIcon(m.id)}</span>
     <span class="pmain"><div class="pname">${esc(name)}</div><div class="pid">${esc(m.id)}</div></span>
@@ -3805,43 +3805,106 @@ function paintPrices() {
 }
 
 // ── Providers ──
+let expandedProv = null;
 function paintProviderSummary() {
   const on = BACKEND_IDS.filter(isConnected);
   $('#setProviders').textContent = on.length ? on.map(shortName).join(', ') : 'None connected';
 }
 function openProviders() {
   $('#onboard').hidden = true;
+  expandedProv = null;
   renderProviders();
   openSheet('#providers');
+}
+function maskKey(k) {
+  if (!k) return '';
+  return k.length > 10 ? `${k.slice(0, 6)}…${k.slice(-4)}` : '••••••';
+}
+function hostOf(url) {
+  try { return new URL(url).host; } catch { return url; }
 }
 function renderProviders() {
   const box = $('#provList');
   const keep = box.scrollTop;
   box.innerHTML = '';
-  for (const id of BACKEND_IDS) box.appendChild(providerCard(id));
+  const connected = BACKEND_IDS.filter(isConnected);
+  const available = BACKEND_IDS.filter((id) => !isConnected(id));
+  const addGroup = (label, ids) => {
+    if (!ids.length) return;
+    if (label) box.appendChild(el('div', 'prov-sec', label));
+    for (const id of ids) box.appendChild(providerCard(id));
+  };
+  if (connected.length) {
+    addGroup('Connected', connected);
+    addGroup('Add a provider', available);
+  } else {
+    addGroup('', BACKEND_IDS);
+  }
   box.scrollTop = keep;
 }
 function providerCard(id) {
   const b = BACKENDS[id];
   const on = isConnected(id);
+  const open = expandedProv === id;
   const saved = S.keys[id];
-  const card = el('div', 'prov-card' + (on ? ' on' : ''));
-  card.innerHTML = `<div class="prov-top"><span class="set-prov">${providerIcon(id)}</span>
-      <div class="prov-id"><b>${esc(b.name)}</b><small>${esc(b.blurb)}</small></div>
-      <span class="prov-state">${on ? 'Connected' : ''}</span></div>
-    <div class="prov-form">
-      <div class="field">${fa('key')}<input class="pk" type="password" autocomplete="off" spellcheck="false" aria-label="${esc(b.name)} API key" placeholder="${saved ? `${esc(saved.slice(0, 6))}…${esc(saved.slice(-4))}  (saved)` : esc(b.keyHint)}"></div>
-      <details class="prov-adv"${b.editableBase ? ' open' : ''}><summary>Base URL${b.editableBase ? '' : ' (optional)'}</summary>
-        <input class="pb" type="text" spellcheck="false" autocomplete="off" aria-label="${esc(b.name)} base URL" placeholder="${esc(b.base || 'https://your-server/v1')}" value="${esc(S.bases[id] || '')}"></details>
+  const customBase = S.bases[id] || '';
+  const sub = on
+    ? (saved ? `${maskKey(saved)}${customBase ? ` · ${hostOf(customBase)}` : ''}` : hostOf(customBase))
+    : b.blurb;
+  const card = el('div', 'prov-card' + (on ? ' on' : '') + (open ? ' open' : ''));
+  card.dataset.id = id;
+  card.innerHTML = `<button type="button" class="prov-head" aria-expanded="${open}">
+      <span class="set-prov">${providerIcon(id)}</span>
+      <span class="prov-id"><b>${esc(b.name)}</b><small>${esc(sub)}</small></span>
+      <span class="prov-right">${on ? '<span class="prov-state">Connected</span>' : ''}<span class="prov-chev">${fa('chevron-right')}</span></span>
+    </button>
+    <div class="prov-body"><div><div class="prov-form">
+      <p class="prov-desc">${esc(b.blurb)}</p>
+      <div class="field">${fa('key')}<input class="pk" type="password" autocomplete="off" spellcheck="false" aria-label="${esc(b.name)} API key" placeholder="${saved ? `${esc(maskKey(saved))}  (saved)` : esc(b.keyHint)}"><button class="reveal" type="button" title="Show key" aria-label="Show key" aria-pressed="false">${fa('eye')}</button></div>
+      <details class="prov-adv"${b.editableBase || customBase ? ' open' : ''}><summary>Base URL${b.editableBase ? '' : ' (optional)'}</summary>
+        <input class="pb" type="text" spellcheck="false" autocomplete="off" aria-label="${esc(b.name)} base URL" placeholder="${esc(b.base || 'https://your-server/v1')}" value="${esc(customBase)}"></details>
       <div class="prov-acts"></div>
       <p class="prov-err"></p>
-    </div>`;
+    </div></div></div>`;
+  const head = card.querySelector('.prov-head');
+  const keyIn = card.querySelector('.pk');
+  const baseIn = card.querySelector('.pb');
+  const reveal = card.querySelector('.reveal');
   const acts = card.querySelector('.prov-acts');
   const err = card.querySelector('.prov-err');
   const say = (t) => { err.textContent = t; };
-  const connect = el('button', 'btn ghost sm', `<span>${on ? 'Update' : 'Connect'}</span><i class="spin"></i>`);
+  head.onclick = () => {
+    const opening = !card.classList.contains('open');
+    for (const c of $('#provList').querySelectorAll('.prov-card.open')) {
+      if (c === card) continue;
+      c.classList.remove('open');
+      c.querySelector('.prov-head')?.setAttribute('aria-expanded', 'false');
+    }
+    card.classList.toggle('open', opening);
+    head.setAttribute('aria-expanded', String(opening));
+    expandedProv = opening ? id : null;
+    if (opening) {
+      setTimeout(() => {
+        card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        (b.editableBase && !baseIn.value.trim() ? baseIn : keyIn).focus();
+      }, 60);
+    }
+  };
+  reveal.onclick = () => {
+    const show = keyIn.type === 'password';
+    keyIn.type = show ? 'text' : 'password';
+    reveal.setAttribute('aria-pressed', String(show));
+    reveal.title = show ? 'Hide key' : 'Show key';
+    reveal.setAttribute('aria-label', reveal.title);
+    reveal.innerHTML = fa(show ? 'eye-slash' : 'eye');
+    keyIn.focus();
+  };
+  const connect = el('button', 'btn primary sm', `<span>${on ? 'Save' : 'Connect'}</span><i class="spin"></i>`);
   connect.type = 'button';
   acts.appendChild(connect);
+  const submitOnEnter = (e) => { if (e.key === 'Enter') { e.preventDefault(); connect.click(); } };
+  keyIn.addEventListener('keydown', submitOnEnter);
+  baseIn.addEventListener('keydown', submitOnEnter);
   // Custom endpoint: check it answers, list what it has, and whether its models take tools.
   if (b.editableBase) {
     const test = el('button', 'btn ghost sm', '<span>Test connection</span><i class="spin"></i>');
@@ -3851,7 +3914,7 @@ function providerCard(id) {
     test.onclick = async () => {
       say('');
       test.classList.add('loading');
-      const r = await probeEndpoint(card.querySelector('.pb').value || S.bases[id] || '', card.querySelector('.pk').value.trim() || saved || '');
+      const r = await probeEndpoint(baseIn.value || S.bases[id] || '', keyIn.value.trim() || saved || '');
       test.classList.remove('loading');
       note.textContent = r.text;
       note.classList.toggle('bad', !r.ok);
@@ -3865,7 +3928,7 @@ function providerCard(id) {
     acts.appendChild(get);
   }
   if (on) {
-    const drop = el('button', 'btn ghost sm danger', 'Disconnect');
+    const drop = el('button', 'btn ghost sm danger prov-drop', 'Disconnect');
     drop.type = 'button';
     drop.onclick = async () => {
       if (!drop.classList.contains('confirm')) {
@@ -3878,6 +3941,7 @@ function providerCard(id) {
       S.keys = keys; S.bases = bases;
       delete backendModels[id];
       chrome.storage.local.remove('bm:' + id).catch(() => {});
+      expandedProv = null;
       save();
       paintProviderSummary(); paintModel(); renderProviders();
       toast(`${shortName(id)} disconnected`);
@@ -3885,8 +3949,8 @@ function providerCard(id) {
     acts.appendChild(drop);
   }
   connect.onclick = async () => {
-    const key = card.querySelector('.pk').value.trim() || saved || '';
-    const base = card.querySelector('.pb').value.trim().replace(/\/+$/, '');
+    const key = keyIn.value.trim() || saved || '';
+    const base = baseIn.value.trim().replace(/\/+$/, '');
     say('');
     if (!key && !(id === 'custom' && base)) { say('Paste an API key.'); return; }
     const trial = backendOf(id, { keys: { [id]: key }, bases: { ...S.bases, [id]: base } });
@@ -3908,6 +3972,7 @@ function providerCard(id) {
       S.model = b.suggest?.[0] || '';
       pickMain = !S.model;
     }
+    expandedProv = null;
     save();
     paintProviderSummary(); paintModel(); renderProviders();
     toast(`${shortName(id)} connected`);

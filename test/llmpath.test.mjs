@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { complete, apiError, retryAfterOf, streamErrorStatus, refusalFix, forgetRefusals, leakScanner, leakedToolCall, originOf, warmTarget, warmConnection, WARM, RETRY_AFTER_MAX_S } from '../llm.js';
 import { toAnthropic, anthropicParser } from '../anthropic.js';
-import { BACKENDS, backendOf, canReason, cacheMarks, sessionKey, outputCap, OUTPUT_CAP } from '../backends.js';
+import { BACKENDS, backendOf, canReason, cacheMarks, sessionKey, outputCap, OUTPUT_CAP, knownModel } from '../backends.js';
 import { trimCutoffs, buildHistory, admitImages, fitEffort, MAX_SQUEEZE } from '../visual.js';
 
 // ── Helpers ──
@@ -22,6 +22,7 @@ const fakeFetch = (respond) => { const seen = []; globalThis.fetch = async (url,
 const ok = () => stream(sse({ choices: [{ delta: { content: 'fine' }, finish_reason: 'stop' }] }));
 const openai = backendOf('openai', { keys: { openai: 'k' } });
 const deepseek = backendOf('deepseek', { keys: { deepseek: 'k' } });
+const subq = backendOf('subq', { keys: { subq: 'sk-test' } });
 const custom = backendOf('custom', { keys: { custom: 'k' }, bases: { custom: 'http://127.0.0.1:9/v1' } });
 const claude = backendOf('anthropic', { keys: { anthropic: 'k' } });
 
@@ -240,6 +241,30 @@ test('effort: DeepSeek refusing the field runs without it from then on', async (
   assert.deepEqual(r.adjusted, ['-reasoning_effort']);
   await complete({ backend: deepseek, body });
   assert.deepEqual(seen.map((x) => 'reasoning_effort' in x.body), [true, false, false]);
+});
+test('effort: SubQ Savant carries mandatory reasoning, 4M metadata, and maps none to low', async () => {
+  assert.equal(canReason(subq, 'subq-savant-1.4', undefined), true);
+  assert.equal(canReason(subq, 'subq-savant-latest', undefined), true);
+  const info = knownModel('subq-savant-1.4');
+  assert.equal(info?.name, 'SubQ Savant 1.4');
+  assert.equal(info?.ctx, 4000000);
+  assert.equal(info?.vision, true);
+  assert.equal(info?.mandatory, true);
+  assert.deepEqual(info?.efforts, ['low', 'high', 'max']);
+  assert.equal(outputCap(info, false), OUTPUT_CAP.known);
+  assert.equal(outputCap(info, true), OUTPUT_CAP.moreKnown);
+  assert.equal(fitEffort('off', info), 'low');
+  assert.equal(fitEffort('minimal', info), 'low');
+  assert.equal(fitEffort('medium', info), 'high');
+  assert.equal(fitEffort('max', info), 'max');
+  forgetRefusals();
+  const seen = fakeFetch(ok);
+  for (const e of ['none', 'low', 'high', 'max']) {
+    await complete({ backend: subq, body: { model: 'subq-savant-1.4', messages: [], max_tokens: 16000, parallel_tool_calls: true, reasoning: { effort: e } } });
+  }
+  assert.equal(seen[0].url, 'https://api.subq.ai/v1/chat/completions');
+  assert.deepEqual(seen.map((r) => r.body.reasoning_effort), ['low', 'low', 'high', 'max']);
+  assert.ok(seen.every((r) => r.body.max_tokens === 16000 && !('reasoning' in r.body) && !('parallel_tool_calls' in r.body)));
 });
 
 // ── Refusals over the engine's own fields ──

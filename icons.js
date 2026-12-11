@@ -94,6 +94,7 @@ function providerKey(id = '') {
   if (prov === 'amazon' || slug.includes('nova')) return 'amazon';
   if (prov === 'z-ai' || prov === 'thudm' || prov === 'zhipu' || slug.includes('glm')) return 'zhipu';
   if (prov === 'minimax' || slug.includes('minimax')) return 'minimax';
+  if (prov === 'subq' || prov === 'subquadratic' || slug.startsWith('subq-') || slug.includes('savant')) return 'subq';
   if (prov === 'openrouter') return 'openrouter';
   return '';
 }

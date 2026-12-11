@@ -190,7 +190,10 @@ function openaiBody(be, body) {
   const effort = b.reasoning?.effort;
   delete b.reasoning;
   // The top level is "max" on OpenRouter; a backend whose own top is named otherwise says so (effortMax).
-  if (effort && effort !== 'auto' && be.effort === 'reasoning_effort') b.reasoning_effort = effort === 'max' ? (be.effortMax || 'xhigh') : effort;
+  // Backends that cannot turn reasoning off map "none" up to effortMin instead of triggering a 400.
+  if (effort && effort !== 'auto' && be.effort === 'reasoning_effort') {
+    b.reasoning_effort = effort === 'max' ? (be.effortMax || 'xhigh') : effort === 'none' && be.effortMin ? be.effortMin : effort;
+  }
   if (be.noParallel) delete b.parallel_tool_calls;
   if (be.maxParam && be.maxParam !== 'max_tokens' && b.max_tokens != null) { b[be.maxParam] = b.max_tokens; delete b.max_tokens; }
   b.messages = (b.messages || []).map((m) => {
@@ -313,7 +316,7 @@ export function warmConnection(doc, origin) {
 }
 
 // ── Model lists and key checks ──
-const NOT_CHAT = /embed|whisper|tts|dall-e|moderation|transcri|rerank|image|audio|realtime|speech|ocr/i;
+const NOT_CHAT = /embed|whisper|tts|dall-e|moderation|transcri|rerank|image|audio|realtime|speech|ocr|^subq-snap/i;
 
 async function readError(r, be) {
   const t = await r.text().catch(() => '');
@@ -352,7 +355,7 @@ export async function listBackendModels(be) {
   }
   const { data = [] } = await r.json();
   return data
-    .map((m) => ({ id: m.id, name: m.display_name || m.id, created: m.created || (m.created_at ? Date.parse(m.created_at) / 1000 : 0) || 0 }))
+    .map((m) => ({ id: m.id, name: m.display_name || m.name || m.id, created: m.created || (m.created_at ? Date.parse(m.created_at) / 1000 : 0) || 0 }))
     .filter((m) => m.id && !NOT_CHAT.test(m.id))
     .sort((a, b) => b.created - a.created);
 }
@@ -361,6 +364,19 @@ export async function checkBackend(be) {
   if (be.id === OPENROUTER) return checkKey(be.key);
   if (!be.base) throw new Error('Set the base URL first.');
   const list = await listBackendModels(be);
+  // Providers whose /models list is public (e.g. SubQ) never reject a bad key there:
+  // probe the chat endpoint with an empty body so auth fails with 401 before validation.
+  if (be.publicModels && be.key) {
+    let r;
+    try {
+      r = await fetch(`${be.base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders(be) },
+        body: '{}',
+      });
+    } catch (e) { throw apiError(`Connection to ${be.name} failed: ${e?.message || e}`); }
+    if (r.status === 401 || r.status === 403) throw apiError(`That key was rejected by ${be.name}.`, { status: r.status });
+  }
   return { models: list.length };
 }
 

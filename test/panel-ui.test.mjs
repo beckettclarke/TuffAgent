@@ -8,7 +8,7 @@ import { md, mdBlocks } from '../md.js';
 import { sortModels } from '../modelsort.js';
 import { endpointReport, probeEndpoint, toolSupport } from '../endpoint.js';
 
-const { fa, iconName, ALIAS, toolIcon } = await import('../icons.js');
+const { fa, iconName, ALIAS, toolIcon, providerIcon } = await import('../icons.js');
 const { SYMBOLS } = await import('../iconset.js');
 const { COMMANDS } = await import('../slash.js');
 const root = new URL('../', import.meta.url);
@@ -66,6 +66,8 @@ test('icons: every name the panel uses draws a bundled symbol', () => {
   for (const [, id] of read('sidepanel.html').matchAll(/href="#i-([a-z0-9-]+)"/g)) assert.ok(id === 'mark' || SYMBOLS[id], `#i-${id}`);
   assert.equal(iconName(toolIcon('click', { ref: 'e1' })), 'mouse-pointer-2');
   assert.equal(iconName('no-such-icon'), 'file');
+  assert.match(providerIcon('subq'), /data-provider="subq"/);
+  assert.match(providerIcon('subq-savant-1.4'), /data-provider="subq"/);
 });
 
 test('icons: no remote icon stylesheet, no Font Awesome classes left', () => {
