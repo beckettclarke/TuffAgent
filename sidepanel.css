@@ -851,46 +851,84 @@ main#scroll {
 .step.open .step-body, body.verbose .step:not(.consult):not(.running) .step-body { grid-template-rows: 1fr; }
 .step-body > div { overflow: hidden; }
 
-/* Live Plan bar in dockbar */
+/* Live Plan bar in dockbar: one line (ring · current item · count · caret)
+   that expands into the full checklist. */
 .plan-bar {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 6px 10px;
-  font: 11px/1.4 var(--sans);
+  --p: 0;
+  border-radius: 14px;
+  background: var(--bubble);
+  box-shadow: var(--bubble-shadow);
   color: var(--fg-2);
+  font: 11.5px/1.35 var(--sans);
+  overflow: hidden;
+  animation: rise .25s var(--out) both;
 }
+.plan-bar[hidden] { display: none; }
 .plan-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
+  height: 32px;
+  padding: 0 10px 0 11px;
   background: none;
   border: 0;
-  padding: 0;
   color: inherit;
+  font: inherit;
   cursor: pointer;
   text-align: left;
+  transition: background .15s;
 }
-.plan-head b { font-weight: 600; color: var(--fg-strong); }
-.plan-head .plan-meta { font: 10px/1 var(--mono); color: var(--fg-3); margin-left: auto; }
+.plan-head:hover { background: var(--hover); }
+.plan-ring {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  border-radius: 50%;
+  background: conic-gradient(var(--focus-fg) calc(var(--p) * 360deg), var(--line-3) 0);
+  -webkit-mask: radial-gradient(circle, transparent 3.6px, #000 4.1px);
+  mask: radial-gradient(circle, transparent 3.6px, #000 4.1px);
+  transition: background .3s;
+}
+.plan-bar.stuck .plan-ring { background: conic-gradient(var(--err-fg) calc(var(--p) * 360deg), var(--line-3) 0); }
+.plan-now { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 7px; white-space: nowrap; }
+.plan-now em { font-style: normal; color: var(--fg-3); flex: none; }
+.plan-bar.stuck .plan-now em { color: var(--err-fg); }
+.plan-now .plan-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
+.plan-id { flex: none; font: 10px/1 var(--mono); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.plan-count { flex: none; font: 10.5px/1 var(--mono); color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.plan-count i { font-style: normal; color: var(--fg-4); margin: 0 1px; }
+.plan-caret { flex: none; font-size: 11px; color: var(--fg-3); transition: transform .2s var(--ease); }
+.plan-bar.open .plan-caret { transform: rotate(180deg); }
 .plan-list {
   list-style: none;
-  margin: 6px 0 2px;
-  padding: 6px 0 0;
-  border-top: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  max-height: 140px;
+  margin: 0;
+  padding: 4px 6px 6px;
+  border-top: 1px solid var(--line-2);
+  max-height: 168px;
   overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  position: relative;
 }
-.plan-item { display: flex; gap: 6px; align-items: baseline; font-size: 11px; color: var(--fg-2); }
-.plan-item.done { color: var(--fg-3); text-decoration: line-through; }
-.plan-item.in_progress { color: var(--fg-strong); font-weight: 500; }
+.plan-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 5px;
+  border-radius: 8px;
+  color: var(--fg-2);
+}
+.plan-item .pmark { flex: none; font-size: 11px; color: var(--fg-4); transform: translateY(1.5px); }
+.plan-item .plan-id { width: 26px; }
+.plan-item .plan-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plan-item .pnote { display: block; margin-top: 1px; color: var(--fg-3); font-size: 10.5px; }
+.plan-item.done { color: var(--fg-3); }
+.plan-item.done .pmark { color: var(--fg-3); }
+.plan-item.in_progress { background: var(--focus-surface); color: var(--fg-strong); }
+.plan-item.in_progress .pmark, .plan-item.in_progress .plan-id { color: var(--focus-fg); }
 .plan-item.blocked, .plan-item.failed { color: var(--err-fg); }
-.plan-item .pmark { font-family: var(--mono); width: 12px; flex: none; }
-.plan-item .pnote { color: var(--fg-3); font-size: 10px; margin-left: 4px; }
+.plan-item.blocked .pmark, .plan-item.failed .pmark { color: var(--err); }
 
 /* Post-run memory suggestion card */
 .mem-sugg {

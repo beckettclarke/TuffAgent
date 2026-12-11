@@ -2,6 +2,12 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.31.2 (2026-12-11)
+
+### Added / Changed / Fixed
+- Redesigned the Plan bar above the composer. It's now one line: a progress ring, the current item (cut off with "…" instead of wrapping), the done count and a caret. Blocked items get a "Blocked" label and a red ring. The revision number moved to the tooltip.
+- The open checklist no longer strikes through done items. Each row has a status icon and an id column. The current item is highlighted, its note sits on its own line, and the list scrolls to the current item. No change to agent behaviour.
+
 ## 1.31.1 (2026-12-11)
 
 ### Added / Changed / Fixed

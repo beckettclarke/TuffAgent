@@ -3727,7 +3727,7 @@ function paintDensity() {
 
 // ── Live Plan bar (renders current checklist state above the composer) ──
 let planExpanded = false;
-const PLAN_MARK = { todo: '○', in_progress: '◐', done: '✓', failed: '✗', blocked: '⊘' };
+const PLAN_ICON = { todo: 'circle', in_progress: 'circle-dot', done: 'circle-check', failed: 'circle-x', blocked: 'circle-slash' };
 function paintPlan() {
   const bar = $('#planBar');
   if (!bar) return;
@@ -3735,13 +3735,26 @@ function paintPlan() {
   if (!items.length) { bar.hidden = true; bar.innerHTML = ''; return; }
   bar.hidden = false;
   const done = items.filter((x) => x.status === 'done').length;
-  const active = items.find((x) => x.status === 'in_progress') || items.find((x) => x.status === 'blocked');
-  const summary = active ? `${active.id}: ${active.text}` : `${done}/${items.length} done`;
-  bar.innerHTML = `<button type="button" class="plan-head" aria-expanded="${planExpanded}">
-      ${fa('list-check')}<b>Plan</b><span>${esc(summary.slice(0, 60))}</span>
-      <span class="plan-meta">${done}/${items.length} · r${plan.revision}</span>
-    </button>` + (planExpanded ? `<ul class="plan-list">${items.map((it) => `<li class="plan-item ${esc(it.status)}"><span class="pmark">${PLAN_MARK[it.status] || '○'}</span><span>${esc(it.id)}: ${esc(it.text)}${it.note ? `<span class="pnote">— ${esc(it.note)}</span>` : ''}</span></li>`).join('')}</ul>` : '');
+  const now = items.find((x) => x.status === 'in_progress') || items.find((x) => x.status === 'blocked' || x.status === 'failed');
+  const next = now || items.find((x) => x.status === 'todo');
+  const lead = now ? (now.status === 'in_progress' ? '' : 'Blocked') : next ? 'Next' : '';
+  const label = next
+    ? `${lead ? `<em>${lead}</em>` : ''}<span class="plan-id">${esc(next.id)}</span><span class="plan-text">${esc(next.text)}</span>`
+    : `<span class="plan-text">All ${items.length} done</span>`;
+  bar.classList.toggle('open', planExpanded);
+  bar.classList.toggle('stuck', !!now && now.status !== 'in_progress');
+  bar.style.setProperty('--p', String(done / items.length));
+  bar.innerHTML = `<button type="button" class="plan-head" aria-expanded="${planExpanded}" title="Plan · revision ${plan.revision}">
+      <span class="plan-ring" aria-hidden="true"></span>
+      <span class="plan-now">${label}</span>
+      <span class="plan-count">${done}<i>/</i>${items.length}</span>
+      ${fa('chevron-up', 'plan-caret')}
+    </button>` + (planExpanded ? `<ul class="plan-list">${items.map((it) => `<li class="plan-item ${esc(it.status)}">${fa(PLAN_ICON[it.status] || 'circle', 'pmark')}<span class="plan-id">${esc(it.id)}</span><span class="plan-text">${esc(it.text)}${it.note ? `<span class="pnote">${esc(it.note)}</span>` : ''}</span></li>`).join('')}</ul>` : '');
   bar.querySelector('.plan-head').onclick = () => { planExpanded = !planExpanded; paintPlan(); };
+  // The list is rebuilt on every change, so keep the current item in view.
+  const list = bar.querySelector('.plan-list');
+  const cur = list?.querySelector('.in_progress, .blocked, .failed, .todo');
+  if (cur) list.scrollTop = cur.offsetTop - list.clientHeight / 2 + cur.offsetHeight / 2;
 }
 
 async function proposeMemoryNotes({ task, summary, hosts, be, turn }) {
