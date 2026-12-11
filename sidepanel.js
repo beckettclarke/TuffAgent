@@ -1,21 +1,29 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
-import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, currentTabInfo, restoreChecklist, openChecklist, parseArgs, TOOLS, initialView } from './tools.js';
+import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, TOOLS, initialView } from './tools.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
-import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, requestClass, fetchHosts } from './llm.js';
-import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, priceFor, priceKey, priceCap, usageCost, canReason, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
+import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
+import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
+import { HostRouter, nextBase } from './routing.js';
 import { DEFAULT_MAX_CALLS } from './consult.js';
-import { md } from './md.js';
-import { field } from './field.js';
+import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
+import { stepBodyHtml } from './stepbody.js';
 import { fa, toolIcon, providerIcon } from './icons.js';
 import { activity } from './activity.js';
-import { systemPrompt as buildPrompt } from './prompt.js';
+import { systemPrompt as buildPrompt, searchEngine } from './prompt.js';
 import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from './rules.js';
 import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
+import { sortModels, SORTS } from './modelsort.js';
+import { probeEndpoint, OLLAMA_NOTE } from './endpoint.js';
 import { StallWatch } from './stall.js';
-import { validateFile, activeFiles, filesBlock, fileSummary, readStub, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from './context.js';
+import { callKind, verifyRound, verifyStart } from './converge.js';
+import { validateFile, activeFiles, filesBlock, fileSummary, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from './context.js';
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from './outputs.js';
-import { validateNote, memoryFor, hostOfUrl, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
-import { reasoningEffort, escalateReasoning, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, trimCutoffs, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
+import { confirmMode, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from './safety.js';
+import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
+import { reasoningEffort, escalateReasoning, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, buildHistory, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
+import { wantedUrls } from './reader.js';
+import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, diagnostics } from './runlife.js';
+import { explainLog } from './explain.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -27,10 +35,29 @@ const DEFAULTS = {
   // Prices typed in for models no catalog knows, as [input, output] USD per million tokens.
   prices: {},
   // A stronger model the agent can ask, on any provider.
-  consult: { enabled: false, backend: OPENROUTER, model: 'anthropic/claude-sonnet-5.5', effort: 'medium', maxCalls: DEFAULT_MAX_CALLS },
-  reasoning: 'auto', fast: true, capPrice: true, overlay: true, technical: false,
-  trusted: true, confirm: false, mode: 'full', maxSteps: 100, unlimited: false, instructions: '', loader: 'line', theme: 'system', recent: [], v: 4,
+  // strict: the level set here is the level; off, the agent may ask for a higher one.
+  consult: { enabled: false, backend: OPENROUTER, model: 'anthropic/claude-sonnet-5.5', effort: 'medium', strict: false, maxCalls: DEFAULT_MAX_CALLS },
+  reasoning: 'auto', fast: true, capPrice: true, routing: 'default', overlay: true, technical: false, density: 'compact', memSuggest: false,
+  // Cookie banners: 'reject' (decline where the banner offers it, never accept), 'accept', or 'off' (left to the agent).
+  cookies: 'reject',
+  // Web search (prompt.js SEARCH_ENGINES): the results URL in the prompt and for a plain-text navigate.
+  search: 'google',
+  // Ask before acting (safety.js): 'off', 'risky' (pay, send, delete) or 'all'. Saved booleans are migrated at boot.
+  // runJs: offer run_js. siteRules: [{ host, rule: 'blocked' | 'readonly' }].
+  confirm: 'risky', runJs: true, siteRules: [],
+  trusted: true, mode: 'full', maxSteps: 100, unlimited: false, instructions: '', loader: 'line', theme: 'system', recent: [], v: 4,
+  // Spending and time caps (runlife.js): a run that reaches one pauses with Continue / Stop. 0 is off.
+  ...CAP_DEFAULTS,
+  // A model on the main provider the run switches to when its own can't go on ('' for none).
+  fallback: '',
 };
+// Settings › Agent › Cookie banners, as the engine and the prompt take it.
+const cookieChoice = () => (['reject', 'accept', 'off'].includes(S.cookies) ? S.cookies : 'reject');
+// Settings › Agent › Ask before acting, and the Site rules list, as the engine takes them.
+const confirmChoice = () => confirmMode(S.confirm);
+const siteRulesNow = () => cleanSiteRules(S.siteRules);
+// Settings › Agent › Search engine.
+const searchChoice = () => searchEngine(S.search);
 // What the pill on the page says during a step. Typed text stays off the page,
 // and steps that aren't about this page (lookups, opening tabs) just say Working.
 function pageLabel(name, args) {
@@ -45,7 +72,16 @@ const RETRIES = 5;
 // several in a row: browser lookups, and reads of the page (a research round
 // that reads, greps and finds would otherwise run them one after another).
 // Captures stay in order: a capture draws its ref tags on the page first.
+// get_text urls (other pages, read by the panel itself) touches no tab at all.
 const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'read_context', 'read_page', 'get_text', 'find', 'output_file']);
+function isParallelCall(tc) {
+  const args = parseArgs(tc.function.arguments) || {};
+  const [n, a] = normalize(tc.function.name, args);
+  if (PARALLEL.has(n)) return true;
+  if (n === 'table' && a.action === 'read') return true;
+  if (n === 'clipboard' && a.action === 'read') return true;
+  return false;
+}
 // Always listed first in the model picker.
 const PINNED = ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-1017', 'anthropic/claude-haiku-5.5', 'openai/gpt-6-luna'];
 const FEATURED = ['anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'openai/gpt-5.6-terra', 'google/gemini-3.8-flash', 'x-ai/grok-4.7', 'moonshotai/kimi-k3', 'qwen/qwen3.8-flash'];
@@ -62,14 +98,29 @@ let cacheTail = true;
 let capActive = true;
 // model → { prompt, completion } max_price (or null), looked up once per model.
 const capCache = new Map();
-async function loadCap() {
-  if (!S.capPrice || mainBackend().id !== OPENROUTER || capCache.has(S.model)) return;
-  capCache.set(S.model, priceCap(await fetchHosts(S.model)));
+// model → its hosts ([{ name, slug, … }]), from the same lookup: a run that
+// leaves a slow host names it by slug (routing.js).
+const hostCache = new Map();
+async function loadCap(model = S.model) {
+  if (mainBackend().id !== OPENROUTER) return;
+  if (!hostCache.has(model)) hostCache.set(model, fetchHosts(model).then((h) => { hostCache.set(model, h); return h; }));
+  // Only the price cap has to be known before the first request goes out.
+  if (!S.capPrice || capCache.has(model)) return;
+  capCache.set(model, priceCap(await hostCache.get(model)));
 }
+// The run's host router (OpenRouter only), read by requestBody like squeeze is.
+let route = null;
 // How hard buildMessages trims history: raised when a request overflows the
 // model's context window, reset when a new run starts.
 let squeeze = 0;
 let imgFloor = 0;
+// What the last request's history looked like (buildHistory's state): where the
+// next one rewrites it is where a cache breakpoint is worth having.
+let sentShape = null;
+let sentReused = false;
+// Set for the rest of a run once a reply came back cut off with nothing in it:
+// the output limit went on reasoning, and the same request would end the same way.
+let moreOutput = false;
 // This build's version, stamped on every run's log and its line in the chat.
 const VERSION = chrome.runtime.getManifest().version;
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);
@@ -79,6 +130,10 @@ const keyCombo = (...k) => (MAC ? k.map((x) => ({ Mod: '⌘', Shift: '⇧', Alt:
 let chatId = null;
 let chatCreated = 0;
 let chatLog = [];
+// The open chat's last run was cut off mid-way (see saveThread's live): replay offers Resume.
+let resumable = false;
+// The fallback model a run switched to (Settings › Model), for the rest of that run only.
+let runModel = '';
 // Site packs this chat has used. Sticky, so the tool list (and the prompt cache) stays put.
 let chatPacks = new Set();
 // Rules pinned with /pin, sent along with each of this chat's messages.
@@ -115,10 +170,29 @@ async function saveThread() {
   const { chats = [] } = await chrome.storage.local.get('chats');
   await chrome.storage.local.set({
     chats: [meta, ...chats.filter((c) => c.id !== chatId)],
-    ['chat:' + chatId]: { ...meta, messages: slim, log: chatLog, packs: [...chatPacks], rules: chatRules, files: chatFiles },
+    // live: saved while a run works on it. A chat opened with it still set was cut
+    // off (the panel closed, the browser quit) and offers Resume.
+    ['chat:' + chatId]: { ...meta, messages: slim, log: chatLog, packs: [...chatPacks], rules: chatRules, files: chatFiles, live: running || starting || undefined },
     currentChat: chatId,
   }).catch(() => {});
 }
+// Saved after every round of a run, so closing the panel loses at most one. The
+// write waits for idle time (the next request is already out), one at a time; a
+// round that ends while one is queued rides along with it. Measured with
+// scripts/bench-panel.mjs: one set of the whole chat, as at the end of a run.
+let saveQueued = false, saveChain = Promise.resolve();
+function saveSoon() {
+  if (saveQueued || !messages.length) return;
+  saveQueued = true;
+  const id = chatId;
+  const go = () => {
+    saveChain = saveChain.then(() => { saveQueued = false; if (chatId === id) return saveThread(); }).catch(() => {});
+  };
+  if (globalThis.requestIdleCallback) requestIdleCallback(go, { timeout: 2000 });
+  else setTimeout(go, 250);
+}
+// Every save so far written: before the final one, and before switching chats.
+const savesDone = () => saveChain;
 
 // A run cut short (panel closed mid-tool) leaves calls without results.
 function repair(msgs) {
@@ -136,10 +210,14 @@ function loadChat(c) {
   chatCreated = c?.created || 0;
   chatLog = c?.log || [];
   messages = repair(Array.isArray(c?.messages) ? c.messages : []);
+  sentShape = null;
   chatPacks = new Set(c?.packs || []);
   chatRules = Array.isArray(c?.rules) ? c.rules.slice(0, MAX_RULES) : [];
   chatFiles = Array.isArray(c?.files) ? c.files.filter((id) => typeof id === 'string') : [];
+  // A run was still working on it when it was last saved: offer to pick it up.
+  resumable = !!c?.live && messages.length > 0;
   restoreChecklist(messages);
+  paintPlan();
   paintRules();
   paintFiles();
 }
@@ -176,26 +254,38 @@ function slashCommand(text) {
     if (r.error) toast(r.error); else setRules(r.rules, r.removed.length > 1 ? `Unpinned ${r.removed.length} rules` : 'Rule unpinned');
   } else {
     if (!chatRules.length) toast('No rules pinned. Add one with /pin');
-    else { paintRules(); field.at($('#rules'), 'ok'); toast(`${chatRules.length} rule${chatRules.length === 1 ? '' : 's'} pinned for this chat`); }
+    else { paintRules(); toast(`${chatRules.length} rule${chatRules.length === 1 ? '' : 's'} pinned for this chat`); }
   }
   return true;
 }
 
-const waitingOn = () => `Waiting on ${modelInfo()?.name || S.model.split('/').pop()}`;
+const waitingOn = () => `Waiting on ${modelInfo()?.name || curModel().split('/').pop()}`;
 const log = (type, data) => chatLog.push({ t: Date.now(), type, ...data });
 
 // ── Providers ──
 // OpenRouter models come straight from its catalog; a model on any other provider
 // borrows capabilities and prices from the catalog entry with the same name.
-const infoFor = (backend, id) => (backend === OPENROUTER ? models.find((m) => m.id === id) : catalogMatch(models, id)) || undefined;
-const modelInfo = (id = S.model, backend = S.backend) => infoFor(backend, id);
+// Asked several times a round (the prompt, the request, every label): the answer
+// is kept until the catalog is replaced. A direct provider's model is matched by
+// name against the whole catalog, which is the costly one.
+const infoCache = new Map();
+let infoModels = null;
+function infoFor(backend, id) {
+  if (infoModels !== models) { infoCache.clear(); infoModels = models; }
+  const k = `${backend}\n${id}`;
+  if (!infoCache.has(k)) infoCache.set(k, (backend === OPENROUTER ? models.find((m) => m.id === id) : catalogMatch(models, id)) || undefined);
+  return infoCache.get(k);
+}
+// The model the run in progress is using: the main one, or the fallback it switched to.
+const curModel = () => runModel || S.model;
+const modelInfo = (id = curModel(), backend = S.backend) => infoFor(backend, id);
 const isConnected = (id) => !!S.keys[id] || (id === 'custom' && !!S.bases.custom);
 const anyConnected = () => BACKEND_IDS.some(isConnected);
 const mainBackend = () => backendOf(S.backend, S);
 const priceOf = (backend, model) => priceFor(backend, model, { catalog: models, overrides: S.prices });
 const modelName = (id, backend = S.backend) => infoFor(backend, id)?.name || String(id).split('/').pop();
 // Whether this provider takes Anthropic-style cache breakpoints.
-const cachesPrompts = () => mainBackend().kind === 'anthropic' || (S.backend === OPENROUTER && S.model.includes('anthropic/'));
+const cachesPrompts = () => cacheMarks(mainBackend(), curModel());
 
 // The expert the consult tool asks, or null when it is off or not usable.
 function consultInfo() {
@@ -205,11 +295,15 @@ function consultInfo() {
   if (!be.base) return null;
   const info = infoFor(c.backend, c.model);
   return { be, model: c.model, info, name: info?.name || modelName(c.model, c.backend), vision: info ? info.vision !== false : true,
+    // Pinned: the level set in Settings is the level, and the agent isn't offered the choice.
+    strict: !!c.strict && !!c.effort && c.effort !== 'auto',
+    // The level the user set (none on Auto, or for a model that takes none): the tool names it.
+    level: c.effort && c.effort !== 'auto' && canReason(be, c.model, info) ? c.effort : '',
     max: Math.max(1, Math.min(50, Math.round(+c.maxCalls) || DEFAULT_MAX_CALLS)) };
 }
 // What the tool list and system prompt say about it; fixed for the length of a run so the prompt cache stays put.
 let runSpec = null;
-const consultSpec = () => runSpec || (() => { const i = consultInfo(); return i && { name: i.name, vision: i.vision, max: i.max }; })();
+const consultSpec = () => runSpec || (() => { const i = consultInfo(); return i && { name: i.name, vision: i.vision, max: i.max, effort: !i.strict, level: i.level }; })();
 // ── Icons & labels for tool steps ──
 const consultModelId = (id) => id || agent.consult?.model || S.consult?.model || S.consult?.backend || '';
 const consultLabel = () => {
@@ -218,8 +312,8 @@ const consultLabel = () => {
 };
 const stepLabel = (name, args) => (name === 'consult' ? consultLabel() : preLabel(name, args));
 const icon = (name, args, modelId) => (name === 'consult' ? providerIcon(consultModelId(modelId)) : fa(toolIcon(name, args)));
-const CHEV = '<i class="scaret fa-sharp fa-regular fa-chevron-right" aria-hidden="true"></i>';
-const XMARK = '<i class="xmark fa-sharp fa-regular fa-xmark" aria-hidden="true"></i>';
+const CHEV = fa('chevron-right', 'scaret');
+const XMARK = fa('xmark', 'xmark');
 
 // ── Scroll management: follow output unless the user scrolled up ──
 const scroller = $('#scroll');
@@ -249,15 +343,28 @@ function copyBtn(text) {
     try { await navigator.clipboard.writeText(text); } catch { toast('Couldn’t copy'); return; }
     b.classList.add('done');
     b.innerHTML = `${fa('check')}<span>Copied</span>`;
-    field.at(b, 'ok');
     setTimeout(() => { b.classList.remove('done'); b.innerHTML = `${fa('copy')}<span>Copy</span>`; }, 1400);
   };
   return b;
 }
+// Code blocks in answers (md.js) carry their own copy button; one listener serves them all.
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest?.('.code-copy');
+  if (!b) return;
+  const code = b.closest('.code')?.querySelector('pre code');
+  try { await navigator.clipboard.writeText(code?.textContent || ''); } catch { toast('Couldn’t copy'); return; }
+  b.classList.add('done');
+  b.querySelector('use')?.setAttribute('href', '#i-check');
+  clearTimeout(b._t);
+  b._t = setTimeout(() => { b.classList.remove('done'); b.querySelector('use')?.setAttribute('href', '#i-copy'); }, 1400);
+  announce('Code copied');
+});
 
 function userBubble(text) {
   const w = el('div', 'msg-user');
-  w.appendChild(el('div', 'bubble')).textContent = text;
+  const bubble = w.appendChild(el('div', 'bubble'));
+  bubble.dir = 'auto';
+  bubble.textContent = text;
   w.appendChild(copyBtn(text));
   thread.appendChild(w);
   setEmpty();
@@ -273,31 +380,71 @@ function fmtDur(ms) {
   return h ? `${h}h ${pad(m % 60)}m` : m ? `${m}m ${pad(s % 60)}s` : `${s}s`;
 }
 
+// Hover tooltips share one layout: a label and a value on a row, details on a line below.
+const tipRow = (label, value, sub = '') => `<div class="tip-row"><em>${esc(label)}</em><b>${value}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+const tipBox = (inner) => (inner ? `<div class="tip" role="tooltip">${inner}</div>` : '');
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+
 // One combined figure, with the split on hover. p and x are the primary model's and the
 // expert's { cost, tokens, est, calls }; the expert row only shows once it exists or is on.
 // pv is the primary model's spend per OpenRouter provider (what each one charged).
+// Returns the tooltip's inner HTML; tipBox() wraps it where there is no .tip element yet.
 function costTip(p, x, pv) {
-  const row = (name, o, extra = '') => `<div class="tip-row"><em>${esc(name)}</em><b>${fmtCost(o.cost, o.est)}</b><small>${fmtTok(o.tokens)} tok${extra}</small></div>`;
+  const row = (name, o, calls) => tipRow(name, fmtCost(o.cost, o.est), `${fmtTok(o.tokens)} tok${calls == null ? '' : ` · ${plural(calls || 0, 'call')}`}`);
   const showX = x && (x.calls > 0 || S.consult?.enabled);
-  const via = Object.entries(pv || {}).sort((a, b) => b[1].cost - a[1].cost)
-    .map(([name, o]) => row(name, o, ` · ${o.calls} call${o.calls === 1 ? '' : 's'}`)).join('');
-  return `<div class="tip" role="tooltip">${row('Primary', p)}${showX ? row('Expert', x, ` · ${x.calls || 0} call${x.calls === 1 ? '' : 's'}`) : ''}${via ? `<div class="tip-sub">via provider</div>${via}` : ''}</div>`;
+  const via = Object.entries(pv || {}).sort((a, b) => b[1].cost - a[1].cost).map(([name, o]) => row(name, o, o.calls)).join('');
+  return `${row('Primary', p)}${showX ? row('Expert', x, x.calls) : ''}${via ? `<div class="tip-sub">By provider</div>${via}` : ''}`;
 }
 // How the provider performed: generation speed from its first streamed piece to its last,
 // and latency to that first piece. Speed averages are weighted by tokens.
 const fmtRate = (r) => (r >= 100 ? String(Math.round(r)) : r.toFixed(1));
 function perfTip(p) {
   if (!p) return '';
-  const cells = (...v) => v.map((c) => `<b>${c}</b>`).join('');
-  const speed = p.n ? `<em>Speed</em>${cells(fmtRate(avgTps(p)), fmtRate(p.min), fmtRate(p.max))}<small>tok/s</small>` : '';
-  const lat = p.ln ? `<em>Latency</em>${cells(fmtMs(avgLatency(p)), fmtMs(p.latMin), fmtMs(p.latMax))}<small>first token</small>` : '';
+  const range = (a, b) => `min ${a} · max ${b}`;
+  const speed = p.n ? tipRow('Speed', `${fmtRate(avgTps(p))} <u>tok/s</u>`, range(fmtRate(p.min), fmtRate(p.max))) : '';
+  const lat = p.ln ? tipRow('First token', fmtMs(avgLatency(p)), range(fmtMs(p.latMin), fmtMs(p.latMax))) : '';
   const n = Math.max(p.n || 0, p.ln || 0);
-  return `<div class="tip" role="tooltip"><div class="tip-grid"><span></span><i>avg</i><i>min</i><i>max</i><span></span>${speed}${lat}</div><div class="tip-foot">${n} call${n === 1 ? '' : 's'} · ${p.n || 0} timed for speed</div></div>`;
+  const foot = `Avg of ${plural(n, 'call')}${p.n && p.n < n ? ` (${p.n.toLocaleString()} for speed)` : ''}`;
+  return `${speed}${lat}<div class="tip-foot">${foot}</div>`;
 }
 // A token count that shows provider speed and latency on hover (plain when nothing was timed).
-const tokHtml = (text, pf) => (pf ? `<span class="has-tip" tabindex="0">${text}${perfTip(pf)}</span>` : text);
+const tokHtml = (text, pf) => (pf ? `<span class="has-tip" tabindex="0">${text}${tipBox(perfTip(pf))}</span>` : text);
+// Keeps a tooltip inside whatever clips it (the panel, a scroller): nudges it sideways,
+// and flips it below its anchor when there's no room above.
+function clipBox(node) {
+  let box = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  for (let a = node.parentElement; a && a !== document.body; a = a.parentElement) {
+    const cs = getComputedStyle(a);
+    if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+    const r = a.getBoundingClientRect();
+    box = { left: Math.max(box.left, r.left), top: Math.max(box.top, r.top), right: Math.min(box.right, r.right), bottom: Math.min(box.bottom, r.bottom) };
+  }
+  return box;
+}
+function placeTip(host) {
+  const tip = host.querySelector(':scope > .tip');
+  if (!tip || !tip.firstChild) return;
+  tip.style.setProperty('--tip-dx', '0px');
+  tip.classList.remove('below');
+  const box = clipBox(host), r = tip.getBoundingClientRect(), pad = 8;
+  const dx = r.left < box.left + pad ? box.left + pad - r.left : r.right > box.right - pad ? box.right - pad - r.right : 0;
+  tip.style.setProperty('--tip-dx', `${Math.round(dx)}px`);
+  if (r.top < box.top + pad) tip.classList.add('below');
+}
+for (const type of ['pointerover', 'focusin']) {
+  document.addEventListener(type, (e) => {
+    const host = e.target.closest?.('.has-tip');
+    if (host && !host.contains(e.relatedTarget)) placeTip(host);
+  });
+}
 // Sets a tooltip's content only when it changed, so hovering it doesn't flicker while totals tick.
-function setTip(el, html) { if (el.dataset.tip !== html) { el.dataset.tip = html; el.innerHTML = html; } }
+function setTip(el, html) {
+  if (el.dataset.tip === html) return;
+  el.dataset.tip = html;
+  el.innerHTML = html;
+  const host = el.closest('.has-tip');
+  if (host?.matches(':hover, :focus-visible')) placeTip(host);
+}
 
 // ── Lifetime stats (persisted across chats; seeded once from saved history) ──
 // cost and tokens are the primary model's. The expert's calls, tokens and cost (ccalls,
@@ -305,10 +452,12 @@ function setTip(el, html) { if (el.dataset.tip !== html) { el.dataset.tip = html
 // input/cached/output/reasoning split the main model's tokens (cached is part of
 // input, reasoning part of output); since is when counting began. Deleting chat
 // history leaves all of this alone.
-const EMPTY_STATS = { tokens: 0, cost: 0, steps: 0, ms: 0, runs: 0, ccalls: 0, ctokens: 0, ccost: 0, cms: 0, input: 0, cached: 0, output: 0, reasoning: 0, since: 0, perf: undefined };
+const EMPTY_STATS = { tokens: 0, cost: 0, steps: 0, ms: 0, longestMs: 0, runs: 0, ccalls: 0, ctokens: 0, ccost: 0, cms: 0, input: 0, cached: 0, output: 0, reasoning: 0, since: 0, perf: undefined };
 let stats = { ...EMPTY_STATS };
 function paintStats() {
   const r = stats.runs || 0;
+  // A grid of zeroes tells a new user nothing: it shows from the first run on.
+  $('#lifeStats').hidden = !r;
   $('#lsRuns').textContent = `${r.toLocaleString()} run${r === 1 ? '' : 's'}`;
   $('#lsTok').textContent = fmtTok((stats.tokens || 0) + (stats.ctokens || 0));
   setTip($('#lsPerfTip'), perfTip(stats.perf));
@@ -327,7 +476,8 @@ function paintUsage() {
   const cell = (v, k) => `<div class="life-cell"><b>${v}</b><span>${k}</span></div>`;
   $('#usageSince').textContent = `Since ${since} · ${(stats.runs || 0).toLocaleString()} run${stats.runs === 1 ? '' : 's'}`;
   box.innerHTML = cell(fmtTok(stats.input || 0), 'Input') + cell(fmtTok(stats.cached || 0), 'Cached') + cell(fmtTok(stats.output || 0), 'Output') +
-    cell(fmtTok(stats.reasoning || 0), 'Reasoning') + cell(fmtCost(stats.cost || 0), 'Cost') + cell(fmtTok(stats.tokens || 0), 'Total');
+    cell(fmtTok(stats.reasoning || 0), 'Reasoning') + cell(fmtCost(stats.cost || 0), 'Cost') + cell(fmtTok(stats.tokens || 0), 'Total') +
+    cell(fmtDur(stats.ms || 0), 'Total time') + cell(fmtDur(stats.longestMs || 0), 'Longest run');
   $('#usageExpert').textContent = stats.ccalls ? `Expert: ${stats.ccalls.toLocaleString()} call${stats.ccalls === 1 ? '' : 's'}, ${fmtTok(stats.ctokens || 0)} tokens, ${fmtCost(stats.ccost || 0)}` : 'Expert: not used yet';
 }
 async function loadStats() {
@@ -353,6 +503,7 @@ async function loadStats() {
           acc.runs += 1;
           acc.steps += e.steps || 0;
           acc.ms += e.ms || 0;
+          acc.longestMs = Math.max(acc.longestMs || 0, e.ms || 0);
           acc.cost += e.cost || 0;
           acc.tokens += e.tokens || 0;
           acc.ccalls += e.consult?.calls || 0;
@@ -394,6 +545,7 @@ function recordStats({ steps = 0, ms = 0, cost = 0, tokens = 0, consult, usage, 
     runs: (stats.runs || 0) + 1,
     steps: (stats.steps || 0) + steps,
     ms: (stats.ms || 0) + Math.round(ms),
+    longestMs: Math.max(stats.longestMs || 0, Math.round(ms)),
     cost: (stats.cost || 0) + cost,
     tokens: (stats.tokens || 0) + tokens,
   };
@@ -434,6 +586,11 @@ function liveTotals(on) {
   paintTotals();
 }
 
+// Finished steps whose details are not in the page yet: step element → the
+// function that builds them (run on its first opening, or when Verbose is switched on).
+const stepBodies = new WeakMap();
+// Turn.fold: a turn with FOLD_AT steps or more shows only its latest FOLD_KEEP.
+const FOLD_AT = 24, FOLD_KEEP = 8;
 class Turn {
   constructor() {
     this.root = thread.appendChild(el('div', 'turn'));
@@ -445,6 +602,35 @@ class Turn {
     if (last?.classList.contains('steps')) return (this.steps = last);
     return (this.steps = this.root.appendChild(el('div', 'steps')));
   }
+  // A long run folds its earlier steps (and the thinking between them) behind one
+  // "▸ N earlier steps" row, keeping the latest FOLD_KEEP in view. Once the user
+  // opens the fold it stays open for this turn.
+  fold() {
+    if (this.unfolded) return;
+    const steps = this.root.querySelectorAll(':scope > .steps > .step');
+    if (steps.length < FOLD_AT) return;
+    const cut = steps[steps.length - FOLD_KEEP];
+    let n = 0;
+    for (const s of steps) { if (s === cut) break; if (!s.classList.contains('fold-old')) s.classList.add('fold-old'); n++; }
+    // Thinking and step groups wholly before the cut fold too; text answers stay.
+    for (const c of this.root.children) {
+      if (c.contains(cut)) break;
+      if (c.classList.contains('think') || c.classList.contains('steps')) c.classList.add('fold-old');
+    }
+    if (!this.foldBtn) {
+      this.foldBtn = el('button', 'step-fold', `${fa('chevron-right')}<span></span>`);
+      this.foldBtn.type = 'button';
+      this.foldBtn.onclick = () => {
+        this.unfolded = this.root.classList.toggle('folding') === false;
+        this.foldBtn.setAttribute('aria-expanded', String(this.unfolded));
+      };
+      this.foldBtn.setAttribute('aria-expanded', 'false');
+      this.root.classList.add('folding');
+    }
+    const first = [...this.root.children].find((c) => c.classList.contains('fold-old') || c.querySelector(':scope > .step.fold-old'));
+    if (first && this.foldBtn.nextElementSibling !== first) first.before(this.foldBtn);
+    this.foldBtn.querySelector('span').textContent = `${n} earlier step${n === 1 ? '' : 's'}`;
+  }
   waiting(label = 'Thinking') {
     this.clearWait();
     activity.set('wait', /^(Thinking|Working)$/.test(label) ? waitingOn() : label);
@@ -453,20 +639,35 @@ class Turn {
   }
   clearWait() { this.wait?.remove(); this.wait = null; }
 
+  // Thinking from a saved reply, finished and closed (a reopened chat).
+  thought({ text, ms } = {}) {
+    if (!text?.trim()) return;
+    const d = this.root.appendChild(el('div', 'think', `<button type="button" class="think-head" aria-expanded="false">${fa('chevron-right')}<span></span></button><div class="think-body"><div><div class="tbody"></div></div></div>`));
+    d.dataset.done = 1;
+    d.style.animation = 'none';
+    d.querySelector('.think-head span').textContent = ms > 0 ? `Thought for ${fmtMs(ms)}` : 'Thought';
+    d.querySelector('.tbody').textContent = text;
+    const head = d.querySelector('.think-head');
+    head.onclick = () => head.setAttribute('aria-expanded', String(d.classList.toggle('open')));
+  }
+
   // One LLM response: thinking, streaming text, then tool steps.
   response() {
     const t = this;
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let thinkEl, thinkBody, textEl, rafT = 0, thinkOpenRaf = 0, thinkScrollRaf = 0, thinkRaf = 0, pendingThink = '';
+    // The reply's text as it streams: parsed from where it can still change, and
+    // only the blocks that changed are put into the page (shown: what is there now).
+    let mdStream = null, shown = [];
     // Reasoning streams in many small deltas: write it to the page once a frame.
     const paintThink = () => {
       thinkRaf = 0;
       if (!thinkBody) return;
-      thinkBody.textContent = pendingThink;
+      growText(thinkBody, pendingThink);
       if (thinkStick && !thinkScrollRaf) thinkScrollRaf = requestAnimationFrame(scrollThink);
       follow();
     };
-    let pendingText = '', thinkStart = 0, thinkStick = true, lastThinkTop = 0;
+    let pendingText = '', thinkStart = 0, thinkMs = 0, thinkStick = true, lastThinkTop = 0;
     const pending = new Map();
     const setThinkOpen = (open) => {
       if (!thinkEl) return;
@@ -525,9 +726,9 @@ class Turn {
         t.clearWait();
         activity.set('write');
         this.endThinking();
-        if (!textEl) textEl = t.root.appendChild(el('div', 'md streaming'));
+        if (!textEl) { textEl = t.root.appendChild(el('div', 'md streaming')); textEl.dir = 'auto'; mdStream = new MdStream(); shown = []; }
         pendingText = s;
-        if (!rafT) rafT = requestAnimationFrame(() => { rafT = 0; textEl.innerHTML = md(pendingText); follow(); });
+        if (!rafT) rafT = requestAnimationFrame(() => { rafT = 0; shown = mdPatch(textEl, shown, mdStream.update(pendingText)); follow(); });
       },
       endThinking() {
         if (thinkRaf) { cancelAnimationFrame(thinkRaf); paintThink(); }
@@ -537,7 +738,8 @@ class Turn {
           thinkEl.dataset.done = 1;
           const s = thinkEl.querySelector('.think-head span');
           s.className = '';
-          s.textContent = `Thought for ${fmtMs(performance.now() - thinkStart)}`;
+          thinkMs = Math.round(performance.now() - thinkStart);
+          s.textContent = `Thought for ${fmtMs(thinkMs)}`;
           setThinkOpen(false);
         }
       },
@@ -554,17 +756,20 @@ class Turn {
       finish(msg) {
         t.clearWait();
         this.endThinking();
+        // Kept with the reply (never sent: _ fields stay local) so a reopened chat shows it.
+        if (thinkEl && pendingThink.trim()) msg._think = { text: pendingThink, ms: thinkMs };
         if (rafT) cancelAnimationFrame(rafT), rafT = 0;
         const text = (msg.content || '').trim();
         if (textEl && text) {
           textEl.classList.remove('streaming');
-          textEl.innerHTML = md(text);
+          shown = mdPatch(textEl, shown, mdBlocks(text));
           textEl.after(copyBtn(text));
         } else if (textEl) {
           textEl.remove();
           textEl = null;
         } else if (text) {
           const d = t.root.appendChild(el('div', 'md', md(text)));
+          d.dir = 'auto';
           d.after(copyBtn(text));
         }
         return (msg.tool_calls || []).map((tc, i) => this.stepAt(i, tc.function.name));
@@ -577,7 +782,9 @@ class Turn {
         thinkEl?.remove(); textEl?.remove();
         for (const s of pending.values()) s.el.remove();
         if (t.steps && !t.steps.children.length) { t.steps.remove(); t.steps = null; }
-        thinkEl = thinkBody = textEl = null;
+        thinkEl = thinkBody = textEl = mdStream = null;
+        pendingThink = '';
+        shown = [];
         pending.clear();
       },
     };
@@ -598,10 +805,10 @@ class Turn {
     };
     setLabel(label);
     const head = s.querySelector('.step-head');
-    head.onclick = () => head.setAttribute('aria-expanded', String(s.classList.toggle('open')));
+    head.onclick = () => { stepBodies.get(s)?.(); head.setAttribute('aria-expanded', String(s.classList.toggle('open'))); };
     this.stepsGroup().appendChild(s);
+    this.fold();
     follow();
-    field.at(s.querySelector('.sicon'), 'step');
     // Output streamed by a tool that thinks as it goes (the expert): shown live if the user opens the step.
     let streamed = { reasoning: '', text: '' }, streamRaf = 0, streamEl = null;
     const paintStream = () => {
@@ -611,7 +818,7 @@ class Turn {
       for (const [k, v] of [['think', streamed.reasoning], ['text', streamed.text]]) {
         const pre = streamEl.querySelector(`.lv-${k}`);
         const stick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
-        pre.textContent = v;
+        growText(pre, v);
         pre.hidden = streamEl.querySelector(`.lk-${k}`).hidden = !v;
         if (stick) pre.scrollTop = pre.scrollHeight;
       }
@@ -635,20 +842,35 @@ class Turn {
         const rawLab = plainLabel(label) || '';
         s.querySelector('.slabel').title = isConsult ? rawLab.replace(/\s·\s≈?\$[\d.]+$/, '') : rawLab;
         s.querySelector('.sstate').innerHTML = ok ? CHEV : XMARK;
-        field.at(s.querySelector('.sicon'), ok ? 'ok' : 'fail');
         if (ms != null) s.querySelector('.stime').textContent = fmtMs(ms);
         const body = s.querySelector('.step-body > div');
-        const argStr = args && Object.keys(args).length ? JSON.stringify(args, null, 1) : '';
         streamEl = null;
-        body.innerHTML = (argStr ? `<span class="k">Input</span><pre>${esc(argStr)}</pre>` : '') +
-          (streamed.reasoning ? `<span class="k">Thinking</span><pre>${esc(streamed.reasoning)}</pre>` : '') +
-          (result ? `<span class="k">${ok ? 'Result' : 'Error'}</span><pre>${esc(result.length > 6000 ? result.slice(0, 6000) + '\n…' : result)}</pre>` : '');
-        if (image) {
-          body.appendChild(el('span', 'k', 'View'));
-          const img = body.appendChild(el('img', 'shot'));
-          img.src = image;
-          img.alt = label || 'Captured view';
-        }
+        // The details are built when the step is first opened (stepbody.js), or now
+        // if they already show: the step is open, or the panel is set to Verbose.
+        const reasoning = streamed.reasoning;
+        const fill = () => {
+          stepBodies.delete(s);
+          body.innerHTML = stepBodyHtml({ ok, args, result, reasoning });
+          if (image) {
+            body.appendChild(el('span', 'k', 'View'));
+            // Opens full size in the same lightbox as output images.
+            const zoom = body.appendChild(el('button', 'shot-btn'));
+            zoom.type = 'button';
+            zoom.title = 'View full size';
+            const img = zoom.appendChild(el('img', 'shot'));
+            img.src = image;
+            img.alt = label || 'Captured view';
+            zoom.onclick = () => {
+              const mime = String(image).match(/^data:([^;,]+)/)?.[1] || 'image/png';
+              const b64 = String(image).split(',')[1] || '';
+              openLightbox({ kind: 'image', name: `step-view.${mime.split('/')[1] || 'png'}`, mime, dataUrl: image, bytes: Math.floor(b64.length * 3 / 4), width: img.naturalWidth, height: img.naturalHeight, description: img.alt });
+            };
+          }
+        };
+        if (s.classList.contains('open') || document.body.classList.contains('verbose')) fill();
+        else { body.textContent = ''; stepBodies.set(s, fill); }
+        // The expert's tracer has faded out by now; left in the page it would go on animating, unseen.
+        if (isConsult) setTimeout(() => s.querySelector('.consult-tracer')?.remove(), 600);
         follow();
       },
     };
@@ -670,7 +892,6 @@ class Turn {
     }
     for (const f of files) wrap.appendChild(renderOutputCard(f));
     this.root.appendChild(wrap);
-    if (!silent) field.at(wrap, 'done');
     follow();
   }
 
@@ -681,7 +902,7 @@ class Turn {
     const all = tokens + (consult?.tokens || 0);
     if (all) parts.push(tokHtml(`${fmtTok(all)} tok`, perf));
     if (cost || consult?.cost) {
-      const tip = costTip({ cost, tokens, est }, consult ? { ...consult, est: consult.estimated } : null, providers);
+      const tip = tipBox(costTip({ cost, tokens, est }, consult ? { ...consult, est: consult.estimated } : null, providers));
       parts.push(`<span class="has-tip" tabindex="0">${fmtCost(cost + (consult?.cost || 0), est || consult?.estimated)}${tip}</span>`);
     }
     // The build that ran it (runs saved before 1.8.2 don't have one).
@@ -690,9 +911,12 @@ class Turn {
     follow();
   }
   notice(text) { this.root.appendChild(el('div', 'notice', esc(text))); follow(); }
-  error(text, retry, status) {
+  // progress: what the checklist says is done and left (runlife.js progressReport).
+  error(text, retry, status, { progress = '' } = {}) {
     const help = errorHelp(status, text);
     const c = el('div', 'err-card', `<div class="et"><b>${fa('triangle-exclamation')}${esc(help.title)}</b>${help.hint ? `${esc(help.hint)}<br><small class="raw">${esc(text)}</small>` : esc(text)}</div>`);
+    c.setAttribute('role', 'alert');
+    if (progress) c.querySelector('.et').appendChild(el('div', 'err-progress')).textContent = progress;
     const acts = el('div', 'err-acts');
     for (const a of help.actions) {
       const b = a.href ? el('a', 'btn ghost sm', esc(a.label)) : el('button', 'btn ghost sm', esc(a.label));
@@ -705,12 +929,110 @@ class Turn {
       b.onclick = () => { c.remove(); retry(); };
       acts.appendChild(b);
     }
-    if (acts.children.length) c.appendChild(acts);
+    // For a bug report: build, model, the error and the last log entries (never keys).
+    const diag = el('button', 'btn ghost sm', 'Copy diagnostics');
+    diag.onclick = async () => {
+      try { await navigator.clipboard.writeText(diagnosticsText(text, status)); } catch { toast('Couldn’t copy'); return; }
+      toast('Diagnostics copied');
+    };
+    acts.appendChild(diag);
+    c.appendChild(acts);
     this.root.appendChild(c);
     follow();
-    field.at(c, 'fail');
+  }
+
+  // What the run changed, from its log (runlife.js changeList): collapsed under the answer.
+  changes({ lines = [], more = 0 } = {}, { silent = false } = {}) {
+    if (!lines.length) return;
+    const d = el('details', 'changes');
+    if (silent) d.style.animation = 'none';
+    d.innerHTML = `<summary>${fa('list-check')}<span>What changed (${lines.length + more})</span></summary><ul></ul>`;
+    const ul = d.querySelector('ul');
+    for (const l of lines) ul.appendChild(el('li')).textContent = l;
+    if (more) ul.appendChild(el('li', 'more')).textContent = `…and ${more} more (the log has them all)`;
+    this.root.appendChild(d);
+    follow();
+  }
+
+  // A card asking the user something, with buttons; resolves with the id of the
+  // one pressed, or null when the run is stopped. The steering composer keeps
+  // focus if the user is typing there, so a keypress can't answer the card.
+  ask({ icon = 'hand', title, detail = '', sub = '', buttons, cls = '' }, signal) {
+    return new Promise((resolve) => {
+      const card = el('div', `approve-card ${cls}`.trim(), `<div class="ap-text"><b>${fa(icon)}</b><span></span><small></small></div><div class="ap-acts"></div>`);
+      card.setAttribute('role', 'alertdialog');
+      card.querySelector('b').append(title);
+      card.querySelector('span').textContent = detail;
+      card.querySelector('small').textContent = sub;
+      const head = card.querySelector('b'), body = card.querySelector('span');
+      head.id = 'ask-' + newId(); body.id = head.id + 'd';
+      card.setAttribute('aria-labelledby', head.id);
+      card.setAttribute('aria-describedby', body.id);
+      const done = (id, label) => {
+        signal?.removeEventListener('abort', onAbort);
+        // Focus was on the card's buttons: it goes back to the composer, not to the page body.
+        if (card.contains(document.activeElement)) input.focus();
+        if (badgeOn === 'wait') badge('');
+        card.classList.add(id ? 'approved' : 'denied');
+        card.querySelector('.ap-acts').innerHTML = `<span class="ap-state">${esc(label || 'Stopped')}</span>`;
+        resolve(id);
+      };
+      const onAbort = () => done(null);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      const acts = card.querySelector('.ap-acts');
+      for (const b of buttons) {
+        const btn = el('button', `btn sm ${b.primary ? 'ap-ok' : 'ghost'}`, esc(b.label));
+        btn.type = 'button';
+        btn.onclick = () => done(b.id, b.done || b.label);
+        acts.appendChild(btn);
+      }
+      this.root.appendChild(card);
+      follow(true);
+      attention(card, `${title}. ${detail}`);
+    });
   }
 }
+
+// The text "Copy diagnostics" puts on the clipboard (runlife.js diagnostics).
+function diagnosticsText(error, status) {
+  const { keys, bases, prices, instructions, recent, consult, ...rest } = S;
+  const settings = Object.fromEntries(Object.entries(rest).filter(([, v]) => v == null || typeof v !== 'object'));
+  return diagnostics({
+    version: VERSION, browser: navigator.userAgent, backend: S.backend, model: S.model, fallback: S.fallback,
+    settings: { ...settings, consult: consult?.enabled ? `${consult.backend}:${consult.model}` : 'off' },
+    error, status, log: chatLog, secrets: Object.values(S.keys || {}),
+  });
+}
+
+// A card that needs the user: announced, badged, and focused only when focus
+// isn't in the composer (the user may be typing a steer message).
+function attention(card, text, { focus = true } = {}) {
+  badge('wait');
+  announce(text);
+  // The first button is always the safe one (Deny, Stop).
+  if (focus && document.activeElement !== input) card.querySelector('.ap-acts button')?.focus();
+}
+
+// ── Toolbar badge: "!" waiting on you, "✓" done, "×" failed (runlife.js BADGE) ──
+// One badge for the whole browser (a run can move between tabs). Cleared when the
+// next run starts and when the panel is looked at. Firefox shows it on the
+// toolbar button too; anything without chrome.action just has no badge.
+let badgeOn = '';
+function badge(kind) {
+  const a = globalThis.chrome?.action;
+  if (!a?.setBadgeText) return;
+  // Done or failed while the user is looking at the panel: nothing to point at.
+  if (kind && kind !== 'wait' && document.hasFocus()) kind = '';
+  if (kind === badgeOn) return;
+  badgeOn = kind;
+  const b = BADGE[kind];
+  try {
+    a.setBadgeText({ text: b ? b.text : '' })?.catch?.(() => {});
+    if (b) a.setBadgeBackgroundColor?.({ color: b.color })?.catch?.(() => {});
+  } catch {}
+}
+addEventListener('focus', () => { if (badgeOn && badgeOn !== 'wait') badge(''); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && badgeOn && badgeOn !== 'wait') badge(''); });
 
 // Plain-language help for the errors people can fix themselves (key, credits, model).
 function errorHelp(status, text) {
@@ -736,31 +1058,105 @@ function errorHelp(status, text) {
 function replay() {
   thread.innerHTML = '';
   const results = new Map(messages.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, m]));
+  // Cards that still want an answer: only on the chat's last reply, with nothing typed after it.
+  const lastTyped = messages.findLastIndex(typed), lastReply = messages.findLastIndex((m) => m.role === 'assistant');
   let turn = null;
-  for (const m of messages) {
-    if (typed(m)) { userBubble(m._display ?? m.content); turn = null; continue; }
-    if (m.role !== 'assistant') continue;
-    turn ||= new Turn();
-    turn.root.style.animation = 'none';
-    const text = (m.content || '').trim();
-    if (text) turn.root.append(el('div', 'md', md(text)), copyBtn(text));
-    for (const tc of m.tool_calls || []) {
-      const r = results.get(tc.id);
-      let args = {};
-      try { args = JSON.parse(tc.function.arguments || '{}'); } catch {}
-      const st = turn.step(tc.function.name, r?._label || stepLabel(tc.function.name, args), { model: r?._model });
-      st.el.style.animation = 'none';
-      const stepArgs = tc.function.name === 'output_file' && typeof args?.content === 'string' && args.content.length > 600
-        ? { ...args, content: args.content.slice(0, 600) + `\n…(${args.content.length} chars)` } : args;
-      st.done(r?._ok !== false, { label: r?._label, args: stepArgs, result: r?.content, ms: r?._ms });
+  messages.forEach((m, at) => {
+    if (typed(m)) userBubble(m._display ?? m.content), turn = null;
+    else if (m.role === 'assistant') turn = replayReply(m, turn, results, { open: at === lastReply && at > lastTyped && !running });
+    // The error a run ended on, saved on the chat's last message at the time.
+    if (m._error) {
+      turn ||= new Turn();
+      turn.root.style.animation = 'none';
+      turn.error(m._error.text, at === messages.length - 1 && !running ? retryRun : null, m._error.status, { progress: m._error.progress });
+      turn.root.lastElementChild.style.animation = 'none';
     }
-    if (m._outputs?.length) turn.outputs(m._outputs, { silent: true });
-    if (m._meta) turn.meta(m._meta);
-  }
+  });
+  if (resumable && !running) resumeCard();
   setEmpty();
   paintTotals();
   follow(true);
 }
+function replayReply(m, turn, results, { open }) {
+  turn ||= new Turn();
+  turn.root.style.animation = 'none';
+  if (m._think) turn.thought(m._think);
+  const text = (m.content || '').trim();
+  if (text) { const d = el('div', 'md', md(text)); d.dir = 'auto'; turn.root.append(d, copyBtn(text)); }
+  for (const tc of m.tool_calls || []) {
+    const r = results.get(tc.id);
+    let args = {};
+    try { args = JSON.parse(tc.function.arguments || '{}'); } catch {}
+    const st = turn.step(tc.function.name, r?._label || stepLabel(tc.function.name, args), { model: r?._model });
+    st.el.style.animation = 'none';
+    const stepArgs = tc.function.name === 'output_file' && typeof args?.content === 'string' && args.content.length > 600
+      ? { ...args, content: args.content.slice(0, 600) + `\n…(${args.content.length} chars)` } : args;
+    st.done(r?._ok !== false, { label: r?._label, args: stepArgs, result: r?.content, ms: r?._ms });
+  }
+  if (m._wait) waitCard(turn, m._wait, { open, quiet: true });
+  if (m._outputs?.length) turn.outputs(m._outputs, { silent: true });
+  if (m._changes) turn.changes(m._changes, { silent: true });
+  if (m._meta) turn.meta(m._meta);
+  return turn;
+}
+
+// request_help: what the agent needs, with a reply box and "Done, continue".
+// The run has ended; the answer is sent as the user's next message. open: still
+// waiting (the live card, or a reopened chat's last reply).
+function waitCard(turn, w, { open = true, quiet = false } = {}) {
+  const card = el('div', 'approve-card wait-card', `<div class="ap-text"><b>${fa('hand')}Waiting for you</b><span></span><small></small></div>`);
+  const needed = String(w?.needed_from_user || w?.reason || 'Reply to continue.');
+  card.querySelector('span').textContent = needed;
+  card.querySelector('small').textContent = w?.reason && w.reason !== needed ? w.reason : '';
+  if (!open) { card.classList.add('approved'); card.style.animation = 'none'; turn.root.appendChild(card); return; }
+  const form = el('form', 'wait-reply', `<textarea rows="1" placeholder="Reply to the agent" aria-label="Reply to the agent"></textarea>
+    <div class="ap-acts"><button type="button" class="btn ghost sm w-done">Done, continue</button><button type="submit" class="btn sm ap-ok">Send</button></div>`);
+  const box = form.querySelector('textarea');
+  const answer = (text) => {
+    if (running || starting || !text.trim()) return;
+    form.remove();
+    card.classList.add('approved');
+    badge('');
+    send(text);
+  };
+  form.onsubmit = (e) => { e.preventDefault(); answer(box.value); };
+  box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); answer(box.value); } };
+  box.oninput = () => { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 120) + 'px'; };
+  form.querySelector('.w-done').onclick = () => answer('Done. Continue.');
+  card.appendChild(form);
+  card.setAttribute('role', 'group');
+  card.setAttribute('aria-label', 'Waiting for you');
+  turn.root.appendChild(card);
+  follow(true);
+  if (!quiet) attention(card, `Waiting for you: ${needed}`, { focus: false });
+}
+
+// A chat whose run was cut off (panel closed, browser quit): pick it up again.
+function resumeCard() {
+  const turn = new Turn();
+  turn.root.style.animation = 'none';
+  const card = el('div', 'approve-card resume-card', `<div class="ap-text"><b>${fa('arrow-rotate-right')}Interrupted</b><span>This run stopped before it finished: the panel was closed or the browser quit.</span></div>
+    <div class="ap-acts"><button type="button" class="btn sm ap-ok">Resume</button></div>`);
+  card.querySelector('button').onclick = () => { turn.root.remove(); setEmpty(); resume(); };
+  turn.root.appendChild(card);
+}
+// Resume: a hidden message to carry on from the checklist, then a run.
+async function resume() {
+  if (running || starting) return;
+  starting = true;
+  try {
+    await runEnded;
+    resumable = false;
+    // Unless the user's own message is still the last word (the run died before its first reply).
+    const last = messages.at(-1);
+    if (!last || !typed(last)) messages.push({ role: 'user', _hidden: true, _resume: true, content: resumeMessage(checklistOpen()) + (await contextLine()) });
+    log('resume', {});
+    await saveThread();
+  } finally { starting = false; }
+  if (!running) run({ resume: true });
+}
+// Every item not done (the run that was cut off may not have marked its work).
+const checklistOpen = () => (plan.items || []).filter((x) => x.status !== 'done');
 
 // ── Prompt + request assembly ──
 const activePacks = () => PACKS.filter((p) => chatPacks.has(p.id));
@@ -769,72 +1165,28 @@ const isSingleTab = () => agent.lockedTabId != null;
 function systemPrompt() {
   return buildPrompt({
     single: isSingleTab(), follow: S.mode === 'monitor', firefox: FIREFOX, mac: MAC, vision: modelInfo()?.vision !== false,
-    consult: consultSpec(), packs: activePacks(), instructions: S.instructions, confirm: !!S.confirm,
+    consult: consultSpec(), packs: activePacks(), instructions: S.instructions, confirm: running ? agent.confirm : confirmChoice(),
+    // Fixed for the run (as the engine's agent.consent is): the prompt stays byte-stable if the setting changes mid-run.
+    cookies: running ? agent.consent : cookieChoice(),
+    search: running ? agent.search : searchChoice(),
     files: agent.contextFiles.length > 0,
   });
 }
 
 // Tool results and screenshots are trimmed in coarse cache-aligned batches so
 // earlier messages stay byte-identical between rounds and provider prompt caches
-// keep hitting. After a context overflow (squeeze 1–3) cutoffs tighten.
+// keep hitting. After a context overflow (squeeze 1–3) cutoffs tighten. The
+// trimming and the cache breakpoints are buildHistory's (visual.js).
 function buildMessages() {
-  const isAnthropic = cachesPrompts();
-  // A message sent mid-run (steer) doesn't start a new turn: the run's results
-  // before it stay in full.
-  const lastUser = messages.findLastIndex((m) => typed(m) && !m._steer);
-  const toolOrd = new Map(), imgOrd = new Map();
-  messages.forEach((m, i) => {
-    if (m.role === 'tool') toolOrd.set(i, toolOrd.size);
-    if (m._img) imgOrd.set(i, imgOrd.size);
-  });
-  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, imgFloor);
-  // Old reasoning is most of the context on long runs (and invites the model to
-  // re-argue settled steps). Drop plain reasoning text before the same cut-off as
-  // tool results so the cache breaks at the same moment; signed or encrypted
-  // reasoning (Anthropic, Gemini, OpenAI) is kept because providers need it back.
-  const reasonFrom = fullFrom ? [...toolOrd].find(([, n]) => n === fullFrom)[0] : 0;
-  const signed = (d) => d.signature || d.data || d.type === 'reasoning.encrypted';
-  const out = messages.map((m, i) => {
-    const c = {};
-    for (const k in m) if (k[0] !== '_') c[k] = m[k];
-    // Copy content parts (and drop any stale markers) so cache breakpoints set
-    // below never leak into stored history and pile up past Anthropic's limit of 4.
-    if (Array.isArray(c.content)) c.content = c.content.map(({ cache_control, ...p }) => p);
-    // Echoed reasoning is only needed inside the current tool loop.
-    if (c.reasoning_content && (i < lastUser || i < reasonFrom)) delete c.reasoning_content;
-    // Plain reasoning_details go at the same cut-off as reasoning_content.
-    if (c.reasoning_details && (i < lastUser || i < reasonFrom)) {
-      const keep = c.reasoning_details.filter(signed);
-      if (keep.length) c.reasoning_details = keep; else delete c.reasoning_details;
-    }
-    // A context file stays whole for the run that read it (it is what the agent
-    // writes by); an earlier turn keeps only a pointer to read it again.
-    if (m._ctx && m.role === 'tool') {
-      if (i < lastUser) c.content = readStub(m._ctx);
-    } else if (m.role === 'tool' && typeof c.content === 'string') {
-      const n = toolOrd.get(i);
-      const cap = i < lastUser || n < briefFrom ? 300 : n < fullFrom ? midCap : Infinity;
-      if (c.content.length > cap) c.content = c.content.slice(0, cap) + '\n…[trimmed]';
-    }
-    if (m._img && imgOrd.get(i) < imgFrom) c.content = '[earlier screenshot omitted]';
-    return c;
-  });
-  if (isAnthropic) {
-    // Breakpoints: the system prompt, the user's turn, and the newest message, so
-    // each round reads everything before it from cache.
-    const mark = (i) => {
-      const c = out[i];
-      if (!c || c.role === 'assistant') return;
-      if (typeof c.content === 'string') c.content = [{ type: 'text', text: c.content, cache_control: { type: 'ephemeral' } }];
-      else if (Array.isArray(c.content) && c.content.length) c.content[c.content.length - 1] = { ...c.content[c.content.length - 1], cache_control: { type: 'ephemeral' } };
-    };
-    mark(lastUser);
-    if (cacheTail && out.length - 1 !== lastUser) mark(out.length - 1);
-  }
-  const sys = isAnthropic
+  const marks = cachesPrompts();
+  const built = buildHistory(messages, { squeeze, imgFloor, marks, tail: cacheTail, last: sentShape });
+  // Whether this request repeats the last one's messages unchanged (the host router's cache check).
+  sentReused = !!sentShape && built.first < 0;
+  sentShape = built.state;
+  const sys = marks
     ? { role: 'system', content: [{ type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral' } }] }
     : { role: 'system', content: systemPrompt() };
-  return [sys, ...out];
+  return [sys, ...built.out];
 }
 
 // Section headings in snapshot text: h1/h2, or h3 when there are none.
@@ -843,42 +1195,46 @@ function headingsIn(text) {
   return main.length ? main : [...text.matchAll(/\] h3 "([^"]+)"/g)].map((m) => m[1]);
 }
 const FINAL_CHECKS = 2;
+// After the check the model used to write its whole summary out again (about
+// 300 tokens, a second or two) even when nothing had changed. Now it can say so.
+const FINAL_OK = 'If nothing is off and your last reply already says what this read shows, with every number matching it, reply with only: OK (your last reply then stands as the answer). Otherwise give the corrected final summary, with every number taken from this read or another tool result.';
+// "OK", and nothing else worth showing: the model confirming the answer it already gave.
+const confirmsAnswer = (m) => !m?.tool_calls?.length && /^\s*ok(?:ay)?\b[\s.!]*$/i.test(String(m?.content || ''));
 // Core tools that read the page as it is (a later edit makes the page stale
 // again), and those that put content into it (the final summary is checked
 // against a fresh read after them, as it is after a site pack's edits).
-const READ_TOOLS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'navigate', 'tab_switch', 'tab_open']);
-const EDIT_TOOLS = new Set(['type', 'paste', 'select_option', 'key', 'batch', 'menu', 'dialog', 'run_js', 'drag', 'drag_paths', 'reorder', 'click_points']);
+const READ_TOOLS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'navigate', 'tab_switch', 'tab_open', 'table']);
+const EDIT_TOOLS = new Set(['type', 'paste', 'select_option', 'key', 'batch', 'menu', 'dialog', 'run_js', 'drag', 'drag_paths', 'reorder', 'click_points', 'upload', 'clipboard']);
 // Screenshots a request carries (they slow its first token).
 const countImages = (msgs = []) => msgs.reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((p) => p?.type === 'image_url' || p?.type === 'image').length : 0), 0);
 function requestBody(effort = S.reasoning) {
   const info = modelInfo();
   const be = mainBackend();
   const body = {
-    model: S.model,
+    model: applyRoutingSuffix(be.id, curModel(), S.routing),
     messages: buildMessages(),
-    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name) }),
+    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
-    // Room for reasoning plus a long paste or a batch of calls: some providers
-    // turn reasoning effort into a share of max_tokens, which left too little
-    // at 8k. Not more, since that share is also how long the model may think.
-    max_tokens: info?.maxOut ? Math.min(info.maxOut, 16000) : 8192,
+    max_tokens: outputCap(info, moreOutput),
     usage: { include: true },
   };
+  // Keeps the chat on the host its first reply came from (and so on its prompt cache).
+  const session = sessionKey(be.id, chatId);
+  if (session) body.session_id = session;
   // Agent turns are short (a few tool calls), so time to first token decides the
   // speed, not tokens per second.
   // Sorting by latency can land on a fast host that charges many times the usual
   // price, so hosts above PRICE_CAP_FACTOR x the model's median host price are skipped.
-  if (be.id === OPENROUTER) {
-    const provider = {};
-    if (S.fast) provider.sort = 'latency';
-    const cap = S.capPrice && capActive ? capCache.get(S.model) : null;
-    if (cap) provider.max_price = cap;
-    if (Object.keys(provider).length) body.provider = provider;
-  }
+  // A run that left a slow host keeps it out of its requests (routing.js).
+  const provider = providerRouting({
+    backendId: be.id, model: curModel(), fast: S.fast, routing: S.routing,
+    cap: S.capPrice && capActive ? capCache.get(curModel()) : null, avoid: route?.avoid,
+  });
+  if (provider) body.provider = provider;
   // Providers that can't take an effort setting get none. The rest get the
   // level asked for, fitted to what the model supports (OpenRouter lists it).
-  if (canReason(be, S.model, info)) {
+  if (canReason(be, curModel(), info)) {
     const e = fitEffort(S.reasoning !== 'auto' ? S.reasoning : effort, info || {});
     if (e) body.reasoning = { effort: e === 'off' ? 'none' : e };
   }
@@ -923,6 +1279,35 @@ function askHostAccess() {
   if (want.permissions) { S.clipAsked = true; save(); }
 }
 
+// ── Connection warm-up ──
+// A run's first request otherwise opens its connection first: DNS, TCP and TLS,
+// 50–300 ms from a good network and more from a slow one, before a byte of the
+// prompt leaves. A preconnect hint opens it while the user types and while the
+// page is read. Nothing is sent on it: no request, no key, only the handshake
+// with the one provider the model is set to (warmTarget in llm.js has the rules).
+// A connection that is still open makes the hint a no-op.
+let warmed = null;
+function warmUp(maxAge = WARM.EVERY_MS) {
+  const origin = warmTarget(mainBackend(), { connected: isConnected(S.backend), running, last: warmed, maxAge });
+  if (!origin) return;
+  warmed = { origin, at: Date.now() };
+  warmConnection(document, origin);
+}
+
+// Whether the provider's host answers at all, for the offline wait: any reply
+// will do (no-cors, no key, nothing billed); only a network failure throws.
+async function reachable(base, signal) {
+  let origin;
+  try { origin = new URL(base).origin; } catch { return navigator.onLine !== false; }
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), 5000);
+  const stop = () => ac.abort();
+  signal?.addEventListener('abort', stop, { once: true });
+  try { await fetch(origin + '/', { method: 'HEAD', mode: 'no-cors', cache: 'no-store', credentials: 'omit', signal: ac.signal }); return true; }
+  catch { return false; }
+  finally { clearTimeout(t); signal?.removeEventListener('abort', stop); }
+}
+
 // ── Agent loop ──
 // Set from the moment a send is accepted until run() takes over, so a second
 // Enter during the awaits below can't start an overlapping run.
@@ -937,6 +1322,8 @@ async function send(text) {
   }
   // Firefox only grants permission prompts from inside the user's input handler: before any await.
   askHostAccess();
+  // The connection opens while the page is read.
+  warmUp(WARM.FRESH_MS);
   starting = true;
   try { await prepareSend(text); }
   finally { starting = false; }
@@ -947,9 +1334,12 @@ async function prepareSend(text) {
   if (S.mode === 'tab' && agent.lockedTabId == null) await setMode('tab', { silent: true });
   agent.shown = null;
   remember(text);
+  // A message answers whatever was waiting: the request_help card, or Resume.
+  for (const f of thread.querySelectorAll('.wait-reply')) { f.closest('.wait-card')?.classList.add('approved'); f.remove(); }
+  thread.querySelector('.resume-card')?.closest('.turn')?.remove();
+  resumable = false;
   userBubble(text);
   follow(true);
-  field.at(sendBtn, 'send');
   runMemory = { given: new Set(), used: 0 };
   const url = (await currentTabInfo())?.url;
   const mem = memoryNow(url);
@@ -964,10 +1354,13 @@ async function prepareSend(text) {
   run();
 }
 
-async function run() {
+// resume: picking up a run that was cut off (Resume), so its checklist is live.
+async function run({ resume = false } = {}) {
   let ended;
   runEnded = new Promise((r) => (ended = r));
   running = true;
+  runModel = '';
+  badge('');
   document.body.classList.add('running');
   activity.set('wait', waitingOn());
   updateSend();
@@ -978,17 +1371,28 @@ async function run() {
   bindRun(signal);
   agent.trusted = S.trusted && CAN_DEBUG;
   agent.overlay = S.overlay;
+  agent.consent = cookieChoice();
+  agent.search = searchChoice();
   agent.vision = modelInfo()?.vision !== false;
-  // Ask before irreversible actions: the click waits here for Approve or Deny.
-  agent.approve = S.confirm ? async (req) => {
+  // Ask before acting: the action waits here for Approve or Deny. Always set:
+  // with the setting off, a disk-path upload or a password the user didn't give still asks.
+  agent.confirm = confirmChoice();
+  agent.siteRules = siteRulesNow();
+  agent.runJs = S.runJs !== false;
+  agent.userText = () => messages.filter((m) => m.role === 'user' && typeof m._display === 'string').map((m) => m._display).join('\n');
+  agent.approve = async (req) => {
     watch.hold();
     activity.set('wait', 'Waiting for your approval');
+    const h0 = performance.now();
     const ok = await askApproval(turn, req, signal);
+    heldMs += performance.now() - h0;
     log('approval', { action: req.action, site: req.site, ok });
     activity.set('act', ok ? 'Approved' : 'Denied');
     return ok;
-  } : null;
+  };
   const t0 = performance.now(), logStart = chatLog.length;
+  // Time spent waiting on the user (approval, a cap's pause) or offline: not the run's working time.
+  let heldMs = 0;
   liveTotals(true);
   let steps = 0, cost = 0, tokens = 0, estimated = false, lastAssistant = null, hitLimit = true, stopped = false;
   let turnOutputs = [];
@@ -996,7 +1400,13 @@ async function run() {
   let perf;
   const providers = {};
   const be = mainBackend();
-  const price = priceOf(S.backend, S.model);
+  // The fallback model, if the run switches to it, comes with its own price.
+  let price = priceOf(S.backend, S.model);
+  // Spending and time caps (Settings › Agent): Continue raises the one hit for this run.
+  const capBase = capLimits(S);
+  let caps = capBase;
+  const { daySpend } = await chrome.storage.local.get('daySpend').catch(() => ({}));
+  const spentBefore = spentToday(daySpend);
   // Recoveries left this run: retried model calls, and nudges back to work
   // (cut-off replies, quitting with checklist items open).
   let recoveries = 12, nudges = 3, nudgedFor = '';
@@ -1025,15 +1435,30 @@ async function run() {
   // left out: its result already reports what it changed. It runs again if the
   // model edits after it (at most FINAL_CHECKS times a run, so it can't loop).
   let seq = 0, lastEdit = 0, lastRead = 0, finalChecks = 0;
+  // Rounds that only checked once the work looks finished (converge.js, C4).
+  let verify = verifyStart();
   const task = messages.findLast((m) => typed(m) && !m._steer)?._display || '';
   // The checklist is rebuilt from the whole chat, so items an earlier, stopped
   // run left open are still there. They only drive nudges and reminders when
   // this message continues that work, or this run uses the checklist itself.
-  let checklistLive = isContinuation(task);
+  let checklistLive = resume || isContinuation(task);
   const openItems = () => (checklistLive ? openChecklist() : []);
   squeeze = 0;
+  moreOutput = false;
   capActive = true;
-  await loadCap();
+  // The host and price lookup (a network call, once per model) runs while the
+  // page is read below; only the first request waits for it.
+  const capReady = loadCap().catch(() => {});
+  // What this model's first token usually takes, from earlier runs: a host that
+  // is far slower than that today is left for another.
+  const baseKey = modelRef(S.backend, S.model);
+  route = null;
+  if (be.id === OPENROUTER) {
+    const { routeBase = {} } = await chrome.storage.local.get('routeBase').catch(() => ({}));
+    const hosts = hostCache.get(S.model);
+    route = new HostRouter({ base: routeBase[baseKey]?.ms || 0, hosts: Array.isArray(hosts) ? hosts : [] });
+    if (hosts?.then) hosts.then((h) => { if (route) route.hosts = h; }, () => {});
+  }
   imgFloor = 0;
   // Earlier results are cut short once a new message starts a run, so no
   // snapshot from before can be a base for a delta.
@@ -1062,6 +1487,7 @@ async function run() {
     name: ci.name, model: ci.model, backend: ci.be, vision: ci.vision, maxCalls: ci.max, complete,
     canReason: !!canReason(ci.be, ci.model, ci.info), maxOut: ci.info?.maxOut || 0,
     effort: S.consult.effort && S.consult.effort !== 'auto' && canReason(ci.be, ci.model, ci.info) ? S.consult.effort : null,
+    strict: ci.strict,
     price: priceOf(S.consult.backend, ci.model),
     lastImage: () => (lastModelImage ? { url: lastModelImage, caption: lastModelImageText } : null),
     stats: { calls: 0, cost: 0, tokens: 0, ms: 0 },
@@ -1071,7 +1497,7 @@ async function run() {
   // (and the prompt cache) doesn't change if a file is attached mid-run.
   agent.contextFiles = activeFiles(contextFiles, chatFiles).map(({ id, name, content }) => ({ id, name, content }));
   agent.contextRead = new Set();
-  runSpec = ci && { name: ci.name, vision: ci.vision, max: ci.max };
+  runSpec = ci && { name: ci.name, vision: ci.vision, max: ci.max, effort: !ci.strict, level: ci.level };
   // Auto: from the prompt, but not back down to minimal right after a run that
   // was stopped or left unfinished while reasoning hard.
   const prevRun = chatLog.slice(0, logStart).findLast((e) => e.type === 'end');
@@ -1087,7 +1513,7 @@ async function run() {
   log('run', {
     prompt: messages.findLast(typed)?._display, model: S.model, backend: S.backend, version: VERSION,
     consult: consultCfg ? { backend: S.consult.backend, model: ci.model, effort: consultCfg.effort, maxCalls: ci.max } : null,
-    settings: { reasoning: S.reasoning, resolvedReasoning: effort, fast: S.fast, capPrice: S.capPrice, trusted: S.trusted, overlay: S.overlay, mode: S.mode, maxSteps: S.unlimited ? 'unlimited' : S.maxSteps },
+    settings: { reasoning: S.reasoning, resolvedReasoning: effort, fast: S.fast, capPrice: S.capPrice, trusted: S.trusted, overlay: S.overlay, cookies: cookieChoice(), search: searchChoice(), mode: S.mode, maxSteps: S.unlimited ? 'unlimited' : S.maxSteps },
   });
   const nudge = (text) => { messages.push({ role: 'user', content: text, _hidden: true }); nudges--; };
   // Abortable pause between retries (also wakes immediately on "Send now").
@@ -1097,8 +1523,72 @@ async function run() {
     steerWake = done;
     signal.addEventListener('abort', done, { once: true });
   });
+  // A spending or time cap reached: the run waits for Continue (that cap goes up
+  // for this run) or Stop. Returns false to stop.
+  const capCheck = async () => {
+    const hit = capReached({ cost: cost + (consultCfg?.stats.cost || 0), ms: performance.now() - t0 - heldMs, today: spentBefore }, caps);
+    if (!hit) return true;
+    const { title, detail } = capText(hit);
+    log('cap', { kind: hit.kind, value: hit.kind === 'time' ? Math.round(hit.value) : +hit.value.toFixed(4), limit: hit.limit });
+    turn.clearWait();
+    activity.set('wait', title);
+    const h0 = performance.now();
+    const id = await turn.ask({
+      icon: 'hourglass', title, detail, sub: 'Continue raises it for this run. Caps are in Settings › Agent.',
+      buttons: [{ id: 'stop', label: 'Stop', done: 'Stopped' }, { id: 'go', label: 'Continue', done: 'Continued', primary: true }],
+    }, signal);
+    heldMs += performance.now() - h0;
+    if (id !== 'go') return false;
+    caps = liftCap(caps, hit, capBase);
+    log('cap', { kind: hit.kind, continued: true });
+    return true;
+  };
+  // Settings › Model › Fallback: the rest of this run goes to that model, and the chat says so.
+  const switchModel = async (why, err) => {
+    const from = curModel();
+    runModel = S.fallback;
+    price = priceOf(S.backend, runModel);
+    agent.vision = modelInfo()?.vision !== false;
+    // The host list and its slow hosts were the other model's.
+    route = null;
+    moreOutput = false;
+    await loadCap(runModel).catch(() => {});
+    log('fallback', { from, to: runModel, reason: why, status: err?.status || undefined, message: String(err?.message || '').slice(0, 200) });
+    turn.notice(`${modelName(from)}: ${why}. Switched to ${modelName(runModel)} for the rest of this run.`);
+  };
+  // The network (or the machine) went away: wait for it to come back without
+  // spending the call's retries. Waits for the browser's online event, probing
+  // the provider (no key, no tokens) with a growing gap in case the event never
+  // comes. Returns once a probe gets any answer; throws if the run is stopped.
+  const waitOnline = async (err) => {
+    const h0 = performance.now();
+    let note = null;
+    for (let n = 0; ; n++) {
+      if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
+      if (navigator.onLine !== false && await reachable(be.base, signal)) break;
+      if (!note) {
+        note = true;
+        turn.waiting('Offline, waiting for the connection');
+        activity.set('wait', 'Offline, waiting');
+      }
+      await new Promise((r) => {
+        const done = () => { clearTimeout(t); removeEventListener('online', done); signal.removeEventListener('abort', done); r(); };
+        const t = setTimeout(done, probeDelay(n));
+        addEventListener('online', done);
+        signal.addEventListener('abort', done, { once: true });
+      });
+    }
+    const ms = performance.now() - h0;
+    heldMs += ms;
+    if (note) log('offline', { ms: Math.round(ms), message: String(err?.message || '').slice(0, 160) });
+    return !!note;
+  };
 
+  // The answer a final check is being run against: a bare "OK" to the check
+  // means it stands, and nothing is written out a second time.
+  let checked = null;
   try {
+    await capReady;
     for (let i = 0; i < limit; i++) {
       if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
       // Something the user typed while the agent worked: it goes in now, as
@@ -1106,11 +1596,14 @@ async function run() {
       if (steerQueue.length) {
         const count = steerQueue.length;
         const said = takeQueue();
+        // What comes next answers this message, not a final check before it.
+        checked = null;
         steerUrgent = false;
         paintQueue();
         messages.push({ role: 'user', _display: said, _steer: true,
           content: said + rulesBlock(chatRules) + '\n\n<context>Sent while you were working. Adjust to it from your next action; where it conflicts with the earlier request, it wins.</context>' });
         log('steer', { round: i, chars: said.length, messages: count });
+        verify = verifyRound(verify, { steered: true }).state;
         if (turnOutputs.length) {
           turn.outputs(turnOutputs);
           if (lastAssistant) lastAssistant._outputs = turnOutputs;
@@ -1121,6 +1614,8 @@ async function run() {
         follow(true);
         saveThread();
       }
+      // A spending or time cap reached: paused until Continue or Stop.
+      if (!(await capCheck())) { hitLimit = false; stopped = true; turn.notice('Stopped at the cap.'); break; }
       turn.waiting(i === 0 ? 'Thinking' : 'Working');
       // Offer a site's tools once its page is open (and keep them for the rest of the chat).
       for (const p of packsForUrl((await currentTabInfo())?.url)) chatPacks.add(p.id);
@@ -1130,6 +1625,7 @@ async function run() {
       // in order, except that a run of independent ones (opening tabs, lookups)
       // starts together.
       const calls = [], results = [], images = [];
+      let waitingForUser = null;
       // The calls in one response are a plan; once one fails, the rest act on a
       // page that isn't what the model expected (typing into the wrong place).
       let chain = Promise.resolve(), group = null, started = 0, failed = null, cutOff = false, acting = 0;
@@ -1137,7 +1633,7 @@ async function run() {
       const pump = (final) => {
         while (started < calls.length && calls[started] && (final || parses(calls[started]))) {
           const k = started++;
-          if (PARALLEL.has(normalize(calls[k].function.name, {})[0])) {
+          if (isParallelCall(calls[k])) {
             group ||= { before: chain, all: [] };
             group.all.push(group.before.then(() => runTool(k, calls[k])));
             chain = Promise.all(group.all);
@@ -1172,14 +1668,16 @@ async function run() {
         activity.set('act', stepLabel(name, args || {}), icon(name, args || {}));
         agent.label = pageLabel(name, args || {});
         const s0 = performance.now();
-        let content, label, ok = true, image, imageText, metrics, preview, ctxName, outputFile;
+        let content, label, ok = true, image, imageText, multiImages, metrics, preview, ctxName, outputFile;
         try {
           if (!args) {
             throw new Error(`Invalid JSON arguments: ${tc.function.arguments?.slice(0, 200)}` +
               (cutOff ? ' — your response hit the output token limit mid-call. Send long content in smaller pieces.' : ''));
           }
           const r = await exec(name, args, { onProgress: (p) => sv.stream?.(p), view: viewSlot(k) });
-          content = r.text; label = r.label; image = r.image; imageText = r.imageText; metrics = r.metrics; preview = r.preview; ctxName = r.context; outputFile = r.outputFile;
+          content = r.text; label = r.label; image = r.image; imageText = r.imageText; multiImages = r.images; metrics = r.metrics; preview = r.preview; ctxName = r.context; outputFile = r.outputFile;
+          if (r.requestHelp) waitingForUser = r.requestHelp;
+          else if (r.userInputNeeded) waitingForUser = { reason: args?.reason || args?.note || 'User input needed', needed_from_user: args?.reason || args?.note || 'Please reply to continue.' };
         } catch (e) {
           // A confirm or prompt the action opened: not a failure, but the page is
           // frozen until it is answered, so the rest of the plan waits too.
@@ -1192,7 +1690,7 @@ async function run() {
         }
         const ms = performance.now() - s0;
         // The expert's bill, kept apart from the main model's, shows up as soon as it lands.
-        if (name === 'consult' && consultCfg && live) { live.consult = { ...consultCfg.stats }; paintTotals(); }
+        if (name === 'consult' && consultCfg && live) { const { open, ...totals } = consultCfg.stats; live.consult = totals; paintTotals(); }
         if (ok && outputFile) turnOutputs = mergeOutputs(turnOutputs, outputFile);
         // The step shows the clean capture; the model gets the one with coordinate aids.
         const stepArgs = name === 'output_file' && typeof args?.content === 'string' && args.content.length > 600
@@ -1211,8 +1709,12 @@ async function run() {
             ? `\n\nNote: ${name} failed ${same + 1} times with these exact arguments. Fix the missing/invalid parameter or switch approach instead of repeating the same call.`
             : `\n\nNote: this is call number ${same + 1} of ${name} with these exact arguments and the same result. Repeating it won't help: take a different approach (another element, find, scroll, keyboard, run_js, or another route to the goal).`;
         }
-        if (name === 'checklist' && ok) checklistLive = true;
-        if (name === 'checklist' && ok && (args?.set || args?.done?.length || args?.failed?.length)) Object.assign(grind, { keys: 0, drags: 0, js: 0, next: {} });
+        if (name === 'checklist' && ok) { checklistLive = true; paintPlan(); }
+        else if (checklistLive && name !== 'checklist') plan.noteActivity();
+        if (name === 'checklist' && ok && (args?.set || args?.done?.length || args?.failed?.length || args?.blocked?.length)) Object.assign(grind, { keys: 0, drags: 0, js: 0, next: {} });
+        if (checklistLive && name !== 'checklist' && plan.shouldRemindStale()) {
+          said += `\n\n<plan_reminder>The checklist (rev ${plan.revision}) has not been updated for several steps. Update completed/in_progress/blocked items if progress changed.</plan_reminder>`;
+        }
         if (name === 'key' && args?.keys) grind.keys += globalThis.TuffKeys.parse(String(args.keys)).reduce((n, k) => n + (k.text ? 0 : k.n), 0);
         if (name === 'drag' && /nothing moved|did not move/.test(content)) grind.drags++;
         if (name === 'run_js') grind.js++;
@@ -1227,9 +1729,13 @@ async function run() {
         const pack = packOf(name);
         // A result that ends with a fresh read of the page (the context after a
         // major update, a fresh view) already showed the model what is there.
-        const read = ok && (READ_TOOLS.has(name) || /Page context after major update|Fresh view:/.test(content));
+        const isTableWrite = name === 'table' && args?.action === 'write';
+        const isClipRead = name === 'clipboard' && args?.action === 'read';
+        // Other pages read in the background say nothing about this one.
+        const isUrlRead = name === 'get_text' && wantedUrls(args).length > 0;
+        const read = ok && !isTableWrite && !isUrlRead && (READ_TOOLS.has(name) || isClipRead || /Page context after major update|Fresh view:/.test(content));
         if (pack?.finalCheck === name || read) lastRead = seq;
-        else if (ok && (pack || EDIT_TOOLS.has(name))) lastEdit = seq;
+        else if (ok && (pack || isTableWrite || (EDIT_TOOLS.has(name) && !isClipRead))) lastEdit = seq;
         const tab = agent.tabId != null ? await chrome.tabs.get(agent.tabId).catch(() => null) : null;
         const stall = watch.finish({ name, args, ok, text: content, page: tab?.url, heading: lastHeading });
         const advice = watch.advice();
@@ -1242,7 +1748,9 @@ async function run() {
           // A context file is the user's own writing: the log notes it, not its text.
           result: ctxName ? `[context file "${ctxName}", ${content.length} chars]` : content.length > 4000 ? content.slice(0, 4000) + `…[${content.length} chars]` : content,
         });
-        if (image) images.push({ url: image, text: imageText || `${name} returned a viewport image.`, view_id: metrics?.view_id });
+        if (Array.isArray(multiImages) && multiImages.length) {
+          for (const im of multiImages) images.push({ url: im.url, text: im.text || `${name} returned a cropped image.`, view_id: im.view_id ?? metrics?.view_id });
+        } else if (image) images.push({ url: image, text: imageText || `${name} returned a viewport image.`, view_id: metrics?.view_id });
         results[k] = { role: 'tool', tool_call_id: tc.id, content: said, _label: label, _ok: ok, _ms: Math.round(ms), ...(ctxName ? { _ctx: ctxName } : {}), ...(metrics?.consult_model ? { _model: metrics.consult_model } : {}) };
         steps++;
       };
@@ -1259,9 +1767,11 @@ async function run() {
 
       // The round's tool screenshots as one user turn (exact repeats left out).
       const imageTurn = () => {
-        const admitted = admitImages(images, lastModelImage);
+        const admitted = admitImages(images, lastModelImage, { vision: agent.vision });
         lastModelImage = admitted.previous;
         if (admitted.admitted.length) lastModelImageText = admitted.admitted.at(-1).text || '';
+        // A model without image input still hands its last capture to an expert that has it.
+        else if (!agent.vision && images.length) lastModelImageText = images.at(-1).text || '';
         const content = [];
         for (const item of admitted.admitted) content.push({ type: 'text', text: item.text }, { type: 'image_url', image_url: { url: item.url } });
         for (const note of admitted.notes) content.push({ type: 'text', text: note });
@@ -1284,9 +1794,10 @@ async function run() {
       let res, resumed = false;
       // A reply that is far slower than usual to start is resent (twice at most,
       // waiting twice as long each time; the last try has no limit).
-      let slowResends = 0, lastSlowLimit = 0, lastImages = 0;
+      // A zero-action transport failure gets one free retry without spending recoveries.
+      let slowResends = 0, lastSlowLimit = 0, lastImages = 0, freeTransportRetry = true, malformedRetries = 0;
       for (let attempt = 0; ; attempt++) {
-        let err = null;
+        let err = null, offline = false, fellBack = '';
         const call = steerCall = new AbortController();
         const body = requestBody(effort);
         const reqClass = { images: countImages(body.messages), effort };
@@ -1305,7 +1816,22 @@ async function run() {
             runUsage.input += u.prompt_tokens || 0; runUsage.cached += u.cached_tokens || 0; runUsage.output += u.completion_tokens || 0;
             runUsage.reasoning += +(u.completion_tokens_details?.reasoning_tokens ?? u.reasoning_tokens ?? 0) || 0;
             perf = mergePerf(perf, { ...res.speed, ttft: res.ttft });
-            if (res.ttft > 0) ttfts.push({ ms: res.ttft, cls: requestClass(reqClass) });
+            // The wait was the host's own unless the model thought out of sight first.
+            // Known only when it shows: reasoning that streamed, or a count of zero. A
+            // provider that reports neither may have been thinking, so it isn't assumed.
+            const thought = u.completion_tokens_details?.reasoning_tokens ?? u.reasoning_tokens;
+            const honest = !!res.reasoning || thought === 0;
+            if (res.ttft > 0) ttfts.push({ ms: res.ttft, cls: requestClass(reqClass), honest });
+            const moved = route?.note({ provider: res.provider, ttft: res.ttft, promptTokens: u.prompt_tokens, images: reqClass.images, honest });
+            if (moved) {
+              log('route', { round: i, ...moved });
+              if (moved.action === 'avoid') turn.notice(`${moved.host} is slow right now (${fmtMs(moved.ms)} to start, usually ${fmtMs(moved.base)}): trying another host`);
+            }
+            const uncached = !moved && route?.noteCache({ provider: res.provider, prompt: u.prompt_tokens || 0, cached: u.cached_tokens || 0, reused: sentReused });
+            if (uncached) {
+              log('route', { round: i, ...uncached });
+              turn.notice(`${uncached.host} isn't reusing the prompt cache, so every round pays full price: trying another host`);
+            }
             // The resend took as long to start as the wait it cut: resending doesn't help here.
             if (slowResends && res.ttft >= lastSlowLimit) slowStats.off = true;
             // Only OpenRouter routes between providers, each with its own price.
@@ -1313,8 +1839,21 @@ async function run() {
             live.cost = cost; live.tokens = tokens; live.perf = perf; live.providers = providers; paintTotals();
           }
           const m = res.msg;
-          if (m.content?.trim() || m.tool_calls?.length || signal.aborted) break;
-          err = Object.assign(new Error('The model sent an empty reply'), { retriable: true });
+          // Malformed mid-run reply: model emitted tool calls whose JSON arguments are all unparseable
+          // and zero actions started — retry once instead of letting bad markup fail the turn.
+          if (!started && m.tool_calls?.length && m.tool_calls.every((tc) => !parseArgs(tc.function?.arguments)) && malformedRetries < 1 && !signal.aborted) {
+            malformedRetries++;
+            err = Object.assign(new Error('The model sent malformed tool arguments'), { retriable: true, leaked: true });
+          } else if (m.content?.trim() || m.tool_calls?.length || signal.aborted) break;
+          // Cut off by the output limit with nothing said: it all went on reasoning,
+          // and the same request ends the same way. Once more with more room; after
+          // that it is the user's to fix (a lower reasoning level, another model).
+          else if (res.finish === 'length') {
+            const again = !moreOutput && outputCap(modelInfo(), true) > body.max_tokens;
+            moreOutput = true;
+            err = Object.assign(new Error(again ? 'The reply ran out of output tokens before it said anything' : 'The model spent its whole output limit on reasoning and said nothing. Lower the reasoning level or pick a model with a larger output limit.'), { retriable: again, leaked: true });
+          }
+          else err = Object.assign(new Error('The model sent an empty reply'), { retriable: true });
         } catch (e) {
           err = e;
           // A reply thrown away (call markup as text) still cost its tokens.
@@ -1346,24 +1885,48 @@ async function run() {
         }
         if (signal.aborted) throw err;
         const anthropicCache = cacheTail && /^400\b/.test(err.message) && /cache/i.test(err.message) && cachesPrompts();
-        // No host is within the price cap: run on without it rather than fail.
-        // Also after two failed tries, in case the cap is what keeps the call from working.
-        const noCapHost = capActive && be.id === OPENROUTER && S.capPrice && !!requestBody().provider?.max_price && (/no endpoints|max.?price/i.test(err.message) || attempt >= 1);
+        // Refused with hosts left out (none left that fit, or the list itself):
+        // send again without the list before anything else is blamed.
+        const routed = !!route?.avoid.length && !err.slowStart && !err.overflow
+          && ([400, 404, 422].includes(err.status) || /no (?:allowed |available )?(?:endpoints|providers)|max.?price/i.test(err.message));
+        if (routed) { const ev = route.giveUp(String(err.message).slice(0, 120)); if (ev) log('route', { round: i, ...ev }); }
+        // No host is within the price cap: run on without it rather than fail. Only when
+        // OpenRouter says so: "any second failed try" also counted slow starts and dropped
+        // connections, which turned the cap off for a whole run ($0.46 on 1.25.0).
+        const noCapHost = !routed && capActive && be.id === OPENROUTER && S.capPrice && !!requestBody().provider?.max_price
+          && !err.slowStart && !err.transport && /no (?:allowed |available )?(?:endpoints|providers)|max.?price/i.test(err.message);
         if (noCapHost) { capActive = false; toast('No cheap provider available, price cap off for this run'); }
         if (anthropicCache) cacheTail = false;
-        else if (noCapHost) { /* resend below */ }
+        else if (routed || noCapHost) { /* resend below */ }
         else if (err.overflow && squeeze < MAX_SQUEEZE) { squeeze++; resetSnapshots(); }
         // A slow start is the provider queueing, not failing: resend right away
         // without spending the run's recoveries.
-        else if (err.slowStart) { slowResends++; slowStats.resends++; slowStats.lostMs += firstTokenMs; lastSlowLimit = firstTokenMs; }
+        else if (err.slowStart) {
+          slowResends++; slowStats.resends++; slowStats.lostMs += firstTokenMs; lastSlowLimit = firstTokenMs;
+          // The host it was sent to is the one holding it: the resend goes elsewhere.
+          const moved = route?.slowStart(firstTokenMs);
+          if (moved) log('route', { round: i, ...moved });
+        }
+        // The network (or the machine) went away: wait until it is back, then send
+        // again without spending a retry (1.25.0 burned five in 15 s and died).
+        else if (looksOffline(err, navigator.onLine) && (view.discard(), await waitOnline(err))) { offline = true; attempt--; }
+        // One zero-action transport failure retries without counting against recoveries.
+        else if (err.transport && freeTransportRetry) { freeTransportRetry = false; }
+        // The model can't go on (no tool support, gone, its provider failing after
+        // every retry): the fallback model takes the rest of the run, if one is set.
+        else if (!runModel && S.fallback && S.fallback !== S.model
+          && (fellBack = fallbackReason(err, { exhausted: !err.retriable || attempt - slowResends >= RETRIES || recoveries <= 0 }))) {
+          await switchModel(fellBack, err);
+          attempt = -1; slowResends = 0; freeTransportRetry = true;
+        }
         else if (!err.retriable || attempt - slowResends >= RETRIES || recoveries-- <= 0) throw err;
         const tries = attempt - slowResends;
-        const wait = anthropicCache || noCapHost || err.overflow || err.slowStart || err.leaked ? 0
+        const wait = anthropicCache || routed || noCapHost || err.overflow || err.slowStart || err.leaked || offline || fellBack ? 0
           : err.retryAfter ? Math.min(err.retryAfter * 1000, 30000) : Math.min(1000 * 2 ** tries, 16000) * (0.75 + Math.random() / 2);
-        log('retry', { round: i, attempt: attempt + 1, message: err.message, overflow: !!err.overflow, slow: !!err.slowStart, squeeze, wait: Math.round(wait) });
+        log('retry', { round: i, attempt: attempt + 1, message: err.message, overflow: !!err.overflow, slow: !!err.slowStart, squeeze, wait: Math.round(wait), ...(offline ? { offline: true } : {}), ...(fellBack ? { fallback: runModel } : {}) });
         view.discard();
         calls.length = 0;
-        turn.waiting(err.overflow ? 'Trimming context' : err.slowStart ? 'Slow to start, resending' : `Retrying (${tries + 1}/${RETRIES})`);
+        turn.waiting(err.overflow ? 'Trimming context' : err.slowStart ? 'Slow to start, resending' : offline ? 'Back online, sending again' : fellBack ? `Switching to ${modelName(runModel)}` : `Retrying (${tries + 1}/${RETRIES})`);
         if (wait) await pause(wait);
         if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
         if (steerUrgent && steerQueue.length) { resumed = true; break; }
@@ -1373,10 +1936,22 @@ async function run() {
       const { msg, usage, finish, ttft, ms: llmMs, provider, genId, model: resolvedModel } = res;
       cutOff = finish === 'length';
       log('llm', {
-        round: i, backend: S.backend, requested_model: S.model, model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze,
-        images: lastImages, slow_resends: slowResends || undefined,
+        round: i, backend: S.backend, requested_model: curModel(), model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze,
+        images: lastImages, slow_resends: slowResends || undefined, adjusted: res.adjusted,
         text: msg.content || '', toolCalls: (msg.tool_calls || []).map((tc) => tc.function.name),
       });
+      // The final check found nothing to fix: the answer it checked is the
+      // answer. The check and this reply leave the history, so the chat ends on
+      // the answer itself, as it does after a run with no check.
+      if (checked && confirmsAnswer(msg) && !steerQueue.length && !signal.aborted) {
+        view.discard();
+        messages.splice(checked.at);
+        lastAssistant = checked.answer;
+        log('final', { round: i, confirmed: true });
+        hitLimit = false;
+        break;
+      }
+      checked = null;
       view.finish(msg);
       lastAssistant = msg;
       (msg.tool_calls || []).forEach((tc, k) => { calls[k] = tc; });
@@ -1419,7 +1994,33 @@ async function run() {
         results[results.length - 1].content += `\n\nReminder of the task: "${task.length > 800 ? task.slice(0, 799) + '…' : task}"` +
           (open.length ? `\nOpen checklist items: ${open.map((x) => `${x.id}: ${x.text}`).join('; ')}` : '');
       }
+      // converge.js: ask for checklist ticks after a stretch of edits (C5), and
+      // for the answer once a finished run has only been checking (C4).
+      if (results.length) {
+        const kinds = calls.map((tc, k) => {
+          const r = results[k];
+          if (!r || /^(Skipped|Cancelled)/.test(r._label || '')) return 'neutral';
+          const [n, a] = normalize(tc.function.name, parseArgs(tc.function.arguments) || {});
+          return callKind(n, a, r._ok !== false, r.content);
+        });
+        if (checklistLive) calls.forEach((tc, k) => { if (kinds[k] === 'edit') plan.noteEdit(normalize(tc.function.name, {})[0]); });
+        const tick = checklistLive && !results.some((r) => r?.content?.includes('<plan_reminder>')) ? plan.tickNudge() : '';
+        const v = verifyRound(verify, { kinds, plan: checklistLive && plan.items.length ? { total: plan.items.length, open: openItems().length } : null });
+        verify = v.state;
+        if (tick || v.note) results[results.length - 1].content += tick + v.note;
+        if (tick) log('converge', { kind: 'tick', round: i, edits: plan.editsSinceRevision });
+        if (v.note) log('converge', { kind: 'verify', note: v.state.notes, quiet: v.state.quiet, round: i });
+      }
       messages.push(msg, ...results);
+      // Saved every round (in idle time), so a closed panel loses at most this one.
+      saveSoon();
+      if (waitingForUser) {
+        // A card with a reply box (announced by waitCard); kept with the reply for a reopened chat.
+        msg._wait = waitingForUser;
+        waitCard(turn, waitingForUser);
+        hitLimit = false;
+        break;
+      }
       if (!msg.tool_calls?.length) {
         if (signal.aborted) { hitLimit = false; stopped = true; turn.notice('Stopped.'); break; }
         if (steerQueue.length) continue;
@@ -1429,13 +2030,14 @@ async function run() {
           continue;
         }
         // Quitting with requirements still open is the usual way long tasks fail.
-        // Once per set of open items: a second stop on the same ones is deliberate.
+        // Governed by PLAN_LIMITS per-stretch and lifetime budgets; user_input_needed stops cleanly.
         const open = openItems();
         const openIds = open.map((x) => x.id).join(',');
-        if (open.length && nudges > 0 && openIds !== nudgedFor) {
+        if (open.length && nudges > 0 && plan.canCompletionNudge() && openIds !== nudgedFor) {
           nudgedFor = openIds;
-          nudge(`The checklist still has ${open.length} open item${open.length === 1 ? '' : 's'}: ${open.map((x) => x.id).join(', ')}. ` +
-            'Keep working on them. If one truly cannot be done, mark it failed with a note saying why. If you need the user to decide or provide something, say so and stop.');
+          plan.consumeCompletionNudge();
+          nudge(`The checklist (rev ${plan.revision}) still has ${open.length} open item${open.length === 1 ? '' : 's'}: ${open.map((x) => x.id).join(', ')}. ` +
+            'Keep working on them. If one truly cannot be done, mark it failed or blocked with a reason. If you need the user to act or provide something, call request_help or checklist with user_input_needed:true and stop.');
           continue;
         }
         // Edits since the last read: read the page once more before accepting the
@@ -1453,9 +2055,10 @@ async function run() {
           try { out = (await exec(checkTool, site ? {} : { viewport_only: true, max_chars: 3000 })).text; } catch (e) { ok = false; out = `Error: ${e.message}`; }
           sv.done(ok, { label: ok ? 'Final check' : 'Final check — failed', result: out, ms: performance.now() - s0 });
           log('tool', { name: checkTool, auto: true, ok, ms: Math.round(performance.now() - s0), result: out.length > 4000 ? out.slice(0, 4000) + '…' : out });
+          checked = ok ? { answer: msg, at: messages.length } : null;
           messages.push({
             role: 'user', _hidden: true,
-            content: `Automatic final check (${checkTool}${site ? '' : ', what is on screen now'}):\n${out}\n\nCompare every requirement with this. If something is off, fix it. Otherwise give the final summary, with every number taken from this read or another tool result.`,
+            content: `Automatic final check (${checkTool}${site ? '' : ', what is on screen now'}):\n${out}\n\nCompare every requirement with this. If something is off, fix it. ${ok ? FINAL_OK : 'Otherwise give the final summary, with every number taken from this read or another tool result.'}`,
           });
           continue;
         }
@@ -1471,11 +2074,36 @@ async function run() {
     turn.clearWait();
     hitLimit = false;
     if (e.name === 'AbortError' || signal.aborted) { stopped = true; turn.notice('Stopped.'); }
-    else { errored = true; log('error', { message: e.message, status: e.status, stack: e.stack }); turn.error(e.message, retryRun, e.status); }
+    else {
+      errored = true;
+      log('error', { message: e.message, status: e.status, stack: e.stack });
+      // What the checklist says is done and left, so a run that dies isn't a blank.
+      const progress = progressReport(plan.items || []);
+      turn.error(e.message, retryRun, e.status, { progress });
+      // Kept with the chat, so it reopens with its error (replay draws it).
+      const last = messages.at(-1);
+      if (last) last._error = { text: e.message, status: e.status || undefined, progress: progress || undefined };
+    }
   } finally {
-    const consult = consultCfg && consultCfg.stats.calls ? { ...consultCfg.stats, ms: Math.round(consultCfg.stats.ms), estimated: !!consultCfg.stats.estimated || undefined } : null;
-    log('end', { version: VERSION, steps, ms: Math.round(performance.now() - t0), cost, tokens, estimated: estimated || undefined, perf, providers: Object.keys(providers).length ? providers : undefined, consult, stopped, hitLimit, error: errored || undefined, effort,
-      slow_resends: slowStats.resends || undefined, slow_lost_ms: slowStats.lostMs ? Math.round(slowStats.lostMs) : undefined, tasks: summarizeRun(chatLog.slice(logStart)) });
+    // open: an expert call the run ended in. Its tool entry only says "Cancelled",
+    // so how far it got is logged here (a stop during a 4.5-minute call left no
+    // trace of whether the expert had started, or was on its third try).
+    const { open, ...cstats } = consultCfg?.stats || {};
+    const consult = consultCfg && cstats.calls ? { ...cstats, ms: Math.round(cstats.ms), estimated: !!cstats.estimated || undefined } : null;
+    const consultOpen = open ? { ms: Date.now() - open.at, effort: open.effort, images: open.images, attempts: open.how.attempts, first_ms: open.how.firstMs } : undefined;
+    log('end', { version: VERSION, steps, ms: Math.round(performance.now() - t0), cost, tokens, estimated: estimated || undefined, perf, providers: Object.keys(providers).length ? providers : undefined, consult, consult_open: consultOpen, stopped, hitLimit, error: errored || undefined, effort,
+      slow_resends: slowStats.resends || undefined, slow_lost_ms: slowStats.lostMs ? Math.round(slowStats.lostMs) : undefined,
+      held_ms: heldMs ? Math.round(heldMs) : undefined, fallback: runModel || undefined,
+      route: route?.events.length ? { base: Math.round(route.base), avoided: route.avoid.slice(), moves: route.events.length } : undefined, tasks: summarizeRun(chatLog.slice(logStart)) });
+    // This run's usual first-token time becomes part of what the next one expects.
+    const typical = route?.typical() || 0;
+    route = null;
+    if (typical) {
+      chrome.storage.local.get('routeBase').then(({ routeBase = {} }) => {
+        routeBase[baseKey] = { ms: nextBase(routeBase[baseKey]?.ms || 0, typical), at: Date.now() };
+        return chrome.storage.local.set({ routeBase });
+      }).catch(() => {});
+    }
     agent.consult = null;
     agent.contextFiles = [];
     agent.approve = null;
@@ -1488,17 +2116,43 @@ async function run() {
     document.body.classList.remove('running');
     activity.stop();
     updateSend();
+    // Errors announce themselves (the error card is role="alert"); waiting is said where it starts.
+    if (stopped) announce('Stopped');
+    else if (!errored && !(Date.now() - (announce.last?.at || 0) < 5000 && /^Waiting for you/.test(announce.last.text))) announce(hitLimit ? 'Stopped at the step limit' : 'Finished');
     const meta = { version: VERSION, steps, ms: performance.now() - t0, cost, tokens, est: estimated || undefined, consult: consult || undefined, perf, providers: Object.keys(providers).length ? providers : undefined };
     if (turnOutputs.length) {
       turn.outputs(turnOutputs);
       if (lastAssistant) lastAssistant._outputs = turnOutputs;
       turnOutputs = [];
     }
+    // What this run changed, from its log: under the answer, collapsed.
+    const changed = changeList(chatLog.slice(logStart), { pack: (n) => !!packOf(n), label: plainLabel });
+    if (changed.lines.length) {
+      turn.changes(changed);
+      if (lastAssistant) lastAssistant._changes = changed;
+    }
     turn.meta(meta);
     recordStats({ ...meta, usage: runUsage });
-    field.at($('#composer'), stopped ? 'ok' : 'done');
+    // Today's spend, for the daily cap (the expert's bill included).
+    chrome.storage.local.get('daySpend').then(({ daySpend: d }) => chrome.storage.local.set({ daySpend: addDaySpend(d, cost + (consult?.cost || 0)) })).catch(() => {});
     if (lastAssistant) lastAssistant._meta = meta;
+    paintPlan();
+    // Toolbar badge: "!" when it ended waiting on the user, "×" on an error, "✓" done.
+    badge(errored ? 'fail' : stopped ? '' : hitLimit || badgeOn === 'wait' ? 'wait' : 'done');
+    runModel = '';
+    await savesDone();
     await saveThread();
+    // Optional post-run memory suggestions (one compact extra call when enabled).
+    if (S.memSuggest && !stopped && !errored && !hitLimit && lastAssistant?.content) {
+      const visited = [...new Set(chatLog.slice(logStart).filter((e) => e.type === 'tool' && e.url).map((e) => hostOfUrl(e.url)).filter(Boolean))];
+      if (visited.length) {
+        // A failure is logged, not swallowed: the call was made and paid for.
+        proposeMemoryNotes({ task, summary: lastAssistant.content, hosts: visited, be, turn }).catch((e) => {
+          log('memory_suggest', { ok: false, message: String(e?.message || e).slice(0, 200) });
+          console.warn('TuffAgent: site-note suggestions failed', e);
+        });
+      }
+    }
     await Promise.all([overlayOff(), detachAll()]).catch(() => {});
     if (S.mode === 'tab') {
       const alive = agent.lockedTabId != null ? await chrome.tabs.get(agent.lockedTabId).catch(() => null) : null;
@@ -1550,27 +2204,14 @@ function updateSend() {
   input.placeholder = running ? 'Steer: type to redirect the agent' : 'Tell it what to do';
 }
 // ── Approve / Deny for an irreversible action (Settings › Agent) ──
-function askApproval(turn, { action, site }, signal) {
-  return new Promise((resolve) => {
-    const card = el('div', 'approve-card', `<div class="ap-text"><b>${fa('hand')}Approve this action?</b><span></span><small></small></div>
-      <div class="ap-acts"><button type="button" class="btn ghost sm ap-deny">Deny</button><button type="button" class="btn sm ap-ok">Approve</button></div>`);
-    card.querySelector('span').textContent = action;
-    card.querySelector('small').textContent = site ? `on ${site}` : '';
-    const done = (ok) => {
-      signal.removeEventListener('abort', onAbort);
-      card.classList.add(ok ? 'approved' : 'denied');
-      card.querySelector('.ap-acts').innerHTML = `<span class="ap-state">${ok ? 'Approved' : 'Denied'}</span>`;
-      resolve(ok);
-    };
-    const onAbort = () => done(false);
-    signal.addEventListener('abort', onAbort, { once: true });
-    card.querySelector('.ap-ok').onclick = () => done(true);
-    card.querySelector('.ap-deny').onclick = () => done(false);
-    turn.root.appendChild(card);
-    follow(true);
-    field.at(card, 'step');
-    card.querySelector('.ap-ok').focus();
-  });
+// Focus stays in the composer if the user is typing there (a Space or Enter meant
+// for a steer message must not approve a payment); otherwise it goes to Deny.
+async function askApproval(turn, { action, site }, signal) {
+  const id = await turn.ask({
+    icon: 'hand', title: 'Approve this action?', detail: action, sub: site ? `on ${site}` : '',
+    buttons: [{ id: 'deny', label: 'Deny', done: 'Denied' }, { id: 'ok', label: 'Approve', done: 'Approved', primary: true }],
+  }, signal);
+  return id === 'ok';
 }
 
 // ── Steering: messages typed while the agent works ──
@@ -1608,7 +2249,6 @@ function takeQueue() {
 function queueSteer(text) {
   steerQueue.push({ id: newId(), text: text.trim() });
   paintQueue();
-  field.at(queueList.lastElementChild || queueBox, 'send');
 }
 function dropQueued(id) {
   steerQueue = steerQueue.filter((q) => q.id !== id);
@@ -1693,9 +2333,22 @@ function runSlash(c) {
   else if (c.id === 'history') $('#historyBtn').click();
   else if (c.id === 'settings') openSettings();
   else if (c.id === 'export') { if (chatId) exportChats([chatId]); else toast('Nothing to export yet'); }
+  else if (c.id === 'explain') explainChat();
+}
+// /explain: where this chat's runs spent their time, what failed, screenshots,
+// expert calls and cost, from the log alone (explain.js; no model call). Shown in
+// the thread, not sent to the model and not saved: /explain again rebuilds it.
+function explainChat() {
+  const turn = new Turn();
+  const head = el('div', 'notice', `${fa('chart-simple')}<span>Run report · from this chat’s log, no model call</span>`);
+  const body = el('div', 'md explain', md(explainLog(chatLog)));
+  turn.root.append(head, body);
+  follow(true);
+  setEmpty();
 }
 input.addEventListener('blur', closeSlash);
-input.addEventListener('input', () => { autosize(); updateSend(); recall.i = -1; paintSlash(); });
+input.addEventListener('input', () => { autosize(); updateSend(); recall.i = -1; paintSlash(); warmUp(); });
+input.addEventListener('focus', () => warmUp());
 
 // ↑ / ↓ in an empty composer (or at its first / last line) steps through earlier prompts.
 const recall = { list: [], i: -1, draft: '' };
@@ -1733,10 +2386,6 @@ input.addEventListener('keydown', (e) => {
     const edge = at === to && (e.key === 'ArrowUp' ? !v.slice(0, at).includes('\n') : !v.slice(at).includes('\n'));
     if ((!v || recall.i !== -1 || (e.key === 'ArrowUp' && at === 0)) && edge && stepRecall(e.key === 'ArrowUp' ? 1 : -1)) { e.preventDefault(); return; }
   }
-  if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) {
-    const b = input.getBoundingClientRect();
-    field.ripple(b.left + Math.min(b.width - 8, 8 + (input.value.length % 64) * 6.5), b.top + 10, 'key');
-  }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     submit();
@@ -1758,25 +2407,91 @@ function submit() {
   send(v);
 }
 sendBtn.onclick = () => (running && !input.value.trim() ? stop() : submit());
-document.querySelectorAll('.sugg').forEach((b) => { b.onclick = () => send(b.dataset.prompt); });
+document.querySelectorAll('.sugg').forEach((b) => {
+  b.onclick = () => {
+    if (b.getAttribute('aria-disabled') === 'true') { toast('Open a web page first: TuffAgent can’t work on this one', 3000); return; }
+    send(b.dataset.prompt);
+  };
+});
+// "Updated to vX. What's new" after an update (background.js stores whatsNew), until dismissed.
+async function showWhatsNew() {
+  const { whatsNew } = await chrome.storage.local.get('whatsNew').catch(() => ({}));
+  if (!whatsNew?.to) return;
+  const box = $('#whatsNew');
+  $('#wnVer').textContent = 'v' + whatsNew.to;
+  const home = chrome.runtime.getManifest().homepage_url || 'https://github.com/beckettclarke/TuffAgent';
+  $('#wnLink').href = `${home.replace(/\/$/, '')}/blob/main/CHANGELOG.md`;
+  box.hidden = false;
+  const done = () => { box.hidden = true; chrome.storage.local.remove('whatsNew').catch(() => {}); };
+  $('#wnClose').onclick = () => { done(); input.focus(); };
+  $('#wnLink').addEventListener('click', done);
+}
+// Browser pages, a new tab and the extension stores can't be read or acted on, so
+// suggestions about "this page" are greyed out there instead of failing mid-run.
+const NO_PAGE = /^(chrome|edge|brave|opera|vivaldi|about|chrome-extension|moz-extension|view-source|devtools|resource|chrome-search):|^https:\/\/(chrome\.google\.com\/webstore|chromewebstore\.google\.com|microsoftedge\.microsoft\.com\/addons|addons\.mozilla\.org)(\/|$)/i;
+function paintSuggestions(url = paintSuggestions.url) {
+  if (url === undefined) return;
+  paintSuggestions.url = url;
+  const blocked = !url || NO_PAGE.test(url);
+  document.querySelectorAll('#empty .sugg').forEach((b) => {
+    const off = blocked && /\bthis page\b|\bhere\b/i.test(b.dataset.prompt || '');
+    b.setAttribute('aria-disabled', String(off));
+    b.classList.toggle('off', off);
+    b.title = off ? 'Open a web page first: TuffAgent can’t work on this one' : '';
+  });
+}
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const lb = document.querySelector('.lightbox');
     if (lb) lb.remove();
     else if (document.querySelector('.sheet.show')) closeSheets();
+    // A draft in the composer goes first: Esc while typing a steer message
+    // clears it, and stops the run only once the composer is empty.
+    else if (running && input.value.trim()) { input.value = ''; autosize(); updateSend(); closeSlash(); recall.i = -1; }
     else if (running) stop();
   }
   if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); newChat(); }
 });
 
-async function newChat() {
+// "Stop the current run?" in the panel, before something that would end it (New
+// chat, opening another chat). Resolves true to stop. Keep running has focus, so
+// a stray Enter doesn't end the run; Esc and a click outside keep it running too.
+function confirmStop() {
+  if (!running) return Promise.resolve(true);
+  document.querySelector('.stop-ask')?.remove();
+  return new Promise((resolve) => {
+    const from = document.activeElement;
+    const box = el('div', 'stop-ask', `<div class="sa-card" role="alertdialog" aria-modal="true" aria-labelledby="saTitle" aria-describedby="saBody">
+      <b id="saTitle">Stop the current run?</b><small id="saBody">The agent is still working. It stops where it is; what it did so far stays in this chat.</small>
+      <div class="sa-acts"><button type="button" class="btn ghost sm sa-keep">Keep running</button><button type="button" class="btn sm sa-stop">Stop</button></div></div>`);
+    const done = (ok) => {
+      box.remove();
+      if (!ok && from?.isConnected) from.focus?.();
+      resolve(ok);
+    };
+    box.querySelector('.sa-keep').onclick = () => done(false);
+    box.querySelector('.sa-stop').onclick = () => done(true);
+    box.onclick = (e) => { if (e.target === box) done(false); };
+    box.onkeydown = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
+      // Two buttons: Tab stays between them.
+      if (e.key === 'Tab') { e.preventDefault(); const b = [...box.querySelectorAll('button')]; b[(b.indexOf(document.activeElement) + 1) % b.length].focus(); }
+    };
+    document.body.appendChild(box);
+    box.querySelector('.sa-keep').focus();
+    announce('Stop the current run?');
+  });
+}
+
+// ask: false when the caller has already decided (deleting the chat being run).
+async function newChat({ ask = true } = {}) {
+  if (ask && running && !(await confirmStop())) return;
   await halt();
   loadChat(null);
   chrome.storage.local.set({ currentChat: null });
   thread.innerHTML = '';
   paintTotals();
-  field.ripple(innerWidth / 2, innerHeight * .4, 'done');
   const em = $('#empty');
   em.hidden = false;
   em.style.animation = 'none'; void em.offsetWidth; em.style.animation = '';
@@ -1791,7 +2506,7 @@ let activeTabId = null;
 
 const MODES = {
   full: { icon: 'browsers', label: 'Full', name: 'Full Access', desc: 'Works across all your tabs, opening and switching as it needs.' },
-  monitor: { icon: 'eye', label: 'Monitored', name: 'Monitored', desc: 'Full access, and brings you along to whichever tab it is working in.' },
+  monitor: { icon: 'display-arrow-down', label: 'Monitored', name: 'Monitored', desc: 'Full access, and brings you along to whichever tab it is working in.' },
   tab: { icon: 'lock', label: 'Confined', name: 'Confined', desc: 'Locked to one tab. Keeps working there if you switch away.' },
 };
 
@@ -1833,7 +2548,7 @@ function paintMode() {
   const btn = $('#modeBtn');
   btn.classList.toggle('locked', locked);
   btn.classList.toggle('monitor', mode === 'monitor');
-  btn.querySelector('.mode-ic').className = `mode-ic fa-sharp fa-regular fa-${m.icon}`;
+  btn.querySelector('.mode-ic').outerHTML = fa(m.icon, 'mode-ic');
   $('#modeLabel').textContent = m.label;
   btn.title = `${m.name}: ${m.desc} Click to change.`;
   btn.setAttribute('aria-label', `Tab access: ${m.name}`);
@@ -1856,6 +2571,7 @@ function paintMode() {
       b.querySelector('.st').textContent = it[0];
       b.querySelector('.go').innerHTML = fa(it[2]);
     });
+    paintSuggestions();
   }
 }
 
@@ -1873,7 +2589,7 @@ async function setMode(mode, { tabId, silent = false } = {}) {
     save();
     paintMode();
     refreshTab();
-    if (!silent) { toast('Confined to this tab'); field.at($('#modeBtn'), 'ok'); }
+    if (!silent) toast('Confined to this tab');
     return;
   }
   mode = mode === 'monitor' ? 'monitor' : 'full';
@@ -1886,7 +2602,7 @@ async function setMode(mode, { tabId, silent = false } = {}) {
   save();
   paintMode();
   refreshTab();
-  if (!silent) { toast(mode === 'monitor' ? 'Monitored: you\'ll follow the agent\'s tab' : 'Full Access'); field.at($('#modeBtn'), 'ok'); }
+  if (!silent) toast(mode === 'monitor' ? 'Monitored: you\'ll follow the agent\'s tab' : 'Full Access');
 }
 
 async function pinActiveTab() {
@@ -1895,13 +2611,12 @@ async function pinActiveTab() {
   paintMode();
   refreshTab();
   toast('Locked to active tab');
-  field.at($('#tabChip'), 'ok');
 }
 
 // Mode selector: a small menu above the composer.
 const modeMenu = $('#modeMenu');
 modeMenu.innerHTML = Object.entries(MODES).map(([id, m]) =>
-  `<button type="button" class="mode-opt" role="menuitemradio" aria-checked="false" data-mode="${id}">${fa(m.icon)}<span><b>${esc(m.name)}</b><small>${esc(m.desc)}</small></span><i class="ck fa-sharp fa-regular fa-check" aria-hidden="true"></i></button>`).join('');
+  `<button type="button" class="mode-opt" role="menuitemradio" aria-checked="false" data-mode="${id}">${fa(m.icon)}<span><b>${esc(m.name)}</b><small>${esc(m.desc)}</small></span>${fa('check', 'ck')}</button>`).join('');
 const modeOpts = () => [...modeMenu.querySelectorAll('.mode-opt')];
 function openModeMenu(open = modeMenu.hidden) {
   modeMenu.hidden = !open;
@@ -1946,11 +2661,12 @@ async function refreshTab() {
   if (span.textContent !== title) {
     span.textContent = title;
     chip.classList.remove('flash'); void chip.offsetWidth; chip.classList.add('flash');
-    field.at(chip, 'ok');
   }
   const img = $('#tabIcon');
   const src = t?.favIconUrl && !t.favIconUrl.startsWith('chrome://') ? t.favIconUrl : '';
-  if (src) img.src = src; else img.removeAttribute('src');
+  // Only when it changed: setting the same address again reloads the icon and
+  // restyles the composer row (its :has(img[src]) rule) on every round.
+  if (img.getAttribute('src') !== (src || null)) { if (src) img.src = src; else img.removeAttribute('src'); }
   const inBg = isSingleTab() && activeTabId != null && activeTabId !== agent.lockedTabId;
   chip.title = inBg
     ? `Locked background tab — click to view\n${t?.url || ''}`.trim()
@@ -1958,6 +2674,7 @@ async function refreshTab() {
       ? `Locked tab\n${t?.url || ''}`.trim()
       : (t?.url || '');
   paintMode();
+  paintSuggestions(t?.url || '');
 }
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   if (windowId !== agent.windowId) return;
@@ -1981,19 +2698,31 @@ chrome.tabs.onRemoved.addListener(async (id) => {
 
 // ── Sheets ──
 const scrim = $('#scrim');
+// A sheet is modal: everything else in the panel is inert while it is open (so
+// Tab stays inside it), and closing it puts focus back on what opened it.
+// Going from one sheet straight to another keeps the first opener.
+let sheetOpener = null;
 function openSheet(id) {
+  const from = document.activeElement;
+  if (!from?.closest?.('.sheet')) sheetOpener = from && from !== document.body ? from : null;
   closeSheets(true);
   scrim.classList.add('show');
   const s = $(id);
   s.classList.add('show');
   s.setAttribute('aria-hidden', 'false');
+  for (const n of $('#app').children) if (n !== s && n !== scrim) n.inert = true;
+  if (!s.hasAttribute('tabindex')) s.tabIndex = -1;
+  setTimeout(() => { if (s.classList.contains('show') && !s.contains(document.activeElement)) s.focus({ preventScroll: true }); }, 80);
 }
 function closeSheets(silent) {
   const fromProviders = $('#providers').classList.contains('show');
   document.querySelectorAll('.sheet.show').forEach((s) => { s.classList.remove('show'); s.setAttribute('aria-hidden', 'true'); });
+  for (const n of $('#app').children) n.inert = false;
   if (!silent) {
     scrim.classList.remove('show');
-    if (fromProviders && !anyConnected()) showOnboard(); else input.focus();
+    const back = sheetOpener?.isConnected && !sheetOpener.closest('.sheet') && !sheetOpener.closest('[hidden]') ? sheetOpener : input;
+    sheetOpener = null;
+    if (fromProviders && !anyConnected()) showOnboard(); else back.focus();
   }
 }
 scrim.onclick = () => closeSheets();
@@ -2008,6 +2737,25 @@ const roleModel = () => (pick.role === 'consult' ? { backend: S.consult.backend,
 const price = (p) => (p == null ? '—' : p === 0 ? 'free' : p * 1e6 < 0.1 ? `$${(p * 1e6).toFixed(3)}` : `$${(p * 1e6).toFixed(2)}`);
 const ctxFmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : `${Math.round(n / 1000)}K`);
 const shortName = (id) => BACKENDS[id].name.replace(/ \(.*\)$/, '').replace(/ endpoint$/, '');
+// Picker preferences, kept apart from settings: the models the user starred
+// (refs, shown with the pinned ones) and how the list is sorted.
+const pickPrefs = { starred: [], sort: 'default' };
+chrome.storage.local.get('pickPrefs').then(({ pickPrefs: p }) => {
+  if (Array.isArray(p?.starred)) pickPrefs.starred = p.starred.filter((r) => typeof r === 'string');
+  if (SORTS.includes(p?.sort)) pickPrefs.sort = p.sort;
+  const sel = $('#pickSort');
+  if (sel) sel.value = pickPrefs.sort;
+}).catch(() => {});
+const savePickPrefs = () => chrome.storage.local.set({ pickPrefs }).catch(() => {});
+const starredOn = (backend) => pickPrefs.starred.map(parseRef).filter((r) => r.backend === backend).map((r) => r.model);
+function toggleStar(backend, id) {
+  const ref = modelRef(backend, id);
+  const on = !pickPrefs.starred.includes(ref);
+  pickPrefs.starred = on ? [...pickPrefs.starred, ref] : pickPrefs.starred.filter((r) => r !== ref);
+  savePickPrefs();
+  return on;
+}
+const inPrice = (bid) => (m) => (bid === OPENROUTER ? { in: m.pin, out: m.pout } : priceOf(bid, m.id));
 
 // What each direct provider says it offers, fetched when its tab first opens and kept six hours.
 const backendModels = {};
@@ -2040,9 +2788,23 @@ function modelRow(backend, m) {
   const b = el('button', 'pick' + (cur.backend === backend && cur.model === m.id ? ' sel' : ''));
   b.innerHTML = `<span class="pav">${providerIcon(m.id)}</span>
     <span class="pmain"><div class="pname">${esc(name)}</div><div class="pid">${esc(m.id)}</div></span>
-    <span class="pside"><div class="badges">${info?.vision ? '<span class="badge">vision</span>' : ''}${info?.ctx ? `<span class="badge">${ctxFmt(info.ctx)}</span>` : ''}</div><div>${p ? `${price(p.in)} · ${price(p.out)}` : 'no price'}</div></span>`;
+    <span class="pside"><div class="badges">${info?.vision ? '<span class="badge">vision</span>' : info?.vision === false ? '<span class="badge dim" title="Text only: no screenshots">text</span>' : ''}${info?.ctx ? `<span class="badge">${ctxFmt(info.ctx)}</span>` : ''}</div><div${p ? ' title="Input / output price per 1M tokens"' : ''}>${p ? `${price(p.in)} / ${price(p.out)}` : 'no price'}</div></span>`;
   b.onclick = () => chooseModel(backend, m.id);
-  return b;
+  // The star sits beside the row button (a button can't hold another one).
+  const row = el('div', 'pick-row');
+  const on = pickPrefs.starred.includes(modelRef(backend, m.id));
+  const star = el('button', 'pstar' + (on ? ' on' : ''), fa('star'));
+  star.type = 'button';
+  const label = (v) => { star.setAttribute('aria-pressed', String(v)); star.setAttribute('aria-label', `${v ? 'Unstar' : 'Star'} ${name}`); star.title = v ? 'Unstar' : 'Star: show with the pinned models'; };
+  label(on);
+  star.onclick = (e) => {
+    e.stopPropagation();
+    const v = toggleStar(backend, m.id);
+    star.classList.toggle('on', v);
+    label(v);
+  };
+  row.append(b, star);
+  return row;
 }
 
 function renderBackendTabs() {
@@ -2076,42 +2838,58 @@ function renderPicker() {
   kbIndex = -1;
   renderBackendTabs();
   pickQ.placeholder = bid === OPENROUTER ? 'Search 300+ models…' : 'Search, or type a model id…';
+  let legend = true;
   const sec = (title, list) => {
     if (!list.length) return;
-    pickList.appendChild(el('div', 'pick-sec', title));
+    const h = pickList.appendChild(el('div', 'pick-sec', title));
+    // The first heading says what the price column means.
+    if (legend) { h.insertAdjacentHTML('beforeend', '<span class="pick-legend">in / out per 1M</span>'); legend = false; }
     list.forEach((m) => pickList.appendChild(modelRow(bid, m)));
   };
   const match = (m) => terms.every((t) => (m.id + ' ' + (m.name || '')).toLowerCase().includes(t));
   const st = backendModels[bid] || {};
   const all = bid === OPENROUTER ? models : st.list || [];
-  if (bid === OPENROUTER && !models.length) { pickList.appendChild(el('div', 'pick-empty', 'Loading models…')); return; }
+  // A list that failed to load says why and offers to try again.
+  const failed = (msg, retry, extra = '') => {
+    const e = pickList.appendChild(el('div', 'pick-empty', `${esc(msg)}${extra}`));
+    e.style.lineHeight = '1.6';
+    const r = e.appendChild(el('button', 'btn ghost sm pick-retry', `${fa('retry')}<span>Retry</span>`));
+    r.type = 'button';
+    r.onclick = retry;
+  };
+  if (bid === OPENROUTER && !models.length) {
+    if (modelsError) failed(`Couldn’t load the model list: ${modelsError}`, () => { modelsError = ''; renderPicker(); loadModels(true); }, '<br>');
+    else pickList.appendChild(el('div', 'pick-empty', 'Loading models…'));
+    return;
+  }
   if (bid !== OPENROUTER) {
     if (st.loading && !all.length) pickList.appendChild(el('div', 'pick-empty', `Loading ${esc(shortName(bid))} models…`));
-    else if (st.error) {
-      const e = pickList.appendChild(el('div', 'pick-empty', `${esc(st.error)}<br>Type a model id above to use it anyway.`));
-      e.style.lineHeight = '1.6';
-    }
+    else if (st.error) failed(st.error, () => loadBackendModels(bid, true), '<br>Type a model id above to use it anyway.<br>');
   }
+  const sorted = (list) => sortModels(list, pickPrefs.sort, inPrice(bid));
+  const stars = starredOn(bid);
   if (!q) {
     if (bid === OPENROUTER) {
-      const taken = (id) => PINNED.includes(id);
+      const pinned = [...stars, ...PINNED.filter((id) => !stars.includes(id))];
+      const taken = (id) => pinned.includes(id);
       const recents = S.recent.map(parseRef).filter((r) => r.backend === OPENROUTER).map((r) => r.model);
-      sec('Pinned', PINNED.map((id) => models.find((m) => m.id === id)).filter(Boolean));
+      sec('Pinned', pinned.map((id) => models.find((m) => m.id === id)).filter(Boolean));
       sec('Recent', recents.filter((id) => !taken(id)).map((id) => models.find((m) => m.id === id)).filter(Boolean));
       sec('Fast & capable', FEATURED.map((id) => models.find((m) => m.id === id)).filter((m) => m && !taken(m.id) && !recents.includes(m.id)));
-      sec('All models', [...models].sort((a, b) => b.created - a.created));
+      sec('All models', sorted([...models].sort((a, b) => b.created - a.created)));
     } else {
       const byId = new Map(all.map((m) => [m.id, m]));
       const mk = (id) => byId.get(id) || { id, name: id };
-      const suggested = (BACKENDS[bid].suggest || []).filter((id) => !all.length || byId.has(id));
-      const recents = S.recent.map(parseRef).filter((r) => r.backend === bid).map((r) => r.model).filter((id) => !suggested.includes(id));
+      const suggested = (BACKENDS[bid].suggest || []).filter((id) => (!all.length || byId.has(id)) && !stars.includes(id));
+      const recents = S.recent.map(parseRef).filter((r) => r.backend === bid).map((r) => r.model).filter((id) => !suggested.includes(id) && !stars.includes(id));
+      sec('Starred', stars.map(mk));
       sec('Suggested', suggested.map(mk));
       sec('Recent', recents.map(mk));
-      sec('All models', all);
+      sec('All models', sorted(all));
     }
     return;
   }
-  const hits = all.filter(match).sort((a, b) => (b.created || 0) - (a.created || 0));
+  const hits = sorted(all.filter(match).sort((a, b) => (b.created || 0) - (a.created || 0)));
   if (bid === OPENROUTER && !hits.length) pickList.appendChild(el('div', 'pick-empty', `No models match “${esc(q)}”`));
   sec(`${hits.length} result${hits.length === 1 ? '' : 's'}`, hits);
   // Direct providers: any id the list leaves out can still be typed in.
@@ -2122,6 +2900,11 @@ function renderPicker() {
   }
 }
 pickQ.addEventListener('input', renderPicker);
+$('#pickSort').addEventListener('change', (e) => {
+  pickPrefs.sort = SORTS.includes(e.target.value) ? e.target.value : 'default';
+  savePickPrefs();
+  renderPicker();
+});
 pickQ.addEventListener('keydown', (e) => {
   const rows = [...pickList.querySelectorAll('.pick')];
   if (!rows.length) return;
@@ -2191,9 +2974,15 @@ function chooseModel(backend, id) {
   save();
   paintModel();
   closeSheets();
+  // A text-only model silently drops screenshots; say so when it is chosen.
+  if (infoFor(backend, id)?.vision === false) {
+    const msg = pick.role === 'consult' ? 'Text-only expert: it won’t see screenshots' : 'Text-only model: no screenshots with this model';
+    toast(msg, 4500);
+    announce(msg);
+  }
 }
 function paintModel() {
-  const m = modelInfo();
+  const m = modelInfo(S.model);
   $('#modelIcon').innerHTML = providerIcon(S.model);
   $('#modelName').textContent = m?.name || S.model.split('/').pop();
   const where = S.backend === OPENROUTER ? '' : `${BACKENDS[S.backend].name} · `;
@@ -2219,18 +3008,25 @@ function openPicker(role = 'main') {
 $('#modelBtn').onclick = () => openPicker('main');
 $('#setModelBtn').onclick = () => openPicker('main');
 
-async function loadModels() {
+// Why the OpenRouter model list last failed to load ('' when it didn't); the
+// picker shows it with a Retry instead of "Loading models…" forever.
+let modelsError = '';
+async function loadModels(force = false) {
   const { modelCache } = await chrome.storage.local.get('modelCache');
   // v2 added cache-read and cache-write prices, v3 each model's reasoning levels.
   if (modelCache?.list?.length) { models = modelCache.list; paintModel(); }
-  if (!modelCache || modelCache.v !== 3 || Date.now() - modelCache.at > 6 * 3600e3) {
+  if (force || !modelCache || modelCache.v !== 3 || Date.now() - modelCache.at > 6 * 3600e3) {
     try {
       models = await listModels();
+      modelsError = '';
       chrome.storage.local.set({ modelCache: { at: Date.now(), v: 3, list: models } });
       paintModel();
       paintPrices();
-      if ($('#picker').classList.contains('show')) renderPicker();
-    } catch {}
+    } catch (e) {
+      modelsError = e?.message || 'the request failed';
+      console.warn('TuffAgent: model list', e);
+    }
+    if ($('#picker').classList.contains('show')) renderPicker();
   }
 }
 
@@ -2247,13 +3043,25 @@ const DL = fa('file-export');
 const TRASH = fa('trash-can');
 
 let toastT;
-function toast(text) {
+// Says `text` to screen readers through the one polite live region (#live).
+// Cleared first so the same message twice is still read out.
+let announceT;
+function announce(text) {
+  const live = $('#live');
+  if (!live || !text) return;
+  live.textContent = '';
+  announce.last = { text: String(text), at: Date.now() };
+  clearTimeout(announceT);
+  announceT = setTimeout(() => { live.textContent = String(text); }, 60);
+}
+globalThis.announce = announce;
+function toast(text, ms = 1800) {
   let t = $('.toast');
   if (!t) t = document.body.appendChild(el('div', 'toast'));
   t.textContent = text;
   requestAnimationFrame(() => t.classList.add('show'));
   clearTimeout(toastT);
-  toastT = setTimeout(() => t.classList.remove('show'), 1800);
+  toastT = setTimeout(() => t.classList.remove('show'), ms);
 }
 
 // Title text with the search terms marked.
@@ -2309,7 +3117,11 @@ async function renderHistory() {
 }
 
 async function openChat(id) {
+  // The chat being run is already open: nothing to stop.
+  if (running && id === chatId) { closeSheets(); return; }
+  if (running && !(await confirmStop())) return;
   await halt();
+  await savesDone();
   const key = 'chat:' + id;
   const c = (await chrome.storage.local.get(key))[key];
   if (!c) { toast('Chat not found'); return renderHistory(); }
@@ -2320,10 +3132,12 @@ async function openChat(id) {
 }
 
 async function deleteChat(id) {
+  // The run's own last save would otherwise write the deleted chat back.
+  if (id === chatId) { await halt(); await savesDone(); }
   const { chats = [] } = await chrome.storage.local.get('chats');
   await chrome.storage.local.set({ chats: chats.filter((c) => c.id !== id) });
   await chrome.storage.local.remove('chat:' + id);
-  if (id === chatId) newChat();
+  if (id === chatId) newChat({ ask: false });
 }
 
 function download(name, data) {
@@ -2345,7 +3159,6 @@ function downloadFile(file) {
 function flashSaved(btn, doneText = 'Saved', idleText = 'Download') {
   btn.classList.add('done');
   btn.innerHTML = `${fa('check')}<span>${esc(doneText)}</span>`;
-  field.at(btn, 'ok');
   clearTimeout(btn._t);
   btn._t = setTimeout(() => {
     btn.classList.remove('done');
@@ -2453,7 +3266,6 @@ function renderOutputCard(file) {
     try { await navigator.clipboard.writeText(String(file.content ?? '')); } catch { toast('Couldn’t copy'); return; }
     b.classList.add('done');
     b.innerHTML = fa('check');
-    field.at(b, 'ok');
     clearTimeout(b._t);
     b._t = setTimeout(() => { b.classList.remove('done'); b.innerHTML = fa('copy'); }, 1400);
   };
@@ -2504,15 +3316,24 @@ $('#exportAll').onclick = async () => {
 function openSettings() {
   $('#setFast').checked = S.fast;
   $('#setCapPrice').checked = S.capPrice;
+  $('#setRouting').value = ['default', 'nitro', 'floor'].includes(S.routing) ? S.routing : 'default';
   $('#setMode').value = MODES[S.mode] ? S.mode : 'full';
   $('#setOverlay').checked = S.overlay;
   $('#setTechnical').checked = S.technical;
+  $('#setDensity').value = S.density === 'verbose' ? 'verbose' : 'compact';
+  $('#setMemSuggest').checked = !!S.memSuggest;
   $('#setTrusted').checked = S.trusted;
-  $('#setConfirm').checked = !!S.confirm;
+  $('#setCookies').value = cookieChoice();
+  $('#setSearch').value = searchChoice();
+  $('#setConfirm').value = confirmChoice();
+  $('#setRunJs').checked = S.runJs !== false;
+  paintSiteRules();
   $('#setTrusted').closest('.set-row').style.display = CAN_DEBUG ? '' : 'none';
   $('#setSteps').value = S.maxSteps;
   $('#setUnlimited').checked = S.unlimited;
   $('#stepsRow').classList.toggle('off', S.unlimited);
+  paintCaps();
+  paintFallback();
   $('#setInstr').value = S.instructions;
   paintMemory();
   paintFiles();
@@ -2539,24 +3360,171 @@ function setCat(cat) {
   });
   document.querySelectorAll('#settings .set-pane').forEach((p) => { p.hidden = p.dataset.cat !== cat; });
   $('#settings .set-body').scrollTop = 0;
+  requestAnimationFrame(paintTabFade);
 }
 $('#setTabs').onclick = (e) => { const b = e.target.closest('.chip'); if (b) setCat(b.dataset.cat); };
+// Fades the tab row's edges where tabs are scrolled out of view (narrow panels).
+function paintTabFade() {
+  const t = $('#setTabs');
+  t.classList.toggle('more-l', t.scrollLeft > 2);
+  t.classList.toggle('more-r', t.scrollLeft + t.clientWidth < t.scrollWidth - 2);
+}
+$('#setTabs').addEventListener('scroll', paintTabFade, { passive: true });
+addEventListener('resize', paintTabFade);
+// A mouse wheel scrolls the row sideways.
+$('#setTabs').addEventListener('wheel', (e) => {
+  const t = e.currentTarget;
+  if (t.scrollWidth <= t.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  t.scrollLeft += e.deltaY;
+  e.preventDefault();
+}, { passive: false });
 $('#setReasoning').onchange = (e) => { S.reasoning = e.target.value; paintEffort(); save(); };
 $('#setFast').onchange = (e) => { S.fast = e.target.checked; save(); };
 $('#setCapPrice').onchange = (e) => { S.capPrice = e.target.checked; save(); };
+$('#setRouting').onchange = (e) => { S.routing = e.target.value; save(); };
 $('#setMode').onchange = (e) => { setMode(e.target.value); };
 $('#setOverlay').onchange = (e) => { S.overlay = e.target.checked; save(); };
 $('#setTechnical').onchange = (e) => { S.technical = e.target.checked; save(); };
+$('#setDensity').onchange = (e) => { S.density = e.target.value; paintDensity(); save(); };
+$('#setMemSuggest').onchange = (e) => { S.memSuggest = e.target.checked; save(); };
 $('#setTrusted').onchange = (e) => { S.trusted = e.target.checked; save(); };
-$('#setConfirm').onchange = (e) => { S.confirm = e.target.checked; save(); };
+$('#setCookies').onchange = (e) => { S.cookies = e.target.value; save(); };
+$('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); save(); };
+$('#setConfirm').onchange = (e) => { S.confirm = confirmMode(e.target.value); save(); };
+$('#setRunJs').onchange = (e) => { S.runJs = e.target.checked; save(); };
+// Settings › Agent › Site rules: one row per host, Blocked or Read-only (safety.js).
+function paintSiteRules() {
+  const box = $('#ruleList');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const r of siteRulesNow()) {
+    const row = el('div', 'mem', `<div class="mem-body"><div class="mem-sites"></div></div>
+      <select aria-label="Rule"><option value="blocked">Blocked</option><option value="readonly">Read-only</option></select><button type="button" class="mem-del" title="Remove rule" aria-label="Remove rule">${fa('trash-can')}</button>`);
+    row.querySelector('.mem-sites').textContent = r.host;
+    const sel = row.querySelector('select');
+    sel.value = r.rule;
+    sel.onchange = () => { S.siteRules = siteRulesNow().map((x) => (x.host === r.host ? { host: x.host, rule: sel.value } : x)); save(); };
+    row.querySelector('.mem-del').onclick = () => { S.siteRules = siteRulesNow().filter((x) => x.host !== r.host); save(); paintSiteRules(); };
+    box.appendChild(row);
+  }
+}
+$('#ruleForm').onsubmit = (e) => {
+  e.preventDefault();
+  const err = $('#ruleErr');
+  const rule = SITE_RULES.includes($('#ruleKind').value) ? $('#ruleKind').value : 'blocked';
+  const added = cleanSiteRules([{ host: $('#ruleHost').value, rule }]);
+  err.textContent = added.length ? '' : 'Not a website. Try something like mybank.com.';
+  err.hidden = !!added.length;
+  if (!added.length) return;
+  S.siteRules = cleanSiteRules([...added, ...siteRulesNow()]);
+  save(); paintSiteRules();
+  $('#ruleHost').value = '';
+};
+$('#ruleSuggest').onclick = () => {
+  const before = siteRulesNow();
+  S.siteRules = cleanSiteRules([...before, ...SUGGESTED_SITE_RULES]);
+  save(); paintSiteRules();
+  toast(`Added ${S.siteRules.length - before.length} site rules`);
+};
 $('#setSteps').onchange = (e) => { S.maxSteps = Math.max(1, Math.min(500, +e.target.value || DEFAULTS.maxSteps)); e.target.value = S.maxSteps; save(); };
-$('#setUnlimited').onchange = (e) => { S.unlimited = e.target.checked; $('#stepsRow').classList.toggle('off', S.unlimited); save(); };
+$('#setUnlimited').onchange = (e) => { S.unlimited = e.target.checked; $('#stepsRow').classList.toggle('off', S.unlimited); paintCaps(); save(); };
+// Spending and time caps (runlife.js). An empty or 0 field turns that cap off.
+const capField = (id, key, max) => {
+  $(id).onchange = (e) => {
+    const v = Math.max(0, Math.min(max, +e.target.value || 0));
+    S[key] = Math.round(v * 100) / 100;
+    e.target.value = S[key];
+    paintCaps();
+    save();
+  };
+};
+capField('#setCapRun', 'capRunCost', 100);
+capField('#setCapDay', 'capDayCost', 1000);
+capField('#setCapTime', 'capRunMinutes', 600);
+function paintCaps() {
+  $('#setCapRun').value = +S.capRunCost || 0;
+  $('#setCapDay').value = +S.capDayCost || 0;
+  $('#setCapTime').value = +S.capRunMinutes || 0;
+  // No step limit and nothing else to stop a runaway: say so plainly.
+  const warn = $('#capWarn');
+  const spend = +S.capRunCost > 0 || +S.capDayCost > 0;
+  warn.hidden = !S.unlimited || (spend && +S.capRunMinutes > 0);
+  warn.textContent = !spend
+    ? 'No step limit and no spending cap: a run that loops keeps paying for every round until you stop it. Set a spending cap above.'
+    : 'No step limit and no time cap: a run can keep working (and paying) for hours. A time cap pauses it.';
+}
+// The fallback model: a model id on the main provider (the catalog fills the suggestions).
+function paintFallback() {
+  $('#setFallback').value = S.fallback || '';
+  $('#setFallbackHint').firstChild.textContent = `If the model can't go on (no tool support, unavailable, its provider failing after every retry), the run switches to this one on ${BACKENDS[S.backend]?.name || 'the same provider'} and says so. Empty for none.`;
+  const list = $('#fallbackList');
+  if (!list.childElementCount && models.length) list.innerHTML = models.slice(0, 400).map((m) => `<option value="${esc(m.id)}">${esc(m.name || '')}</option>`).join('');
+}
+$('#setFallback').onchange = (e) => {
+  S.fallback = e.target.value.trim();
+  e.target.value = S.fallback;
+  if (S.fallback && S.fallback === S.model) toast('That’s the main model: pick another one');
+  save();
+};
 $('#setInstr').oninput = (e) => { S.instructions = e.target.value; save(); };
 $('#setLoader').onchange = (e) => { S.loader = e.target.value; paintLoader(); save(); };
 $('#setTheme').onchange = (e) => { S.theme = e.target.value; paintTheme(); save(); };
 function paintTheme() {
   document.documentElement.dataset.theme = S.theme;
-  field.rebuild();
+}
+function paintDensity() {
+  const verbose = S.density === 'verbose';
+  document.body.classList.toggle('verbose', verbose);
+  // Verbose shows every step's details, so the ones not built yet are built now.
+  if (verbose) for (const s of thread.querySelectorAll('.step')) stepBodies.get(s)?.();
+}
+
+// ── Live Plan bar (renders current checklist state above the composer) ──
+let planExpanded = false;
+const PLAN_MARK = { todo: '○', in_progress: '◐', done: '✓', failed: '✗', blocked: '⊘' };
+function paintPlan() {
+  const bar = $('#planBar');
+  if (!bar) return;
+  const items = plan.items || [];
+  if (!items.length) { bar.hidden = true; bar.innerHTML = ''; return; }
+  bar.hidden = false;
+  const done = items.filter((x) => x.status === 'done').length;
+  const active = items.find((x) => x.status === 'in_progress') || items.find((x) => x.status === 'blocked');
+  const summary = active ? `${active.id}: ${active.text}` : `${done}/${items.length} done`;
+  bar.innerHTML = `<button type="button" class="plan-head" aria-expanded="${planExpanded}">
+      ${fa('list-check')}<b>Plan</b><span>${esc(summary.slice(0, 60))}</span>
+      <span class="plan-meta">${done}/${items.length} · r${plan.revision}</span>
+    </button>` + (planExpanded ? `<ul class="plan-list">${items.map((it) => `<li class="plan-item ${esc(it.status)}"><span class="pmark">${PLAN_MARK[it.status] || '○'}</span><span>${esc(it.id)}: ${esc(it.text)}${it.note ? `<span class="pnote">— ${esc(it.note)}</span>` : ''}</span></li>`).join('')}</ul>` : '');
+  bar.querySelector('.plan-head').onclick = () => { planExpanded = !planExpanded; paintPlan(); };
+}
+
+async function proposeMemoryNotes({ task, summary, hosts, be, turn }) {
+  const msgs = buildMemorySuggestionMessages({ task, summary, hosts, existing: memory });
+  const r = await complete({
+    backend: be,
+    body: { model: applyRoutingSuffix(be.id, S.model, S.routing), messages: msgs, max_tokens: 400 },
+  });
+  const suggestions = parseMemorySuggestions(r?.msg?.content || '', { allowedHosts: hosts, existing: memory });
+  if (!suggestions.length) return;
+  const card = el('div', 'mem-sugg', `<div class="mem-sugg-head">${fa('sparkles')}<span>Suggested site memory</span></div>`);
+  for (const s of suggestions) {
+    const row = el('div', 'mem-sugg-row', `<div class="ms-body"><div class="ms-sites">${esc(s.sites.join(', '))}</div><div>${esc(s.content)}</div></div>
+      <div class="ms-acts"><button type="button" class="btn ghost sm ms-save">Save</button><button type="button" class="btn ghost sm ms-drop">Dismiss</button></div>`);
+    row.querySelector('.ms-save').onclick = () => {
+      if (memory.length >= MEMORY_MAX_ENTRIES) { toast(`Memory full (${MEMORY_MAX_ENTRIES})`); return; }
+      memory.push({ id: newId(), sites: s.sites, content: s.content, enabled: true, created: Date.now() });
+      saveMemory(); paintMemory(); row.remove();
+      if (!card.querySelector('.mem-sugg-row')) card.remove();
+      toast('Saved site note');
+    };
+    row.querySelector('.ms-drop').onclick = () => {
+      row.remove();
+      if (!card.querySelector('.mem-sugg-row')) card.remove();
+    };
+    card.appendChild(row);
+  }
+  turn.root.appendChild(card);
+  follow();
 }
 
 // ── Memory: site notes ──
@@ -2701,7 +3669,7 @@ function openAttach(open = attachMenu.hidden) {
   attachMenu.innerHTML = '';
   for (const f of contextFiles) {
     const on = f.always || chatFiles.includes(f.id);
-    const o = el('button', 'mode-opt', `${fa('file-lines')}<span><b></b><small></small></span><i class="ck fa-sharp fa-regular fa-check" aria-hidden="true"></i>`);
+    const o = el('button', 'mode-opt', `${fa('file-lines')}<span><b></b><small></small></span>${fa('check', 'ck')}`);
     o.type = 'button';
     o.setAttribute('role', 'menuitemcheckbox');
     o.setAttribute('aria-checked', String(on));
@@ -2771,6 +3739,8 @@ function paintConsult() {
   const where = c.backend === OPENROUTER ? '' : `${BACKENDS[c.backend]?.name || c.backend} · `;
   $('#setConsultModel').textContent = c.model ? `${where}${c.model}` : 'Not chosen';
   $('#setConsultEffort').value = c.effort;
+  $('#setConsultStrict').checked = !!c.strict;
+  $('#setConsultStrictRow').classList.toggle('off', !c.effort || c.effort === 'auto');
   $('#setConsultMax').value = c.maxCalls;
   const warn = $('#consultWarn');
   warn.textContent = !c.enabled ? '' : !c.model ? 'Choose an expert model.' : !isConnected(c.backend) ? `${BACKENDS[c.backend]?.name} isn’t connected, so consult is off until it is.` : '';
@@ -2789,7 +3759,8 @@ $('#setConsult').onchange = (e) => {
   paintConsult();
 };
 $('#setConsultModelBtn').onclick = () => openPicker('consult');
-$('#setConsultEffort').onchange = (e) => { S.consult = { ...S.consult, effort: e.target.value }; save(); paintEffort(); };
+$('#setConsultEffort').onchange = (e) => { S.consult = { ...S.consult, effort: e.target.value }; save(); paintEffort(); paintConsult(); };
+$('#setConsultStrict').onchange = (e) => { S.consult = { ...S.consult, strict: e.target.checked }; save(); };
 $('#setConsultMax').onchange = (e) => {
   const n = Math.max(1, Math.min(50, Math.round(+e.target.value) || DEFAULT_MAX_CALLS));
   e.target.value = n;
@@ -2859,7 +3830,7 @@ function providerCard(id) {
       <div class="prov-id"><b>${esc(b.name)}</b><small>${esc(b.blurb)}</small></div>
       <span class="prov-state">${on ? 'Connected' : ''}</span></div>
     <div class="prov-form">
-      <div class="field"><i class="fa-sharp fa-regular fa-key" aria-hidden="true"></i><input class="pk" type="password" autocomplete="off" spellcheck="false" aria-label="${esc(b.name)} API key" placeholder="${saved ? `${esc(saved.slice(0, 6))}…${esc(saved.slice(-4))}  (saved)` : esc(b.keyHint)}"></div>
+      <div class="field">${fa('key')}<input class="pk" type="password" autocomplete="off" spellcheck="false" aria-label="${esc(b.name)} API key" placeholder="${saved ? `${esc(saved.slice(0, 6))}…${esc(saved.slice(-4))}  (saved)` : esc(b.keyHint)}"></div>
       <details class="prov-adv"${b.editableBase ? ' open' : ''}><summary>Base URL${b.editableBase ? '' : ' (optional)'}</summary>
         <input class="pb" type="text" spellcheck="false" autocomplete="off" aria-label="${esc(b.name)} base URL" placeholder="${esc(b.base || 'https://your-server/v1')}" value="${esc(S.bases[id] || '')}"></details>
       <div class="prov-acts"></div>
@@ -2871,6 +3842,23 @@ function providerCard(id) {
   const connect = el('button', 'btn ghost sm', `<span>${on ? 'Update' : 'Connect'}</span><i class="spin"></i>`);
   connect.type = 'button';
   acts.appendChild(connect);
+  // Custom endpoint: check it answers, list what it has, and whether its models take tools.
+  if (b.editableBase) {
+    const test = el('button', 'btn ghost sm', '<span>Test connection</span><i class="spin"></i>');
+    test.type = 'button';
+    const note = card.querySelector('.prov-form').appendChild(el('p', 'prov-note'));
+    note.textContent = OLLAMA_NOTE;
+    test.onclick = async () => {
+      say('');
+      test.classList.add('loading');
+      const r = await probeEndpoint(card.querySelector('.pb').value || S.bases[id] || '', card.querySelector('.pk').value.trim() || saved || '');
+      test.classList.remove('loading');
+      note.textContent = r.text;
+      note.classList.toggle('bad', !r.ok);
+      announce(r.text);
+    };
+    acts.appendChild(test);
+  }
   if (b.keyUrl) {
     const get = el('a', 'btn ghost sm', 'Get a key ↗');
     Object.assign(get, { href: b.keyUrl, target: '_blank', rel: 'noopener' });
@@ -2905,7 +3893,7 @@ function providerCard(id) {
     if (!trial.base) { say('Set the base URL.'); return; }
     connect.classList.add('loading');
     try { await checkBackend(trial); }
-    catch (e) { say(e.message); field.at(connect, 'fail'); connect.classList.remove('loading'); return; }
+    catch (e) { say(e.message); connect.classList.remove('loading'); return; }
     connect.classList.remove('loading');
     const bases = { ...S.bases };
     if (base && base !== b.base) bases[id] = base; else delete bases[id];
@@ -2922,7 +3910,6 @@ function providerCard(id) {
     }
     save();
     paintProviderSummary(); paintModel(); renderProviders();
-    field.at(connect, 'done');
     toast(`${shortName(id)} connected`);
     if (pickMain) { closeSheets(true); openPicker('main'); }
   };
@@ -2951,8 +3938,9 @@ clearBtn.onclick = async () => {
   clearBtn.classList.remove('confirm'); clearBtn.textContent = 'Delete all';
   await halt();
   const { chats = [] } = await chrome.storage.local.get('chats');
-  await chrome.storage.local.remove(['chats', 'prompts', ...chats.map((c) => 'chat:' + c.id)]);
-  recall.list = []; recall.i = -1;
+  // Chats only: the prompt history (↑ in the composer) is kept, as the button says.
+  await chrome.storage.local.remove(['chats', ...chats.map((c) => 'chat:' + c.id)]);
+  recall.i = -1;
   await newChat();
   paintStorage();
   toast(`Deleted ${chats.length} chat${chats.length === 1 ? '' : 's'}`);
@@ -2968,7 +3956,7 @@ async function paintKeys() {
   const rows = [
     [open, FIREFOX ? 'Show or hide the sidebar' : 'Open the panel'],
     ['⏎', 'Send'], [MAC ? '⇧⏎' : 'Shift+⏎', 'New line'], ['↑ ↓', 'Earlier prompts'],
-    ['Esc', 'Stop the agent, or close a sheet'], [keyCombo('Mod', 'Shift', 'O'), 'New chat'],
+    ['Esc', 'Clear the draft, then stop the agent; or close a sheet'], [keyCombo('Mod', 'Shift', 'O'), 'New chat'],
     ['/', 'Commands: new chat, model, tab access, history, export, settings'],
     ['/pin', 'Pin a rule for this chat'], ['/unpin', 'Remove one (number, words, or all)'], ['/rules', 'Show the pinned rules'],
     ['/attach', 'Attach a file (style guide, notes) to this chat'],
@@ -2983,12 +3971,14 @@ async function paintKeys() {
   $('#keyList').innerHTML = rows.map(([k, what]) => `<dt>${kbd(k)}</dt><dd>${esc(what)}</dd>`).join('');
 }
 // Line or text (ASCII meter) loader in the composer while the agent works.
-function paintLoader() { document.body.dataset.loader = S.loader; }
+function paintLoader() { document.body.dataset.loader = S.loader; activity.sync(); }
 // Onboarding
 function showOnboard() {
   closeSheets(true);
   scrim.classList.remove('show');
   $('#onboard').hidden = false;
+  // The debugging bar and the history/bookmarks prompt are Chrome's; Firefox has neither.
+  $('#obChrome').hidden = FIREFOX || !CAN_DEBUG;
   $('#obErr').textContent = '';
   setTimeout(() => $('#obKey').focus(), 50);
 }
@@ -3017,14 +4007,12 @@ $('#obForm').onsubmit = async (e) => {
     if (S.backend !== OPENROUTER) { S.backend = OPENROUTER; S.model = DEFAULTS.model; }
     save();
     paintModel();
-    field.at(btn, 'done');
     const ob = $('#onboard');
     ob.style.transition = 'opacity .3s ease, transform .35s cubic-bezier(.2,.8,.2,1)';
     ob.style.opacity = '0'; ob.style.transform = 'scale(1.02)';
     setTimeout(() => { ob.hidden = true; ob.style.cssText = ''; $('#obKey').value = ''; $('#obKey').type = 'password'; input.focus(); }, 320);
   } catch (ex) {
     err.textContent = ex.message;
-    field.at(btn, 'fail');
     card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
   } finally {
     btn.classList.remove('loading');
@@ -3048,12 +4036,15 @@ $('#obForm').onsubmit = async (e) => {
   if (!BACKENDS[S.backend]) S.backend = OPENROUTER;
   paintLoader();
   paintTheme();
+  paintDensity();
   paintKeys();
   $('#ver').textContent = 'v' + VERSION;
   $('#newBtn').title = `New chat (${keyCombo('Mod', 'Shift', 'O')})`;
   if ((settings?.v || 1) < 2) S.trusted = true;
   // 40 rounds was the old default and cut long tasks off mid-way.
   if ((settings?.v || 1) < 3 && S.maxSteps === 40) S.maxSteps = 100;
+  // "Ask before irreversible actions" was a switch: on → 'all' (it covered Submit too), off stays off.
+  if (typeof S.confirm === 'boolean') { S.confirm = confirmMode(S.confirm); save(); }
   if (S.v !== DEFAULTS.v) { S.v = DEFAULTS.v; save(); }
   agent.windowId = win.id;
   const [active] = await chrome.tabs.query({ active: true, windowId: win.id });
@@ -3076,6 +4067,7 @@ $('#obForm').onsubmit = async (e) => {
   loadMemory();
   loadContextFiles();
   loadModels();
+  showWhatsNew();
   if (!anyConnected()) showOnboard();
   else input.focus();
   updateSend();

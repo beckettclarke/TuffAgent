@@ -12,6 +12,7 @@ export const COMMANDS = [
   { id: 'mode', icon: 'browsers', desc: 'Change tab access' },
   { id: 'history', icon: 'clock-rotate-left', desc: 'Open past chats' },
   { id: 'export', icon: 'file-export', desc: 'Export this chat’s log' },
+  { id: 'explain', icon: 'chart-simple', desc: 'Explain this chat’s runs: time, failures, screenshots, cost' },
   { id: 'settings', icon: 'sliders', desc: 'Open settings' },
 ];
 

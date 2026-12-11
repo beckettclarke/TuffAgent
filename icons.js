@@ -1,12 +1,70 @@
-// Font Awesome icon for each tool step, picked from the tool and, where it
-// changes what the step does, its arguments. Site packs answer for their own
-// tools through `pack.icon(name, args)`.
+// The panel's icons, and the icon for each tool step, picked from the tool and,
+// where it changes what the step does, its arguments. Site packs answer for
+// their own tools through `pack.icon(name, args)`.
+//
+// Icons are bundled Lucide symbols (iconset.js, ISC), drawn with <use>, so the
+// panel makes no outside request for them. Callers name icons the way they
+// always have (Font Awesome names such as 'trash-can' or 'clock-rotate-left');
+// ALIAS maps those to the Lucide symbol. A Lucide name works directly too.
 import { normalize } from './tools.js';
 import { outputIcon } from './outputs.js';
 import { packOf } from './sites/index.js';
 import { PROVIDER_SVGS } from './providers.js';
+import { SYMBOLS } from './iconset.js';
 
-export const fa = (name) => `<i class="fa-sharp fa-regular fa-${name}" aria-hidden="true"></i>`;
+export const ALIAS = {
+  'arrow-turn-down-left': 'corner-down-left', xmark: 'x', 'delete-left': 'delete', 'arrows-up-down': 'arrow-up-down',
+  'angles-up': 'chevrons-up', 'angles-down': 'chevrons-down', 'angles-left': 'chevrons-left', 'angles-right': 'chevrons-right',
+  'arrow-rotate-right': 'rotate-cw', 'book-bookmark': 'book-marked', 'trash-can': 'trash-2', 'keyboard-brightness': 'keyboard',
+  browsers: 'app-window', 'arrow-up-right-from-square': 'external-link', 'arrow-right-arrow-left': 'arrow-right-left',
+  'rectangle-xmark': 'square-x', 'object-ungroup': 'ungroup', 'object-group': 'group', 'list-radio': 'list-todo',
+  'file-lines': 'file-text', 'text-size': 'a-large-small', paragraph: 'pilcrow', 'magnifying-glass': 'search',
+  crosshairs: 'crosshair', 'computer-mouse': 'mouse', 'arrow-pointer': 'mouse-pointer-2', 'list-ol': 'list-ordered',
+  'paper-plane': 'send', paste: 'clipboard-paste', 'bars-staggered': 'menu', 'sliders-simple': 'sliders-horizontal',
+  'arrows-up-down-left-right': 'move', 'arrow-down-1-9': 'arrow-down-1-0', 'arrows-to-eye': 'scan-eye', 'hand-pointer': 'pointer',
+  'square-caret-down': 'square-chevron-down', 'camera-viewfinder': 'scan', 'file-arrow-up': 'file-up', 'file-arrow-down': 'file-down',
+  'circle-question': 'circle-help', 'vector-square': 'frame', 'clock-rotate-left': 'history', 'user-graduate': 'graduation-cap',
+  'square-xmark': 'square-x', 'note-sticky': 'sticky-note', 'list-check': 'list-checks', 'message-xmark': 'message-square-x',
+  'message-check': 'circle-check', 'hourglass-end': 'hourglass', 'hourglass-half': 'hourglass', 'hourglass-start': 'hourglass',
+  'file-csv': 'file-spreadsheet', 'file-magnifying-glass': 'file-search', 'pen-to-square': 'square-pen', 'pen-nib': 'pen-tool',
+  'i-cursor': 'text-cursor', 'highlighter-line': 'highlighter', 'list-ul': 'list', 'text-slash': 'remove-formatting',
+  font: 'type', text: 'type', 'comment-check': 'check-check', comment: 'message-square', 'comment-pen': 'message-square-text',
+  'square-root-variable': 'radical', 'eye-slash': 'eye-off', sliders: 'sliders-horizontal', 'layer-group': 'layers',
+  'fill-drip': 'paint-bucket', 'droplet-percent': 'droplet', 'up-down-left-right': 'move', 'bring-front': 'bring-to-front',
+  'bring-forward': 'bring-to-front', 'send-back': 'send-to-back', 'send-backward': 'send-to-back', 'file-pdf': 'file-text',
+  bolt: 'zap', microchip: 'cpu', thumbtack: 'pin', 'thumbtack-slash': 'pin-off', 'file-export': 'file-output',
+  'display-arrow-down': 'monitor-down', 'triangle-exclamation': 'triangle-alert', 'arrow-up-from-bracket': 'upload',
+  key: 'key-round', 'message-arrow-up': 'message-square-share', stopwatch: 'timer', 'circle-half-stroke': 'contrast',
+  'wave-pulse': 'activity', bars: 'menu', 'cookie-bite': 'cookie', stairs: 'footprints', scroll: 'scroll-text',
+  'gauge-high': 'gauge', 'chart-simple': 'chart-column', 'box-archive': 'archive', retry: 'refresh-cw',
+};
+
+// The Lucide symbol a name draws ('file' when it names nothing we bundle).
+export const iconName = (name) => {
+  const n = ALIAS[name] || name;
+  return SYMBOLS[n] ? n : 'file';
+};
+
+// One icon, sized by the surrounding font-size (1em box) and drawn in currentColor.
+// `cls` adds classes to the wrapper, which stays an <i> so `.x i` rules still apply.
+export const fa = (name, cls = '') =>
+  `<i class="ic${cls ? ` ${cls}` : ''}" aria-hidden="true"><svg><use href="#i-${iconName(name)}"/></svg></i>`;
+
+// Adds every bundled symbol to the page's sprite (once). The page's own
+// <svg><defs> holds #i-mark; the icons go beside it.
+export function installIcons(doc = globalThis.document) {
+  if (!doc || doc.getElementById('i-x')) return;
+  const html = Object.entries(SYMBOLS).map(([n, body]) => `<symbol id="i-${n}" viewBox="0 0 24 24">${body}</symbol>`).join('');
+  let host = doc.querySelector('svg > defs');
+  if (!host) {
+    const svg = doc.body.appendChild(doc.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+    svg.setAttribute('width', '0'); svg.setAttribute('height', '0'); svg.setAttribute('aria-hidden', 'true');
+    svg.style.position = 'absolute';
+    host = svg.appendChild(doc.createElementNS('http://www.w3.org/2000/svg', 'defs'));
+  }
+  host.insertAdjacentHTML('beforeend', html);
+}
+if (globalThis.document?.querySelector) installIcons();
 
 let _provUid = 0;
 function uniqueSvgIds(svg) {
@@ -99,6 +157,11 @@ export function toolIcon(name, a = {}) {
     case 'select_option': return 'square-caret-down';
     case 'screenshot': return a.save_as ? 'image' : a.labels ? 'camera-viewfinder' : 'camera';
     case 'output_file': return outputIcon({ kind: 'text', name: a.filename || '' });
+    case 'upload': return 'file-arrow-up';
+    case 'download': return 'file-arrow-down';
+    case 'clipboard': return a.action === 'copy' ? 'copy' : a.action === 'paste' ? 'paste' : 'clipboard';
+    case 'table': return 'table';
+    case 'request_help': return 'circle-question';
     case 'surface_inspect': return 'vector-square';
     case 'run_js': return 'code';
     case 'bookmarks': return BOOKMARK[a.action] || 'bookmark';

@@ -4,7 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TuffAgent</title>
-  <link rel="stylesheet" href="https://beckettclarke.ca/css/fontawesome.css">
   <link rel="stylesheet" href="sidepanel.css">
 </head>
 <body>
@@ -25,45 +24,51 @@
       </div>
       <div class="top-actions">
         <button id="newBtn" class="icon-btn" title="New chat" aria-label="New chat">
-          <i class="fa-sharp fa-regular fa-plus" aria-hidden="true"></i>
+          <i class="ic" aria-hidden="true"><svg><use href="#i-plus"/></svg></i>
         </button>
         <button id="historyBtn" class="icon-btn" title="History" aria-label="History">
-          <i class="fa-sharp fa-regular fa-clock-rotate-left" aria-hidden="true"></i>
+          <i class="ic" aria-hidden="true"><svg><use href="#i-history"/></svg></i>
         </button>
         <button id="settingsBtn" class="icon-btn" title="Settings" aria-label="Settings">
-          <i class="fa-sharp fa-regular fa-sliders" aria-hidden="true"></i>
+          <i class="ic" aria-hidden="true"><svg><use href="#i-sliders-horizontal"/></svg></i>
         </button>
       </div>
       <div class="progress"></div>
     </header>
 
     <main id="scroll" aria-label="Conversation">
+      <div id="whatsNew" class="whats-new" role="note" hidden>
+        <i class="ic" aria-hidden="true"><svg><use href="#i-sparkles"/></svg></i>
+        <span>Updated to <b id="wnVer"></b>.</span>
+        <a id="wnLink" target="_blank" rel="noopener">What’s new</a>
+        <button type="button" class="icon-btn wn-close" id="wnClose" title="Dismiss" aria-label="Dismiss update note"><i class="ic" aria-hidden="true"><svg><use href="#i-x"/></svg></i></button>
+      </div>
       <section id="empty" class="empty">
         <div class="empty-badge" aria-hidden="true"><svg class="empty-mark"><use href="#i-mark"/></svg></div>
         <h1>What should we<br>get done?</h1>
         <p class="sub">Reads pages, clicks, types, works your tabs and bookmarks, runs JavaScript.</p>
         <div class="suggestions">
           <button class="sugg" data-prompt="Summarize this page in a few bullet points.">
-            <span class="n">01</span><span class="st">Summarize this page</span><span class="go"><i class="fa-sharp fa-regular fa-file-lines" aria-hidden="true"></i></span>
+            <span class="n">01</span><span class="st">Summarize this page</span><span class="go"><i class="ic" aria-hidden="true"><svg><use href="#i-file-text"/></svg></i></span>
           </button>
           <button class="sugg" data-prompt="Open the top 3 stories on Hacker News in new background tabs and tell me what each is about.">
-            <span class="n">02</span><span class="st">Open the top 3 Hacker News stories</span><span class="go"><i class="fa-sharp fa-regular fa-newspaper" aria-hidden="true"></i></span>
+            <span class="n">02</span><span class="st">Open the top 3 Hacker News stories</span><span class="go"><i class="ic" aria-hidden="true"><svg><use href="#i-newspaper"/></svg></i></span>
           </button>
           <button class="sugg" data-prompt="Look at all my open tabs and group them by topic with short, clear names.">
-            <span class="n">03</span><span class="st">Group my tabs by topic</span><span class="go"><i class="fa-sharp fa-regular fa-object-group" aria-hidden="true"></i></span>
+            <span class="n">03</span><span class="st">Group my tabs by topic</span><span class="go"><i class="ic" aria-hidden="true"><svg><use href="#i-group"/></svg></i></span>
           </button>
           <button class="sugg" data-prompt="Find links on this page I haven't visited before and bookmark the most interesting one into a folder called TuffAgent.">
-            <span class="n">04</span><span class="st">Bookmark something interesting here</span><span class="go"><i class="fa-sharp fa-regular fa-bookmark" aria-hidden="true"></i></span>
+            <span class="n">04</span><span class="st">Bookmark something interesting here</span><span class="go"><i class="ic" aria-hidden="true"><svg><use href="#i-bookmark"/></svg></i></span>
           </button>
         </div>
-        <div id="lifeStats" class="life-stats" aria-label="Lifetime stats">
+        <div id="lifeStats" class="life-stats" aria-label="Lifetime stats" hidden>
           <div class="life-head">
             <span>Lifetime</span>
             <span id="lsRuns">0 runs</span>
           </div>
           <div class="life-grid">
-            <div class="life-cell" id="lsTokCell" tabindex="0"><b id="lsTok">0</b><span>Tokens</span><div class="tip" id="lsPerfTip"></div></div>
-            <div class="life-cell has-tip" tabindex="0"><b id="lsCost">$0</b><span>Cost</span><div class="tip" id="lsTip"></div></div>
+            <div class="life-cell" id="lsTokCell" tabindex="0"><b id="lsTok">0</b><span>Tokens</span><div class="tip" role="tooltip" id="lsPerfTip"></div></div>
+            <div class="life-cell has-tip" tabindex="0"><b id="lsCost">$0</b><span>Cost</span><div class="tip" role="tooltip" id="lsTip"></div></div>
             <div class="life-cell"><b id="lsSteps">0</b><span>Actions</span></div>
             <div class="life-cell"><b id="lsTime">0s</b><span>Active</span></div>
           </div>
@@ -74,15 +79,16 @@
 
     <footer class="dock">
       <button id="jump" class="jump" title="Scroll to end" aria-label="Scroll to end">
-        <i class="fa-sharp fa-regular fa-chevron-down" aria-hidden="true"></i>
+        <i class="ic" aria-hidden="true"><svg><use href="#i-chevron-down"/></svg></i>
         <span>Scroll to end</span>
       </button>
       <div class="dockbar" id="dockbar">
+        <div id="planBar" class="plan-bar" hidden aria-label="Current task plan"></div>
         <div id="rules" class="rules" hidden aria-label="Pinned rules for this chat"></div>
         <div id="files" class="rules" hidden aria-label="Files the agent can read in this chat"></div>
         <div id="queued" class="queued" hidden role="status">
           <div class="q-head">
-            <i class="fa-sharp fa-regular fa-message-arrow-up" aria-hidden="true"></i>
+            <i class="ic" aria-hidden="true"><svg><use href="#i-message-square-share"/></svg></i>
             <small>Queued for the next step</small>
             <button type="button" class="btn ghost sm q-now" title="Send it now (⏎ on an empty box)">Send now</button>
           </div>
@@ -99,7 +105,7 @@
           </div>
         </div>
         <svg class="tracer" aria-hidden="true"><rect class="t3" pathLength="100"/><rect class="t2" pathLength="100"/><rect class="t1" pathLength="100"/></svg>
-        <div class="bouncer" aria-hidden="true"><i></i><i></i></div>
+        <div class="bouncer" aria-hidden="true"><i class="bb"></i><i class="bb bb2"></i></div>
         <div class="input-row">
           <span class="prompt" aria-hidden="true">›</span>
           <textarea id="input" rows="1" placeholder="Tell it what to do" spellcheck="false" aria-label="Message TuffAgent"
@@ -112,24 +118,24 @@
         <div class="composer-row">
           <div class="tab-scope" id="tabScope">
             <button id="modeBtn" class="mode-btn" type="button" title="Tab access" aria-label="Tab access: Full Access" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu">
-              <i class="mode-ic fa-sharp fa-regular fa-browsers" aria-hidden="true"></i>
+              <i class="mode-ic ic" aria-hidden="true"><svg><use href="#i-app-window"/></svg></i>
               <span id="modeLabel">Full</span>
-              <i class="mode-caret fa-sharp fa-regular fa-chevron-down" aria-hidden="true"></i>
+              <i class="mode-caret ic" aria-hidden="true"><svg><use href="#i-chevron-down"/></svg></i>
             </button>
             <div id="modeMenu" class="mode-menu" role="menu" aria-label="Tab access" hidden></div>
             <button id="tabChip" class="tab-chip" type="button" title="Current tab">
-              <i class="tab-fallback fa-sharp fa-regular fa-globe" aria-hidden="true"></i>
+              <i class="tab-fallback ic" aria-hidden="true"><svg><use href="#i-globe"/></svg></i>
               <img id="tabIcon" alt="">
               <span id="tabTitle">No tab</span>
               <span id="tabBg" class="tab-bg" hidden>bg</span>
             </button>
             <button id="pinBtn" class="pin-btn" type="button" title="Lock to the tab you're viewing instead" aria-label="Lock to active tab" hidden>
-              <i class="fa-sharp fa-regular fa-thumbtack" aria-hidden="true"></i>
+              <i class="ic" aria-hidden="true"><svg><use href="#i-pin"/></svg></i>
             </button>
           </div>
           <div class="attach-wrap">
             <button id="attachBtn" class="attach-btn" type="button" title="Attach a file for the agent to work from (style guide, notes)" aria-label="Attach a context file" aria-haspopup="menu" aria-expanded="false" aria-controls="attachMenu">
-              <i class="fa-sharp fa-regular fa-paperclip" aria-hidden="true"></i>
+              <i class="ic" aria-hidden="true"><svg><use href="#i-paperclip"/></svg></i>
             </button>
             <div id="attachMenu" class="mode-menu attach-menu" role="menu" aria-label="Context files" hidden></div>
             <input id="ctxFile" type="file" multiple hidden>
@@ -140,15 +146,15 @@
             <span id="effortTag" class="effort-tag">Auto</span>
           </button>
           <button id="sendBtn" class="send" title="Send (⏎)" aria-label="Send" disabled>
-            <i class="arrow fa-sharp fa-regular fa-arrow-up" aria-hidden="true"></i>
+            <i class="arrow ic" aria-hidden="true"><svg><use href="#i-arrow-up"/></svg></i>
             <span class="sq"></span>
           </button>
         </div>
       </div>
       <div id="totals" class="totals" hidden>
-        <span class="tt-time"><i class="fa-sharp fa-regular fa-stopwatch" aria-hidden="true"></i><b id="totTime">0s</b></span>
-        <span id="totTokWrap" tabindex="0"><b id="totTok">0</b> tok<div class="tip" id="totPerfTip"></div></span>
-        <span class="has-tip" tabindex="0"><b id="totCost">$0</b><div class="tip" id="totTip"></div></span>
+        <span class="tt-time"><i class="ic" aria-hidden="true"><svg><use href="#i-timer"/></svg></i><b id="totTime">0s</b></span>
+        <span id="totTokWrap" tabindex="0"><b id="totTok">0</b> tok<div class="tip" role="tooltip" id="totPerfTip"></div></span>
+        <span class="has-tip" tabindex="0"><b id="totCost">$0</b><div class="tip" role="tooltip" id="totTip"></div></span>
       </div>
     </footer>
 
@@ -164,15 +170,16 @@
         </ol>
         <form id="obForm">
           <div class="field">
-            <i class="fa-sharp fa-regular fa-key" aria-hidden="true"></i>
+            <i class="ic" aria-hidden="true"><svg><use href="#i-key-round"/></svg></i>
             <input id="obKey" type="password" placeholder="sk-or-v1-…" autocomplete="off" spellcheck="false" aria-label="OpenRouter API key">
-            <button class="reveal" id="obReveal" type="button" title="Show key" aria-label="Show key" aria-pressed="false"><i class="fa-sharp fa-regular fa-eye" aria-hidden="true"></i></button>
+            <button class="reveal" id="obReveal" type="button" title="Show key" aria-label="Show key" aria-pressed="false"><i class="ic" aria-hidden="true"><svg><use href="#i-eye"/></svg></i></button>
           </div>
-          <button class="btn primary" id="obGo" type="submit"><span>Connect</span><i class="go fa-sharp fa-regular fa-arrow-right" aria-hidden="true"></i><i class="spin"></i></button>
+          <button class="btn primary" id="obGo" type="submit"><span>Connect</span><i class="go ic" aria-hidden="true"><svg><use href="#i-arrow-right"/></svg></i><i class="spin"></i></button>
           <p class="ob-err" id="obErr"></p>
         </form>
         <a class="ob-link" href="https://openrouter.ai/keys" target="_blank" rel="noopener">Get a key — openrouter.ai/keys ↗</a>
         <button class="ob-link ob-other" id="obOther" type="button">Use Claude, OpenAI, Kimi, Qwen or another provider instead →</button>
+        <p class="ob-fine ob-chrome" id="obChrome" hidden>While it works, Chrome shows a <b>“TuffAgent started debugging this browser”</b> bar: that is Trusted input sending real mouse and keyboard events, and it goes away when the run ends (turn it off in Settings › Agent). Chrome also asks for <b>history</b> and <b>bookmarks</b> so tasks like “find the page I read yesterday” work; they are only used when a task asks.</p>
         <p class="ob-fine">TuffAgent can click, type and run scripts on pages you're signed in to, and sends page content to the model you pick only while it works on a task. <a href="https://github.com/beckettclarke/TuffAgent/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy policy</a></p>
       </div>
     </section>
@@ -185,8 +192,13 @@
       <div class="sheet-head">
         <div class="pick-backends" id="pickBackends" role="tablist" aria-label="Provider"></div>
         <div class="search">
-          <i class="fa-sharp fa-regular fa-magnifying-glass" aria-hidden="true"></i>
+          <i class="ic" aria-hidden="true"><svg><use href="#i-search"/></svg></i>
           <input id="pickQ" placeholder="Search 300+ models…" spellcheck="false" autocomplete="off" aria-label="Search models">
+          <select id="pickSort" class="pick-sort" aria-label="Sort models" title="Sort the model list">
+            <option value="default">Default</option>
+            <option value="price">Cheapest</option>
+            <option value="name">A–Z</option>
+          </select>
         </div>
         <div class="effort-seg" id="pickEffort" role="radiogroup" aria-label="Reasoning effort"></div>
       </div>
@@ -205,12 +217,12 @@
       <div class="sheet-title bar">
         <span>History</span>
         <button class="btn ghost sm" id="exportAll" type="button">
-          <i class="fa-sharp fa-regular fa-file-export" aria-hidden="true"></i>Export all
+          <i class="ic" aria-hidden="true"><svg><use href="#i-file-output"/></svg></i>Export all
         </button>
       </div>
       <div class="sheet-head">
         <div class="search">
-          <i class="fa-sharp fa-regular fa-magnifying-glass" aria-hidden="true"></i>
+          <i class="ic" aria-hidden="true"><svg><use href="#i-search"/></svg></i>
           <input id="histQ" placeholder="Search chats…" spellcheck="false" autocomplete="off" aria-label="Search chats">
         </div>
       </div>
@@ -237,51 +249,71 @@
           <button class="btn ghost sm" id="setModelBtn" type="button">Change</button>
         </label>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-brain" aria-hidden="true"></i><div><b>Reasoning</b><small>Higher effort thinks longer before acting</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-brain"/></svg></i><div><b>Reasoning</b><small>Higher effort thinks longer before acting</small></div>
           <select id="setReasoning"></select>
         </label>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-bolt" aria-hidden="true"></i><div><b>Fastest providers</b><small>Route to the lowest-latency host</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-zap"/></svg></i><div><b>Fastest providers</b><small>Route to the lowest-latency host</small></div>
           <input type="checkbox" class="switch" id="setFast">
         </label>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-piggy-bank" aria-hidden="true"></i><div><b>Block pricey providers</b><small>Skip hosts charging well above the usual price</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-piggy-bank"/></svg></i><div><b>Block pricey providers</b><small>Skip hosts charging well above the usual price</small></div>
           <input type="checkbox" class="switch" id="setCapPrice">
         </label>
+        <label class="set-row">
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-route"/></svg></i><div><b>OpenRouter routing suffix</b><small>Nitro picks hosts by how fast they write, the biggest lever when the model thinks a lot; its fast tiers cost more, so they only count with Block pricey providers off. Floor picks the cheapest.</small></div>
+          <select id="setRouting">
+            <option value="default">Default</option>
+            <option value="nitro">Nitro (:nitro)</option>
+            <option value="floor">Floor (:floor)</option>
+          </select>
+        </label>
+        <label class="set-row">
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-refresh-cw"/></svg></i><div><b>Fallback model</b><small id="setFallbackHint">If the model can't go on (no tool support, unavailable, its provider failing after every retry), the run switches to this one on the same provider and says so. Empty for none.</small></div>
+          <input type="text" id="setFallback" list="fallbackList" placeholder="e.g. anthropic/claude-haiku-5.5" spellcheck="false" autocomplete="off" class="fb-input">
+          <datalist id="fallbackList"></datalist>
+        </label>
         <div class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-key" aria-hidden="true"></i><div><b>Providers</b><small id="setProviders">—</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-key-round"/></svg></i><div><b>Providers</b><small id="setProviders">—</small></div>
           <button class="btn ghost sm" id="setProvBtn" type="button">Manage</button>
         </div>
         <div class="set-col" id="priceBox" hidden>
-          <b><i class="set-ic fa-sharp fa-regular fa-coins" aria-hidden="true"></i>Prices</b>
+          <b><i class="set-ic ic" aria-hidden="true"><svg><use href="#i-coins"/></svg></i>Prices</b>
           <div id="priceList"></div>
         </div>
         </div>
         <div class="set-pane" data-cat="appearance" role="tabpanel" hidden>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-circle-half-stroke" aria-hidden="true"></i><div><b>Theme</b><small>Match the system, or pick one</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-contrast"/></svg></i><div><b>Theme</b><small>Match the system, or pick one</small></div>
           <select id="setTheme">
             <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
           </select>
         </label>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-wave-pulse" aria-hidden="true"></i><div><b>Loader</b><small>How the prompt bar shows the agent working</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-activity"/></svg></i><div><b>Loader</b><small>How the prompt bar shows the agent working</small></div>
           <select id="setLoader">
             <option value="line">Line</option><option value="text">Text</option>
           </select>
         </label>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-arrow-pointer" aria-hidden="true"></i><div><b>Page highlight</b><small>Glow and cursor on pages the agent controls</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-mouse-pointer-2"/></svg></i><div><b>Page highlight</b><small>Glow and cursor on pages the agent controls</small></div>
           <input type="checkbox" class="switch" id="setOverlay">
         </label>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-code" aria-hidden="true"></i><div><b>Technical details</b><small>Show element refs and roles in steps, like [e12] button "Save", instead of just "Save"</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-code"/></svg></i><div><b>Technical details</b><small>Show element refs and roles in steps, like [e12] button "Save", instead of just "Save"</small></div>
           <input type="checkbox" class="switch" id="setTechnical">
+        </label>
+        <label class="set-row">
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-menu"/></svg></i><div><b>Activity rows</b><small>Compact keeps tool details collapsed; Verbose expands inputs and results automatically</small></div>
+          <select id="setDensity">
+            <option value="compact">Compact</option>
+            <option value="verbose">Verbose</option>
+          </select>
         </label>
         </div>
         <div class="set-pane" data-cat="agent" role="tabpanel" hidden>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-browsers" aria-hidden="true"></i><div><b>Tab access</b><small>Full Access works across all your tabs. Monitored also brings you to whichever tab it's working in. Confined locks it to one tab that keeps running while you use others.</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-app-window"/></svg></i><div><b>Tab access</b><small>Full Access works across all your tabs. Monitored also brings you to whichever tab it's working in. Confined locks it to one tab that keeps running while you use others.</small></div>
           <select id="setMode">
             <option value="full">Full Access</option>
             <option value="monitor">Monitored</option>
@@ -289,31 +321,88 @@
           </select>
         </label>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-shield-check" aria-hidden="true"></i><div><b>Trusted input</b><small>Real mouse/keyboard events via DevTools protocol. Works on stubborn sites; Chrome shows a debugging bar.</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i><div><b>Trusted input</b><small>Real mouse/keyboard events via DevTools protocol. Works on stubborn sites; Chrome shows a debugging bar.</small></div>
           <input type="checkbox" class="switch" id="setTrusted">
         </label>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-hand" aria-hidden="true"></i><div><b>Ask before irreversible actions</b><small>Before clicking a send, pay, submit or delete control, the agent waits for you to approve it</small></div>
-          <input type="checkbox" class="switch" id="setConfirm">
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-cookie"/></svg></i><div><b>Cookie banners</b><small>Cleared before the agent looks at a page. Reject declines optional cookies where a banner offers it and never accepts for you; a banner with no such choice is left alone.</small></div>
+          <select id="setCookies">
+            <option value="reject">Reject where possible</option>
+            <option value="accept">Accept</option>
+            <option value="off">Leave them alone</option>
+          </select>
         </label>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-infinity" aria-hidden="true"></i><div><b>No step limit</b><small>Let the agent keep going until it's done or you stop it</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-search"/></svg></i><div><b>Search engine</b><small>Where the agent goes to search the web. Wikipedia and GitHub searches stay as they are.</small></div>
+          <select id="setSearch">
+            <option value="google">Google</option>
+            <option value="duckduckgo">DuckDuckGo</option>
+            <option value="bing">Bing</option>
+            <option value="brave">Brave Search</option>
+            <option value="kagi">Kagi</option>
+            <option value="ecosia">Ecosia</option>
+          </select>
+        </label>
+        <label class="set-row">
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-hand"/></svg></i><div><b>Ask before acting</b><small>Pay, send, delete asks before those. Everything also asks before submit, save, confirm, downloads and uploads. Even with Off it asks before uploading a file from disk, or typing a password, card number or code you didn't give it.</small></div>
+          <select id="setConfirm">
+            <option value="off">Off</option>
+            <option value="risky">Pay, send, delete</option>
+            <option value="all">Everything</option>
+          </select>
+        </label>
+        <label class="set-row">
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-code"/></svg></i><div><b>Run JavaScript</b><small>Lets the agent run its own scripts in pages, for bulk reading and stubborn controls. Off removes the tool.</small></div>
+          <input type="checkbox" class="switch" id="setRunJs">
+        </label>
+        <div class="set-col">
+          <b><i class="set-ic ic" aria-hidden="true"><svg><use href="#i-globe"/></svg></i>Site rules</b>
+          <small class="set-note">Blocked: the agent may not open, read or act on the site. Read-only: it may read and navigate there, but not click, type or run scripts. Covers subdomains.</small>
+          <div id="ruleList" class="mem-list"></div>
+          <form id="ruleForm" class="mem-form">
+            <input id="ruleHost" type="text" spellcheck="false" autocomplete="off" placeholder="Site, e.g. mybank.com" aria-label="Site">
+            <div class="mem-acts">
+              <select id="ruleKind" aria-label="Rule"><option value="blocked">Blocked</option><option value="readonly">Read-only</option></select>
+              <span><button class="btn ghost sm" id="ruleSuggest" type="button">Add banks and email</button> <button class="btn ghost sm" type="submit">Add</button></span>
+            </div>
+            <p class="set-warn" id="ruleErr" hidden></p>
+          </form>
+        </div>
+        <label class="set-row">
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-infinity"/></svg></i><div><b>No step limit</b><small>Let the agent keep going until it's done or you stop it</small></div>
           <input type="checkbox" class="switch" id="setUnlimited">
         </label>
         <label class="set-row" id="stepsRow">
-          <i class="set-ic fa-sharp fa-regular fa-stairs" aria-hidden="true"></i><div><b>Max steps</b><small>Model rounds per request</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-footprints"/></svg></i><div><b>Max steps</b><small>Model rounds per request</small></div>
           <input type="number" id="setSteps" min="1" max="500" class="num">
         </label>
+        <label class="set-row">
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-coins"/></svg></i><div><b>Spending cap per run</b><small>Pauses the run with Continue or Stop once it has cost this much (US$, expert included). 0 is off.</small></div>
+          <input type="number" id="setCapRun" min="0" max="100" step="0.05" class="num">
+        </label>
+        <label class="set-row">
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-coins"/></svg></i><div><b>Spending cap per day</b><small>Pauses any run once today's runs have cost this much (US$). 0 is off.</small></div>
+          <input type="number" id="setCapDay" min="0" max="1000" step="0.5" class="num">
+        </label>
+        <label class="set-row">
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-timer"/></svg></i><div><b>Time cap per run</b><small>Minutes of work before the run pauses (time waiting on you or offline doesn't count). 0 is off.</small></div>
+          <input type="number" id="setCapTime" min="0" max="600" step="5" class="num">
+        </label>
+        <p class="set-warn" id="capWarn" hidden></p>
         </div>
         <div class="set-pane" data-cat="memory" role="tabpanel" hidden>
         <div class="set-col">
-          <b><i class="set-ic fa-sharp fa-regular fa-scroll" aria-hidden="true"></i>Everywhere</b>
+          <b><i class="set-ic ic" aria-hidden="true"><svg><use href="#i-scroll-text"/></svg></i>Everywhere</b>
           <small class="set-note">Custom instructions, given on every run.</small>
           <textarea id="setInstr" rows="3" placeholder="e.g. Prefer DuckDuckGo. Reply in a casual tone."></textarea>
         </div>
         <div class="set-col">
-          <b><i class="set-ic fa-sharp fa-regular fa-globe" aria-hidden="true"></i>On specific sites</b>
+          <b><i class="set-ic ic" aria-hidden="true"><svg><use href="#i-globe"/></svg></i>On specific sites</b>
           <small class="set-note">Given when a run starts on one of the sites, or moves to one. Matched on the tab's address, never on what a page says. Don't store passwords or codes here.</small>
+          <label class="set-row" style="margin-top:6px">
+            <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-sparkles"/></svg></i><div><b>Suggest site notes after runs</b><small>Uses one short extra model call after completed runs to propose reusable site notes</small></div>
+            <input type="checkbox" class="switch" id="setMemSuggest">
+          </label>
           <div id="memList" class="mem-list"></div>
           <form id="memForm" class="mem-form">
             <input id="memSites" type="text" spellcheck="false" autocomplete="off" placeholder="Sites, e.g. mail.google.com" aria-label="Sites this note applies to">
@@ -323,7 +412,7 @@
           </form>
         </div>
         <div class="set-col">
-          <b><i class="set-ic fa-sharp fa-regular fa-file-lines" aria-hidden="true"></i>Files</b>
+          <b><i class="set-ic ic" aria-hidden="true"><svg><use href="#i-file-text"/></svg></i>Files</b>
           <small class="set-note">Markdown or text the agent can read in full when a task needs it, like a guide to how you write. Only the name and first line go with each message, so they cost almost nothing until used. Turn on <em>Every chat</em>, or attach a file to one chat with the paperclip.</small>
           <div id="ctxList" class="mem-list"></div>
           <div class="mem-acts"><small id="ctxCount"></small><button class="btn ghost sm" id="ctxAdd" type="button">Add file</button></div>
@@ -332,7 +421,7 @@
         </div>
         <div class="set-pane" data-cat="expert" role="tabpanel" hidden>
         <label class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-user-graduate" aria-hidden="true"></i><div><b>Ask a stronger model</b><small>Lets the agent hand hard questions (quizzes, math, charts) to an expert model, with cropped screenshots if it needs them. Its tokens and cost are counted separately.</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-graduation-cap"/></svg></i><div><b>Ask a stronger model</b><small>Lets the agent hand hard questions (quizzes, math, charts) to an expert model, with cropped screenshots if it needs them. Its tokens and cost are counted separately.</small></div>
           <input type="checkbox" class="switch" id="setConsult">
         </label>
         <div id="consultRows">
@@ -341,13 +430,17 @@
             <button class="btn ghost sm" id="setConsultModelBtn" type="button">Change</button>
           </div>
           <label class="set-row">
-            <i class="set-ic fa-sharp fa-regular fa-brain" aria-hidden="true"></i><div><b>Expert reasoning</b><small>How hard it thinks per call. Higher costs more.</small></div>
+            <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-brain"/></svg></i><div><b>Expert reasoning</b><small>How hard it thinks per call. Higher costs more.</small></div>
             <select id="setConsultEffort">
               <option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
             </select>
           </label>
+          <label class="set-row" id="setConsultStrictRow">
+            <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-gauge"/></svg></i><div><b>Keep to that level</b><small>Off: the agent may ask the expert to think harder than set above, which can take minutes per call. On: it never does (faster, cheaper).</small></div>
+            <input type="checkbox" class="switch" id="setConsultStrict">
+          </label>
           <label class="set-row">
-            <i class="set-ic fa-sharp fa-regular fa-hand" aria-hidden="true"></i><div><b>Calls per run</b><small>A hard limit on how often it can be asked in one request</small></div>
+            <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-hand"/></svg></i><div><b>Calls per run</b><small>A hard limit on how often it can be asked in one request</small></div>
             <input type="number" id="setConsultMax" min="1" max="50" class="num">
           </label>
           <p class="set-warn" id="consultWarn" hidden></p>
@@ -355,14 +448,14 @@
         </div>
         <div class="set-pane" data-cat="data" role="tabpanel" hidden>
         <div class="set-col">
-          <b><i class="set-ic fa-sharp fa-regular fa-chart-simple" aria-hidden="true"></i>Lifetime usage</b>
+          <b><i class="set-ic ic" aria-hidden="true"><svg><use href="#i-chart-column"/></svg></i>Lifetime usage</b>
           <small class="set-note" id="usageSince">—</small>
           <div class="life-grid usage-grid" id="usageGrid"></div>
           <small class="set-note" id="usageExpert"></small>
           <small class="set-note">Counted on this device. Deleting chat history keeps it.</small>
         </div>
         <div class="set-row">
-          <i class="set-ic fa-sharp fa-regular fa-box-archive" aria-hidden="true"></i><div><b>Chat history</b><small id="setChats">—</small></div>
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-archive"/></svg></i><div><b>Chat history</b><small id="setChats">—</small></div>
           <button class="btn ghost sm danger" id="clearChats" type="button">Delete all</button>
         </div>
         </div>
@@ -381,6 +474,7 @@
       </div>
     </section>
   </div>
+  <div id="live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <script type="module" src="sidepanel.js"></script>
 </body>

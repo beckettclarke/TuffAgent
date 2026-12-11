@@ -15,11 +15,65 @@ function inline(s) {
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
 }
 
-export function md(src) {
-  const lines = String(src).replace(/\r/g, '').split('\n');
-  const out = [];
-  let i = 0;
+const LI = /^(\s*)([-*+]|\d+[.)])\s+(.*)/;
+// Leading whitespace width, a tab counting as four spaces.
+const indentOf = (s) => s.match(/^\s*/)[0].replace(/\t/g, '    ').length;
+const task = (t) => t.replace(/^\[( |x)\]\s*/i, (m, x) => (x === ' ' ? '☐ ' : '☑ '));
+
+// A list starting at lines[i]: its items are the lines indented like the first
+// one; an item indented further (2+ spaces past it) and the lines under it
+// belong to the item above and are parsed as blocks of their own, so nested
+// lists nest. Ends at a blank line or a line that is neither (as before, so a
+// streamed list is decided by its own lines only). An ordered list keeps its
+// first number. Returns { html, i } with i the first line after it.
+function list(lines, i) {
+  const first = lines[i].match(LI);
+  const base = indentOf(lines[i]);
+  const ordered = /\d/.test(first[2]);
+  const items = []; // { text, sub: [lines] }
   while (i < lines.length) {
+    const line = lines[i];
+    const m = line.match(LI);
+    const ind = indentOf(line);
+    if (m && ind < base + 2) {
+      if (ind < base && items.length) break;
+      items.push({ text: m[3], sub: [] });
+    } else if (items.length && line.trim() && ind >= base + 2) {
+      const it = items[items.length - 1];
+      if (m || it.sub.length) it.sub.push(line);
+      else it.text += ' ' + line.trim();
+    } else break;
+    i++;
+  }
+  const tag = ordered ? 'ol' : 'ul';
+  const start = ordered ? parseInt(first[2], 10) : 1;
+  const html = items.map(({ text, sub }) => {
+    let inner = '';
+    if (sub.length) {
+      const cut = Math.min(...sub.map(indentOf));
+      const nested = [];
+      blocksFrom(sub.map((s) => s.replace(/\t/g, '    ').slice(cut)), 0, nested, null);
+      inner = nested.join('');
+    }
+    return `<li>${inline(task(text))}${inner}</li>`;
+  }).join('');
+  return { html: `<${tag}${ordered && start !== 1 ? ` start="${start}"` : ''}>${html}</${tag}>`, i };
+}
+
+// The fenced code block: a language label and a copy button over the code.
+// The panel handles .code-copy clicks (one listener for every answer).
+function codeBlock(lang, text) {
+  const label = lang ? `<span class="code-lang">${esc(lang)}</span>` : '<span class="code-lang"></span>';
+  return `<div class="code">${label}<button type="button" class="code-copy" title="Copy code" aria-label="Copy code"><svg aria-hidden="true"><use href="#i-copy"/></svg></button><pre><code${lang ? ` data-lang="${esc(lang)}"` : ''}>${esc(text)}</code></pre></div>`;
+}
+
+// Parses lines[i…] into blocks: one HTML string per block, each a single
+// top-level element. ends (when given) gets the line each block stopped at.
+function blocksFrom(lines, i, out, ends) {
+  const n = out.length;
+  while (i < lines.length) {
+    // Each pass below reads one block and pushes it; note where the last one ended.
+    if (ends && out.length > ends.length) ends.push(i);
     const l = lines[i];
     const fence = l.match(/^\s*```(\w*)/);
     if (fence) {
@@ -27,7 +81,7 @@ export function md(src) {
       i++;
       while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
       i++;
-      out.push(`<pre><code${fence[1] ? ` data-lang="${esc(fence[1])}"` : ''}>${esc(buf.join('\n'))}</code></pre>`);
+      out.push(codeBlock(fence[1], buf.join('\n')));
       continue;
     }
     const h = l.match(/^(#{1,4})\s+(.*)/);
@@ -49,18 +103,10 @@ export function md(src) {
         body.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
       continue;
     }
-    const li = l.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/);
-    if (li) {
-      const ordered = /\d/.test(li[2]);
-      const items = [];
-      while (i < lines.length) {
-        const m = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/);
-        if (m) { items.push(m[3]); i++; }
-        else if (/^\s{2,}\S/.test(lines[i]) && items.length) { items[items.length - 1] += ' ' + lines[i].trim(); i++; }
-        else break;
-      }
-      const tag = ordered ? 'ol' : 'ul';
-      out.push(`<${tag}>${items.map((t) => `<li>${inline(t.replace(/^\[( |x)\]\s*/i, (m, x) => (x === ' ' ? '☐ ' : '☑ ')))}</li>`).join('')}</${tag}>`);
+    if (LI.test(l)) {
+      const r = list(lines, i);
+      out.push(r.html);
+      i = r.i;
       continue;
     }
     if (!l.trim()) { i++; continue; }
@@ -69,5 +115,58 @@ export function md(src) {
     while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,4}\s|>|[-*+]\s|\d+[.)]\s|\|)/.test(lines[i])) buf.push(lines[i++]);
     out.push(`<p>${buf.map(inline).join('<br>')}</p>`);
   }
-  return out.join('');
+  if (ends && out.length > ends.length) ends.push(i);
+  return out.length - n;
+}
+
+const linesOf = (src) => String(src).replace(/\r/g, '').split('\n');
+// The blocks of a document; md() is these joined.
+export function mdBlocks(src) {
+  const out = [];
+  blocksFrom(linesOf(src), 0, out, null);
+  return out;
+}
+export function md(src) { return mdBlocks(src).join(''); }
+
+// A reply as it streams. update() takes the whole text so far and returns its
+// blocks, like mdBlocks, but parses only from where the text can still change.
+// A block is settled once the line that ended it is itself complete (not the
+// last line, which may still grow): everything it was decided on is final, and
+// the parser carries nothing from one block to the next. Blocks that didn't
+// change come back as the same strings, so a caller can tell them by identity.
+export class MdStream {
+  constructor() { this.src = ''; this.lines = 0; this.blocks = []; this.ends = []; }
+  update(src) {
+    src = String(src);
+    const lines = linesOf(src);
+    let keep = 0;
+    if (this.src && src.startsWith(this.src)) while (keep < this.ends.length && this.ends[keep] <= this.lines - 2) keep++;
+    this.blocks.length = this.ends.length = keep;
+    blocksFrom(lines, keep ? this.ends[keep - 1] : 0, this.blocks, this.ends);
+    this.src = src; this.lines = lines.length;
+    return this.blocks;
+  }
+}
+
+// Brings an element that shows the blocks `shown` to show `blocks`, leaving the
+// leading ones that are the same where they are (a block is one child element).
+// Returns what it now shows. The result is the same DOM as innerHTML = blocks.join('').
+export function mdPatch(el, shown, blocks) {
+  let keep = 0;
+  const n = el.children.length === shown.length ? Math.min(shown.length, blocks.length) : 0;
+  while (keep < n && shown[keep] === blocks[keep]) keep++;
+  if (!keep) el.innerHTML = blocks.join('');
+  else {
+    while (el.children.length > keep) el.lastElementChild.remove();
+    if (keep < blocks.length) el.insertAdjacentHTML('beforeend', blocks.slice(keep).join(''));
+  }
+  return blocks.slice();
+}
+
+// Sets an element's text, adding only the new tail when the text grew (a
+// stream of reasoning): the page then lays out the new part, not all of it again.
+export function growText(el, text) {
+  const node = el.firstChild;
+  if (node && node === el.lastChild && node.nodeType === 3 && text.length > node.length && text.startsWith(node.data)) node.appendData(text.slice(node.length));
+  else if (!node || node !== el.lastChild || node.nodeType !== 3 || node.data !== text) el.textContent = text;
 }
