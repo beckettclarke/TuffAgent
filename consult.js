@@ -12,10 +12,18 @@ export const MAX_SHOTS = 6;
 export const MAX_CONTEXT = 20000;
 export const MAX_PAGE_TEXT = 12000;
 export const DEFAULT_MAX_CALLS = 6;
+// The run waits on the expert, so one call can't hold it without end: a call at
+// High that was still going after four and a half minutes was only ended by the
+// user stopping the run. Answers that were used took under two minutes.
+export const CONSULT_TIMEOUT_MS = 180000;
 
 const money = (c) => `$${c === 0 ? '0' : c < 0.01 ? c.toFixed(4) : c < 1 ? c.toFixed(3) : c.toFixed(2)}`;
 
-export function consultTool({ name = 'the expert', vision = true, max = DEFAULT_MAX_CALLS } = {}) {
+// effort:false leaves the effort argument out (the user pinned the expert's level).
+// level: the level the user set, when it is a floor the agent may raise. With
+// "(omit for the default)" the agent asked for high on six calls of six, over a
+// user setting of medium it had no way to know about.
+export function consultTool({ name = 'the expert', vision = true, max = DEFAULT_MAX_CALLS, effort = true, level = '' } = {}) {
   const properties = {
     question: { type: 'string', description: 'One question or decision, with its answer options copied exactly' },
     questions: {
@@ -25,8 +33,11 @@ export function consultTool({ name = 'the expert', vision = true, max = DEFAULT_
     context: { type: 'string', description: 'Facts, options or data the expert needs and cannot see otherwise' },
     page_text: { type: 'boolean', description: 'Attach the rendered text of the page' },
     text_selector: { type: 'string', description: 'CSS selector: attach only that element\'s text (implies page_text)' },
-    effort: { type: 'string', enum: ['low', 'medium', 'high'], description: 'How hard the expert thinks (omit for the default)' },
+    effort: { type: 'string', enum: ['low', 'medium', 'high'], description: RANK.includes(level)
+      ? `Omit: the user set ${level}. Higher is far slower; raise it only after an answer at ${level} proved wrong`
+      : 'How hard the expert thinks (omit for the default)' },
   };
+  if (!effort) delete properties.effort;
   if (vision) {
     properties.screenshots = {
       type: 'array', maxItems: MAX_SHOTS,
@@ -74,7 +85,7 @@ export function validateConsultArgs(a = {}, { vision = true } = {}) {
     for (const k of ['ref', 'target', 'selector']) {
       if (typeof s[k] === 'string' && !s[k].trim()) delete s[k];
     }
-    if (s.ref == null && typeof s.target === 'string' && /^e\d+$/.test(s.target.trim())) {
+    if (s.ref == null && typeof s.target === 'string' && /^(?:f\d+)?e\d+$/.test(s.target.trim())) {
       s.ref = s.target.trim();
       delete s.target;
     }
@@ -128,28 +139,65 @@ const pause = (ms, signal) => new Promise((r) => {
 export const consultMaxTokens = (maxOut) => (maxOut > 0 ? Math.min(maxOut, 16000) : CONSULT_MAX_TOKENS);
 const RANK = ['minimal', 'low', 'medium', 'high', 'xhigh'];
 // Auto: the agent's pick (or the provider default). A level set by the user is
-// a floor the agent can raise but never lower. A model that can't reason gets none.
+// a floor the agent can raise but never lower, unless the user pinned it
+// (cfg.strict): then it is the level, whatever the agent asks for. A model that
+// can't reason gets none.
 export function consultEffort(cfg, asked) {
   if (cfg.canReason === false) return null;
   if (!cfg.effort) return asked || null;
+  if (cfg.strict) return cfg.effort;
   return asked && RANK.indexOf(asked) > RANK.indexOf(cfg.effort) ? asked : cfg.effort;
 }
 const RETRY_AFTER_MAX = 15000;
 
-async function ask(cfg, messages, effort, signal, onProgress) {
+const minutes = (ms) => { const m = ms / 60000; return m >= 1 ? `${+m.toFixed(1)} minute${m === 1 ? '' : 's'}` : `${Math.round(ms / 1000)} seconds`; };
+// how = { attempts, firstMs } is filled in as the call goes: attempts (1 = no
+// retry) and the wait for the expert's first streamed piece, so the log can say
+// where a call's time went whether it answered, failed or was stopped.
+async function ask(cfg, messages, effort, signal, onProgress, how = { attempts: 0, firstMs: 0 }) {
   const body = { model: cfg.model, messages, max_tokens: consultMaxTokens(cfg.maxOut), usage: { include: true } };
   if (effort) body.reasoning = { effort };
-  for (let attempt = 0; ; attempt++) {
-    // Streams are cumulative; a retry starts the display over.
-    const seen = { reasoning: '', text: '' };
-    onProgress?.({ ...seen });
-    const push = (k) => (v) => { seen[k] = v; onProgress?.({ ...seen }); };
-    try { return await cfg.complete({ backend: cfg.backend, body, signal, onText: push('text'), onReasoning: push('reasoning') }); }
-    catch (e) {
-      if (signal?.aborted || e?.name === 'AbortError' || !e?.retriable || attempt >= 2) throw e;
-      await pause(e.retryAfter > 0 ? Math.min(e.retryAfter * 1000, RETRY_AFTER_MAX) : 1000 * 2 ** attempt, signal);
-      if (signal?.aborted) throw e;
+  // The whole call, retries included, has one time budget.
+  const budget = cfg.timeoutMs > 0 ? cfg.timeoutMs : CONSULT_TIMEOUT_MS;
+  const limit = new AbortController();
+  let late = false;
+  const timer = setTimeout(() => { late = true; limit.abort(); }, budget);
+  const stop = () => limit.abort();
+  signal?.addEventListener('abort', stop, { once: true });
+  if (signal?.aborted) limit.abort();
+  const t0 = performance.now();
+  const timedOut = () => Object.assign(new Error(`no answer after ${minutes(budget)}${effort ? ` at ${effort} effort` : ''}, so the call was ended`), { timeout: true });
+  try {
+    for (let attempt = 0; ; attempt++) {
+      how.attempts = attempt + 1;
+      // Streams are cumulative; a retry starts the display over.
+      const seen = { reasoning: '', text: '' };
+      onProgress?.({ ...seen });
+      const push = (k) => (v) => { how.firstMs ||= Math.round(performance.now() - t0); seen[k] = v; onProgress?.({ ...seen }); };
+      try {
+        // idleMs: an expert that thinks out of sight sends nothing until it answers
+        // (a direct provider has no keep-alives), so silence is not a dead stream
+        // here. The stream client's own cut-off (two minutes) would end a call the
+        // budget still allows and start its thinking over, with less time left than
+        // the first try had. Only the budget ends an expert call.
+        return await cfg.complete({ backend: cfg.backend, body, signal: limit.signal, idleMs: budget, onText: push('text'), onReasoning: push('reasoning') });
+      } catch (e) {
+        if (late && !signal?.aborted) {
+          // Out of time part-way through writing: what it wrote is still its answer
+          // (it leads with the answer), and is marked as cut for the agent.
+          const partial = seen.text.trim();
+          if (partial) return { msg: { role: 'assistant', content: partial }, usage: e?.usage || null, finish: 'timeout', cut: budget };
+          throw timedOut();
+        }
+        if (signal?.aborted || e?.name === 'AbortError' || !e?.retriable || attempt >= 2) throw e;
+        await pause(e.retryAfter > 0 ? Math.min(e.retryAfter * 1000, RETRY_AFTER_MAX) : 1000 * 2 ** attempt, limit.signal);
+        if (late && !signal?.aborted) throw timedOut();
+        if (signal?.aborted) throw e;
+      }
     }
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
   }
 }
 
@@ -159,6 +207,7 @@ function explain(e, cfg) {
     : s === 402 ? ' The account is out of credit.'
     : s === 404 ? ' That model is not available on this provider.'
     : e?.overflow ? ' The request was too large: attach fewer or smaller images.' : '';
+  if (e?.timeout) return new Error(`Consult failed (${cfg.name}): ${e.message}. Decide this with what you have, or ask one narrower question${cfg.strict ? '' : ' at a lower effort'}.`);
   return new Error(`Consult failed (${cfg.name}): ${e?.message || e}.${hint}`.replace(/\.\./g, '.'));
 }
 
@@ -178,6 +227,9 @@ export async function runConsult(a, env) {
   const args = validateConsultArgs(a, { vision: cfg.vision });
   const images = [];
   for (const spec of args.shots) images.push(await env.capture(spec));
+  // Fresh captures the agent has never seen: the expert answers in their pixels,
+  // so the agent is told which view each one is (see the note on the result).
+  const fresh = images.map((im, i) => (im?.view_id != null ? `image ${i + 1} = view_id ${im.view_id}` : '')).filter(Boolean);
   if (args.lastView) {
     const last = cfg.lastImage?.();
     if (typeof last === 'string') images.push({ url: last, caption: 'the latest screenshot the agent received' });
@@ -190,15 +242,29 @@ export async function runConsult(a, env) {
   const effort = consultEffort(cfg, args.effort);
 
   const t0 = performance.now();
+  // What every call logs, answered or not: where its time went. A call the run
+  // was stopped in never returns here, so it is also kept on the run's totals
+  // while it is open (the panel logs it with the run's end).
+  const how = { attempts: 0, firstMs: 0 };
+  const base = () => ({
+    consult_backend: cfg.backend?.id, consult_model: cfg.model, consult_ms: Math.round(performance.now() - t0), consult_images: images.length,
+    consult_questions: args.questions.length, consult_effort: effort, consult_attempts: how.attempts || 1, consult_first_ms: how.firstMs,
+  });
+  stats.open = { at: Date.now(), effort, images: images.length, how };
   let res;
-  try { res = await ask(cfg, messages, effort, signal, env.onProgress); }
+  try { res = await ask(cfg, messages, effort, signal, env.onProgress, how); }
   catch (e) {
+    stats.ms += performance.now() - t0;
     if (signal?.aborted || e?.name === 'AbortError') throw e;
-    throw explain(e, cfg);
+    stats.open = null;
+    throw Object.assign(explain(e, cfg), { metrics: { ...base(), ...(e?.timeout ? { consult_timeout: true } : {}) } });
   }
+  stats.open = null;
   const ms = performance.now() - t0;
   const answer = (res.msg?.content || '').trim();
-  const { cost, estimated, unpriced } = usageCost(res.usage, cfg.price, { anthropic: cfg.backend?.kind === 'anthropic' });
+  const priced = usageCost(res.usage, cfg.price, { anthropic: cfg.backend?.kind === 'anthropic' });
+  // A reply cut at the budget never sent its usage: the bill is unknown, not zero.
+  const { cost, unpriced } = priced, estimated = priced.estimated || !!res.cut;
   const tokens = res.usage?.total_tokens || 0;
   // Spend is counted either way; only a real answer uses up one of the calls.
   if (answer) stats.calls++;
@@ -209,12 +275,17 @@ export async function runConsult(a, env) {
   if (unpriced) stats.unpriced = true;
   const consult = { calls: 1, cost, tokens, ms, estimated: !!estimated, unpriced: !!unpriced, backend: cfg.backend?.id, model: cfg.model };
   const metrics = {
-    consult_backend: cfg.backend?.id, consult_model: cfg.model, consult_tokens: tokens, consult_cost: cost, consult_estimated: !!estimated,
-    consult_ms: Math.round(ms), consult_images: images.length, consult_questions: args.questions.length, consult_effort: effort,
+    ...base(), consult_ms: Math.round(ms), consult_tokens: tokens, consult_cost: cost, consult_estimated: !!estimated,
+    consult_out_tokens: res.usage?.completion_tokens || 0,
+    consult_reasoning_tokens: res.usage?.completion_tokens_details?.reasoning_tokens ?? res.usage?.reasoning_tokens ?? 0,
+    ...(res.cut ? { consult_cut: true } : {}),
   };
-  if (!answer) throw new Error(`${cfg.name} returned an empty answer${res.finish === 'length' ? ' (it ran out of output tokens while thinking; try a lower effort)' : ''}.`);
+  if (!answer) throw Object.assign(new Error(`${cfg.name} returned an empty answer${res.finish === 'length' ? ' (it ran out of output tokens while thinking; try a lower effort)' : ''}.`), { metrics });
+  const views = fresh.length ? `\n\nImages it saw: ${fresh.join(', ')}. Where it gives a pixel (x, y) in one of them, aim there with space:"image" and that view_id; no conversion.` : '';
   return {
-    text: `${cfg.name} answered:\n${answer}\n\n(Act on this answer directly — do not re-count, re-derive, or re-consult unless the page rejects it.)`,
+    text: (res.cut
+      ? `${cfg.name} answered, but was cut off after ${minutes(res.cut)} (the time allowed for one call), so the end may be missing:\n${answer}\n\n(Use the parts that are complete. Decide the rest with what you have, or ask one narrower question.)`
+      : `${cfg.name} answered:\n${answer}\n\n(Act on this answer directly — do not re-count, re-derive, or re-consult unless the page rejects it.)`) + views,
     label: `Consulted ${cfg.name}${unpriced ? '' : ` · ${estimated ? '≈' : ''}${money(cost)}`}`,
     preview: images[0]?.url,
     consult, metrics,

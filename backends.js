@@ -7,6 +7,8 @@ export const OPENROUTER = 'openrouter';
 // kind: wire protocol.
 // effort: how a reasoning-effort choice is sent ('reasoning' = OpenRouter's object,
 //   'reasoning_effort' = OpenAI's string, 'anthropic' = output_config.effort, null = not sent).
+// effortModels: model ids that take the setting when the catalog doesn't say (direct APIs).
+// effortMax: the name of the backend's top level, where it isn't OpenAI's "xhigh".
 // maxParam: name of the output-token limit field.
 // echoReasoning: send the model's reasoning_content back on tool-call turns (required there).
 // noParallel: the provider rejects or ignores parallel_tool_calls, so it is left out.
@@ -27,7 +29,7 @@ export const BACKENDS = {
   openai: {
     id: 'openai', name: 'OpenAI', kind: 'openai', base: 'https://api.openai.com/v1',
     keyUrl: 'https://platform.openai.com/api-keys', billUrl: 'https://platform.openai.com/settings/organization/billing', keyHint: 'sk-…',
-    effort: 'reasoning_effort', maxParam: 'max_completion_tokens',
+    effort: 'reasoning_effort', effortModels: /^(o[1-9]|gpt-[5-9])/, maxParam: 'max_completion_tokens',
     suggest: ['gpt-6.1-terra', 'gpt-6.1-sol'],
     blurb: 'GPT models straight from OpenAI.',
   },
@@ -48,7 +50,10 @@ export const BACKENDS = {
   deepseek: {
     id: 'deepseek', name: 'DeepSeek', kind: 'openai', base: 'https://api.deepseek.com/v1',
     keyUrl: 'https://platform.deepseek.com/api_keys', billUrl: 'https://platform.deepseek.com/top_up', keyHint: 'sk-…',
-    effort: null, maxParam: 'max_tokens', echoReasoning: true, noParallel: true,
+    // reasoning_effort: none | low | high | max, default high, and thinking on when nothing
+    // is sent; minimal, medium and xhigh are taken too and mapped (api-docs.deepseek.com,
+    // read 2026-12-08). Sent nothing, every request thought at High whatever was chosen.
+    effort: 'reasoning_effort', effortModels: /^deepseek/, effortMax: 'max', maxParam: 'max_tokens', echoReasoning: true, noParallel: true,
     suggest: ['deepseek-v4.1-flash'],
     blurb: 'DeepSeek models from the official API.',
   },
@@ -120,7 +125,9 @@ export const KNOWN_PRICES = {
 
 // How far above the median host price a host may charge before it is skipped. The
 // catalog lists the cheapest host, which is often tiny or down, so it is no base.
-export const PRICE_CAP_FACTOR = 1.5;
+// 1.5 let "fast" (sort by latency) settle on a host at 7.5x the cheapest input
+// price for DeepSeek V4.1 Flash; an agent's bill is almost all input tokens.
+export const PRICE_CAP_FACTOR = 1;
 // OpenRouter's provider.max_price (USD per million tokens) from a model's hosts
 // ([{ pin, pout, up }] per token, up = uptime %), or null when too few hosts report.
 export function priceCap(hosts, factor = PRICE_CAP_FACTOR) {
@@ -223,5 +230,59 @@ export function canReason(backend, model, info) {
   if (backend.kind === 'anthropic') return /claude-(opus|sonnet|haiku|fable|mythos)-(5|4-[6-9])/.test(String(model));
   if (!backend.effort) return false;
   if (backend.id === OPENROUTER) return info?.reasoning !== false;
-  return info?.reasoning === true || /^(o[1-9]|gpt-[5-9])/.test(String(model));
+  return info?.reasoning === true || !!backend.effortModels?.test(String(model));
+}
+
+// Whether requests for this model carry Anthropic-style cache_control marks: Claude
+// reads its cache only at marks, direct or through OpenRouter. The other families
+// cache a matching prefix on their own and get none.
+export function cacheMarks(backend, model = '') {
+  if (backend?.kind === 'anthropic') return true;
+  return backend?.id === OPENROUTER && String(model).includes('anthropic/');
+}
+
+// OpenRouter keeps a conversation on the host that holds its prompt cache, but
+// without a session id only once it has seen a cache hit: a run's first reply and
+// its second could come from two hosts, the second reading nothing from cache
+// (2 of 14 Medium runs). With one, the first host is kept from the first reply
+// (openrouter.ai/docs/features/prompt-caching, read 2026-12-08). One per chat;
+// it also groups the chat's requests in the account's own Logs. At most 256 chars.
+export function sessionKey(backendId, chatId) {
+  const id = String(chatId || '').replace(/[^\w-]/g, '').slice(0, 64);
+  return backendId === OPENROUTER && id ? `tuff-${id}` : undefined;
+}
+
+// The output limit to ask for. Room for reasoning plus a long paste or a batch of
+// calls: some providers turn reasoning effort into a share of max_tokens, which left
+// too little at 8k. Not more, since that share is also how long the model may think.
+// more: a reply came back cut off with nothing in it (the limit went on reasoning),
+// so the rest of the run gets the room, up to what the model allows.
+export const OUTPUT_CAP = { known: 16000, unknown: 8192, moreKnown: 64000, moreUnknown: 16384 };
+export function outputCap(info, more = false) {
+  if (info?.maxOut) return Math.min(info.maxOut, more ? OUTPUT_CAP.moreKnown : OUTPUT_CAP.known);
+  return more ? OUTPUT_CAP.moreUnknown : OUTPUT_CAP.unknown;
+}
+
+// OpenRouter's provider object for a request, or undefined when there is nothing
+// to say. One sort only: a :nitro or :floor suffix on the model is itself a
+// sort (throughput, price), and sending sort:"latency" beside it left it to
+// OpenRouter which of the two it followed. avoid: host slugs this run has left
+// (routing.js). cap: { prompt, completion } max price, or null.
+export function providerRouting({ backendId, model = '', fast = false, routing = 'default', cap = null, avoid = [] } = {}) {
+  if (backendId !== OPENROUTER) return undefined;
+  const p = {};
+  const suffixed = String(model).includes(':') || routing === 'nitro' || routing === 'floor';
+  if (fast && !suffixed) p.sort = 'latency';
+  if (cap) p.max_price = cap;
+  if (avoid?.length) p.ignore = [...avoid];
+  return Object.keys(p).length ? p : undefined;
+}
+
+// Opt-in OpenRouter routing suffix (:nitro for speed, :floor for lowest price).
+// Leaves explicit suffixes and non-OpenRouter models untouched.
+export function applyRoutingSuffix(backendId, model, routing = 'default') {
+  const m = String(model || '').trim();
+  if (backendId !== OPENROUTER || !m || m.includes(':')) return m;
+  if (routing === 'nitro' || routing === 'floor') return `${m}:${routing}`;
+  return m;
 }

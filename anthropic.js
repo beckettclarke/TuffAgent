@@ -87,6 +87,8 @@ export function anthropicParser(h = {}, fail = (m) => new Error(m)) {
   const msg = { role: 'assistant', content: '', tool_calls: [] };
   const details = [];
   const open = new Map();
+  // Thinking blocks that streamed to their end (their signature is whole).
+  const whole = new WeakSet();
   let reasoning = '', finish = null, id = null, model = null, refusal = false;
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
   const take = (u) => {
@@ -102,7 +104,7 @@ export function anthropicParser(h = {}, fail = (m) => new Error(m)) {
         case 'content_block_start': {
           const b = j.content_block || {};
           const st = { type: b.type };
-          if (b.type === 'text' && b.text) { msg.content += b.text; h.onText?.(msg.content); }
+          if (b.type === 'text' && b.text) { msg.content += b.text; h.onText?.(msg.content, b.text); }
           else if (b.type === 'tool_use') {
             st.i = msg.tool_calls.length;
             const call = { id: b.id, type: 'function', function: { name: b.name, arguments: '' } };
@@ -113,14 +115,16 @@ export function anthropicParser(h = {}, fail = (m) => new Error(m)) {
             st.detail = { type: 'reasoning.text', text: b.thinking || '', signature: b.signature || '', format: FORMAT, index: details.length };
             details.push(st.detail);
           } else if (b.type === 'redacted_thinking') {
-            details.push({ type: 'reasoning.encrypted', data: b.data, format: FORMAT, index: details.length });
+            const d = { type: 'reasoning.encrypted', data: b.data, format: FORMAT, index: details.length };
+            details.push(d);
+            whole.add(d);
           }
           open.set(j.index, st);
           break;
         }
         case 'content_block_delta': {
           const d = j.delta || {}, st = open.get(j.index);
-          if (d.type === 'text_delta') { msg.content += d.text; h.onText?.(msg.content); }
+          if (d.type === 'text_delta') { msg.content += d.text; h.onText?.(msg.content, d.text); }
           else if (d.type === 'thinking_delta' && st?.detail) { st.detail.text += d.thinking; reasoning += d.thinking; h.onReasoning?.(reasoning); }
           else if (d.type === 'signature_delta' && st?.detail) st.detail.signature += d.signature;
           else if (d.type === 'input_json_delta' && st?.call) st.call.function.arguments += d.partial_json;
@@ -132,6 +136,7 @@ export function anthropicParser(h = {}, fail = (m) => new Error(m)) {
             if (!st.call.function.arguments.trim()) st.call.function.arguments = '{}';
             h.onToolReady?.(st.i, st.call);
           }
+          if (st?.detail) whole.add(st.detail);
           open.delete(j.index);
           break;
         }
@@ -145,7 +150,13 @@ export function anthropicParser(h = {}, fail = (m) => new Error(m)) {
       }
     },
     // What arrived before a stream broke (tool calls whose arguments completed are kept by the caller).
-    partial() { return { role: 'assistant', content: msg.content, tool_calls: msg.tool_calls.filter(Boolean) }; },
+    // Thinking that finished goes with it: the calls it led to are refused without it.
+    partial() {
+      const out = { role: 'assistant', content: msg.content, tool_calls: msg.tool_calls.filter(Boolean) };
+      const kept = details.filter((d) => d && whole.has(d) && (d.type === 'reasoning.encrypted' ? !!d.data : !!d.signature));
+      if (kept.length) out.reasoning_details = kept;
+      return out;
+    },
     result() {
       if (refusal) throw fail('The model declined this request (safety refusal).', 400);
       const calls = msg.tool_calls.filter(Boolean);

@@ -66,9 +66,10 @@ globalThis.TuffKeys ??= (() => {
   }
 
   /**
-   * Does a field's value match what was typed? Fields add units ("230 px"), round
-   * decimals (980 → "980.4 px"), group digits ("5,230"), apply masks ("(555)
-   * 123-4567") or complete inline ("new y" → "New York"). A different number, or
+   * Does a field's value match what was typed? Fields add units ("230 px") and
+   * currency ("$1,234.50", "1,234.50 USD"), round decimals (980 → "980.4 px"),
+   * group digits ("5,230"), apply masks ("(555) 123-4567", "4242 4242 …",
+   * "12/27") or complete inline ("new y" → "New York"). A different number, or
    * old text left in front of the new ("5230 px" for "230"), is a mismatch.
    * replace=false: the typed text was appended, so the value must end with it.
    */
@@ -76,16 +77,22 @@ globalThis.TuffKeys ??= (() => {
     const s = String(shown ?? '').trim(), t = String(typed ?? '').trim();
     if (s === t) return true;
     const num = (v) => {
-      const m = v.replace(/(\d),(?=\d{3}\b)/g, '$1').match(/^([-+]?\d*\.?\d+)\s*(px|pt|%|°|deg|em|rem|in|cm|mm|x)?$/i);
+      // Thousands separators and a currency sign or code on either side are not part of the number.
+      const bare = v.replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/^([-+]?)\s*(?:[$€£¥₹]|[A-Z]{3}\s)\s*/, '$1').replace(/\s*(?:[$€£¥₹]|\s[A-Z]{3})$/, '');
+      const m = bare.match(/^([-+]?\d*\.?\d+)\s*(px|pt|%|°|deg|em|rem|in|cm|mm|x)?$/i);
       return m ? { n: parseFloat(m[1]), dec: (m[1].split('.')[1] || '').length } : null;
     };
     const a = replace ? num(s) : null, b = replace ? num(t) : null;
     if (a && b) return Math.abs(a.n - b.n) <= 0.5 * 10 ** -Math.min(a.dec, b.dec) + 1e-9;
-    if (a || b) return false;
+    // A mask keeps every digit that was typed and adds only punctuation between them.
+    const digits = (v) => v.replace(/\D/g, '');
+    const masked = replace && digits(t).length >= 3 && !/[a-z]/i.test(t) && digits(s) === digits(t);
+    // One side a number, the other not ("5551234567" → "(555) 123-4567"): only a
+    // mask of the same digits is the same value, never a text that starts alike.
+    if (a || b) return masked;
     const low = (v) => v.toLowerCase().replace(/\s+/g, ' ');
     if (replace ? low(s).startsWith(low(t)) : low(s).endsWith(low(t))) return true;
-    const digits = (v) => v.replace(/\D/g, '');
-    return replace && digits(t).length >= 3 && !/[a-z]/i.test(t) && digits(s) === digits(t);
+    return masked;
   }
 
   return { parse, charKey, sameValue };
