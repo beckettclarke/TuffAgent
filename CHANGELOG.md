@@ -2,6 +2,11 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.30.2 (2026-12-11)
+
+### Added / Changed / Fixed
+- The Misc setting now controls the collapsed **What changed** list under a run's answer (off by default), not the update note. The “Updated to vX. What’s new” note shows after updates again, as before 1.30.1. No change to agent behaviour.
+
 ## 1.30.1 (2026-12-11)
 
 ### Added / Changed / Fixed
