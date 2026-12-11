@@ -2,6 +2,11 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.27.3 (2026-12-11)
+
+### Fixed
+- History rows no longer draw the model name over the step count, cost and duration when the panel is narrow. The model name now truncates with an ellipsis and the other details keep their width.
+
 ## 1.27.2 (2026-12-11)
 
 Fixes from the second Google Docs run postmortem (1.27.1). No live model runs were made.
