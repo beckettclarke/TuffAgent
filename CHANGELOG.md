@@ -2,6 +2,25 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.30.0 (2026-12-11)
+
+Fixes from the fourth Google Docs run retrospective (1.29.0). No live model runs were made.
+
+### Agent behaviour
+- **`gdocs_table` merge selection, `cellSteps`, `docBlocks`, and `mergeCheck` (`sites/gdocs.js`):**
+  - `selectRange` no longer presses `ArrowLeft` after `goTo` selects the anchor cell's text (which could step backward into the previous column and merge an entire row, e.g. `12→10` cells on a 2-cell merge); instead it extends directly with `Shift+ArrowRight*(c2-c1)` and retries once from the cell start only if the first attempt leaves the table unchanged or command-disabled.
+  - `cellSteps` now counts `firstCellLen + (c2 - c1)` instead of summing every intermediate cell's text length (once Docs enters cell-selection mode, each column is one press).
+  - `docBlocks` uses `textOf` (stripping `[a]`/`[1]` comment/footnote markers), skips comment `<div>`s, and records `colspan`, `rowspan`, and 1-based visual column `vcol`.
+  - `mergeCheck` looks up cells by `vcol`, never prints a cryptic `"spans ?"` when a cell was absorbed (reports the actual row layout and merged count), never undoes when the export is unavailable, and suggests deleting and rewriting with HTML `colspan`/`rowspan` if merge fails again.
+  - `gdocs_table merge`/`unmerge` falls back to `menu(["Format", "Table", "Merge cells"])` when Docs' menu search does not surface the command.
+- **Heading/TOC-aware auto-disambiguation & partial multi-edit `gdocs_format` (`sites/gdocs.js`):**
+  - `autoDisambiguate` (used by `planFormatEdits` and single-call `gdocs_format` when neither `occurrence` nor `in` is given) skips generated `contents` (TOC) entries when a single non-TOC match exists, prefers headings or standalone exact-paragraph matches for heading/title/subtitle `style`, and prefers `list` items for `checked` toggles, while keeping genuinely ambiguous matches refused.
+  - Multi-edit `gdocs_format` now applies all pre-check-valid edits and reports any skipped edits with their exact disambiguation fixes instead of discarding the entire batch when one edit is bad (still fails with zero mutations when all edits fail pre-check).
+- **Decoupled independent sibling calls (`guard.js`, `sidepanel.js`):** `isIndependentAfterFailure` allows `gdocs_page_setup`, different-tab calls, and (after zero-side-effect pre-check/validation failures) self-anchored Docs calls (`gdocs_header`, `gdocs_image(before)`, `gdocs_select(page)`, `gdocs_rename(title)`) to run instead of cascading skips; when calls are skipped, the round appends a first-class skipped-call summary line.
+- **Menu stray-popup recovery, menubar listing, and Docs menu hints (`content.js`, `tools.js`):** `menuFind` now reports visible `[role=menubar]` items (`Menubar has: …`) alongside any open popup; `menu` dismisses a stray open popup (`Escape`) and retries step 0 once before failing, and adds a `Format › Table` hint when `menu(["Table", …])` misses on Google Docs.
+- **Google Docs canvas guard ordering (`tools.js`):** coordinate `drag` on `docs.google.com/document/*` is now refused (`UNSUPPORTED_DOCS_CANVAS_DRAG`) before `prepareDrag` / `STALE_VIEW`, steering straight to `gdocs_select` / `gdocs_table` / `gdocs_image`; failed `click(target: …)` misses on Docs add a hint that document text/cells live on a canvas.
+- **Preserved comments, pending suggestions, and PDF report in `gdocs_read` (`sites/gdocs.js`):** `summarize` adds a top-level `Comments & suggestions:` count line in `head` and truncates only the middle paragraph list when over budget so `tail` (unresolved comments + visible suggestion cards) is never chopped off; `gdocs_read format:"audit"` raises its default budget to 28,000 chars and budgets the outline around the PDF report so neither section is lost.
+
 ## 1.29.0 (2026-12-11)
 
 Fixes and harness upgrades from the third Google Docs run postmortem (1.28.0). No live model runs were made.

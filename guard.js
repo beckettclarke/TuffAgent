@@ -45,6 +45,23 @@ export function isReadOnlyCall(name, args = {}) {
   return false;
 }
 
+// Whether a queued sibling call in the same model response is provably independent of an
+// earlier failure and safe to run instead of cascading a skip.
+export function isIndependentAfterFailure(failed, nextName, nextArgs = {}) {
+  if (!failed) return true;
+  if (failed.dialog) return false;
+  if (isReadOnlyCall(nextName, nextArgs)) return true;
+  if (failed.tabId != null && nextArgs?.tab_id != null && Number(nextArgs.tab_id) !== Number(failed.tabId)) return true;
+  if (nextName === 'gdocs_page_setup' && failed.name !== 'gdocs_page_setup') return true;
+  if (failed.noSideEffects) {
+    if (nextName === 'gdocs_header') return true;
+    if (nextName === 'gdocs_image' && nextArgs?.before) return true;
+    if (nextName === 'gdocs_select' && nextArgs?.page != null && !nextArgs?.text) return true;
+    if (nextName === 'gdocs_rename' && nextArgs?.title && !nextArgs?.version_name) return true;
+  }
+  return false;
+}
+
 export function isObservationCall(name, args = {}) {
   if (OBSERVATION_TOOLS.has(name)) return true;
   return isReadOnlyCall(name, args);

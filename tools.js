@@ -3237,9 +3237,18 @@ async function run(name, a, hooks = {}) {
       if (repeat > 1) return repeatedClick(id, a, repeat, prepared, t0, at);
       let text, surface = false, settleMs = 0, clickedCoord = null, missed = false;
       const singleTab = agent.lockedTabId != null;
+      const addDocsLabelHint = async (err) => {
+        if (a.target && a.x == null && a.y == null && /Nothing visible is labeled/i.test(err?.message || '')) {
+          const clickTab = await chrome.tabs.get(id).catch(() => null);
+          if (packsForUrl(clickTab?.url).some((p) => p.id === 'gdocs')) {
+            err.message += ' (Google Docs renders document text and table cells on a canvas, not as DOM labels — use gdocs_select or gdocs_table to target document text/cells.)';
+          }
+        }
+        throw err;
+      };
       if (agent.trusted) {
         // arm: the page notes where the press lands, and the report says so if it is not here.
-        const aim = () => cs(at, 'point', { ...a, singleTab, arm: true });
+        const aim = () => cs(at, 'point', { ...a, singleTab, arm: true }).catch(addDocsLabelHint);
         let p = await aim();
         if (!p) throw new Error('Page is navigating; try again.');
         if (p.popup) {
@@ -3286,7 +3295,7 @@ async function run(name, a, hooks = {}) {
         }
       } else {
         await FR.watch(at);
-        const r = await cs(at, 'click', { ...a, singleTab, report: true, settle_ms: prepared.options.settle_ms });
+        const r = await cs(at, 'click', { ...a, singleTab, report: true, settle_ms: prepared.options.settle_ms }).catch(addDocsLabelHint);
         text = r && typeof r === 'object' ? r.text : r ?? 'Clicked (page navigated)';
         if (r && typeof r === 'object') { surface = r.surface; settleMs = r.settleMs; if (r.coordinate) clickedCoord = { x: r.x, y: r.y }; }
       }
@@ -3392,6 +3401,14 @@ async function run(name, a, hooks = {}) {
       const burst = validateDragPathsArgs(a);
       const id = await resolveTab(a);
       if (burst.paths) return dragPathBurst(id, a, burst, t0);
+      const isCoordDrag = (a.start_x != null || a.start_y != null || a.x != null || a.y != null || a.to_x != null || a.to_y != null)
+        && !a.ref && !a.target && !a.to_ref && !a.to_target;
+      if (isCoordDrag) {
+        const dragTab = await chrome.tabs.get(id).catch(() => null);
+        if (packsForUrl(dragTab?.url).some((p) => p.id === 'gdocs')) {
+          throw visualError('UNSUPPORTED_DOCS_CANVAS_DRAG', 'Coordinate dragging on the Google Docs canvas is unsupported and causes stale-view loops. Use gdocs_select for text ranges, gdocs_table (merge/format/set) for table cells, or gdocs_image for image sizing/wrapping; no input was sent.');
+        }
+      }
       if (agent.trusted) await ready(id);
       const prepared = await prepareDrag(id, a);
       a = prepared.a;
@@ -4206,9 +4223,28 @@ async function run(name, a, hooks = {}) {
         let p;
         try { p = await cs(id, 'menuFind', { label: path[i], strict: true }); }
         catch (e) {
-          // Don't leave half-opened menus behind: they swallow the next keys and clicks.
-          if (i) await (agent.trusted ? cdpKeys(id, `Escape*${i}`) : cs(id, 'key', { keys: `Escape*${i}` })).catch(() => {});
-          throw new Error(`${e.message}${i ? ` (closed the menu after “${path.slice(0, i).join(' › ')}”)` : ''}`);
+          // If step 0 missed while a stray context/popup menu was left open, dismiss it and retry once.
+          if (i === 0 && /Open menu has:/.test(e.message || '')) {
+            await (agent.trusted ? cdpKeys(id, 'Escape') : cs(id, 'key', { keys: 'Escape' })).catch(() => {});
+            await cs(id, 'quiet', 60, 250).catch(() => {});
+            try {
+              p = await cs(id, 'menuFind', { label: path[0], strict: true });
+            } catch (e2) {
+              e = e2;
+            }
+          }
+          if (!p) {
+            // Don't leave half-opened menus behind: they swallow the next keys and clicks.
+            if (i) await (agent.trusted ? cdpKeys(id, `Escape*${i}`) : cs(id, 'key', { keys: `Escape*${i}` })).catch(() => {});
+            let docsHint = '';
+            if (i === 0 && /\b(?:table|merge|unmerge|row|column|cell)\b/i.test(path.join(' '))) {
+              const menuTab = await chrome.tabs.get(id).catch(() => null);
+              if (packsForUrl(menuTab?.url).some((pk) => pk.id === 'gdocs')) {
+                docsHint = ' Google Docs has no top-level "Table" menu — table commands live under ["Format", "Table", ...] (e.g. ["Format", "Table", "Merge cells"]), or use gdocs_table / gdocs_command.';
+              }
+            }
+            throw new Error(`${e.message}${i ? ` (closed the menu after “${path.slice(0, i).join(' › ')}”)` : ''}${docsHint}`);
+          }
         }
         if (!p) throw new Error('Page is navigating; try again.');
         const used = p.desc.match(/ \(no exact match for .*\)$/);

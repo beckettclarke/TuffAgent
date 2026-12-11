@@ -2501,11 +2501,11 @@ await test('gdocs_write: an image Docs cannot fetch is undone; a banner left fro
   } finally { globalThis.chrome = oldChrome; }
 });
 
-await test('gdocs: cell ranges step over each cell\'s text; page orientation from the export width', async () => {
+await test('gdocs: cell ranges step over first cell text then 1 press per extra column; page orientation from export width', async () => {
   const { cellSteps, orientationOf } = await import('../sites/gdocs.js');
   const grid = [[{ paras: ['Name'] }, { paras: ['Value'] }, { paras: ['Notes'] }], [{ paras: ['Gamma'] }, { paras: ['43'] }, { paras: [''] }]];
   assert.equal(cellSteps(grid, 2, 2, 3), 3, '"43" and the step out of it');
-  assert.equal(cellSteps(grid, 1, 1, 3), 11);
+  assert.equal(cellSteps(grid, 1, 1, 3), 6, '"Name" (4 chars) + 1 into col 2 + 1 cell step into col 3');
   assert.equal(cellSteps(grid, 2, 3, 3), 0);
   assert.equal(cellSteps([[{ paras: ['a', 'bc'] }, { paras: [] }]], 1, 1, 2), 5, 'a paragraph break is a step too');
   assert.equal(orientationOf('"Doc"\nPage: 8.5in wide (Letter portrait), margins 1/1/1/1in'), 'portrait');
@@ -2595,14 +2595,32 @@ await test('gdocs_header: overwrites existing header idempotently, retries 429, 
   } finally { globalThis.chrome = oldChrome; globalThis.DOMParser = oldDP; }
 });
 
-await test('gdocs: Shift+coordinate click on Google Docs canvas is refused before sending input', async () => {
+await test('gdocs: Shift+coordinate click, coordinate drag, DOM label miss, and menu Table hint/stray-popup recovery', async () => {
   const oldChrome = globalThis.chrome;
   const oldTab = agent.tabId;
   let sentInput = false;
+  let menuTries = 0, escapes = 0;
   globalThis.chrome = {
     tabs: {
       get: async () => ({ id: 101, url: 'https://docs.google.com/document/d/abc123/edit' }),
       sendMessage: async () => { sentInput = true; return {}; },
+    },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const op = args?.[0];
+        if ((op === 'point' || op === 'click') && args?.[1]?.[0]?.target === '59') return [{ result: { err: 'Nothing visible is labeled "59"' } }];
+        if (op === 'click') return [{ result: { v: 'Clicked Format' } }];
+        if (op === 'menuFind') {
+          const label = args?.[1]?.[0]?.label;
+          menuTries++;
+          if (label === 'Format' && menuTries === 1) return [{ result: { err: 'No visible menu item matching "Format". Open menu has: Cut | Copy | Paste. Menubar has: File | Edit | Format' } }];
+          if (label === 'Format') return [{ result: { v: { x: 10, y: 10, ref: 'e1', desc: 'menuitem "Format"' } } }];
+          if (label === 'Table') return [{ result: { err: 'No visible menu item matching "Table". Menubar has: File | Edit | View | Insert | Format' } }];
+        }
+        if (op === 'key' && args?.[1]?.[0]?.keys === 'Escape') { escapes++; return [{ result: { v: '' } }]; }
+        if (op === 'quiet' || op === 'settle' || op === 'changeReport') return [{ result: { v: '' } }];
+        return [{ result: { v: null } }];
+      },
     },
     debugger: { sendCommand: async () => { sentInput = true; return {}; } },
   };
@@ -2612,7 +2630,26 @@ await test('gdocs: Shift+coordinate click on Google Docs canvas is refused befor
       exec('click', { x: 450, y: 610, modifiers: 'shift' }),
       /UNSUPPORTED_DOCS_CANVAS_CLICK|Shift\+clicking coordinates on the Google Docs canvas/,
     );
-    assert.equal(sentInput, false, 'no input or page message dispatched');
+    // Coordinate drag on Docs must refuse BEFORE STALE_VIEW / prepareDrag.
+    await assert.rejects(
+      exec('drag', { start_x: 200, start_y: 300, to_x: 400, to_y: 300, view_id: 999 }),
+      /UNSUPPORTED_DOCS_CANVAS_DRAG|Coordinate dragging on the Google Docs canvas/,
+    );
+    assert.equal(sentInput, false, 'no input or page message dispatched for refused canvas click/drag');
+    // Label click miss on Docs adds canvas hint.
+    await assert.rejects(
+      exec('click', { target: '59' }),
+      /Google Docs renders document text and table cells on a canvas/,
+    );
+    // Menu on Docs with stray open popup dismisses popup with Escape and succeeds on retry.
+    const okMenu = await exec('menu', { path: ['Format'] });
+    assert.equal(escapes, 1, 'dismissed stray open menu before retrying step 0');
+    assert.match(okMenu.text, /^Clicked Format/);
+    // Menu ["Table", "Merge cells"] on Docs adds Format › Table hint.
+    await assert.rejects(
+      exec('menu', { path: ['Table', 'Merge cells'] }),
+      /Google Docs has no top-level "Table" menu.*Format.*Table/,
+    );
   } finally { globalThis.chrome = oldChrome; agent.tabId = oldTab; }
 });
 
@@ -2899,7 +2936,7 @@ await test('guard: refuses 4th identical mutation, allows 30 observations & 10 n
   g.beginCall('navigate', { url: 'reload' }); g.endCall('navigate', { url: 'reload' }, true);
   g.beginCall('gdocs_format', { text: 'x4', bold: true }); g.endCall('gdocs_format', { text: 'x4', bold: true }, true);
 
-  const { isReadOnlyCall } = await import('../guard.js');
+  const { isReadOnlyCall, isIndependentAfterFailure } = await import('../guard.js');
   assert.equal(isReadOnlyCall('gdocs_read', {}), true);
   assert.equal(isReadOnlyCall('read_page', {}), true);
   assert.equal(isReadOnlyCall('table', { action: 'read' }), true);
@@ -2909,6 +2946,23 @@ await test('guard: refuses 4th identical mutation, allows 30 observations & 10 n
   assert.equal(isReadOnlyCall('gdocs_format', { text: 'x', bold: true }), false);
   assert.equal(isReadOnlyCall('checklist', { done: ['1'] }), false);
   assert.equal(isReadOnlyCall('wait', { ms: 500 }), false);
+
+  // Independent sibling calls after a failure: page setup, read-only, different tab, and zero-side-effect orthogonal Docs calls.
+  const preCheckFail = { dialog: false, name: 'gdocs_format', tabId: 7, noSideEffects: true };
+  assert.equal(isIndependentAfterFailure(preCheckFail, 'gdocs_page_setup', { paper_size: 'Letter' }), true);
+  assert.equal(isIndependentAfterFailure(preCheckFail, 'gdocs_header', { header: 'Title' }), true);
+  assert.equal(isIndependentAfterFailure(preCheckFail, 'gdocs_read', {}), true);
+  assert.equal(isIndependentAfterFailure(preCheckFail, 'gdocs_rename', { title: 'Doc' }), true);
+  assert.equal(isIndependentAfterFailure(preCheckFail, 'gdocs_rename', { version_name: 'v1' }), false);
+  assert.equal(isIndependentAfterFailure(preCheckFail, 'gdocs_write', { text: 'hi' }), false);
+  assert.equal(isIndependentAfterFailure(preCheckFail, 'gdocs_write', { text: 'hi', tab_id: 9 }), true);
+  // After a mutated/undone failure, page_setup and reads still run, but cursor/content edits stay skipped.
+  const mutFail = { dialog: false, name: 'gdocs_table', tabId: 7, noSideEffects: false };
+  assert.equal(isIndependentAfterFailure(mutFail, 'gdocs_page_setup', {}), true);
+  assert.equal(isIndependentAfterFailure(mutFail, 'gdocs_header', { header: 'Title' }), false);
+  // A JS dialog freezes the tab: nothing runs.
+  assert.equal(isIndependentAfterFailure({ dialog: true, name: 'click', tabId: 7, noSideEffects: false }, 'gdocs_page_setup', {}), false);
+  assert.equal(isIndependentAfterFailure({ dialog: true, name: 'click', tabId: 7, noSideEffects: false }, 'gdocs_read', {}), false);
 });
 
 await test('expect: validates strictly and requires absent-to-present transitions', async () => {

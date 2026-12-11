@@ -6,7 +6,7 @@
 // occurrence), a horizontal line split the intro, and the table comment landed on the bullet.
 // The page functions are stubbed (there is no Docs here); the find bar is a counter.
 globalThis.chrome = { tabs: { get: async () => ({ id: 1, url: 'https://docs.google.com/document/d/abc123/edit' }) } };
-const { default: gdocs, matchPlaces, summarize, MATCH_KINDS, docOutline, cellLooks, planFormatEdits } = await import('../sites/gdocs.js');
+const { default: gdocs, matchPlaces, summarize, MATCH_KINDS, docOutline, cellLooks, planFormatEdits, autoDisambiguate } = await import('../sites/gdocs.js');
 
 const toc = (id, name, page) => `<p class="c2"><span class="c4"><a class="c7" href="#${id}">${name}</a></span><span class="c4"><a class="c7" href="#${id}">&nbsp;&nbsp;&nbsp;${page}</a></span></p>`;
 const EXPORT = ({ bookmark = 'intro', header = 'Feature Test Document' } = {}) => `<html><head><style type="text/css">.c1{font-weight:700}.c8{color:#1155cc;text-decoration:underline}</style></head>
@@ -315,33 +315,62 @@ window.runGdocsForensicsChecks = async () => {
     const r = await gdocs.exec('gdocs_read', { format: 'audit' }, h.api);
     return has(r.text, '=== Document structure & formatting ===', '=== Printed pages & pagination (PDF) ===', 'Share permissions and named version history');
   });
-  await check('gdocs_format: dry_run and multi-edit pre-check catch all ambiguities before mutating', async () => {
+  await check('gdocs_format: auto-disambiguates TOC/headings, dry_run reports all, and multi-edit applies valid edits partially', async () => {
     const html = EXPORT({ header: 'Draft' });
+    const tocOnlyHtml = `<html><body style="max-width:468pt;padding:72pt">${toc('h.4', 'Appendix Alpha', 3)}<h1 id="h.4"><span>Appendix Alpha</span></h1><p><span>Standalone body.</span></p></body></html>`;
+    // Appendix Alpha matches TOC + Heading 1 -> auto-skips TOC even for non-heading bold:true.
+    const pToc = planFormatEdits(tocOnlyHtml, [{ text: 'Appendix Alpha', bold: true }]);
+    // Section Two with style:"heading1" matches TOC + intro body + Heading 1 -> auto-picks Heading 1.
+    // Section Two with bold:true (non-heading style) still matches intro body + Heading 1 -> ambiguous.
     const p = planFormatEdits(html, [
-      { text: 'Section One', bold: true },
-      { text: 'Section Two', in: 'heading', bold: true },
-      { text: 'Section Three', bold: true },
+      { text: 'Section Two', style: 'heading1' },
+      { text: 'Section Two', bold: true },
+      { text: 'Section One', occurrence: 9, bold: true },
     ]);
     const h = harness({ html });
     const dry = await gdocs.exec('gdocs_format', {
       dry_run: true,
       edits: [
-        { text: 'Section One', bold: true },
-        { text: 'Section Two', in: 'heading', bold: true },
+        { text: 'Section Two', style: 'heading1' },
+        { text: 'Section Two', bold: true },
       ],
     }, h.api);
-    const fail = await fails(gdocs.exec('gdocs_format', {
+    // All-bad batch still throws with zero mutations.
+    const allBad = await fails(gdocs.exec('gdocs_format', {
       edits: [
-        { text: 'Section Two', in: 'heading', bold: true },
-        { text: 'Section One', bold: true },
-        { text: 'Section Three', bold: true },
+        { text: 'Section Two', bold: true },
+        { text: 'Section One', occurrence: 9, bold: true },
       ],
     }, h.api));
+    const keysBeforePartial = h.keys.length;
+    // Mixed valid + invalid batch applies the valid edit and skips only the invalid one.
+    const partial = await gdocs.exec('gdocs_format', {
+      edits: [
+        { text: 'Section Two', style: 'heading1' },
+        { text: 'Section One', occurrence: 9, bold: true },
+      ],
+    }, h.api);
     return both(
-      !p.ok && p.issues.length === 2 || { detail: JSON.stringify(p) },
-      has(dry.text, 'Dry run (nothing was changed): 1/2 ready, 1 need disambiguation/fixes', 'NEEDS FIX', 'READY: match 3 of 3'),
-      has(fail.err || '', 'Multi-edit format pre-check found 2 issues — nothing was changed', 'edits[1] ("Section One")', 'edits[2] ("Section Three")'),
-      h.keys.length === 0 || { detail: 'expected zero keys on dry_run/pre-check, got ' + h.keys.join(' ') },
+      pToc.items[0].ok && pToc.items[0].auto === 'skipped contents entry' || { detail: JSON.stringify(pToc.items[0]) },
+      p.items[0].ok && p.items[0].auto === 'preferred heading match' || { detail: JSON.stringify(p.items[0]) },
+      !p.items[1].ok && !p.items[2].ok || { detail: JSON.stringify(p.issues) },
+      has(dry.text, 'Dry run (nothing was changed): 1/2 ready, 1 need disambiguation/fixes', 'auto: preferred heading match', 'NEEDS FIX'),
+      has(allBad.err || '', 'Multi-edit format pre-check found 2 issues — nothing was changed', 'edits[0] ("Section Two")', 'edits[1] ("Section One")'),
+      keysBeforePartial === 0 || { detail: 'expected zero keys on dry_run/all-bad pre-check, got ' + h.keys.join(' ') },
+      has(partial.text, 'Applied 1/2 format edits (appliedCount=1); 1 skipped in pre-check', 'Skipped (did NOT run):', 'edits[1] ("Section One")'),
+    );
+  });
+  await check('summarize: preserves Comments & suggestions summary and tail cards when middle outline is truncated', async () => {
+    const filler = Array.from({ length: 40 }, (_, i) => `<p><span>Paragraph ${i + 1}: ${'lorem ipsum dolor sit amet '.repeat(8)}</span></p>`).join('');
+    const html = `<html><body style="max-width:468pt;padding:72pt">${filler}<div><p><a id="cmnt1">[a]</a><span>Please double-check this figure.</span></p></div></body></html>`;
+    const s = summarize(html, { title: 'Long Doc', threads: ['Add: "extra note"', 'Replace: "old" with "new"'] }, { max: 1800 });
+    return has(
+      s,
+      'Comments & suggestions: 1 unresolved comment thread in export; 2 pending suggestion cards visible on screen',
+      'middle truncated',
+      'Comments in the export (1, unresolved only):',
+      'Comment/suggestion cards on screen (2):',
+      'Add: "extra note"',
     );
   });
   return out.sort((a, b) => a.pass - b.pass);

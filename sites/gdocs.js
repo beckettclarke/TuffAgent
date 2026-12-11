@@ -958,9 +958,25 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
       tail.push('  (The paragraphs above come from the export, which shows the text without pending suggestions. Check suggested text in these cards, not in the paragraphs.)');
     }
   }
+  const suggCount = (st.threads || []).filter((t) => /\b(?:Add|Delete|Replace|Format):/.test(t)).length;
+  const cardCount = (st.threads || []).length;
+  const activityParts = [];
+  if (grouped.length) activityParts.push(`${grouped.length} unresolved comment thread${grouped.length === 1 ? '' : 's'} in export${comments.length > grouped.length ? ` (${comments.length} messages)` : ''}`);
+  if (suggCount) activityParts.push(`${suggCount} pending suggestion card${suggCount === 1 ? '' : 's'} visible on screen`);
+  else if (cardCount && !grouped.length) activityParts.push(`${cardCount} comment/suggestion card${cardCount === 1 ? '' : 's'} visible on screen`);
+  if (activityParts.length) head.push(`Comments & suggestions: ${activityParts.join('; ')}`);
   if (flags.length) head.push('Worth checking:', ...flags.map((f) => '  ! ' + f));
-  let out = head.join('\n') + '\n\n' + lines.join('\n') + tail.join('\n');
-  if (out.length > max) out = out.slice(0, max) + '\n… (truncated)';
+  const headText = head.join('\n');
+  const midText = lines.join('\n');
+  const tailText = tail.join('\n');
+  let out = headText + '\n\n' + midText + tailText;
+  if (out.length > max) {
+    const marker = '\n… (middle truncated; pass max_chars or offset for full outline)\n';
+    const avail = max - headText.length - 2 - tailText.length - marker.length;
+    out = avail >= 200
+      ? headText + '\n\n' + midText.slice(0, avail) + marker + tailText
+      : out.slice(0, max) + '\n… (truncated)';
+  }
   return out;
 }
 
@@ -972,21 +988,39 @@ const norm = (t) => String(t ?? '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ')
 export function docBlocks(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const blocks = [], tables = [];
-  const paras = (el) => { const ps = [...el.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li')]; return ps.length ? ps.map((p) => norm(p.textContent)) : [norm(el.textContent)]; };
+  const paras = (el) => { const ps = [...el.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li')]; return ps.length ? ps.map((p) => norm(textOf(p))) : [norm(textOf(el))]; };
   const walk = (el) => {
     for (const ch of el.children) {
       if (ch.tagName === 'TABLE') {
         const t = tables.length + 1, rows = [];
+        const active = new Map(); // 1-based visual col -> remaining rows covered by an earlier rowspan
         [...ch.querySelectorAll('tr')].filter((tr) => tr.closest('table') === ch).forEach((tr, r) => {
-          rows.push([...tr.children].map((td, c) => {
-            const cell = { paras: paras(td), span: (+td.getAttribute('colspan') || 1) * (+td.getAttribute('rowspan') || 1), nested: !!td.querySelector('table') };
+          let vc = 1;
+          const rowCells = [...tr.children].map((td, c) => {
+            while ((active.get(vc) || 0) > 0) vc++;
+            const colspan = +td.getAttribute('colspan') || 1;
+            const rowspan = +td.getAttribute('rowspan') || 1;
+            const vcol = vc;
+            if (rowspan > 1) {
+              for (let k = 0; k < colspan; k++) active.set(vc + k, rowspan);
+            }
+            vc += colspan;
+            const cell = { paras: paras(td), colspan, rowspan, span: colspan * rowspan, vcol, nested: !!td.querySelector('table') };
             cell.paras.forEach((text) => blocks.push({ text, table: t, r, c }));
             return cell;
-          }));
+          });
+          for (const [k, rem] of active) {
+            if (rem <= 1) active.delete(k); else active.set(k, rem - 1);
+          }
+          rows.push(rowCells);
         });
         tables.push(rows);
-      } else if (/^(P|H[1-6]|LI)$/.test(ch.tagName)) blocks.push({ text: norm(ch.textContent) });
-      else walk(ch);
+      } else if (/^(P|H[1-6]|LI)$/.test(ch.tagName)) blocks.push({ text: norm(textOf(ch)) });
+      else if (ch.tagName === 'DIV') {
+        // Comments are not in Docs' find order; skip them so cell occurrence counts stay accurate.
+        if (ch.querySelector('a[id^="cmnt"]:not([id^="cmnt_ref"])')) continue;
+        walk(ch);
+      } else walk(ch);
     }
   };
   walk(doc.body);
@@ -1020,7 +1054,7 @@ export function matchPlaces(html, q) {
       // Words around the match, when the block is more than the match itself.
       const a = Math.max(0, i - 18), b = Math.min(text.length, i + needle.length + 18);
       const ctx = text.length > needle.length + 6 ? `${a ? '…' : ''}${text.slice(a, b)}${b < text.length ? '…' : ''}` : '';
-      out.push({ n: out.length + 1, kind, label, ctx });
+      out.push({ n: out.length + 1, kind, label, ctx, exact: text.length === needle.length });
     }
   };
   for (const el of doc.body.children) {
@@ -1062,6 +1096,34 @@ export function normWhere(v) {
 
 const FORMAT_ATTRS = ['style', 'list', 'checked', 'bold', 'italic', 'underline', 'strikethrough', 'align', 'link', 'font', 'size', 'color', 'highlight', 'clear_formatting'];
 const hasFormatAttr = (e) => !!e && typeof e === 'object' && FORMAT_ATTRS.some((k) => e[k] != null && (k !== 'clear_formatting' || e[k] === true));
+const isHeadingStyle = (s) => /^(?:h(?:eading)?\s*[1-6]|title|subtitle)$/i.test(String(s || '').trim());
+
+// Resolve unambiguous formatting targets when neither occurrence nor in is given:
+// skip generated TOC entries, prefer headings/standalone paragraphs for heading styles,
+// and prefer list items for checklist toggles. Never guesses when genuinely ambiguous.
+export function autoDisambiguate(places, edit = {}) {
+  if (!Array.isArray(places) || places.length <= 1) return null;
+  const nonToc = places.filter((p) => p.kind !== 'contents');
+  if (nonToc.length === 1 && nonToc.length < places.length) {
+    return { place: nonToc[0], reason: 'skipped contents entry' };
+  }
+  const pool = nonToc.length ? nonToc : places;
+  if (isHeadingStyle(edit?.style)) {
+    const heads = pool.filter((p) => p.kind === 'heading');
+    if (heads.length === 1) return { place: heads[0], reason: 'preferred heading match' };
+    const exacts = pool.filter((p) => p.exact);
+    if (exacts.length === 1) return { place: exacts[0], reason: 'preferred standalone paragraph match' };
+  }
+  if (edit?.checked != null) {
+    const lists = pool.filter((p) => p.kind === 'list');
+    if (lists.length === 1) return { place: lists[0], reason: 'preferred list item match' };
+  }
+  if (edit?.list != null) {
+    const exacts = pool.filter((p) => p.exact);
+    if (exacts.length === 1) return { place: exacts[0], reason: 'preferred standalone paragraph match' };
+  }
+  return null;
+}
 
 // Pre-validate 1..N gdocs_format edits against the HTML export before mutating the document.
 export function planFormatEdits(html, edits) {
@@ -1101,8 +1163,13 @@ export function planFormatEdits(html, edits) {
         items.push({ index: i, text, ok: true, place: of[n - 1], total: places.length });
       }
     } else if (places.length > 1 && !named) {
-      const kinds = [...new Set(places.map((p) => p.kind))].join('", "');
-      recordErr(`matches in ${places.length} places (${placeList(places)}) — specify occurrence (1–${places.length}) or in ("${kinds}")`);
+      const auto = autoDisambiguate(places, e);
+      if (auto) {
+        items.push({ index: i, text, ok: true, place: auto.place, total: places.length, auto: auto.reason });
+      } else {
+        const kinds = [...new Set(places.map((p) => p.kind))].join('", "');
+        recordErr(`matches in ${places.length} places (${placeList(places)}) — specify occurrence (1–${places.length}) or in ("${kinds}")`);
+      }
     } else {
       const n = last ? places.length : Math.max(1, +e.occurrence || 1);
       if (n > places.length) {
@@ -1330,12 +1397,25 @@ export function cellLooks(html, t) {
 // Which way a merge went wrong, from the cell grids (docBlocks tables) before and after.
 export function mergeCheck(before, after, row, col, r2, c2) {
   const cells = (g) => (g || []).reduce((n, r) => n + r.length, 0);
-  const area = (r2 - row + 1) * (c2 - col + 1);
-  const got = after?.[row - 1]?.[col - 1];
+  const wantCols = c2 - col + 1, wantRows = r2 - row + 1;
+  const area = wantRows * wantCols;
   if (!after) return 'the table is gone';
-  if (cells(after) === cells(before)) return 'the table is unchanged';
-  if (got?.span === area && cells(after) === cells(before) - (area - 1)) return '';
-  return `the cell at r${row}c${col} now spans ${got?.span ?? '?'} cell${got?.span === 1 ? '' : 's'} (wanted ${area}) and the table went from ${cells(before)} to ${cells(after)} cells`;
+  const beforeCount = cells(before), afterCount = cells(after);
+  if (afterCount === beforeCount) return 'the table is unchanged';
+  const afterRow = after?.[row - 1] || [];
+  const got = afterRow.find((c) => c.vcol === col) || (afterRow.every((c) => c.vcol == null) ? afterRow[col - 1] : null);
+  const dimOk = got && got.span === area
+    && (got.colspan == null || got.colspan === wantCols)
+    && (got.rowspan == null || got.rowspan === wantRows);
+  if (dimOk && afterCount === beforeCount - (area - 1)) return '';
+  if (!got) {
+    const mergedCount = beforeCount - afterCount + 1;
+    const rowDesc = afterRow.length
+      ? `row ${row} now has ${afterRow.length} cell${afterRow.length === 1 ? '' : 's'} (${afterRow.map((c, idx) => `c${c.vcol ?? idx + 1} spans ${c.span}`).join(', ')})`
+      : `row ${row} is missing`;
+    return `r${row}c${col} was absorbed into another cell — ${rowDesc}, and the table went from ${beforeCount} to ${afterCount} cells (merged ${mergedCount} cells instead of ${area})`;
+  }
+  return `the cell at r${row}c${col} now spans ${got.span} cell${got.span === 1 ? '' : 's'} (wanted ${area}) and the table went from ${beforeCount} to ${afterCount} cells`;
 }
 
 // How to put the caret in a cell: find its own text (select it, so typing
@@ -1344,20 +1424,23 @@ export function mergeCheck(before, after, row, col, r2, c2) {
 export function cellRoute({ blocks, tables }, table, row, col) {
   const grid = tables[table - 1];
   if (!grid) throw new Error(`There is no table ${table} (the document has ${tables.length}). gdocs_read lists them.`);
-  const cell = grid[row - 1]?.[col - 1];
+  const rowCells = grid[row - 1];
+  const vIdx = rowCells ? rowCells.findIndex((x) => x.vcol === col) : -1;
+  const colIdx = vIdx >= 0 ? vIdx : (rowCells && rowCells.every((x) => x.vcol == null) ? col - 1 : -1);
+  const cell = colIdx >= 0 ? rowCells?.[colIdx] : null;
   if (!cell) throw new Error(`Table ${table} has no cell r${row} c${col} (it is ${grid.length}×${Math.max(0, ...grid.map((r) => r.length))}).`);
   if (cell.nested) throw new Error(`Cell r${row} c${col} of table ${table} holds a table; edit it with gdocs_select and type.`);
   const at = (r, c) => blocks.findIndex((b) => b.table === table && b.r === r && b.c === c);
   const usable = (c) => c.paras.length === 1 && c.paras[0].length >= 1 && c.paras[0].length <= 120;
   if (usable(cell)) {
-    const i = at(row - 1, col - 1);
+    const i = at(row - 1, colIdx);
     return { find: cell.paras[0], occurrence: occurrenceOf(blocks, cell.paras[0], i), tabs: 0, select: true };
   }
   if (cell.paras.some(Boolean)) throw new Error(`Cell r${row} c${col} of table ${table} has ${cell.paras.length} paragraphs or long text; replace its text with gdocs_write replace instead.`);
   // An empty cell: Tab from the nearest cell with findable text, in reading order.
   if (grid.some((r) => r.some((c) => c.span > 1))) throw new Error(`Table ${table} has merged cells, so its empty cell r${row} c${col} can't be reached by Tab. Click into it, then type.`);
   const flat = grid.flatMap((r, ri) => r.map((c, ci) => ({ c, ri, ci })));
-  const target = flat.findIndex((x) => x.ri === row - 1 && x.ci === col - 1);
+  const target = flat.findIndex((x) => x.ri === row - 1 && x.ci === colIdx);
   let best = null;
   flat.forEach((x, k) => { if (usable(x.c) && (!best || Math.abs(k - target) < Math.abs(best.k - target) || (Math.abs(k - target) === Math.abs(best.k - target) && k < best.k))) best = { ...x, k }; });
   if (!best) throw new Error(`Table ${table} has no cell with text to find it by. Click into cell r${row} c${col}, then type.`);
@@ -1421,15 +1504,15 @@ export function narrowEdit(oldText, newText, docText) {
   return pieces;
 }
 
-// Shift+ArrowRight presses from the start of cell c1 to the start of cell c2 in row
-// r1: inside a cell they move one character, so each cell passed costs its text
-// plus one. One press per cell selected only the first character of a filled
-// cell, and Merge cells was then not offered.
+// Shift+ArrowRight presses from the start of cell c1 to cell c2 in row r1:
+// inside cell c1 they move one character (text length + 1 crosses into c1+1);
+// once Docs enters cell-selection mode, each additional column is one press.
 export function cellSteps(grid, r1, c1, c2) {
+  if (c2 <= c1) return 0;
   const row = grid?.[r1 - 1] || [];
-  let steps = 0;
-  for (let c = c1; c < c2; c++) steps += (row[c - 1]?.paras || []).join('\n').length + 1;
-  return steps;
+  const cell = row.find((x) => x.vcol === c1) || (row.every((x) => x.vcol == null) ? row[c1 - 1] : null);
+  const firstLen = (cell?.paras || []).join('\n').length;
+  return firstLen + (c2 - c1);
 }
 const TABLE_COMMANDS = {
   insert_row_above: 'Insert row above', insert_row_below: 'Insert row below',
@@ -1590,7 +1673,7 @@ async function exportOrientation(api, id) {
 }
 // Export the doc and summarize it, once recent edits are saved.
 async function readDoc(api, id, opts = false) {
-  const { full = false, checks: wantChecks = true } = typeof opts === 'object' && opts ? opts : { full: !!opts };
+  const { full = false, checks: wantChecks = true, max = 16000 } = typeof opts === 'object' && opts ? opts : { full: !!opts };
   const st = await saved(api, id);
   const r = await exportDoc(api, id, 'html');
   if (!r?.body) throw new Error(`Could not export the document (${r?.err || 'no response'}).`);
@@ -1601,7 +1684,7 @@ async function readDoc(api, id, opts = false) {
     if (m?.body && !/^\s*</.test(m.body)) checks = markdownChecks(m.body);
     else mdErr = m?.err || 'unavailable';
   }
-  let text = summarize(r.body, st || {}, { full, checks });
+  let text = summarize(r.body, st || {}, { full, checks, max });
   if (mdErr) text = text.replace(/\n\n/, `\nNote: Markdown export failed (${mdErr}), so checklists may appear as • bullets below.\n\n`);
   return { text, st };
 }
@@ -1645,13 +1728,13 @@ async function select(api, id, text, n, cursor = 'select', opt = {}) {
   finding = true;
   try { return await selectMatch(api, id, text, n, cursor, opt); } finally { finding = false; }
 }
-async function selectMatch(api, id, text, n, cursor, { where = null, strict = false, map = true } = {}) {
+async function selectMatch(api, id, text, n, cursor, { where = null, strict = false, map = true, disambiguate = null } = {}) {
   const named = n != null && n !== '';
   // "last" (or -1): the last match, once the find bar says how many there are.
   const last = /^(last|-1)$/i.test(String(n ?? '').trim());
   n = last ? 1 : Math.max(1, +n || 1);
   const q = `"${clip(text, 60)}"`;
-  let places = null, unmapped = false;
+  let places = null, unmapped = false, autoNote = '';
   if (where) {
     // Asked for by kind ("the heading"): work out which match that is before touching the find bar.
     where = normWhere(where);
@@ -1741,8 +1824,14 @@ async function selectMatch(api, id, text, n, cursor, { where = null, strict = fa
       if (places && places.length !== c.total) places = null;
     }
     if (c.total > 1 && strict && !named && !where && places) {
-      await api.keys(id, 'Escape');
-      throw new Error(`${q} matches in ${c.total} places: ${placeList(places)}. Say which: occurrence (the number), or in ("${[...new Set(places.map((p) => p.kind))].join('", "')}").`);
+      const auto = disambiguate ? disambiguate(places) : null;
+      if (auto) {
+        n = auto.place.n;
+        autoNote = auto.reason;
+      } else {
+        await api.keys(id, 'Escape');
+        throw new Error(`${q} matches in ${c.total} places: ${placeList(places)}. Say which: occurrence (the number), or in ("${[...new Set(places.map((p) => p.kind))].join('", "')}").`);
+      }
     }
     // Docs starts searching from the current cursor position, not the top of the doc,
     // so step modularly from c.cur to the exact requested occurrence n.
@@ -1772,7 +1861,7 @@ async function selectMatch(api, id, text, n, cursor, { where = null, strict = fa
   if (!(c?.total > 0)) return 'match';
   const at = places?.[c.cur - 1];
   const rest = places ? places.filter((p) => p.n !== c.cur) : [];
-  return `match ${c.cur} of ${c.total}${at ? ` — ${placeText(at)}; the other${rest.length === 1 ? '' : 's'}: ${placeList(rest)}` : ''}`;
+  return `match ${c.cur} of ${c.total}${autoNote ? ` (auto: ${autoNote})` : ''}${at ? ` — ${placeText(at)}; the other${rest.length === 1 ? '' : 's'}: ${placeList(rest)}` : ''}`;
 }
 async function clickFound(api, id, p) {
   await api.mouseEv(id, 'mouseMoved', p.x, p.y, {});
@@ -2120,7 +2209,9 @@ async function run(name, a, api) {
       const fmt = String(a.format || (a.page != null ? 'pages' : 'outline')).toLowerCase();
       if (!['outline', 'text', 'html', 'pages', 'audit'].includes(fmt)) throw new Error('gdocs_read format must be outline, text, html, pages, or audit.');
       if (fmt === 'audit') {
-        const { text: outlineText, st } = await readDoc(api, id, { full: !!a.full });
+        const maxC = a.max_chars != null ? Math.max(200, Math.min(+a.max_chars, 100000)) : 28000;
+        const off = Math.max(0, Math.floor(+a.offset || 0));
+        await saved(api, id);
         const h = await exportDoc(api, id, 'html');
         const outline = h?.body && typeof DOMParser !== 'undefined' ? docOutline(h.body) : { heads: [], contents: [] };
         let pagesText = '';
@@ -2130,9 +2221,9 @@ async function run(name, a, api) {
         } catch (e) {
           pagesText = `(PDF page check unavailable: ${e.message})`;
         }
+        const outlineBudget = !off ? Math.max(4000, maxC - pagesText.length - 400) : 100000;
+        const { text: outlineText, st } = await readDoc(api, id, { full: !!a.full, max: outlineBudget });
         const combined = `=== Document structure & formatting ===\n${outlineText}\n\n=== Printed pages & pagination (PDF) ===\n${pagesText}\n\nNote: Share permissions and named version history are not in the export; check Share / Version history directly if required.`;
-        const maxC = a.max_chars != null ? Math.max(200, Math.min(+a.max_chars, 100000)) : 24000;
-        const off = Math.max(0, Math.floor(+a.offset || 0));
         const sliced = !off && combined.length <= maxC ? combined : combined.slice(off, off + maxC) + (off + maxC < combined.length ? `\n… (${combined.length - (off + maxC)} more chars)` : '');
         return { text: sliced, label: `Audit “${clip(st?.title || 'document', 34)}”` };
       }
@@ -2667,7 +2758,7 @@ async function run(name, a, api) {
         const r = await exportDoc(api, id, 'html', 2);
         if (!r?.body || typeof DOMParser === 'undefined') throw new Error(`gdocs_format dry_run could not export the document (${r?.err || 'unavailable'}). Nothing was changed.`);
         const plan = planFormatEdits(r.body, list);
-        const rows = plan.items.map((it, i) => `${i + 1}. "${clip(it.text, 34)}" — ${it.ok ? (it.status || `READY: match ${it.place.n} of ${it.total} (${placeText(it.place)})`) : `NEEDS FIX: ${it.err}`}`);
+        const rows = plan.items.map((it, i) => `${i + 1}. "${clip(it.text, 34)}" — ${it.ok ? (it.status || `READY: match ${it.place.n} of ${it.total} (${placeText(it.place)})${it.auto ? ` [auto: ${it.auto}]` : ''}`) : `NEEDS FIX: ${it.err}`}`);
         const ready = plan.items.filter((x) => x.ok).length;
         return {
           text: `Dry run (nothing was changed): ${ready}/${list.length} ready${plan.issues.length ? `, ${plan.issues.length} need disambiguation/fixes` : ''}.\n${rows.join('\n')}`,
@@ -2684,31 +2775,50 @@ async function run(name, a, api) {
             throw new Error(`gdocs_format edits[${i}] needs text and at least one format attribute. Nothing was changed.`);
           }
         }
-        // Pre-validate all N targets against one HTML export before applying edit 1,
-        // so ambiguous or out-of-range occurrences fail together with zero mutations.
+        // Pre-validate all N targets against one HTML export: apply valid edits and report any
+        // invalid ones instead of discarding the whole batch when 1 of N has a bad target.
+        // If 0 edits are valid, fail cleanly with zero mutations.
+        let plan = null;
+        const skippedPre = [];
         if (typeof DOMParser !== 'undefined') {
           const st = await saved(api, id, 25);
           const r = await exportDoc(api, id, 'html', 2).catch(() => null);
           if (r?.body) {
             const hasSuggestions = !!st?.threads?.some((t) => /\b(?:Add|Delete|Replace|Format):/.test(t));
-            const plan = planFormatEdits(r.body, a.edits);
-            const blocking = plan.issues.filter((x) => !(hasSuggestions && x.missing));
-            if (blocking.length) {
-              const lines = blocking.map((x) => `  - edits[${x.index}] ("${clip(x.text, 34)}"): ${x.err}`);
-              throw new Error(`Multi-edit format pre-check found ${blocking.length} issue${blocking.length === 1 ? '' : 's'} — nothing was changed:\n${lines.join('\n')}\nFix occurrence / in / text and retry.`);
+            plan = planFormatEdits(r.body, a.edits);
+            for (const x of plan.issues) {
+              if (!(hasSuggestions && x.missing)) skippedPre.push(x);
+            }
+            if (skippedPre.length === a.edits.length) {
+              const lines = skippedPre.map((x) => `  - edits[${x.index}] ("${clip(x.text, 34)}"): ${x.err}`);
+              throw new Error(`Multi-edit format pre-check found ${skippedPre.length} issue${skippedPre.length === 1 ? '' : 's'} — nothing was changed:\n${lines.join('\n')}\nFix occurrence / in / text and retry.`);
             }
           }
         }
+        const skipSet = new Set(skippedPre.map((x) => x.index));
         const applied = [];
         for (let i = 0; i < a.edits.length; i++) {
+          if (skipSet.has(i)) continue;
+          const planned = plan?.items?.[i];
+          const editArgs = planned?.auto && planned?.place
+            ? { ...a.edits[i], occurrence: planned.place.n, tab_id: id }
+            : { ...a.edits[i], tab_id: id };
           try {
-            const r = await run('gdocs_format', { ...a.edits[i], tab_id: id }, api);
-            applied.push(`${i + 1}. ${r.text}`);
+            const r = await run('gdocs_format', editArgs, api);
+            applied.push(`${i + 1}. ${r.text}${planned?.auto ? ` (auto: ${planned.auto})` : ''}`);
           } catch (err) {
-            const rem = a.edits.slice(i + 1).map((x, k) => `${i + 2 + k}. "${clip(x.text, 24)}"`).slice(0, 6);
-            const remNote = rem.length ? ` Unapplied after this: ${rem.join(', ')}${a.edits.length - (i + 1) > 6 ? ` (+${a.edits.length - (i + 1) - 6} more)` : ''}.` : '';
-            throw new Error(`Multi-edit format stopped at edit ${i + 1} of ${a.edits.length} ("${clip(a.edits[i].text, 30)}"): ${err.message} appliedCount=${applied.length}.${remNote}`);
+            const rem = a.edits.slice(i + 1).map((x, k) => (!skipSet.has(i + 1 + k) ? `${i + 2 + k}. "${clip(x.text, 24)}"` : null)).filter(Boolean).slice(0, 6);
+            const remNote = rem.length ? ` Unapplied after this: ${rem.join(', ')}.` : '';
+            const skipNote = skippedPre.length ? ` Skipped in pre-check: ${skippedPre.map((x) => `edits[${x.index}] ("${clip(x.text, 24)}"): ${x.err}`).join('; ')}.` : '';
+            throw new Error(`Multi-edit format stopped at edit ${i + 1} of ${a.edits.length} ("${clip(a.edits[i].text, 30)}"): ${err.message} appliedCount=${applied.length}.${remNote}${skipNote}`);
           }
+        }
+        if (skippedPre.length) {
+          const skipLines = skippedPre.map((x) => `  - edits[${x.index}] ("${clip(x.text, 34)}"): ${x.err}`);
+          return attachExpect({
+            text: `Applied ${applied.length}/${a.edits.length} format edits (appliedCount=${applied.length}); ${skippedPre.length} skipped in pre-check (fix and re-issue only the skipped item${skippedPre.length === 1 ? '' : 's'}):\n${applied.slice(0, 20).join('\n')}${applied.length > 20 ? `\n… (${applied.length - 20} more)` : ''}\nSkipped (did NOT run):\n${skipLines.join('\n')}`,
+            label: `Formatted ${applied.length}/${a.edits.length} (${skippedPre.length} skipped)`,
+          });
         }
         return attachExpect({
           text: `Applied ${applied.length}/${a.edits.length} format edits (appliedCount=${applied.length}):\n${applied.slice(0, 20).join('\n')}${applied.length > 20 ? `\n… (${applied.length - 20} more)` : ''}`,
@@ -2719,7 +2829,7 @@ async function run(name, a, api) {
         throw new Error('Refused whole-document gdocs_format: the whole document is selected (from Meta+a/Control+a), which would overwrite mixed fonts, sizes, and styles across every paragraph. Target specific matches with gdocs_format(text:"…") or edits:[...], use clear_formatting:true on a match, or pass whole_document:true if you genuinely want to overwrite every run in the entire document. Nothing was changed.');
       }
       const done = [];
-      if (a.text) done.push(`selected “${clip(a.text, 30)}” (${await select(api, id, a.text, a.occurrence, 'select', { strict: true, where: a.in })})`);
+      if (a.text) done.push(`selected “${clip(a.text, 30)}” (${await select(api, id, a.text, a.occurrence, 'select', { strict: true, where: a.in, disambiguate: (places) => autoDisambiguate(places, a) })})`);
       else {
         if (api.agent?.gdocsSelectAllTab === id) api.agent.gdocsSelectAllTab = null;
         await focusDoc(api, id);
@@ -3097,16 +3207,19 @@ async function run(name, a, api) {
       const maxCols = Math.max(0, ...before.map((r) => r.length));
 
       // Helper to select a rectangular cell range starting at (r1, c1) through (r2, c2).
-      const selectRange = async (r1, c1, r2, c2) => {
+      // When goTo selected the anchor cell's text (route.select), the selection already ends
+      // at the end of (r1, c1), so Shift+ArrowRight*(c2-c1) crosses directly into (r1, c1+1)
+      // without pressing ArrowLeft (which can step back into c1-1 if selection collapsed).
+      // fromStart:true falls back to stepping across the first cell's characters first.
+      const selectRange = async (r1, c1, r2, c2, { fromStart = false } = {}) => {
         const route = await goTo(model, r1, c1);
-        // goTo selects a cell's text; collapse to its start. (A cell reached by Tab
-        // has only a caret, and ArrowLeft there would step back into the cell before.)
-        if (route.select) await api.keys(id, 'ArrowLeft');
         const dr = Math.max(0, r2 - r1);
-        const steps = cellSteps(model.tables[t - 1], r1, c1, c2);
+        const dc = Math.max(0, c2 - c1);
+        const steps = fromStart ? cellSteps(model.tables[t - 1], r1, c1, c2) : dc;
         if (steps) await api.keys(id, `Shift+ArrowRight${steps > 1 ? `*${steps}` : ''}`);
         if (dr) await api.keys(id, `Shift+ArrowDown${dr > 1 ? `*${dr}` : ''}`);
         await sleep(120);
+        return route;
       };
 
       if (action === 'merge' || action === 'unmerge') {
@@ -3115,31 +3228,76 @@ async function run(name, a, api) {
         if (action === 'merge' && r2 === row && c2 === col) {
           throw new Error('merge needs end_row and/or end_col defining at least 2 cells. Nothing was changed.');
         }
-        if (action === 'merge') await selectRange(row, col, r2, c2);
-        else { cellRoute(model, t, row, col); await goTo(model, row, col); }
         const cmd = action === 'merge' ? 'Merge cells' : 'Unmerge cells';
-        await run('gdocs_command', { query: cmd, pick: cmd, quiet: true }, api);
-        markEdited(api);
-        // Checked in the export. Cell selection by Shift+Arrow is not something this tool can
-        // see; a format that went through it in 1.25.0 bolded the whole table.
-        await saved(api, id);
-        const now = (await exported().catch(() => null))?.tables?.[t - 1];
-        let check = '';
-        if (action === 'merge' && now !== undefined) {
-          const bad = mergeCheck(before, now, row, col, r2, c2);
+        const runTableCmd = async () => {
+          try {
+            await run('gdocs_command', { query: cmd, pick: cmd, quiet: true }, api);
+          } catch (cmdErr) {
+            try {
+              await api.exec('menu', { path: ['Format', 'Table', cmd], tab_id: id });
+            } catch {
+              throw cmdErr;
+            }
+          }
+        };
+        if (action === 'merge') {
+          let route = await selectRange(row, col, r2, c2);
+          let cmdErr = null;
+          try { await runTableCmd(); }
+          catch (e) { cmdErr = e; }
+          if (cmdErr && route.select && c2 > col) {
+            // Find may have left a caret at the start of (row, col) instead of selecting its text.
+            await selectRange(row, col, r2, c2, { fromStart: true });
+            await runTableCmd();
+            cmdErr = null;
+          }
+          if (cmdErr) throw cmdErr;
+          markEdited(api);
+          await saved(api, id);
+          let now = (await exported().catch(() => null))?.tables?.[t - 1];
+          if (now === undefined) {
+            return {
+              text: `${cmd} on table ${t} (r${row}c${col}..r${r2}c${c2}); outcome not verified (export unavailable — left in place, gdocs_read to check).`,
+              label: `${cmd} (table ${t})`,
+            };
+          }
+          let bad = mergeCheck(before, now, row, col, r2, c2);
+          if (bad === 'the table is unchanged' && route.select && c2 > col) {
+            await selectRange(row, col, r2, c2, { fromStart: true });
+            await runTableCmd();
+            markEdited(api);
+            await saved(api, id);
+            now = (await exported().catch(() => null))?.tables?.[t - 1];
+            bad = now !== undefined ? mergeCheck(before, now, row, col, r2, c2) : '';
+          }
           if (bad) {
             const changed = bad !== 'the table is unchanged';
             if (changed) { await focusDoc(api, id); await api.keys(id, `${M}+z`); }
-            throw new Error(`${cmd} on table ${t} r${row}c${col}..r${r2}c${c2} did not merge that range: ${bad}.${changed ? ` Undone (${M}+Z); gdocs_read to check.` : ''}`);
+            throw new Error(`${cmd} on table ${t} r${row}c${col}..r${r2}c${c2} did not merge that range: ${bad}.${changed ? ` Undone (${M}+Z); gdocs_read to check.` : ''} If merge fails on this table again, delete and rewrite it via gdocs_table(action:"delete_table") + gdocs_write with HTML colspan/rowspan.`);
           }
-          check = '; checked in the export';
-        } else if (now) {
-          const span = (g) => g?.[row - 1]?.[col - 1]?.span ?? 1;
-          if (span(now) >= span(before) && span(before) > 1) throw new Error(`Unmerge cells ran, but r${row}c${col} of table ${t} still spans ${span(now)} cells.`);
+          return {
+            text: `${cmd} on table ${t} (r${row}c${col}..r${r2}c${c2}); checked in the export.`,
+            label: `${cmd} (table ${t})`,
+          };
+        }
+        cellRoute(model, t, row, col);
+        await goTo(model, row, col);
+        await runTableCmd();
+        markEdited(api);
+        await saved(api, id);
+        const now = (await exported().catch(() => null))?.tables?.[t - 1];
+        let check = '';
+        if (now) {
+          const spanOf = (g) => {
+            const rr = g?.[row - 1] || [];
+            const cell = rr.find((c) => c.vcol === col) || (rr.every((c) => c.vcol == null) ? rr[col - 1] : null);
+            return cell?.span ?? 1;
+          };
+          if (spanOf(now) >= spanOf(before) && spanOf(before) > 1) throw new Error(`Unmerge cells ran, but r${row}c${col} of table ${t} still spans ${spanOf(now)} cells.`);
           check = '; checked in the export';
         }
         return {
-          text: `${cmd} on table ${t} (${action === 'merge' ? `r${row}c${col}..r${r2}c${c2}` : `r${row}c${col}`})${check}.`,
+          text: `${cmd} on table ${t} (r${row}c${col})${check}.`,
           label: `${cmd} (table ${t})`,
         };
       }

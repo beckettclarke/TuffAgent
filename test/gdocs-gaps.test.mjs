@@ -82,12 +82,28 @@ test('menu search: an item is its label with or without a shortcut, not a longer
   assert.equal(commandMeasure('hr', '<hr style="page-break-before:always"><hr>'), 1);
 });
 
-test('merge check: the right range, the whole table, and nothing at all', () => {
-  const cell = (span = 1) => ({ paras: ['x'], span });
+test('merge check: the right range, the whole table, absorbed cell, visual columns, and nothing at all', () => {
+  const cell = (span = 1, extra = {}) => ({ paras: ['x'], span, ...extra });
   const before = [[cell(), cell(), cell()], [cell(), cell(), cell()]];
   assert.equal(mergeCheck(before, [[cell(2), cell()], [cell(), cell(), cell()]], 1, 1, 1, 2), '');
   assert.match(mergeCheck(before, [[cell(6)]], 1, 1, 1, 2), /spans 6 cells \(wanted 2\) and the table went from 6 to 1 cells/);
   assert.equal(mergeCheck(before, before, 1, 1, 1, 2), 'the table is unchanged');
+  // When all 3 cells in row 2 merge (12→10 style bug), r2c2 is absorbed: report actual row instead of "spans ?".
+  const fourByThree = Array.from({ length: 4 }, () => [cell(1, { vcol: 1, colspan: 1, rowspan: 1 }), cell(1, { vcol: 2, colspan: 1, rowspan: 1 }), cell(1, { vcol: 3, colspan: 1, rowspan: 1 })]);
+  const mergedRow4 = [...fourByThree.slice(0, 3), [cell(3, { vcol: 1, colspan: 3, rowspan: 1 })]];
+  const msg = mergeCheck(fourByThree, mergedRow4, 4, 2, 4, 3);
+  assert.doesNotMatch(msg, /spans \?/);
+  assert.match(msg, /r4c2 was absorbed into another cell.*row 4 now has 1 cell \(c1 spans 3\).*12 to 10 cells \(merged 3 cells instead of 2\)/);
+  // Visual column lookup succeeds even when an earlier column has a rowspan.
+  const withRowspanBefore = [
+    [cell(2, { vcol: 1, colspan: 1, rowspan: 2 }), cell(1, { vcol: 2, colspan: 1, rowspan: 1 }), cell(1, { vcol: 3, colspan: 1, rowspan: 1 })],
+    [cell(1, { vcol: 2, colspan: 1, rowspan: 1 }), cell(1, { vcol: 3, colspan: 1, rowspan: 1 })],
+  ];
+  const withRowspanAfter = [
+    withRowspanBefore[0],
+    [cell(2, { vcol: 2, colspan: 2, rowspan: 1 })],
+  ];
+  assert.equal(mergeCheck(withRowspanBefore, withRowspanAfter, 2, 2, 2, 3), '');
 });
 
 // The pack's api with page functions stubbed by name, and a find bar that is a counter.

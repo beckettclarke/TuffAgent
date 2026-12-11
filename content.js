@@ -3910,6 +3910,7 @@
     const words = want.split(' ');
     const cands = [];
     const popupNames = [];
+    const menubarNames = [];
     for (const el of elements(document.body || document.documentElement)) {
       const role = roleOf(el);
       const pointerItem = !roles && !role && el.closest('[role=menu],[role=listbox]') && isInteractive(el, role);
@@ -3921,6 +3922,7 @@
       const name = norm(stripped || raw);
       const popup = !!el.closest('[role=menu],[role=listbox],[role=dialog],[role=tree]');
       if (popup && name && popupNames.length < 40 && !popupNames.includes(raw)) popupNames.push(raw);
+      if (!popup && el.closest('[role=menubar], #docs-menubar') && name && menubarNames.length < 25 && !menubarNames.includes(raw)) menubarNames.push(raw);
       if (!name && !tooltip) continue;
       const exact = labelKey(raw) === want || (stripped && labelKey(stripped) === want) || (tooltip && labelKey(tooltip) === want);
       const hay = name || norm(tooltip);
@@ -3931,7 +3933,14 @@
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') s -= 50;
       cands.push({ el, s, exact, raw });
     }
-    const listing = () => (popupNames.length ? ` Open menu has: ${popupNames.join(' | ')}` : '');
+    const listing = () => {
+      const parts = [];
+      if (popupNames.length) parts.push(`Open menu has: ${popupNames.join(' | ')}`);
+      if (menubarNames.length && (!popupNames.length || menubarNames.some((m) => !popupNames.includes(m)))) {
+        parts.push(`Menubar has: ${menubarNames.join(' | ')}`);
+      }
+      return parts.length ? ' ' + parts.join('. ') : '';
+    };
     const top = (list) => list.reduce((b, c) => (!b || c.s >= b.s ? c : b), null); // ties: later in the DOM (popups render last)
     let best = null, note = '';
     if (!strict) best = top(cands);

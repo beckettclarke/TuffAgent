@@ -15,7 +15,7 @@ import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
 import { sortModels, SORTS } from './modelsort.js';
 import { probeEndpoint, OLLAMA_NOTE } from './endpoint.js';
 import { StallWatch, isSelectionKeys } from './stall.js';
-import { isReadOnlyCall } from './guard.js';
+import { isIndependentAfterFailure } from './guard.js';
 import { callKind, verifyRound, verifyStart } from './converge.js';
 import { validateFile, activeFiles, filesBlock, fileSummary, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from './context.js';
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from './outputs.js';
@@ -1719,7 +1719,7 @@ async function run({ resume = false } = {}) {
       let waitingForUser = null;
       // The calls in one response are a plan; once one fails, the rest act on a
       // page that isn't what the model expected (typing into the wrong place).
-      let chain = Promise.resolve(), group = null, started = 0, failed = null, failedDialog = false, cutOff = false, acting = 0;
+      let chain = Promise.resolve(), group = null, started = 0, failed = null, failedInfo = null, skippedCount = 0, cutOff = false, acting = 0;
       const parses = (tc) => { try { JSON.parse(tc.function.arguments?.trim() || '{}'); return true; } catch { return false; } };
       const pump = (final) => {
         while (started < calls.length && calls[started] && (final || parses(calls[started]))) {
@@ -1744,7 +1744,8 @@ async function run({ resume = false } = {}) {
         }
         const args = parseArgs(tc.function.arguments);
         const [normName, normArgs] = normalize(name, args || {});
-        if (failed && (failedDialog || !isReadOnlyCall(normName, normArgs))) {
+        if (failed && !isIndependentAfterFailure(failedInfo, normName, normArgs)) {
+          skippedCount++;
           results[k] = { role: 'tool', tool_call_id: tc.id, content: `Skipped (${name} did NOT run): ${failed}. Re-issue this call if it is still needed.`, _label: 'Skipped', _ok: false };
           sv.done(false, { label: 'Skipped' });
           return;
@@ -1775,8 +1776,13 @@ async function run({ resume = false } = {}) {
           // frozen until it is answered, so the rest of the plan waits too.
           const dialog = e.code === 'DIALOG_OPEN' && !signal.aborted;
           ok = dialog;
-          if (dialog) failedDialog = true;
-          if (!failed || dialog) failed = dialog ? 'a page dialog opened earlier in this response' : `${name} failed earlier in this response`;
+          const noSideEffects = !dialog && e.code !== 'DOCS_FAILURE_CIRCUIT' && (e.noSideEffects === true || /Nothing was changed\b/i.test(e.message || ''));
+          if (!failed || dialog) {
+            failed = dialog ? 'a page dialog opened earlier in this response' : `${name} failed earlier in this response`;
+            failedInfo = { dialog, name: normName, tabId: normArgs?.tab_id ?? null, noSideEffects };
+          } else if (failedInfo && !noSideEffects) {
+            failedInfo.noSideEffects = false;
+          }
           content = signal.aborted ? 'Cancelled: the user stopped the agent.' : dialog ? e.message : `Error: ${e.message}`;
           label = signal.aborted ? 'Cancelled' : dialog ? `${stepLabel(name, args || {})} — page opened a ${e.dialog?.type === 'beforeunload' ? 'leave-page' : e.dialog?.type || ''} dialog` : `${stepLabel(name, args || {})} — failed`;
           image = e.image; imageText = e.imageText; metrics = e.metrics; preview = e.preview;
@@ -2054,6 +2060,12 @@ async function run({ resume = false } = {}) {
       calls.length = msg.tool_calls?.length || 0;
       pump(true);
       await chain;
+      if (skippedCount > 0 && results.length) {
+        const skippedNames = calls.map((tc, k) => (results[k]?._label === 'Skipped' ? tc.function.name : null)).filter(Boolean);
+        if (skippedNames.length) {
+          results[results.length - 1].content += `\n\nNote: ${skippedNames.length} call${skippedNames.length === 1 ? '' : 's'} skipped in this response (${skippedNames.join(', ')}) — re-issue any that are still needed.`;
+        }
+      }
       const resultText = results.filter(Boolean).map((r) => r.content).join('\n');
       const mainHeadings = [...resultText.matchAll(/\] h[12] "([^"]+)"/g)].map((m) => m[1]);
       const headings = headingsIn(resultText);
