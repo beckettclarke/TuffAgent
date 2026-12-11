@@ -1,5 +1,6 @@
 // Pure visual-context, coordinate-safety and reasoning helpers.
 import { classifyPrompt, autoEffort, applyInterruptedEffortFloor } from './reasoning.js';
+import { readStub } from './context.js';
 
 export class ViewRegistry {
   constructor(limit = 8) {
@@ -40,6 +41,27 @@ export function sameView(a, b) {
     if (a.origin && (!sameNumber(a.origin.x || 0, b.origin.x || 0) || !sameNumber(a.origin.y || 0, b.origin.y || 0))) return false;
   }
   return sameNumber(a.scroll?.x, b.scroll?.x) && sameNumber(a.scroll?.y, b.scroll?.y);
+}
+// Everything sameView checks except the layout fingerprint: the same page,
+// document, viewport, scroll and crop, with something laid out differently.
+export function sameViewExceptLayout(a, b) {
+  return !!a && !!b && sameView({ ...a, layout: undefined }, { ...b, layout: undefined });
+}
+
+// A STALE_VIEW refusal can still let the input through when the only thing
+// that moved is the layout fingerprint (any control in view shifting by 8 px,
+// a caret, a comment card re-rendering) and the pixels around every target are
+// unchanged in a fresh capture. Five refusals in Docs 1.24.0 and 1.25.0; in
+// three of them the model sent the same coordinates again on the fresh view and
+// the click worked. Fails closed: a crop, another page, document, viewport,
+// scroll or image size, no pixel evidence, or any pixel change refuses.
+// e: the coordinateView error; fresh: the new capture's view; pixel: the
+// comparison of the old view's image with it around the targets.
+export function staleButUnchanged(e, fresh, pixel) {
+  const old = e?.view;
+  return e?.code === 'STALE_VIEW' && e.layoutOnly === true && !!old && !old.origin && !!fresh && !fresh.origin
+    && sameViewExceptLayout(old, fresh) && old.width === fresh.width && old.height === fresh.height
+    && pixel?.changed === false;
 }
 
 export function visualError(code, message) {
@@ -117,7 +139,11 @@ export function coordinateView(registry, { tabId, view_id, space = 'css', meta }
   if (view_id != null) {
     const view = registry.get(tabId, view_id);
     if (!view) throw visualError('NO_VIEW', `View ${view_id} is unknown or no longer retained. Measure a fresh screenshot.`);
-    if (!meta || !sameView(view, { ...meta, tabId })) throw visualError('STALE_VIEW', `View ${view_id} belongs to an earlier navigation, viewport, scroll or layout. Re-measure using a fresh view_id.`);
+    if (!meta || !sameView(view, { ...meta, tabId })) {
+      // view and layoutOnly let the caller check the pixels before refusing (staleButUnchanged).
+      throw Object.assign(visualError('STALE_VIEW', `View ${view_id} belongs to an earlier navigation, viewport, scroll or layout. Re-measure using a fresh view_id.`),
+        { view, layoutOnly: !!meta && sameViewExceptLayout(view, { ...meta, tabId }) });
+    }
     return view;
   }
   if (space === 'image') throw visualError('NO_VIEW', 'Image-space coordinates require the positive view_id of the screenshot being measured.');
@@ -129,8 +155,15 @@ export function coordinateView(registry, { tabId, view_id, space = 'css', meta }
   return registry.latest(tabId, meta);
 }
 
-export function mapPoint(point, view, space = 'css', meta) {
-  if (!point || !Number.isFinite(+point.x) || !Number.isFinite(+point.y)) throw visualError('INVALID_ARGUMENT', 'A coordinate needs finite numeric x and y values.');
+// names: what the caller's arguments are called (start_x/start_y, to_x/to_y), so
+// a refusal says which half is missing. "A coordinate needs finite numeric x and
+// y values" was sent back four times running for a drag whose fault was a to_y
+// with no to_x: nothing in it said which coordinate, or what had arrived.
+export function mapPoint(point, view, space = 'css', meta, names = ['x', 'y']) {
+  if (!point || !Number.isFinite(+point.x) || !Number.isFinite(+point.y) || point.x == null || point.y == null) {
+    const got = (v) => (v == null ? 'missing' : JSON.stringify(v));
+    throw visualError('INVALID_ARGUMENT', `A coordinate needs finite numeric x and y values: ${names[0]} is ${got(point?.x)}, ${names[1]} is ${got(point?.y)}. Pass both, or neither when aiming by ref or target. No input was sent.`);
+  }
   let x = +point.x, y = +point.y;
   if (space === 'image') {
     if (!view) throw visualError('NO_VIEW', 'Image-space coordinates need a retained view.');
@@ -187,11 +220,20 @@ export function initialTurnMessages(text, context, initial) {
   }];
 }
 
-export function admitImages(items, previous = null) {
+// vision: false for a model the catalog says takes no images. A coordinate click or
+// drag still comes back with a capture; sent on, the provider refuses the whole request
+// (and every one after it, while the image is in history), so only its text goes.
+export function admitImages(items, previous = null, { vision = true } = {}) {
   const admitted = [], notes = [];
   for (const item of items) {
+    const caption = item.text || `View ${item.view_id || ''}`.trim();
+    if (!vision) {
+      notes.push(`${caption}\nImage not sent: this model takes no image input. Work from the page text and refs.`);
+      if (item.url) previous = item.url;
+      continue;
+    }
     if (item.url && item.url === previous) {
-      notes.push(`${item.text || `View ${item.view_id || ''}`.trim()}\nImage omitted: byte-identical to the immediately preceding model image. Capture metadata is retained above.`);
+      notes.push(`${caption}\nImage omitted: byte-identical to the immediately preceding model image. Capture metadata is retained above.`);
       continue;
     }
     admitted.push(item);
@@ -280,7 +322,8 @@ export function fitEffort(want, { efforts, mandatory } = {}) {
 // changed, and whenever the last full one is about to fall behind the point
 // where old tool results are cut to 300 characters (floor, from the panel), so
 // a delta never points at text the model can no longer see.
-export const DELTA = { every: 20, churn: 0.65, minLines: 12 };
+export const DELTA = { every: 20, churn: 0.65, minLines: 12, maxAdded: 20 };
+const POPUP_LINE = /^\s*\[(?:f\d+)?e\d+\]\s+(?:dialog|alertdialog|menu|menuitem|menuitemcheckbox|menuitemradio|listbox|option|tooltip|alert|status)\b|\b(?:dialog|popup|modal|menu)\b/i;
 const offless = (l) => l.replace(/ ·off\b/g, '');
 // Google Docs moves its #heading= fragment with the caret; the page is the same.
 export function viewPageUrl(url) {
@@ -319,10 +362,17 @@ export class SnapshotDeltas {
         base.views++;
         const goneRefs = [...left].filter(([, n]) => n > 0).map(([l]) => l.match(/^\s*\[((?:f\d+)?e\d+)\]/)?.[1]).filter(Boolean);
         const gone = [...left.values()].reduce((a, n) => a + n, 0);
+        // Put newly opened popup/dialog/menu controls first, then cap added lines.
+        const maxAdded = this.L.maxAdded ?? DELTA.maxAdded;
+        const popup = [], rest = [];
+        for (const l of added) (POPUP_LINE.test(l) ? popup : rest).push(l);
+        const ordered = [...popup, ...rest];
+        const shown = ordered.length > maxAdded ? ordered.slice(0, maxAdded) : ordered;
+        const omitted = ordered.length - shown.length;
         const note = `[view #${id}: ${same} line${same === 1 ? '' : 's'} unchanged since view #${base.id}, not repeated` +
           (gone ? `; ${gone} gone${goneRefs.length ? ` (${goneRefs.slice(0, 30).join(', ')}${goneRefs.length > 30 ? ', …' : ''})` : ''}` : '') +
           `${added.length ? '; new or changed lines follow' : '; nothing new'}]`;
-        return [...header, note, ...added].join('\n');
+        return [...header, note, ...shown, ...(omitted ? [`… (${omitted} more new/changed line${omitted === 1 ? '' : 's'} omitted)`] : [])].join('\n');
       }
     }
     this.bases.set(key, { id, body, ordinal, views: 0 });
@@ -376,7 +426,12 @@ export function summarizeRun(events = []) {
 // evicted in coarse batches so earlier messages stay byte-identical between
 // rounds and provider prompt caches keep hitting.
 const KEEP_FULL = [12, 6, 2, 1], FULL_STEP = [20, 10, 5, 1];
-const KEEP_MID = [60, 25, 10, 4], MID_STEP = [20, 20, 10, 4];
+// Results this many behind the full cut-off are cut to 300 characters. Counted
+// from the full cut-off in whole MID_STEPs, so the two cut-offs only move in the
+// same request. Counted from the newest result instead (60 back) they moved 12
+// results apart: a long run rewrote nearly its whole history twice per 20 results
+// (a Hard run at results 72 and 80: 27% and 18% of the prompt read from cache).
+const MID_GAP = [60, 20, 10, 3], MID_STEP = [20, 20, 10, 4];
 const MID_CAP = [1200, 900, 600, 300];
 // Screenshots: 2–4 kept at squeeze 0. Every image in history is reprocessed on
 // each call by some providers even on a cache hit, so holding 7 of them (or
@@ -395,10 +450,124 @@ export function deltaFloor(ordinal, squeeze = 0, userFloor = 0) {
 export function trimCutoffs(toolCount, imgCount, squeeze = 0, minImgFrom = 0) {
   const s = Math.max(0, Math.min(3, squeeze | 0));
   const fullFrom = Math.max(0, Math.floor((toolCount - KEEP_FULL[s]) / FULL_STEP[s]) * FULL_STEP[s]);
-  const briefFrom = Math.max(0, Math.floor((toolCount - KEEP_MID[s]) / MID_STEP[s]) * MID_STEP[s]);
+  const briefFrom = Math.floor(Math.max(0, fullFrom - MID_GAP[s]) / MID_STEP[s]) * MID_STEP[s];
   const baseImg = s >= 2 ? imgCount : Math.max(0, Math.floor((imgCount - KEEP_IMG[s]) / IMG_STEP[s]) * IMG_STEP[s]);
   const imgFrom = Math.min(imgCount, Math.max(baseImg, minImgFrom | 0));
   return { fullFrom, briefFrom, midCap: MID_CAP[s], imgFrom };
+}
+
+// ── The history a request carries ──
+// The stored chat as the model gets it: old tool results cut down and old
+// screenshots left out at the cut-offs above, reasoning the provider doesn't
+// need back removed, and (marks) cache breakpoints for providers that read
+// their cache only at marked positions.
+//   squeeze, imgFloor   as trimCutoffs takes them
+//   marks               the provider takes Anthropic-style cache_control marks
+//   tail                mark the newest message too (off once a provider refused it)
+//   last                the state the previous call returned (null at first)
+// Returns { out, state }. Building the same messages again gives the same result.
+const typedTurn = (m) => m.role === 'user' && !m._img && !m._hidden;
+const TRIMMED = '\n…[trimmed]';
+// What a built message looked like, cheaply: enough to see where the next
+// request's copy of it differs (a trim, a dropped screenshot, dropped reasoning).
+function shapeOf(c) {
+  const body = typeof c.content === 'string'
+    ? `s${c.content.length}${c.content.slice(-12)}`
+    : Array.isArray(c.content) ? `a${c.content.map((p) => (p?.text?.length || 0) + (p?.image_url?.url?.length || 0)).join(',')}` : '-';
+  return `${c.role[0]}${body}|${c.reasoning_details?.length || 0}|${c.reasoning_content?.length || 0}|${c.tool_calls?.length || 0}`;
+}
+export function buildHistory(messages, { squeeze = 0, imgFloor = 0, marks = false, tail = true, last = null } = {}) {
+  // A message sent mid-run (steer) doesn't start a new turn: the run's results
+  // before it stay in full.
+  const lastUser = messages.findLastIndex((m) => typedTurn(m) && !m._steer);
+  const toolOrd = new Map(), imgOrd = new Map();
+  messages.forEach((m, i) => {
+    if (m.role === 'tool') toolOrd.set(i, toolOrd.size);
+    if (m._img) imgOrd.set(i, imgOrd.size);
+  });
+  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, imgFloor);
+  // Old reasoning is most of the context on long runs (and invites the model to
+  // re-argue settled steps). Drop plain reasoning text before the same cut-off as
+  // tool results so the cache breaks at the same moment; signed or encrypted
+  // reasoning (Anthropic, Gemini, OpenAI) is kept because providers need it back.
+  const reasonFrom = fullFrom ? [...toolOrd].find(([, n]) => n === fullFrom)[0] : 0;
+  const signed = (d) => d.signature || d.data || d.type === 'reasoning.encrypted';
+  const out = messages.map((m, i) => {
+    const c = {};
+    for (const k in m) if (k[0] !== '_') c[k] = m[k];
+    // Copy content parts (and drop any stale markers) so cache breakpoints set
+    // below never leak into stored history and pile up past Anthropic's limit of 4.
+    if (Array.isArray(c.content)) c.content = c.content.map(({ cache_control, ...p }) => p);
+    // Echoed reasoning is only needed inside the current tool loop.
+    if (c.reasoning_content && (i < lastUser || i < reasonFrom)) delete c.reasoning_content;
+    // Plain reasoning_details go at the same cut-off as reasoning_content.
+    if (c.reasoning_details && (i < lastUser || i < reasonFrom)) {
+      const keep = c.reasoning_details.filter(signed);
+      if (keep.length) c.reasoning_details = keep; else delete c.reasoning_details;
+    }
+    // A context file stays whole for the run that read it (it is what the agent
+    // writes by); an earlier turn keeps only a pointer to read it again.
+    if (m._ctx && m.role === 'tool') {
+      if (i < lastUser) c.content = readStub(m._ctx);
+    } else if (m.role === 'tool' && typeof c.content === 'string') {
+      const n = toolOrd.get(i);
+      const cap = i < lastUser || n < briefFrom ? 300 : n < fullFrom ? midCap : Infinity;
+      if (c.content.length > cap) c.content = c.content.slice(0, cap) + TRIMMED;
+    }
+    if (m._img && imgOrd.get(i) < imgFrom) c.content = '[earlier screenshot omitted]';
+    return c;
+  });
+  const shape = out.map(shapeOf);
+  // Where this request stops being the last one with more on the end: the first
+  // message it sends differently (a cut-off moved), or -1.
+  let first = -1;
+  if (last?.shape) {
+    const n = Math.min(last.shape.length, shape.length);
+    for (let i = 0; i < n && first < 0; i++) if (last.shape[i] !== shape[i]) first = i;
+    if (first < 0 && shape.length < last.shape.length) first = shape.length;
+  }
+  // A cache that is read only at marks (Anthropic) looks back 20 blocks from each
+  // one for an entry an earlier request wrote. A rewrite usually starts further
+  // back than that, and the only mark before it was the user's message: the whole
+  // run since was written again. The last message this request did not change gets
+  // a mark for that request, so the read lands just before the rewrite.
+  let anchor = -1;
+  if (first >= 0) {
+    anchor = first - 1;
+    while (anchor > 0 && out[anchor]?.role === 'assistant') anchor--;
+  } else if (last && last.len === messages.length) anchor = last.anchor ?? -1; // the same request again (a resend)
+  if (anchor <= 0 || anchor === lastUser || anchor >= out.length - 1 || out[anchor].role === 'assistant') anchor = -1;
+  if (marks) {
+    // Breakpoints: the system prompt (the caller's), the user's turn, the newest
+    // message, and on a rewrite the anchor above: four at most, Anthropic's limit.
+    const mark = (i) => {
+      const c = out[i];
+      if (!c || c.role === 'assistant') return;
+      if (typeof c.content === 'string') { if (c.content) c.content = [{ type: 'text', text: c.content, cache_control: { type: 'ephemeral' } }]; }
+      else if (Array.isArray(c.content) && c.content.length) c.content[c.content.length - 1] = { ...c.content[c.content.length - 1], cache_control: { type: 'ephemeral' } };
+    };
+    mark(lastUser);
+    if (tail && anchor > 0) mark(anchor);
+    if (tail && out.length - 1 !== lastUser) mark(out.length - 1);
+  }
+  return { out, state: { shape, len: messages.length, anchor }, first, anchor };
+}
+
+export const FULL_PAGE_MAX_DIMENSION = 16384;
+export const FULL_PAGE_MAX_PIXELS = 32_000_000;
+export const MAX_SCREENSHOT_REGIONS = 6;
+
+export function checkedFullPageSize(width, height) {
+  const cssW = Math.ceil(Number(width) || 0);
+  const cssH = Math.ceil(Number(height) || 0);
+  if (cssW <= 0 || cssH <= 0) throw visualError('CAPTURE_EMPTY', 'The page reported an empty full-page size.');
+  if (cssW > FULL_PAGE_MAX_DIMENSION || cssH > FULL_PAGE_MAX_DIMENSION || cssW * cssH > FULL_PAGE_MAX_PIXELS) {
+    throw visualError(
+      'CAPTURE_TOO_LARGE',
+      `The full page is ${cssW}×${cssH} CSS px, exceeding the limit of ${FULL_PAGE_MAX_DIMENSION}px per side and ${(FULL_PAGE_MAX_PIXELS / 1e6).toFixed(0)}MP total. Capture a smaller region instead.`,
+    );
+  }
+  return { width: cssW, height: cssH };
 }
 
 export function validateRegion(region) {
@@ -408,7 +577,7 @@ export function validateRegion(region) {
     if (region.length !== 4) throw visualError('INVALID_ARGUMENT', 'region must be [x, y, w, h] with 4 finite numbers.');
     [x, y, w, h] = region;
   } else if (typeof region === 'object') {
-    ({ x, y, w, h } = region);
+    x = region.x; y = region.y; w = region.w ?? region.width; h = region.h ?? region.height;
   } else {
     throw visualError('INVALID_ARGUMENT', 'region must be [x, y, w, h].');
   }
@@ -416,6 +585,17 @@ export function validateRegion(region) {
     throw visualError('INVALID_ARGUMENT', 'region needs finite numbers [x, y, w, h] with w >= 4 and h >= 4.');
   }
   return { x, y, w, h };
+}
+
+export function validateRegions(regions) {
+  if (regions == null) return null;
+  if (!Array.isArray(regions) || regions.length < 1 || regions.length > MAX_SCREENSHOT_REGIONS) {
+    throw visualError('INVALID_ARGUMENT', `regions must be an array of 1–${MAX_SCREENSHOT_REGIONS} [x, y, w, h] boxes.`);
+  }
+  return regions.map((r, i) => {
+    try { return validateRegion(r); }
+    catch (e) { throw visualError('INVALID_ARGUMENT', `regions[${i}]: ${e.message.replace(/^INVALID_ARGUMENT:\s*/, '')}`); }
+  });
 }
 
 // Compute output bitmap size for full-viewport vs cropped area captures.

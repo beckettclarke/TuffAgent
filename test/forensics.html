@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runForensicsChecks">
+<title>Forensics fixture</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; }
+  svg { display: block; border: 1px solid #888; background: #fafafa; margin: 8px 0; touch-action: none; }
+  .node rect { fill: #fff; stroke: #456; }
+  .port { fill: #36c; cursor: crosshair; }
+  .link { fill: none; stroke: #36c; stroke-width: 2; pointer-events: none; }
+  .hit { fill: none; stroke: transparent; stroke-width: 12; cursor: pointer; }
+  canvas { display: block; border: 1px solid #888; margin: 8px 0; }
+</style>
+</head>
+<body>
+<h2>Wiring pad</h2>
+<!-- A diagram editor in small: a drag from a port to a node makes a link. The
+     link is committed LINK_DELAY ms after the mouse-up and all links are then
+     drawn again from the list (new elements each time), as editors do. -->
+<svg id="wirePad" role="img" aria-label="Wiring pad" width="420" height="220" viewBox="0 0 420 220">
+  <g id="links"></g>
+  <g class="node" data-name="Alpha"><rect x="20" y="30" width="100" height="40" rx="6"></rect><text x="45" y="55">Alpha</text></g>
+  <g class="node" data-name="Beta"><rect x="290" y="30" width="100" height="40" rx="6"></rect><text x="320" y="55">Beta</text></g>
+  <g class="node" data-name="Gamma"><rect x="160" y="150" width="100" height="40" rx="6"></rect><text x="185" y="175">Gamma</text></g>
+  <!-- Sits on the middle of the Alpha–Beta link's box, as a node between two others does. -->
+  <g class="node" data-name="Delta"><rect x="200" y="68" width="60" height="30" rx="6"></rect><text x="213" y="88">Delta</text></g>
+  <circle class="port" data-from="Alpha" cx="120" cy="50" r="7"><title>Alpha port</title></circle>
+  <circle class="port" data-from="Beta" cx="290" cy="50" r="7"><title>Beta port</title></circle>
+  <!-- A knob that follows the pointer: a drag that moves its own start. -->
+  <circle id="knob" cx="40" cy="190" r="9" fill="#c63"><title>Loose knob</title></circle>
+</svg>
+
+<h2>Pan pad</h2>
+<!-- A drawing that pans: a drag on it only changes a transform. -->
+<svg id="panPad" role="img" aria-label="Pan pad" width="420" height="160" viewBox="0 0 420 160">
+  <g id="panLayer"><rect id="panTile" x="60" y="30" width="300" height="100" fill="#dfe6f3"><title>Map tile</title></rect><path d="M80 110 C160 20 260 140 340 50" fill="none" stroke="#555"></path></g>
+</svg>
+
+<h2>Chart</h2>
+<canvas id="smallChart" width="340" height="210" aria-label="Small chart"></canvas>
+
+<script>
+  const NS = 'http://www.w3.org/2000/svg';
+  const LINK_DELAY = 120;
+  const pad = document.getElementById('wirePad');
+  window.links = [];
+  const centre = (name) => { const r = pad.querySelector(`.node[data-name="${name}"] rect`); return { x: +r.getAttribute('x'), y: +r.getAttribute('y') }; };
+  window.renderLinks = () => {
+    const layer = document.getElementById('links');
+    layer.replaceChildren();
+    for (const [from, to] of window.links) {
+      const port = pad.querySelector(`.port[data-from="${from}"]`), t = centre(to);
+      const a = { x: +port.getAttribute('cx'), y: +port.getAttribute('cy') }, b = { x: t.x + 50, y: t.y + (t.y > a.y ? 0 : 40) };
+      // An elbowed curve: the middle of its box is not on the line.
+      const d = `M${a.x} ${a.y} C${a.x} ${b.y + 60} ${b.x} ${a.y + 90} ${b.x} ${b.y}`;
+      for (const cls of ['hit', 'link']) {
+        const p = document.createElementNS(NS, 'path');
+        p.setAttribute('class', cls); p.setAttribute('d', d);
+        if (cls === 'hit') { const t2 = document.createElementNS(NS, 'title'); t2.textContent = 'Remove link'; p.appendChild(t2); }
+        layer.appendChild(p);
+      }
+    }
+  };
+  let from = null, knob = false;
+  pad.addEventListener('pointerdown', (e) => {
+    from = e.target.closest?.('.port')?.dataset.from || null;
+    knob = e.target.id === 'knob';
+  });
+  addEventListener('pointermove', (e) => {
+    if (!knob) return;
+    const r = pad.getBoundingClientRect();
+    document.getElementById('knob').setAttribute('cx', e.clientX - r.left); document.getElementById('knob').setAttribute('cy', e.clientY - r.top);
+  });
+  addEventListener('pointerup', (e) => {
+    knob = false;
+    if (!from) return;
+    const f = from; from = null;
+    const to = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest?.('.node')).find(Boolean)?.dataset.name;
+    if (!to || to === f) return;
+    setTimeout(() => { window.links.push([f, to]); window.renderLinks(); }, LINK_DELAY);
+  });
+  // The pan pad moves its layer with the pointer.
+  let pan = null;
+  const panPad = document.getElementById('panPad'), layer = document.getElementById('panLayer');
+  panPad.addEventListener('pointerdown', (e) => { pan = { x: e.clientX, y: e.clientY }; });
+  addEventListener('pointermove', (e) => { if (pan) layer.setAttribute('transform', `translate(${e.clientX - pan.x} ${e.clientY - pan.y})`); });
+  addEventListener('pointerup', () => { pan = null; });
+  const g = document.getElementById('smallChart').getContext('2d');
+  g.fillStyle = '#2f6fed'; [60, 120, 90].forEach((h, i) => g.fillRect(30 + i * 100, 200 - h, 60, h));
+</script>
+<script src="../keys.js"></script>
+<script src="../content.js"></script>
+<script src="forensics-checks.js"></script>
+</body>
+</html>

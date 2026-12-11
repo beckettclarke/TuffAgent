@@ -1,0 +1,1234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runWidgetChecks">
+<title>TuffAgent widget gallery</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0 16px 700px; }
+  section { padding: 8px 0; border-bottom: 1px solid #ddd; }
+  h2 { font-size: 16px; margin: 4px 0; }
+  .row { margin: 8px 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .pop { position: absolute; z-index: 50; background: #fff; border: 1px solid #999; box-shadow: 0 2px 8px #0003; }
+  .err { color: #b00; }
+  /* React Select: the input is 2px wide until something is typed */
+  .rs { position: relative; display: inline-block; width: 240px; }
+  .rs-control { display: flex; align-items: center; min-height: 34px; border: 1px solid #bbb; border-radius: 4px; cursor: default; background: #fff; }
+  .rs-values { flex: 1; display: grid; align-items: center; padding: 2px 8px; position: relative; overflow: hidden; }
+  .rs-values.multi { display: flex; flex-wrap: wrap; }
+  .rs-placeholder, .rs-single { grid-area: 1/1/2/3; margin: 0 2px; white-space: nowrap; }
+  .rs-placeholder { color: #777; }
+  .rs-inputbox { display: inline-grid; grid-area: 1/1/2/3; grid-template-columns: 0 min-content; margin: 2px; padding: 2px 0; flex: 1 1 auto; }
+  .rs-inputbox::after { content: attr(data-value) " "; visibility: hidden; white-space: pre; grid-area: 1/2; font: inherit; min-width: 2px; }
+  .rs-input { grid-area: 1/2; min-width: 2px; width: 100%; border: 0; outline: 0; margin: 0; padding: 0; font: inherit; background: 0; color: inherit; }
+  .rs-dummy { width: 1px; opacity: 0; border: 0; padding: 0; position: relative; transform: scale(.01); caret-color: transparent; }
+  .rs-chip { display: flex; margin: 2px; background: #e6e6e6; border-radius: 2px; }
+  .rs-chip > div { padding: 3px 6px; }
+  .rs-chip [role=button] { cursor: pointer; }
+  .rs-ind { padding: 0 8px; color: #999; }
+  .rs-menu { width: 240px; }
+  .rs-option, .ac-option, .rx-item { padding: 6px 10px; cursor: default; }
+  .rs-option.focus, .ac-option.focus, .rx-item[data-highlighted] { background: #def; }
+  .rs-notice { padding: 6px 10px; color: #888; }
+  /* MUI Autocomplete */
+  .ac { position: relative; display: inline-flex; align-items: center; width: 260px; border: 1px solid #bbb; border-radius: 4px; padding: 2px 4px; }
+  .ac input { flex: 1; border: 0; outline: 0; font: inherit; padding: 6px 4px; min-width: 30px; }
+  .ac button { border: 0; background: 0; cursor: pointer; padding: 2px 4px; }
+  .ac-pop ul { list-style: none; margin: 0; padding: 4px 0; max-height: 200px; overflow: auto; }
+  /* Radix Select */
+  .rx-trigger { display: inline-flex; justify-content: space-between; gap: 12px; width: 180px; padding: 6px 10px; border: 1px solid #bbb; border-radius: 4px; background: #fff; font: inherit; }
+  .rx-content { padding: 4px 0; min-width: 180px; }
+  /* Calendars */
+  .cal { padding: 8px; width: 252px; }
+  .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .cal-head h2 { font-size: 14px; margin: 0; }
+  .cal-grid { display: grid; grid-template-columns: repeat(7, 36px); }
+  .cal-day { height: 30px; line-height: 30px; text-align: center; cursor: pointer; border-radius: 4px; }
+  .cal-day.out { color: #aaa; }
+  .cal-day[aria-selected=true], .cal-day.selected, .cal-btn[aria-selected=true] { background: #26c; color: #fff; }
+  .cal-day.in-range { background: #cde; }
+  .cal-nav { cursor: pointer; padding: 4px 8px; }
+  .cal-btn { width: 36px; height: 30px; border: 0; background: 0; font: inherit; cursor: pointer; border-radius: 15px; padding: 0; }
+  .mx-wrap { position: relative; height: 190px; overflow: hidden; }
+  .mx-month { position: absolute; top: 0; left: 0; transition: transform .3s; }
+  .mx-month.exiting { transform: translateX(-110%); }
+  table.rg { border-collapse: collapse; } table.rg td { padding: 0; }
+  /* Sliders */
+  .rx-slider { position: relative; display: inline-flex; align-items: center; width: 240px; height: 20px; touch-action: none; user-select: none; }
+  .rx-track { position: relative; flex-grow: 1; height: 4px; background: #ccc; border-radius: 2px; }
+  .rx-range { position: absolute; height: 100%; background: #26c; }
+  .rx-thumbwrap { position: absolute; top: 50%; transform: translate(-50%, -50%); }
+  .rx-thumb { display: block; width: 18px; height: 18px; border-radius: 9px; background: #fff; border: 2px solid #26c; box-sizing: border-box; }
+  .mui-slider { position: relative; display: inline-block; width: 240px; height: 4px; padding: 13px 0; cursor: pointer; touch-action: none; }
+  .mui-rail { position: absolute; width: 100%; height: 4px; background: #ccc; top: 13px; }
+  .mui-thumb { position: absolute; width: 20px; height: 20px; border-radius: 50%; background: #26c; top: 5px; transform: translateX(-50%); }
+  .mui-thumb input { border: 0; clip: rect(0 0 0 0); height: 100%; margin: -1px; overflow: hidden; padding: 0; position: absolute; white-space: nowrap; width: 100%; direction: ltr; }
+  /* Inputs */
+  .otp input { width: 32px; height: 36px; text-align: center; font-size: 18px; margin-right: 4px; }
+  .chips { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; border: 1px solid #bbb; border-radius: 4px; padding: 3px; min-width: 240px; }
+  .chips input { border: 0; outline: 0; font: inherit; flex: 1; min-width: 60px; }
+  .chip { background: #e6e6e6; border-radius: 10px; padding: 2px 4px 2px 8px; }
+  .chip button { border: 0; background: 0; cursor: pointer; }
+  textarea { font: inherit; }
+  /* Rich text */
+  .editor { border: 1px solid #bbb; min-height: 60px; padding: 6px; width: 420px; }
+  .editor p, .editor h1, .editor ul { margin: 0 0 4px; }
+  .editor h1 { font-size: 20px; }
+  .tb button { min-width: 28px; }
+  .tb button.ql-active, .tb button[aria-pressed=true] { background: #26c; color: #fff; }
+  /* Toggles */
+  .switch { width: 42px; height: 24px; border-radius: 12px; border: 0; background: #bbb; position: relative; cursor: pointer; }
+  .switch[aria-checked=true] { background: #2a6; }
+  .switch span { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 9px; background: #fff; }
+  .switch[aria-checked=true] span { left: 21px; }
+  .mui-lbl { display: inline-flex; align-items: center; cursor: pointer; }
+  .mui-cb { position: relative; display: inline-flex; padding: 9px; border-radius: 50%; cursor: pointer; }
+  .mui-cb input { position: absolute; opacity: 0; width: 100%; height: 100%; top: 0; left: 0; margin: 0; padding: 0; z-index: 1; cursor: inherit; }
+  .mui-cb .box { width: 18px; height: 18px; border: 2px solid #666; border-radius: 2px; box-sizing: border-box; }
+  .mui-cb input:checked + .box { background: #26c; border-color: #26c; }
+  .peer-box { display: inline-block; width: 18px; height: 18px; border: 2px solid #666; vertical-align: middle; margin-right: 6px; }
+  .sr-only:checked + .peer-box { background: #26c; }
+  .btn-check { position: absolute; clip: rect(0, 0, 0, 0); pointer-events: none; }
+  .btn { display: inline-block; padding: 6px 12px; border: 1px solid #26c; cursor: pointer; }
+  .btn-check:checked + .btn { background: #26c; color: #fff; }
+  .seg button[aria-pressed=true] { background: #26c; color: #fff; }
+  .rating label { cursor: pointer; font-size: 22px; color: #ccc; }
+  .rating label.on { color: #e90; }
+  .stars span { cursor: pointer; font-size: 22px; color: #ccc; }
+  .stars span.on { color: #e90; }
+  /* Disclosure */
+  .acc button { display: block; width: 420px; text-align: left; padding: 6px; }
+  [role=tablist] { display: flex; gap: 2px; }
+  [role=tab][aria-selected=true] { background: #26c; color: #fff; }
+  dialog::backdrop { background: #0006; }
+  [role=tooltip] { position: absolute; background: #222; color: #fff; padding: 4px 8px; border-radius: 4px; z-index: 60; }
+  .ctx { padding: 4px 0; min-width: 140px; }
+  .ctx [role=menuitem] { padding: 6px 12px; cursor: default; }
+  .file { display: inline-block; padding: 8px 12px; border: 1px solid #bbb; user-select: none; }
+  table.grid { border-collapse: collapse; } table.grid td, table.grid th { border: 1px solid #ccc; padding: 4px 10px; min-width: 70px; }
+  .hold { padding: 8px 14px; user-select: none; }
+</style>
+</head>
+<body>
+<h1>Widget gallery</h1>
+<div id="app"></div>
+<div id="portals"></div>
+
+<script>
+// Hand-written widgets that follow the event contracts of the libraries real
+// sites use (no library code, no network). Each one writes its own state to
+// window.W, which the checks read: a tool's claim is never the evidence.
+(() => {
+  const W = window.W = {};
+  const h = (tag, attrs = {}, ...kids) => {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'style') el.style.cssText = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat()) if (c != null) el.append(c);
+    return el;
+  };
+  // Listeners and timers a rebuild has to take down again.
+  let undo = [];
+  const onDoc = (type, fn, opts) => { document.addEventListener(type, fn, opts); undo.push(() => document.removeEventListener(type, fn, opts)); };
+  const later = (fn, ms) => { const t = setTimeout(fn, ms); undo.push(() => clearTimeout(t)); return t; };
+  const portals = () => document.getElementById('portals');
+  const below = (pop, anchor) => {
+    const r = anchor.getBoundingClientRect();
+    pop.style.left = `${r.left + scrollX}px`; pop.style.top = `${r.bottom + scrollY + 2}px`;
+  };
+
+  // React's value tracker (inputValueTracking.js) and what a controlled input does
+  // after every event: an `input` whose DOM value equals the tracked one is not a
+  // change, and the DOM value is then put back to what the state says. So
+  // `el.value = x; dispatch(input)` is reverted; only the native setter, or real
+  // editing, gets through.
+  function controlled(node, get, onChange) {
+    const proto = node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const d = Object.getOwnPropertyDescriptor(proto, 'value');
+    let tracked = String(d.get.call(node));
+    Object.defineProperty(node, 'value', { configurable: true, get() { return d.get.call(this); }, set(v) { tracked = String(v); d.set.call(this, v); } });
+    const render = () => { const want = String(get()); if (d.get.call(node) !== want) node.value = want; else tracked = want; };
+    const on = (e) => {
+      const now = d.get.call(node);
+      if (now !== tracked) { tracked = now; onChange(now, e); }
+      render();
+    };
+    node.addEventListener('input', on);
+    node.addEventListener('change', on);
+    render();
+    return render;
+  }
+
+  // ───────── Comboboxes ─────────
+
+  // React Select 5: the control acts on mousedown, options select on click, the
+  // menu is rendered on open (here into a portal) and keeps focus on the input by
+  // cancelling its own mousedown. The chosen value is not the input's value.
+  function reactSelect(mount, { id, label, key, options, multi = false, creatable = false, searchable = true }) {
+    const st = W[key] = { value: multi ? [] : null, inputValue: '', open: false };
+    let isFocused = false, openAfterFocus = false, focusIdx = -1, list = [], menu = null, nodes = [];
+    const input = searchable
+      ? h('input', { id, class: 'rs-input', type: 'text', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-haspopup': 'true', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', tabindex: '0' })
+      : h('input', { id, class: 'rs-dummy', inputmode: 'none', role: 'combobox', 'aria-expanded': 'false', 'aria-haspopup': 'true', 'aria-readonly': 'true', tabindex: '0', value: '' });
+    const inputBox = searchable ? h('div', { class: 'rs-inputbox', 'data-value': '' }, input) : input;
+    const chips = h('span', { style: 'display:contents' });
+    const shown = h('div', { class: 'rs-placeholder' }, 'Select...');
+    const values = h('div', { class: 'rs-values' + (multi ? ' multi' : '') }, chips, shown, inputBox);
+    const control = h('div', { class: 'rs-control' }, values, h('div', { class: 'rs-ind', 'aria-hidden': 'true' }, '▾'));
+    mount.append(h('label', { for: id }, label), h('div', { class: 'rs' }, control));
+    const renderInput = searchable ? controlled(input, () => st.inputValue, (v) => { st.inputValue = v; inputBox.dataset.value = v; openMenu(); }) : () => {};
+    const compute = () => {
+      const q = st.inputValue.trim().toLowerCase();
+      const out = options.filter((o) => !(multi && st.value.includes(o)) && o.toLowerCase().includes(q)).map((o) => ({ label: o, value: o }));
+      const all = multi ? st.value.concat(options) : options;
+      if (creatable && q && !all.some((o) => o.toLowerCase() === q)) out.push({ label: `Create "${st.inputValue.trim()}"`, value: st.inputValue.trim(), create: true });
+      return out;
+    };
+    const renderValue = () => {
+      if (multi) {
+        chips.replaceChildren(...st.value.map((v) => h('div', { class: 'rs-chip' }, h('div', {}, v),
+          h('div', { role: 'button', 'aria-label': `Remove ${v}`, onmousedown: (e) => { e.preventDefault(); e.stopPropagation(); }, onclick: () => { st.value = st.value.filter((x) => x !== v); renderValue(); if (st.open) renderMenu(); input.focus(); } }, '×'))));
+        shown.hidden = st.value.length > 0 || !!st.inputValue;
+      } else {
+        shown.className = st.value ? 'rs-single' : 'rs-placeholder';
+        shown.textContent = st.value || 'Select...';
+        shown.hidden = !!st.inputValue;
+      }
+      if (searchable) inputBox.dataset.value = st.inputValue;
+    };
+    const paint = () => {
+      nodes.forEach((n, i) => n.classList.toggle('focus', i === focusIdx));
+      if (focusIdx >= 0 && nodes[focusIdx]) input.setAttribute('aria-activedescendant', nodes[focusIdx].id); else input.removeAttribute('aria-activedescendant');
+    };
+    const renderMenu = () => {
+      list = compute();
+      focusIdx = list.length ? Math.max(0, Math.min(focusIdx, list.length - 1)) : -1;
+      nodes = list.map((o, i) => h('div', { class: 'rs-option', role: 'option', id: `${id}-option-${i}`, tabindex: '-1', 'aria-selected': String(!multi && st.value === o.value),
+        onclick: () => select(o), onmousemove: () => { if (focusIdx !== i) { focusIdx = i; paint(); } }, onmouseover: () => { if (focusIdx !== i) { focusIdx = i; paint(); } } }, o.label));
+      const body = nodes.length ? nodes : [h('div', { class: 'rs-notice' }, 'No options')];
+      menu.firstChild.replaceChildren(...body);
+      paint();
+    };
+    function openMenu() {
+      if (!st.open) {
+        st.open = true;
+        menu = h('div', { class: 'rs-menu pop', onmousedown: (e) => { if (e.button !== 0) return; e.stopPropagation(); e.preventDefault(); input.focus(); } },
+          h('div', { class: 'rs-menu-list', role: 'listbox', id: `${id}-listbox` }));
+        portals().append(menu); below(menu, control);
+        input.setAttribute('aria-expanded', 'true'); input.setAttribute('aria-controls', `${id}-listbox`);
+        focusIdx = 0;
+      }
+      renderMenu(); renderValue();
+    }
+    function closeMenu() {
+      if (!st.open) return;
+      st.open = false; menu.remove(); menu = null; nodes = [];
+      input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-controls'); input.removeAttribute('aria-activedescendant');
+    }
+    function select(o) {
+      if (multi) st.value = [...st.value, o.value]; else st.value = o.value;
+      if (o.create) options.push(o.value);
+      st.inputValue = ''; renderInput(); renderValue();
+      if (multi) renderMenu(); else closeMenu();
+    }
+    control.addEventListener('mousedown', (e) => {
+      if (e.defaultPrevented || e.button !== 0) return;
+      if (!isFocused) { openAfterFocus = true; input.focus(); }
+      else if (!st.open) openMenu();
+      else if (e.target.tagName !== 'INPUT') closeMenu();
+      if (e.target.tagName !== 'INPUT') e.preventDefault();
+    });
+    input.addEventListener('focus', () => { isFocused = true; if (openAfterFocus) openMenu(); openAfterFocus = false; });
+    input.addEventListener('blur', () => {
+      if (menu && menu.contains(document.activeElement)) { input.focus(); return; }
+      isFocused = false; st.inputValue = ''; renderInput(); closeMenu(); renderValue();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!st.open) openMenu(); else if (list.length) { focusIdx = (focusIdx + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length; paint(); }
+        e.preventDefault();
+      } else if (e.key === 'Enter') {
+        if (!st.open || focusIdx < 0) return;
+        select(list[focusIdx]); e.preventDefault();
+      } else if (e.key === 'Escape') {
+        if (st.open) { st.inputValue = ''; renderInput(); closeMenu(); renderValue(); e.preventDefault(); }
+      } else if (e.key === 'Backspace' && !st.inputValue && multi && st.value.length) {
+        st.value = st.value.slice(0, -1); renderValue(); if (st.open) renderMenu(); e.preventDefault();
+      } else if (e.key === ' ' && !searchable) { if (!st.open) openMenu(); e.preventDefault(); }
+    });
+    renderValue();
+  }
+
+  // MUI Autocomplete with options fetched as you type: a debounce, a "Loading…"
+  // row, then the list. Options select on click; the listbox cancels mousedown;
+  // text that was typed but not picked is thrown away on blur (clearOnBlur).
+  function muiAutocomplete(mount, { id, label, key, source, debounce = 300, latency = 350 }) {
+    const st = W[key] = { value: null, inputValue: '', open: false, loading: false, requests: 0 };
+    let options = [], hi = -1, pop = null, nodes = [], timer = 0, gen = 0;
+    const input = h('input', { id, type: 'text', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
+    const clearBtn = h('button', { type: 'button', 'aria-label': 'Clear', title: 'Clear', tabindex: '-1', hidden: true, onclick: () => { st.value = null; st.inputValue = ''; render(); input.focus(); query(); } }, '✕');
+    const popBtn = h('button', { type: 'button', 'aria-label': 'Open', title: 'Open', tabindex: '-1', onclick: () => { input.focus(); st.open ? close() : open(); } }, '▾');
+    const root = h('div', { class: 'ac' }, input, clearBtn, popBtn);
+    mount.append(h('label', { for: id }, label), root);
+    const render = controlled(input, () => st.inputValue, (v) => {
+      st.inputValue = v;
+      if (v === '') st.value = null;
+      open(); query();
+    });
+    const paint = () => {
+      nodes.forEach((n, i) => n.classList.toggle('focus', i === hi));
+      if (hi >= 0 && nodes[hi]) input.setAttribute('aria-activedescendant', nodes[hi].id); else input.removeAttribute('aria-activedescendant');
+      clearBtn.hidden = !st.inputValue;
+    };
+    const draw = () => {
+      if (!pop) return;
+      nodes = [];
+      if (st.loading && !options.length) pop.replaceChildren(h('div', { class: 'rs-notice' }, 'Loading…'));
+      else if (!options.length) pop.replaceChildren(h('div', { class: 'rs-notice' }, 'No options'));
+      else {
+        nodes = options.map((o, i) => h('li', { class: 'ac-option', role: 'option', id: `${id}-option-${i}`, tabindex: '-1', 'data-option-index': i, 'aria-selected': String(st.value === o),
+          onclick: () => select(o), onmousemove: () => { if (hi !== i) { hi = i; paint(); } } }, o));
+        pop.replaceChildren(h('ul', { role: 'listbox', id: `${id}-listbox`, 'aria-labelledby': `${id}-label`, onmousedown: (e) => e.preventDefault() }, nodes));
+      }
+      paint();
+    };
+    function query() {
+      clearTimeout(timer);
+      const q = st.inputValue.trim();
+      const mine = ++gen;
+      options = []; hi = -1;
+      if (!q) { st.loading = false; draw(); return; }
+      st.loading = true; draw();
+      timer = later(() => {
+        st.requests++;
+        later(() => { if (mine !== gen) return; options = source(q); st.loading = false; draw(); }, latency);
+      }, debounce);
+    }
+    function open() {
+      if (st.open) return;
+      st.open = true;
+      pop = h('div', { class: 'ac-pop pop', role: 'presentation', style: 'width:270px' });
+      portals().append(pop); below(pop, root);
+      input.setAttribute('aria-expanded', 'true'); input.setAttribute('aria-controls', `${id}-listbox`);
+      popBtn.setAttribute('aria-label', 'Close'); popBtn.title = 'Close';
+      draw();
+    }
+    function close() {
+      if (!st.open) return;
+      st.open = false; pop.remove(); pop = null; nodes = [];
+      input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-controls'); input.removeAttribute('aria-activedescendant');
+      popBtn.setAttribute('aria-label', 'Open'); popBtn.title = 'Open';
+    }
+    function select(o) { st.value = o; st.inputValue = o; render(); close(); paint(); }
+    input.addEventListener('mousedown', () => { if (st.inputValue === '' || !st.open) st.open ? close() : open(); });
+    input.addEventListener('blur', () => {
+      if (pop && pop.contains(document.activeElement)) { input.focus(); return; }
+      st.inputValue = st.value || ''; render(); close(); paint();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!st.open) open(); else if (options.length) { hi = (hi + (e.key === 'ArrowDown' ? 1 : -1) + options.length + (hi < 0 && e.key === 'ArrowUp' ? 1 : 0)) % options.length; paint(); }
+        e.preventDefault();
+      } else if (e.key === 'Enter') { if (st.open && hi >= 0) { select(options[hi]); e.preventDefault(); } }
+      else if (e.key === 'Escape') { if (st.open) { close(); e.preventDefault(); } }
+    });
+  }
+
+  // Radix Select: a button trigger that opens on pointerdown, items that select on
+  // pointerup (click only for touch and keyboard), real focus that follows the
+  // pointer, and pointer-events:none on <body> while the list is open.
+  function radixSelect(mount, { id, label, key, options, value }) {
+    const st = W[key] = { value, open: false };
+    let content = null, pointerType = 'touch', downAt = null;
+    const text = h('span', {}, value);
+    const trigger = h('button', { type: 'button', id, class: 'rx-trigger', role: 'combobox', 'aria-controls': `${id}-content`, 'aria-expanded': 'false', 'aria-autocomplete': 'none', 'data-state': 'closed' }, text, h('span', { 'aria-hidden': 'true' }, '▾'));
+    mount.append(h('label', { for: id }, label), trigger);
+    const close = (focus = true) => {
+      if (!st.open) return;
+      st.open = false; content.remove(); content = null; document.body.style.pointerEvents = '';
+      trigger.setAttribute('aria-expanded', 'false'); trigger.dataset.state = 'closed';
+      if (focus) trigger.focus();
+    };
+    const pick = (o) => { st.value = o; text.textContent = o; close(); };
+    const open = (e) => {
+      st.open = true;
+      downAt = e && e.type === 'pointerdown' ? { x: Math.round(e.pageX), y: Math.round(e.pageY) } : null;
+      const items = options.map((o) => h('div', { class: 'rx-item', role: 'option', tabindex: '-1', 'aria-selected': String(o === st.value), 'data-state': o === st.value ? 'checked' : 'unchecked',
+        onpointerdown: (ev) => { pointerType = ev.pointerType; },
+        onpointerup: () => { if (pointerType === 'mouse') pick(o); },
+        onclick: () => { if (pointerType !== 'mouse') pick(o); },
+        onpointermove: (ev) => { pointerType = ev.pointerType; if (ev.pointerType === 'mouse') ev.currentTarget.focus({ preventScroll: true }); },
+        onpointerleave: (ev) => { if (ev.currentTarget === document.activeElement) content.focus({ preventScroll: true }); },
+        onfocus: (ev) => ev.currentTarget.setAttribute('data-highlighted', ''), onblur: (ev) => ev.currentTarget.removeAttribute('data-highlighted'),
+        onkeydown: (ev) => { if (ev.key === ' ' || ev.key === 'Enter') { pick(o); ev.preventDefault(); } } }, h('span', {}, o)));
+      content = h('div', { class: 'rx-content pop', role: 'listbox', id: `${id}-content`, tabindex: '-1', 'data-state': 'open', style: 'pointer-events:auto',
+        onkeydown: (ev) => {
+          const i = items.indexOf(document.activeElement);
+          if (ev.key === 'ArrowDown') { items[Math.min(items.length - 1, i + 1)].focus(); ev.preventDefault(); }
+          else if (ev.key === 'ArrowUp') { items[Math.max(0, i - 1)].focus(); ev.preventDefault(); }
+          else if (ev.key === 'Home') { items[0].focus(); ev.preventDefault(); }
+          else if (ev.key === 'End') { items.at(-1).focus(); ev.preventDefault(); }
+          else if (ev.key === 'Escape') { close(); ev.preventDefault(); }
+          else if (ev.key === 'Tab') ev.preventDefault();
+        } }, items);
+      portals().append(content); below(content, trigger);
+      document.body.style.pointerEvents = 'none';
+      trigger.setAttribute('aria-expanded', 'true'); trigger.dataset.state = 'open';
+      (items[options.indexOf(st.value)] || content).focus({ preventScroll: true });
+    };
+    trigger.addEventListener('pointerdown', (e) => {
+      if (e.button === 0 && !e.ctrlKey && e.pointerType === 'mouse') { if (!st.open) open(e); e.preventDefault(); }
+    });
+    trigger.addEventListener('click', (e) => { if (e.detail === 0 && !st.open) open(e); });
+    trigger.addEventListener('keydown', (e) => { if ([' ', 'Enter', 'ArrowUp', 'ArrowDown'].includes(e.key)) { if (!st.open) open(e); e.preventDefault(); } });
+    // A pointerup right where the trigger was pressed must not pick the item that
+    // opened under the pointer; anywhere else outside the list closes it.
+    onDoc('pointerup', (e) => {
+      if (!st.open || !downAt) return;
+      const near = Math.abs(Math.round(e.pageX) - downAt.x) <= 10 && Math.abs(Math.round(e.pageY) - downAt.y) <= 10;
+      downAt = null;
+      if (near) { e.stopPropagation(); } else if (!content.contains(e.target)) close();
+    }, true);
+    onDoc('pointerdown', (e) => { if (st.open && !content.contains(e.target) && !trigger.contains(e.target)) close(false); });
+  }
+
+  // The usual hand-rolled React recipe (and downshift's, minus its mouse
+  // tracking): blur closes the list at once, each option cancels mousedown so the
+  // input keeps focus, and the click that follows selects. The options can take
+  // focus (tabindex -1, as in MUI and React Select), with no refocus guard.
+  function plainCombobox(mount, { id, label, key, options }) {
+    const st = W[key] = { value: null, inputValue: '', open: false, created: [] };
+    let hi = -1, list = [], nodes = [];
+    const input = h('input', { id, type: 'text', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': `${id}-menu`, autocomplete: 'off', placeholder: 'Pick or create…' });
+    const menu = h('ul', { id: `${id}-menu`, role: 'listbox', class: 'pop', style: 'list-style:none;margin:0;padding:0;width:220px', hidden: true });
+    mount.append(h('label', { for: id }, label), h('span', { style: 'position:relative;display:inline-block' }, input, menu));
+    const render = controlled(input, () => st.inputValue, (v) => { st.inputValue = v; if (st.value !== v) st.value = null; hi = v ? 0 : -1; open(); });
+    const paint = () => {
+      nodes.forEach((n, i) => { n.classList.toggle('focus', i === hi); n.setAttribute('aria-selected', String(i === hi)); });
+      if (hi >= 0 && nodes[hi]) input.setAttribute('aria-activedescendant', nodes[hi].id); else input.removeAttribute('aria-activedescendant');
+    };
+    const draw = () => {
+      const q = st.inputValue.trim().toLowerCase();
+      list = options.filter((o) => o.toLowerCase().includes(q)).map((o) => ({ label: o, value: o }));
+      if (q && !options.some((o) => o.toLowerCase() === q)) list.push({ label: `Create "${st.inputValue.trim()}"`, value: st.inputValue.trim(), create: true });
+      nodes = list.map((o, i) => h('li', { class: 'ac-option', role: 'option', id: `${id}-item-${i}`, tabindex: '-1', 'aria-selected': 'false', 'data-i': i }, o.label));
+      menu.replaceChildren(...nodes);
+      menu.style.top = `${input.offsetHeight + 2}px`; menu.style.left = '0';
+      paint();
+    };
+    function open() { st.open = true; menu.hidden = false; input.setAttribute('aria-expanded', 'true'); draw(); }
+    function close() { st.open = false; menu.hidden = true; menu.replaceChildren(); nodes = []; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); }
+    function select(o) { if (o.create) { options.push(o.value); st.created.push(o.value); } st.value = o.value; st.inputValue = o.value; render(); close(); }
+    // React handles events at the root, so an option that has left the DOM by the
+    // time its click is dispatched is never heard: the handlers sit on the list.
+    const at = (e) => { const li = e.target.closest?.('[role=option]'); return li && menu.contains(li) ? +li.dataset.i : -1; };
+    menu.addEventListener('mousedown', (e) => { if (at(e) >= 0) e.preventDefault(); });
+    menu.addEventListener('click', (e) => { const i = at(e); if (i >= 0) select(list[i]); });
+    menu.addEventListener('mousemove', (e) => { const i = at(e); if (i >= 0 && hi !== i) { hi = i; paint(); } });
+    input.addEventListener('focus', open);
+    input.addEventListener('blur', () => { if (!st.value) { st.inputValue = ''; render(); } close(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (!st.open) open(); else if (list.length) { hi = (hi + (e.key === 'ArrowDown' ? 1 : -1) + list.length + (hi < 0 && e.key === 'ArrowUp' ? 1 : 0)) % list.length; paint(); } e.preventDefault(); }
+      else if (e.key === 'Enter') { if (st.open && hi >= 0) { select(list[hi]); e.preventDefault(); } }
+      else if (e.key === 'Escape') close();
+    });
+  }
+
+  // ───────── Dates ─────────
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const pad = (n) => String(n).padStart(2, '0');
+  const mdy = (d) => (d ? `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${d.getFullYear()}` : '');
+  const iso = (d) => (d ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : null);
+  const ord = (n) => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
+  const parseMdy = (s) => {
+    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(s).trim());
+    if (!m) return null;
+    const d = new Date(+m[3], +m[1] - 1, +m[2]);
+    return d.getMonth() === +m[1] - 1 && d.getDate() === +m[2] ? d : null;
+  };
+  // Every calendar opens on December 2026, whatever the real date is.
+  const TODAY = new Date(2026, 11, 8);
+  // The six-week grid react-datepicker and flatpickr draw, neighbouring months' days included.
+  const grid = (y, m) => {
+    const first = new Date(y, m, 1);
+    return Array.from({ length: 42 }, (_, i) => new Date(y, m, 1 - first.getDay() + i));
+  };
+  const same = (a, b) => !!a && !!b && a.getTime() === b.getTime();
+
+  // react-datepicker: a text input (MM/DD/YYYY) that opens the calendar on focus
+  // and click. Typed text is parsed as it changes; text that is not a date is
+  // dropped when the calendar closes (outside mousedown, Enter, Tab, Escape).
+  // Month navigation reuses the day cells: the same nodes get new dates.
+  function reactDatepicker(mount, { id, label, key }) {
+    const st = W[key] = { selected: null, text: '', open: false };
+    let view = { y: TODAY.getFullYear(), m: TODAY.getMonth() }, inputValue = null, preventFocus = false, pop = null, cells = [], dates = [], title = null, monthBox = null;
+    const input = h('input', { id, type: 'text', placeholder: 'MM/DD/YYYY', autocomplete: 'off' });
+    const wrap = h('span', { style: 'display:inline-block' }, input);
+    mount.append(h('label', { for: id }, label), wrap);
+    const date = () => (st.selected ? new Date(st.selected + 'T00:00') : null);
+    const render = controlled(input, () => inputValue ?? mdy(date()), (v) => {
+      inputValue = v;
+      const d = parseMdy(v);
+      if (d || !v) { st.selected = iso(d); if (d) view = { y: d.getFullYear(), m: d.getMonth() }; }
+      st.text = v; draw();
+    });
+    const draw = () => {
+      if (!pop) return;
+      dates = grid(view.y, view.m);
+      title.textContent = `${MONTHS[view.m]} ${view.y}`;
+      monthBox.setAttribute('aria-label', `Month ${MONTHS[view.m]}, ${view.y}`);
+      cells.forEach((c, i) => {
+        const d = dates[i];
+        c.textContent = d.getDate();
+        c.className = 'cal-day' + (d.getMonth() !== view.m ? ' out' : '');
+        c.setAttribute('aria-label', `Choose ${DAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${ord(d.getDate())}, ${d.getFullYear()}`);
+        c.setAttribute('aria-selected', String(same(d, date())));
+      });
+    };
+    const setOpen = (o) => {
+      if (st.open === o) return;
+      st.open = o;
+      if (o) {
+        title = h('h2', {});
+        cells = Array.from({ length: 42 }, (_, i) => h('div', { role: 'option', tabindex: '-1', 'aria-disabled': 'false', onclick: () => pick(dates[i]) }));
+        monthBox = h('div', { class: 'cal-grid', role: 'listbox' }, cells);
+        const move = (n) => { const d = new Date(view.y, view.m + n, 1); view = { y: d.getFullYear(), m: d.getMonth() }; draw(); };
+        pop = h('div', { class: 'cal pop', role: 'dialog', 'aria-label': 'Choose Date', 'aria-modal': 'true' },
+          h('div', { class: 'cal-head' }, h('button', { type: 'button', 'aria-label': 'Previous Month', onclick: () => move(-1) }, '‹'), title, h('button', { type: 'button', 'aria-label': 'Next Month', onclick: () => move(1) }, '›')),
+          monthBox);
+        portals().append(pop); below(pop, input); draw();
+      } else { pop.remove(); pop = null; inputValue = null; render(); st.text = input.value; }
+    };
+    const pick = (d) => {
+      st.selected = iso(d); inputValue = null; preventFocus = true;
+      setOpen(false); render(); st.text = input.value; input.focus();
+      later(() => { preventFocus = false; }, 50);
+    };
+    input.addEventListener('focus', () => { if (!preventFocus) setOpen(true); });
+    input.addEventListener('click', () => setOpen(true));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); setOpen(false); }
+      else if (e.key === 'Tab') setOpen(false);
+    });
+    onDoc('mousedown', (e) => { if (st.open && !wrap.contains(e.target) && !pop.contains(e.target)) setOpen(false); });
+  }
+
+  // flatpickr: a read-only input; the calendar hangs off <body>, its month arrows
+  // are unlabelled spans, and the day cells are rebuilt on every month change.
+  function flatpickr(mount, { id, label, key }) {
+    const st = W[key] = { selected: null, open: false };
+    let view = { y: TODAY.getFullYear(), m: TODAY.getMonth() }, cal = null;
+    const input = h('input', { id, type: 'text', class: 'flatpickr-input', readonly: true, placeholder: 'Select date' });
+    mount.append(h('label', { for: id }, label), input);
+    const days = h('div', { class: 'cal-grid dayContainer' });
+    const monthSel = h('select', { class: 'flatpickr-monthDropdown-months', 'aria-label': 'Month', onchange: () => { view.m = +monthSel.value; draw(); } }, MONTHS.map((m, i) => h('option', { value: i }, m)));
+    const year = h('input', { class: 'cur-year', type: 'number', 'aria-label': 'Year', style: 'width:64px', oninput: () => { if (/^\d{4}$/.test(year.value)) { view.y = +year.value; draw(); } } });
+    const move = (n) => { const d = new Date(view.y, view.m + n, 1); view = { y: d.getFullYear(), m: d.getMonth() }; draw(); };
+    const arrow = (cls, n, path) => {
+      const s = h('span', { class: cls + ' cal-nav', onclick: () => move(n) });
+      s.innerHTML = `<svg width="14" height="14" viewBox="0 0 17 17"><path d="${path}"/></svg>`;
+      return s;
+    };
+    const draw = () => {
+      monthSel.value = view.m; year.value = view.y;
+      days.replaceChildren(...grid(view.y, view.m).map((d) => h('span', {
+        class: 'cal-day flatpickr-day' + (d.getMonth() < view.m || d.getFullYear() < view.y ? ' out prevMonthDay' : d.getMonth() !== view.m ? ' out nextMonthDay' : '') + (iso(d) === st.selected ? ' selected' : ''),
+        'aria-label': `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`, tabindex: '-1', 'data-date': iso(d) }, d.getDate())));
+    };
+    days.addEventListener('click', (e) => {
+      const d = e.target.closest('.flatpickr-day');
+      if (!d) return;
+      st.selected = d.dataset.date;
+      input.value = st.selected;
+      input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
+      close();
+    });
+    const open = () => {
+      if (st.open) return;
+      st.open = true;
+      cal = h('div', { class: 'cal pop flatpickr-calendar open', tabindex: '-1' },
+        h('div', { class: 'cal-head flatpickr-months' }, arrow('flatpickr-prev-month', -1, 'M5 8l6-6v12z'), h('span', {}, monthSel, year), arrow('flatpickr-next-month', 1, 'M12 8l-6 6V2z')),
+        days);
+      portals().append(cal); below(cal, input); draw();
+    };
+    const close = () => { if (!st.open) return; st.open = false; cal.remove(); cal = null; };
+    input.addEventListener('focus', open);
+    input.addEventListener('click', open);
+    onDoc('mousedown', (e) => { if (st.open && e.target !== input && !cal.contains(e.target)) close(); });
+    onDoc('focus', (e) => { if (st.open && e.target !== input && e.target.nodeType === 1 && !cal.contains(e.target)) close(); }, true);
+  }
+
+  // MUI X date field: one input made of sections (MM / DD / YYYY). One section is
+  // always selected; a digit replaces it and the field moves on when the section is
+  // full, rewriting the input's text after every key.
+  // Beside it a "Choose date" button opens a dialog whose days are buttons named
+  // by their number only; changing month slides a new grid in beside the old one.
+  function muiDateField(mount, { id, label, key }) {
+    const st = W[key] = { value: null, text: '', open: false };
+    const PH = ['MM', 'DD', 'YYYY'], LEN = [2, 2, 4], START = [0, 3, 6], MAX = [12, 31, 9999];
+    let sec = ['', '', ''], active = null, query = '', prev = '', pop = null, view = { y: TODAY.getFullYear(), m: TODAY.getMonth() };
+    const input = h('input', { id, type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: 'MM/DD/YYYY' });
+    const btn = h('button', { type: 'button', 'aria-label': 'Choose date', onclick: () => (st.open ? close() : open()) }, '📅');
+    const root = h('span', { style: 'display:inline-flex;gap:4px' }, input, btn);
+    mount.append(h('label', { for: id }, label), root);
+    const text = () => sec.map((s, i) => s || PH[i]).join('/');
+    const commit = () => {
+      const d = sec.every(Boolean) ? parseMdy(sec.join('/')) : null;
+      st.value = iso(d); st.text = input.value;
+      btn.setAttribute('aria-label', d ? `Choose date, selected date is ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}, ${d.getFullYear()}` : 'Choose date');
+    };
+    const draw = () => {
+      const focused = document.activeElement === input;
+      prev = focused || sec.some(Boolean) ? text() : '';
+      input.value = prev;
+      if (focused) {
+        if (active === 'all') input.setSelectionRange(0, input.value.length);
+        else if (active != null) input.setSelectionRange(START[active], START[active] + LEN[active]);
+      }
+      commit();
+    };
+    const digit = (c) => {
+      if (active == null || active === 'all') { active = 0; query = ''; }
+      const i = active;
+      query += c;
+      if (+query > MAX[i]) query = c;
+      sec[i] = query.padStart(LEN[i], '0');
+      if (query.length >= LEN[i] || (i < 2 && +query * 10 > MAX[i])) { query = ''; if (i < 2) active = i + 1; }
+    };
+    // onChange, as MUI X does it: the browser has already replaced the selected
+    // section with the key that was pressed, so the key is what now sits between
+    // the untouched text before and after that section. A whole date arriving at
+    // once (a paste, a test's fill) is parsed as one; anything else is undone.
+    input.addEventListener('input', (e) => {
+      const v = input.value;
+      const whole = () => { const d = parseMdy(e.data && e.data.length > 1 ? e.data : v); if (d) { sec = mdy(d).split('/'); active = 2; query = ''; } };
+      let key = null;
+      if (v === '') key = '';
+      else if (e.data && e.data.length > 1) whole();
+      else if (active === 'all') { if (v.length === 1) key = v; else whole(); }
+      else if (active == null) whole();
+      else {
+        const a0 = START[active], a1 = a0 + LEN[active], tail = prev.length - a1;
+        if (v.slice(0, a0) === prev.slice(0, a0) && v.slice(v.length - tail) === prev.slice(a1)) key = v.slice(a0, v.length - tail);
+      }
+      if (key === '') {
+        if (active === 'all' || active == null || v === '') { sec = ['', '', '']; active = 0; } else sec[active] = '';
+        query = '';
+      } else if (key != null && /^\d$/.test(key)) digit(key);
+      else if (key != null && typeof active === 'number' && active < 2 && query) { query = ''; active++; }
+      draw();
+    });
+    input.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); active = 'all'; query = ''; draw(); }
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); const i = active === 'all' || active == null ? 0 : active; active = Math.max(0, Math.min(2, i + (e.key === 'ArrowRight' ? 1 : -1))); query = ''; draw(); }
+    });
+    input.addEventListener('focus', () => { if (active == null) active = 0; query = ''; draw(); });
+    input.addEventListener('mouseup', () => { later(() => { const p = input.selectionStart ?? 0; if (input.selectionEnd - p < 10) { active = p <= 2 ? 0 : p <= 5 ? 1 : 2; query = ''; draw(); } }, 0); });
+    input.addEventListener('select', () => { if (input.selectionStart === 0 && input.selectionEnd === input.value.length && input.value) { active = 'all'; query = ''; } });
+    input.addEventListener('blur', () => { active = null; query = ''; draw(); });
+    const monthGrid = () => {
+      const n = new Date(view.y, view.m + 1, 0).getDate(), lead = new Date(view.y, view.m, 1).getDay();
+      const cells = [...Array(lead).fill(null), ...Array.from({ length: n }, (_, i) => i + 1)];
+      const rows = [];
+      for (let i = 0; i < cells.length; i += 7) rows.push(cells.slice(i, i + 7));
+      return h('div', { class: 'mx-month', role: 'grid', 'aria-labelledby': `${id}-grid-label` }, rows.map((r) => h('div', { role: 'row', style: 'display:flex' }, r.map((dnum, c) => (dnum
+        ? h('button', { type: 'button', class: 'cal-btn', role: 'gridcell', 'aria-colindex': c + 1, tabindex: '-1', 'aria-selected': String(st.value === iso(new Date(view.y, view.m, dnum))),
+          ...(same(new Date(view.y, view.m, dnum), TODAY) ? { 'aria-current': 'date' } : {}),
+          onclick: () => { sec = mdy(new Date(view.y, view.m, dnum)).split('/'); draw(); close(); } }, String(dnum))
+        : h('div', { style: 'width:36px;height:30px' }))))));
+    };
+    function open() {
+      st.open = true;
+      if (st.value) { const d = new Date(st.value + 'T00:00'); view = { y: d.getFullYear(), m: d.getMonth() }; }
+      const title = h('div', { id: `${id}-grid-label`, 'aria-live': 'polite' }, `${MONTHS[view.m]} ${view.y}`);
+      const wrap = h('div', { class: 'mx-wrap' }, monthGrid());
+      const move = (n) => {
+        const d = new Date(view.y, view.m + n, 1); view = { y: d.getFullYear(), m: d.getMonth() };
+        title.textContent = `${MONTHS[view.m]} ${view.y}`;
+        const old = wrap.lastChild;
+        old.classList.add('exiting');
+        wrap.append(monthGrid());
+        later(() => old.remove(), 300);
+      };
+      pop = h('div', { class: 'cal pop', role: 'dialog', 'aria-label': `${label} calendar` },
+        h('div', { class: 'cal-head' }, title, h('span', {}, h('button', { type: 'button', 'aria-label': 'Previous month', title: 'Previous month', onclick: () => move(-1) }, '‹'), h('button', { type: 'button', 'aria-label': 'Next month', title: 'Next month', onclick: () => move(1) }, '›'))),
+        h('div', { style: 'display:flex' }, DAYS.map((d) => h('span', { role: 'columnheader', 'aria-label': d, style: 'width:36px;text-align:center' }, d[0]))), wrap);
+      portals().append(pop); below(pop, root);
+    }
+    function close() { if (!st.open) return; st.open = false; pop.remove(); pop = null; }
+    onDoc('mousedown', (e) => { if (st.open && !pop.contains(e.target) && !btn.contains(e.target)) close(); });
+    onDoc('keydown', (e) => { if (e.key === 'Escape' && st.open) close(); });
+  }
+
+  // A range picker (react-datepicker selectsRange, react-dates): a read-only
+  // input, a first click sets the start and keeps the calendar open, a second
+  // click on a later day sets the end and closes it. Days are bare-number buttons.
+  function rangePicker(mount, { id, label, key }) {
+    const st = W[key] = { start: null, end: null, open: false };
+    let view = { y: TODAY.getFullYear(), m: TODAY.getMonth() }, pop = null, hover = null;
+    const input = h('input', { id, type: 'text', readonly: true, placeholder: 'MM/DD/YYYY - MM/DD/YYYY', style: 'width:210px' });
+    mount.append(h('label', { for: id }, label), input);
+    const D = (s) => (s ? new Date(s + 'T00:00') : null);
+    const draw = () => {
+      input.value = st.start ? `${mdy(D(st.start))} - ${st.end ? mdy(D(st.end)) : ''}` : '';
+      if (!pop) return;
+      const n = new Date(view.y, view.m + 1, 0).getDate(), lead = new Date(view.y, view.m, 1).getDay();
+      const cells = [...Array(lead).fill(null), ...Array.from({ length: n }, (_, i) => i + 1)];
+      const rows = [];
+      for (let i = 0; i < cells.length; i += 7) rows.push(cells.slice(i, i + 7));
+      const tbody = h('tbody', {}, rows.map((r) => h('tr', {}, r.map((dnum) => {
+        if (!dnum) return h('td', {});
+        const d = new Date(view.y, view.m, dnum), s = iso(d), until = st.end || hover;
+        const cls = s === st.start || s === st.end ? ' selected' : st.start && until && s > st.start && s < until ? ' in-range' : '';
+        return h('td', {}, h('button', { type: 'button', class: 'cal-btn cal-day' + cls, onclick: () => pick(s), onmouseenter: () => { if (st.start && !st.end && hover !== s) { hover = s; } } }, String(dnum)));
+      }))));
+      pop.replaceChildren(
+        h('div', { class: 'cal-head' }, h('button', { type: 'button', title: 'Previous month', onclick: () => move(-1) }, '‹'), h('strong', {}, `${MONTHS[view.m]} ${view.y}`), h('button', { type: 'button', title: 'Next month', onclick: () => move(1) }, '›')),
+        h('table', { class: 'rg' }, tbody));
+    };
+    const move = (n) => { const d = new Date(view.y, view.m + n, 1); view = { y: d.getFullYear(), m: d.getMonth() }; draw(); };
+    const pick = (s) => {
+      if (!st.start || st.end || s < st.start) { st.start = s; st.end = null; hover = null; draw(); }
+      else { st.end = s; draw(); close(); }
+    };
+    const open = () => { if (st.open) return; st.open = true; pop = h('div', { class: 'cal pop' }); portals().append(pop); below(pop, input); draw(); };
+    const close = () => { if (!st.open) return; st.open = false; pop.remove(); pop = null; };
+    input.addEventListener('focus', open);
+    input.addEventListener('click', open);
+    onDoc('mousedown', (e) => { if (st.open && e.target !== input && !pop.contains(e.target)) close(); });
+  }
+
+  // ───────── Sliders ─────────
+
+  // Radix Slider: pointer capture on the pressed element; moves only count while
+  // that element holds the capture; a press on the track jumps the nearest thumb.
+  // Keys on a thumb: arrows one step, PageUp/PageDown and Shift+arrow ten, Home/End.
+  function radixSlider(mount, { label, key, min = 0, max = 100, step = 1, values, names = [] }) {
+    const st = W[key] = { value: values.length === 1 ? values[0] : [...values], commits: 0 };
+    let vals = [...values], idx = 0;
+    const range = h('span', { class: 'rx-range' });
+    const root = h('span', { class: 'rx-slider', dir: 'ltr', 'data-orientation': 'horizontal' }, h('span', { class: 'rx-track' }, range));
+    const thumbs = vals.map((_, i) => h('span', { class: 'rx-thumb', role: 'slider', 'aria-label': names[i], 'aria-valuemin': min, 'aria-valuemax': max, 'aria-orientation': 'horizontal', tabindex: '0' }));
+    const wraps = thumbs.map((t) => h('span', { class: 'rx-thumbwrap' }, t));
+    root.append(...wraps);
+    mount.append(h('span', { class: 'lbl' }, label), root, h('output', {}));
+    const out = mount.lastChild;
+    const pct = (v) => (v - min) / (max - min) * 100;
+    const draw = () => {
+      vals.forEach((v, i) => { wraps[i].style.left = `${pct(v)}%`; thumbs[i].setAttribute('aria-valuenow', v); });
+      const lo = vals.length > 1 ? Math.min(...vals) : min, hiV = Math.max(...vals);
+      range.style.left = `${pct(lo)}%`; range.style.width = `${pct(hiV) - pct(lo)}%`;
+      st.value = vals.length === 1 ? vals[0] : [...vals];
+      out.textContent = vals.join(' – ');
+    };
+    const snap = (v) => Math.max(min, Math.min(max, Math.round((v - min) / step) * step + min));
+    const fromPointer = (e) => { const r = root.getBoundingClientRect(); return snap(min + (e.clientX - r.left) / r.width * (max - min)); };
+    const update = (v, i) => {
+      const next = [...vals]; next[i] = v;
+      // Thumbs never cross.
+      if (vals.length > 1 && (i === 0 ? v > vals[1] : v < vals[0])) return;
+      vals = next; draw();
+    };
+    root.addEventListener('pointerdown', (e) => {
+      const t = e.target;
+      try { t.setPointerCapture(e.pointerId); } catch { return; }
+      e.preventDefault();
+      if (thumbs.includes(t)) t.focus();
+      else { const v = fromPointer(e); idx = vals.reduce((b, x, i) => (Math.abs(x - v) < Math.abs(vals[b] - v) ? i : b), 0); update(v, idx); thumbs[idx].focus(); }
+    });
+    root.addEventListener('pointermove', (e) => { if (e.target.hasPointerCapture(e.pointerId)) update(fromPointer(e), idx); });
+    root.addEventListener('pointerup', (e) => { const t = e.target; if (t.hasPointerCapture(e.pointerId)) { t.releasePointerCapture(e.pointerId); st.commits++; } });
+    thumbs.forEach((t, i) => {
+      t.addEventListener('focus', () => { idx = i; });
+      t.addEventListener('keydown', (e) => {
+        const big = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 10 : 1;
+        let v = null;
+        if (e.key === 'Home') v = min; else if (e.key === 'End') v = max;
+        else if (['ArrowRight', 'ArrowUp', 'PageUp'].includes(e.key)) v = vals[i] + step * big;
+        else if (['ArrowLeft', 'ArrowDown', 'PageDown'].includes(e.key)) v = vals[i] - step * big;
+        if (v == null) return;
+        e.preventDefault(); update(snap(v), i); st.commits++;
+      });
+    });
+    draw();
+  }
+
+  // MUI Slider: mousedown on the root sets the value and listens on the document
+  // for mousemove (ignored once no button is held) and mouseup. The thumb holds a
+  // visually hidden <input type="range"> that screen readers and keys use.
+  function muiSlider(mount, { id, label, key, min = 0, max = 100, step = 1, value }) {
+    const st = W[key] = { value, commits: 0 };
+    const input = h('input', { id, type: 'range', 'data-index': '0', 'aria-label': label, 'aria-orientation': 'horizontal', min, max, step });
+    const thumb = h('span', { class: 'mui-thumb' }, input);
+    const root = h('span', { class: 'mui-slider' }, h('span', { class: 'mui-rail' }), thumb);
+    mount.append(h('span', { class: 'lbl' }, label), root, h('output', {}));
+    const out = mount.lastChild;
+    const snap = (v) => Math.max(min, Math.min(max, Math.round((v - min) / step) * step + min));
+    const fromMouse = (e) => { const r = root.getBoundingClientRect(); return snap(min + (e.clientX - r.left) / r.width * (max - min)); };
+    const render = controlled(input, () => st.value, (v) => { st.value = snap(+v); st.commits++; draw(); });
+    const draw = () => { thumb.style.left = `${(st.value - min) / (max - min) * 100}%`; input.setAttribute('aria-valuenow', st.value); out.textContent = st.value; render(); };
+    root.addEventListener('mousedown', (e) => {
+      if (e.defaultPrevented || e.button !== 0) return;
+      e.preventDefault();
+      st.value = fromMouse(e); input.focus(); draw();
+      const move = (ev) => { if (ev.buttons === 0) { end(ev); return; } st.value = fromMouse(ev); draw(); };
+      const end = () => { st.commits++; document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', end); };
+      document.addEventListener('mousemove', move); document.addEventListener('mouseup', end);
+    });
+    draw();
+  }
+
+  // ───────── Inputs ─────────
+  const field = (mount, label, input, extra) => { mount.append(h('label', { for: input.id }, label), input, ...(extra ? [extra] : [])); return input; };
+
+  function inputs(sec) {
+    const row = () => { const r = h('div', { class: 'row' }); sec.append(r); return r; };
+    // A plain React-controlled input.
+    W.fullName = { value: '' };
+    controlled(field(row(), 'Full name', h('input', { id: 'in-name', type: 'text' })), () => W.fullName.value, (v) => { W.fullName.value = v; });
+    // Reformats as you type: (555) 123-4567.
+    W.phone = { value: '' };
+    const phone = (v) => { const d = v.replace(/\D/g, '').slice(0, 10); return d.length > 6 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : d.length > 3 ? `(${d.slice(0, 3)}) ${d.slice(3)}` : d; };
+    controlled(field(row(), 'Phone', h('input', { id: 'in-phone', type: 'tel', placeholder: '(555) 123-4567' })), () => W.phone.value, (v) => { W.phone.value = phone(v); });
+    // Card number in groups of four, and an MM/YY expiry.
+    W.card = { number: '', expiry: '' };
+    const r3 = row();
+    controlled(field(r3, 'Card number', h('input', { id: 'in-card', type: 'text', inputmode: 'numeric', placeholder: '1234 1234 1234 1234', autocomplete: 'cc-number' })), () => W.card.number,
+      (v) => { W.card.number = v.replace(/\D/g, '').slice(0, 16).replace(/(.{4})(?=.)/g, '$1 '); });
+    controlled(field(r3, 'Expiry', h('input', { id: 'in-exp', type: 'text', inputmode: 'numeric', placeholder: 'MM/YY', style: 'width:70px' })), () => W.card.expiry,
+      (v) => { const d = v.replace(/\D/g, '').slice(0, 4); W.card.expiry = d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d; });
+    // Currency: a $ and thousands separators as you type, two decimals on blur.
+    W.amount = { text: '', value: null };
+    const money = (v) => {
+      const m = v.replace(/[^\d.]/g, '').match(/^(\d*)(\.\d{0,2})?/);
+      const int = (m[1] || '').replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+      return int || m[2] ? `$${int || '0'}${m[2] || ''}` : '';
+    };
+    const amount = field(row(), 'Amount', h('input', { id: 'in-amount', type: 'text', inputmode: 'decimal', placeholder: '$0.00' }));
+    const amountRender = controlled(amount, () => W.amount.text, (v) => { W.amount.text = money(v); W.amount.value = W.amount.text ? +W.amount.text.replace(/[$,]/g, '') : null; });
+    amount.addEventListener('blur', () => { if (W.amount.value != null) { W.amount.text = '$' + W.amount.value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); amountRender(); } });
+    // Uppercases what is typed.
+    W.promo = { value: '' };
+    controlled(field(row(), 'Promo code', h('input', { id: 'in-promo', type: 'text' })), () => W.promo.value, (v) => { W.promo.value = v.toUpperCase(); });
+    // Validates when focus leaves.
+    W.email = { value: '', error: '', blurs: 0 };
+    const r6 = row();
+    const emailErr = h('span', { id: 'in-email-err', class: 'err', role: 'alert' });
+    const email = field(r6, 'Email', h('input', { id: 'in-email', type: 'text', 'aria-describedby': 'in-email-err', 'aria-required': 'true' }), emailErr);
+    controlled(email, () => W.email.value, (v) => { W.email.value = v; });
+    email.addEventListener('blur', () => {
+      W.email.blurs++;
+      W.email.error = !W.email.value ? 'Email is required' : /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(W.email.value) ? '' : 'Enter a valid email address';
+      emailErr.textContent = W.email.error;
+      if (W.email.error) email.setAttribute('aria-invalid', 'true'); else email.removeAttribute('aria-invalid');
+    });
+    // maxlength with a counter.
+    W.nick = { value: '' };
+    const r7 = row();
+    const count = h('span', { id: 'in-nick-count' }, '0/10');
+    controlled(field(r7, 'Nickname', h('input', { id: 'in-nick', type: 'text', maxlength: '10' }), count), () => W.nick.value, (v) => { W.nick.value = v; count.textContent = `${v.length}/10`; });
+    // One-time code, react-otp-input's contract: six one-character boxes; a valid
+    // character fills the box and focuses the next; a whole code arriving in one
+    // box (paste, autofill) is spread over all six; Backspace empties and steps back.
+    W.otp = { code: '' };
+    const r8 = row();
+    const cells = ['', '', '', '', '', ''];
+    const boxes = cells.map((_, i) => h('input', { type: 'text', inputmode: 'numeric', maxlength: '1', autocomplete: 'off', 'aria-label': `Please enter OTP character ${i + 1}` }));
+    const drawOtp = () => { boxes.forEach((b, i) => { if (b.value !== cells[i]) b.value = cells[i]; }); W.otp.code = cells.join(''); };
+    boxes.forEach((b, i) => {
+      b.addEventListener('focus', () => b.select());
+      b.addEventListener('input', (e) => {
+        const v = b.value;
+        if (/^\d$/.test(v)) { cells[i] = v; drawOtp(); boxes[Math.min(5, i + 1)].focus(); return; }
+        if (v.length === 6 && /^\d+$/.test(v)) { v.split('').forEach((c, k) => { cells[k] = c; }); drawOtp(); boxes[5].focus(); return; }
+        if (e.data === null && e.inputType === 'deleteContentBackward') { cells[i] = ''; drawOtp(); boxes[Math.max(0, i - 1)].focus(); return; }
+        b.value = ''; drawOtp();
+      });
+      b.addEventListener('keydown', (e) => {
+        if (e.key === 'Backspace') { e.preventDefault(); cells[i] = ''; drawOtp(); boxes[Math.max(0, i - 1)].focus(); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); boxes[Math.max(0, i - 1)].focus(); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); boxes[Math.min(5, i + 1)].focus(); }
+      });
+      b.addEventListener('paste', (e) => {
+        e.preventDefault();
+        const t = (e.clipboardData.getData('text/plain') || '').replace(/\D/g, '').slice(0, 6 - i);
+        t.split('').forEach((c, k) => { cells[i + k] = c; });
+        drawOtp(); boxes[Math.min(5, i + t.length)].focus();
+      });
+    });
+    r8.append(h('span', { id: 'otp-label' }, 'Verification code'), h('div', { class: 'otp', role: 'group', 'aria-labelledby': 'otp-label' }, boxes));
+    // Password with show/hide.
+    W.password = { value: '', shown: false };
+    const r9 = row();
+    const pw = field(r9, 'Password', h('input', { id: 'in-pw', type: 'password', autocomplete: 'new-password' }));
+    controlled(pw, () => W.password.value, (v) => { W.password.value = v; });
+    r9.append(h('button', { type: 'button', 'aria-label': 'Show password', 'aria-pressed': 'false', onclick: (e) => {
+      W.password.shown = !W.password.shown; pw.type = W.password.shown ? 'text' : 'password';
+      e.currentTarget.setAttribute('aria-pressed', String(W.password.shown)); e.currentTarget.setAttribute('aria-label', W.password.shown ? 'Hide password' : 'Show password');
+    } }, '👁'));
+    // Number inputs: the browser's own, and a stepper made of buttons.
+    W.guests = { value: 2 }; W.rooms = { value: 1 };
+    const r10 = row();
+    const guests = field(r10, 'Guests', h('input', { id: 'in-guests', type: 'number', min: '1', max: '10', step: '1', value: '2', style: 'width:60px' }));
+    guests.addEventListener('input', () => { W.guests.value = guests.value === '' ? null : +guests.value; });
+    const rooms = h('input', { id: 'in-rooms', type: 'text', role: 'spinbutton', 'aria-valuemin': '1', 'aria-valuemax': '5', 'aria-valuenow': '1', value: '1', readonly: true, style: 'width:36px;text-align:center' });
+    const bump = (n) => { W.rooms.value = Math.max(1, Math.min(5, W.rooms.value + n)); rooms.value = W.rooms.value; rooms.setAttribute('aria-valuenow', W.rooms.value); };
+    r10.append(h('label', { for: 'in-rooms' }, 'Rooms'), h('button', { type: 'button', 'aria-label': 'Decrease rooms', onclick: () => bump(-1) }, '−'), rooms, h('button', { type: 'button', 'aria-label': 'Increase rooms', onclick: () => bump(1) }, '+'));
+    // <datalist>
+    W.browser = { value: '' };
+    const r11 = row();
+    const dl = field(r11, 'Browser', h('input', { id: 'in-browser', list: 'browsers' }), h('datalist', { id: 'browsers' }, ['Chrome', 'Firefox', 'Safari', 'Edge', 'Zen'].map((b) => h('option', { value: b }))));
+    dl.addEventListener('input', () => { W.browser.value = dl.value; });
+    // Tag input: Enter or a comma (as a key) makes a chip of what is typed.
+    W.tags = { value: [] };
+    const r12 = row();
+    const tagIn = h('input', { id: 'in-tags', type: 'text', placeholder: 'Add a tag' });
+    const chipBox = h('span', { style: 'display:contents' });
+    const drawTags = () => chipBox.replaceChildren(...W.tags.value.map((t) => h('span', { class: 'chip' }, t, h('button', { type: 'button', 'aria-label': `Remove ${t}`, onclick: () => { W.tags.value = W.tags.value.filter((x) => x !== t); drawTags(); } }, '×'))));
+    const addTag = () => { const t = tagIn.value.trim().replace(/,$/, ''); if (t && !W.tags.value.includes(t)) { W.tags.value = [...W.tags.value, t]; drawTags(); } tagIn.value = ''; };
+    tagIn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTag(); }
+      else if (e.key === 'Backspace' && !tagIn.value && W.tags.value.length) { W.tags.value = W.tags.value.slice(0, -1); drawTags(); }
+    });
+    r12.append(h('label', { for: 'in-tags' }, 'Tags'), h('span', { class: 'chips' }, chipBox, tagIn));
+    // Textarea that grows with its text, with a counter.
+    W.bio = { value: '' };
+    const r13 = row();
+    const bioCount = h('span', {}, '0/140');
+    const bio = field(r13, 'Bio', h('textarea', { id: 'in-bio', rows: '1', style: 'width:300px;resize:none;overflow:hidden' }), bioCount);
+    controlled(bio, () => W.bio.value, (v) => { W.bio.value = v; bioCount.textContent = `${v.length}/140`; bio.style.height = 'auto'; bio.style.height = `${bio.scrollHeight}px`; });
+    // Fields a person cannot type into.
+    W.locked = { company: 'Northwind', account: 'AC-1001', other: '' };
+    const r14 = row();
+    const company = field(r14, 'Company', h('input', { id: 'in-company', type: 'text', value: 'Northwind', disabled: true }));
+    const account = field(r14, 'Account ID', h('input', { id: 'in-account', type: 'text', value: 'AC-1001', readonly: true }));
+    const other = field(r14, 'Notes', h('input', { id: 'in-other', type: 'text' }));
+    for (const [el, k] of [[company, 'company'], [account, 'account'], [other, 'other']]) el.addEventListener('input', () => { W.locked[k] = el.value; });
+  }
+
+  // ───────── Rich text ─────────
+
+  // Quill: the browser edits the DOM and the editor reads it back; toolbar buttons
+  // carry no ARIA state, only a class.
+  function quill(mount, { key }) {
+    const st = W[key] = { text: '', html: '' };
+    const ed = h('div', { class: 'editor ql-editor', contenteditable: 'true', 'aria-label': 'Comment', 'data-placeholder': 'Write a comment' }, h('p', {}, h('br')));
+    const bold = h('button', { type: 'button', class: 'ql-bold', onclick: () => { ed.focus(); document.execCommand('bold'); bold.classList.toggle('ql-active', document.queryCommandState('bold')); } }, h('b', { 'aria-hidden': 'true' }, 'B'));
+    const sync = () => { st.text = ed.innerText.replace(/\n+$/, ''); st.html = ed.innerHTML; };
+    new MutationObserver(sync).observe(ed, { subtree: true, childList: true, characterData: true });
+    mount.append(h('div', { class: 'tb ql-toolbar' }, bold), ed);
+  }
+
+  // Lexical / Draft / Slate: the editor owns a model. It takes text from
+  // beforeinput (and cancels the browser's own edit), draws the DOM from the
+  // model, and puts back anything that changed the DOM behind its back. "# " and
+  // "- " typed at the start of a line turn it into a heading or list item. The
+  // Bold button cancels mousedown so the caret stays in the editor.
+  function modelEditor(mount, { key }) {
+    const st = W[key] = { blocks: [{ type: 'p', runs: [] }], text: '', bold: false, reverted: 0 };
+    let drawing = false;
+    const ed = h('div', { class: 'editor', contenteditable: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Notes editor', spellcheck: 'false' });
+    const boldBtn = h('button', { type: 'button', 'aria-label': 'Bold', 'aria-pressed': 'false', onmousedown: (e) => e.preventDefault(), onclick: () => { st.bold = !st.bold; boldBtn.setAttribute('aria-pressed', String(st.bold)); } }, 'B');
+    const last = () => st.blocks.at(-1);
+    const blockText = (b) => b.runs.map((r) => r.text).join('');
+    const draw = () => {
+      drawing = true;
+      const kids = [];
+      let ul = null;
+      for (const b of st.blocks) {
+        const inner = b.runs.length ? b.runs.map((r) => (r.bold ? h('strong', {}, r.text) : h('span', {}, r.text))) : [h('br')];
+        if (b.type === 'li') { if (!ul) { ul = h('ul', {}); kids.push(ul); } ul.append(h('li', {}, inner)); } else { ul = null; kids.push(h(b.type, {}, inner)); }
+      }
+      ed.replaceChildren(...kids);
+      if (document.activeElement === ed) { const s = getSelection(), r = document.createRange(); r.selectNodeContents(ed); r.collapse(false); s.removeAllRanges(); s.addRange(r); }
+      st.text = st.blocks.map((b) => (b.type === 'h1' ? '# ' : b.type === 'li' ? '- ' : '') + blockText(b)).join('\n');
+      obs.takeRecords();
+      drawing = false;
+    };
+    const allSelected = () => {
+      const s = getSelection();
+      if (!s.rangeCount || s.isCollapsed || !ed.contains(s.anchorNode)) return false;
+      const strip = (t) => t.replace(/\s/g, '');
+      return strip(String(s)).length >= strip(st.blocks.map(blockText).join('')).length;
+    };
+    const clear = () => { st.blocks = [{ type: 'p', runs: [] }]; };
+    const add = (text, bold = st.bold) => {
+      const b = last(), r = b.runs.at(-1);
+      if (r && r.bold === bold) r.text += text; else b.runs.push({ text, bold });
+    };
+    const insert = (text) => {
+      text.split('\n').forEach((part, i) => {
+        if (i) st.blocks.push({ type: last().type === 'li' ? 'li' : 'p', runs: [] });
+        if (!part) return;
+        const b = last();
+        // Markdown shortcuts fire on the space that is typed, not on text that arrives whole.
+        if (part === ' ' && b.type === 'p' && (blockText(b) === '#' || blockText(b) === '-')) { b.type = blockText(b) === '#' ? 'h1' : 'li'; b.runs = []; return; }
+        add(part);
+      });
+    };
+    const fromHtml = (html) => {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const out = [];
+      const runs = (n) => [...n.childNodes].flatMap((c) => (c.nodeType === 3 ? (c.data.trim() || c.data === ' ' ? [{ text: c.data, bold: false }] : []) : c.nodeType === 1 ? runs(c).map((r) => ({ ...r, bold: r.bold || /^(B|STRONG)$/.test(c.tagName) })) : []));
+      for (const n of doc.body.querySelectorAll('h1,h2,h3,p,li')) out.push({ type: /^H/.test(n.tagName) ? 'h1' : n.tagName === 'LI' ? 'li' : 'p', runs: runs(n) });
+      return out.length ? out : null;
+    };
+    ed.addEventListener('beforeinput', (e) => {
+      e.preventDefault();
+      const all = allSelected();
+      const t = e.inputType;
+      if (t === 'insertText' || t === 'insertReplacementText' || t === 'insertFromPaste' || t === 'insertFromDrop') {
+        if (all) clear();
+        insert(e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
+      } else if (t === 'insertParagraph' || t === 'insertLineBreak') {
+        if (all) clear();
+        st.blocks.push({ type: last().type === 'li' && blockText(last()) ? 'li' : 'p', runs: [] });
+      } else if (t.startsWith('delete')) {
+        if (all) clear();
+        else {
+          const b = last(), r = b.runs.at(-1);
+          if (r) { r.text = r.text.slice(0, -1); if (!r.text) b.runs.pop(); } else if (st.blocks.length > 1) st.blocks.pop(); else b.type = 'p';
+        }
+      }
+      draw();
+    });
+    ed.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const html = e.clipboardData.getData('text/html'), plain = e.clipboardData.getData('text/plain');
+      const all = allSelected();
+      if (all) clear();
+      const blocks = html ? fromHtml(html) : null;
+      if (blocks) { if (!blockText(last()) && last().type === 'p') st.blocks.pop(); st.blocks.push(...blocks); } else insert(plain);
+      draw();
+    });
+    ed.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); boldBtn.click(); }
+    });
+    const obs = new MutationObserver(() => { if (!drawing) { st.reverted++; draw(); } });
+    obs.observe(ed, { subtree: true, childList: true, characterData: true });
+    mount.append(h('div', { class: 'tb', role: 'toolbar', 'aria-label': 'Formatting' }, boldBtn), ed);
+    draw();
+  }
+
+  // ───────── Toggles ─────────
+  function toggles(sec) {
+    const row = () => { const r = h('div', { class: 'row' }); sec.append(r); return r; };
+    W.toggles = { notify: false, newsletter: false, rowSelect: false, remember: false, shipping: null, align: 'left', rating: null, stars: 0, toppings: [], selectAll: 'mixed', allNotify: 'mixed' };
+    const T = W.toggles;
+    // ARIA switch.
+    const r1 = row();
+    r1.append(h('span', { id: 'sw-label' }, 'Email notifications'), h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': 'false', 'aria-labelledby': 'sw-label',
+      onclick: (e) => { T.notify = !T.notify; e.currentTarget.setAttribute('aria-checked', String(T.notify)); } }, h('span', {})));
+    // MUI: a transparent input laid over the drawn box, in a label and alone.
+    const r2 = row();
+    r2.append(h('label', { class: 'mui-lbl' }, h('span', { class: 'mui-cb' }, h('input', { type: 'checkbox', onchange: (e) => { T.newsletter = e.target.checked; } }), h('span', { class: 'box' })), h('span', {}, 'Subscribe to newsletter')),
+      h('span', { class: 'mui-cb' }, h('input', { type: 'checkbox', 'aria-label': 'Select row 1', onchange: (e) => { T.rowSelect = e.target.checked; } }), h('span', { class: 'box' })));
+    // A screen-reader-only input with a drawn box beside it, in a label.
+    const r3 = row();
+    r3.append(h('label', { style: 'cursor:pointer' }, h('input', { type: 'checkbox', class: 'sr-only', onchange: (e) => { T.remember = e.target.checked; } }), h('span', { class: 'peer-box' }), 'Remember me'));
+    // Bootstrap .btn-check radios: clipped inputs, the labels are the buttons.
+    const r4 = row();
+    r4.append(h('span', {}, 'Shipping'), ...['Standard', 'Express', 'Overnight'].flatMap((s) => [
+      h('input', { type: 'radio', class: 'btn-check', name: 'ship', id: `ship-${s}`, autocomplete: 'off', onchange: () => { T.shipping = s; } }), h('label', { class: 'btn', for: `ship-${s}` }, s)]));
+    // Toggle-button group.
+    const r5 = row();
+    const seg = ['Left', 'Center', 'Right'].map((a) => h('button', { type: 'button', 'aria-pressed': String(a === 'Left'), onclick: () => { T.align = a.toLowerCase(); seg.forEach((b) => b.setAttribute('aria-pressed', String(b.textContent === a))); } }, a));
+    r5.append(h('span', { id: 'seg-label' }, 'Alignment'), h('span', { class: 'seg', role: 'group', 'aria-labelledby': 'seg-label' }, seg));
+    // MUI Rating: hidden radios, labels with hidden text; the star under the mouse
+    // (from mousemove on the root) beats the radio's own value.
+    const r6 = row();
+    let hover = -1;
+    const stars = h('span', { class: 'rating' });
+    const drawStars = () => [...stars.querySelectorAll('label')].forEach((l, i) => l.classList.toggle('on', i < (hover > 0 ? hover : T.rating || 0)));
+    for (let i = 1; i <= 5; i++) {
+      stars.append(h('label', { for: `rate-${i}` }, h('span', { 'aria-hidden': 'true' }, '★'), h('span', { class: 'sr-only' }, `${i} Star${i > 1 ? 's' : ''}`)),
+        h('input', { type: 'radio', class: 'sr-only', name: 'rating', id: `rate-${i}`, value: i, onchange: (e) => { T.rating = hover !== -1 ? hover : +e.target.value; drawStars(); } }));
+    }
+    stars.addEventListener('mousemove', (e) => { const r = stars.getBoundingClientRect(); hover = Math.max(1, Math.min(5, Math.ceil((e.clientX - r.left) / r.width * 5))); drawStars(); });
+    stars.addEventListener('mouseleave', () => { hover = -1; drawStars(); });
+    r6.append(h('span', {}, 'Rating'), stars);
+    // Stars that are only spans with click handlers.
+    const r6b = row();
+    const bare = h('span', { class: 'stars', title: 'Service quality' });
+    for (let i = 1; i <= 5; i++) bare.append(h('span', { onclick: () => { T.stars = i; [...bare.children].forEach((s, k) => s.classList.toggle('on', k < i)); } }, '★'));
+    r6b.append(h('span', {}, 'Service quality'), bare);
+    // <select multiple>
+    const r7 = row();
+    const multi = h('select', { id: 'tg-toppings', multiple: true, size: '4', onchange: () => { T.toppings = [...multi.selectedOptions].map((o) => o.value); } }, ['Cheese', 'Mushrooms', 'Olives', 'Peppers'].map((t) => h('option', {}, t)));
+    r7.append(h('label', { for: 'tg-toppings' }, 'Toppings'), multi);
+    // Tri-state checkboxes: the native one and the ARIA one.
+    const r8 = row();
+    const nat = h('input', { type: 'checkbox', id: 'tg-all', onchange: () => { T.selectAll = nat.checked; } });
+    nat.indeterminate = true;
+    r8.append(nat, h('label', { for: 'tg-all' }, 'Select all'),
+      h('span', { role: 'checkbox', tabindex: '0', 'aria-checked': 'mixed', style: 'cursor:pointer;border:1px solid #888;padding:2px 6px',
+        onclick: (e) => { T.allNotify = T.allNotify !== true; e.currentTarget.setAttribute('aria-checked', String(T.allNotify)); },
+        onkeydown: (e) => { if (e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } }, 'All notifications'));
+  }
+
+  // ───────── Disclosure ─────────
+  function disclosure(sec) {
+    const row = () => { const r = h('div', { class: 'row' }); sec.append(r); return r; };
+    W.disc = { accordion: null, tab: 'Overview', details: false, dialog: { open: false, result: null, name: '' }, behind: 0, popover: 0, tooltip: false,
+      menu: { opens: 0, action: null }, cell: { value: '12', editing: false, commits: 0 }, hold: 0, title: 0 };
+    const D = W.disc;
+    // Accordion.
+    const acc = h('div', { class: 'acc' });
+    ['Shipping', 'Returns'].forEach((name, i) => {
+      const panel = h('div', { id: `acc-panel-${i}`, role: 'region', hidden: true }, name === 'Shipping' ? 'Orders ship within 2 business days.' : 'Returns are free for 30 days.');
+      const b = h('button', { type: 'button', 'aria-expanded': 'false', 'aria-controls': `acc-panel-${i}`, onclick: () => {
+        const openNow = b.getAttribute('aria-expanded') !== 'true';
+        b.setAttribute('aria-expanded', String(openNow)); panel.hidden = !openNow; D.accordion = openNow ? name : null;
+      } }, name);
+      acc.append(h('h3', { style: 'margin:0' }, b), panel);
+    });
+    sec.append(acc);
+    // Tabs: the panel's content is rendered when its tab is selected.
+    const r2 = row();
+    const names = ['Overview', 'Billing', 'Team'];
+    const panel = h('div', { role: 'tabpanel', id: 'tabpanel', tabindex: '0' }, 'Overview panel');
+    const tabs = names.map((n) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(n === 'Overview'), 'aria-controls': 'tabpanel', tabindex: n === 'Overview' ? '0' : '-1' }, n));
+    const selectTab = (n) => { D.tab = n; tabs.forEach((t) => { const on = t.textContent === n; t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; }); panel.textContent = `${n} panel`; };
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => selectTab(t.textContent));
+      t.addEventListener('keydown', (e) => {
+        const k = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (!k) return;
+        e.preventDefault(); const next = tabs[(i + k + tabs.length) % tabs.length]; next.focus(); selectTab(next.textContent);
+      });
+    });
+    r2.append(h('div', {}, h('div', { role: 'tablist', 'aria-label': 'Account' }, tabs), panel));
+    // <details>
+    const det = h('details', { ontoggle: () => { D.details = det.open; } }, h('summary', {}, 'Advanced options'), h('p', {}, 'Retry failed jobs up to 3 times.'));
+    sec.append(det);
+    // Native modal <dialog>.
+    const r4 = row();
+    const dlg = h('dialog', { 'aria-labelledby': 'dlg-title' });
+    const dlgName = h('input', { id: 'dlg-name', type: 'text', oninput: () => { D.dialog.name = dlgName.value; } });
+    dlg.append(h('form', { method: 'dialog' }, h('h3', { id: 'dlg-title' }, 'Rename project'), h('label', { for: 'dlg-name' }, 'Project name'), dlgName,
+      h('div', {}, h('button', { value: 'cancel' }, 'Cancel'), h('button', { value: 'confirm' }, 'Confirm rename'))));
+    dlg.addEventListener('close', () => { D.dialog.open = false; D.dialog.result = dlg.returnValue || 'dismissed'; });
+    r4.append(h('button', { type: 'button', onclick: () => { dlg.returnValue = ''; dlg.showModal(); D.dialog.open = true; } }, 'Rename project…'), dlg,
+      h('button', { type: 'button', onclick: () => { D.behind++; } }, 'Archive project'));
+    // Popover API.
+    const r5 = row();
+    r5.append(h('button', { type: 'button', popovertarget: 'pop-share' }, 'Share'),
+      h('div', { id: 'pop-share', popover: 'auto' }, h('p', {}, 'Anyone with the link can view.'), h('button', { type: 'button', onclick: () => { D.popover++; } }, 'Copy link')));
+    // Tooltips: the browser's own (title), and one that appears 700 ms after hover or focus.
+    const r6 = row();
+    const tip = h('div', { role: 'tooltip', id: 'tip-1', hidden: true }, 'Counts toward your monthly quota');
+    const tipBtn = h('button', { type: 'button' }, 'Usage');
+    let tipT = 0;
+    const show = () => { clearTimeout(tipT); tipT = later(() => { tip.hidden = false; below(tip, tipBtn); tipBtn.setAttribute('aria-describedby', 'tip-1'); D.tooltip = true; }, 700); };
+    const hide = () => { clearTimeout(tipT); tip.hidden = true; tipBtn.removeAttribute('aria-describedby'); D.tooltip = false; };
+    tipBtn.addEventListener('pointerenter', show); tipBtn.addEventListener('pointerleave', hide); tipBtn.addEventListener('focus', show); tipBtn.addEventListener('blur', hide);
+    r6.append(tipBtn, h('button', { type: 'button', title: 'Exports the last 30 days as CSV', onmouseenter: () => { D.title++; } }, 'Export'));
+    portals().append(tip);
+    // Custom context menu.
+    const r7 = row();
+    const file = h('div', { class: 'file', tabindex: '0' }, 'report.pdf');
+    let ctx = null;
+    const closeCtx = () => { ctx?.remove(); ctx = null; };
+    file.addEventListener('contextmenu', (e) => {
+      e.preventDefault(); closeCtx(); D.menu.opens++;
+      ctx = h('div', { class: 'ctx pop', role: 'menu', 'aria-label': 'File actions' }, ['Rename', 'Duplicate', 'Move to trash'].map((a) => h('div', { role: 'menuitem', tabindex: '-1', onclick: () => { D.menu.action = a; closeCtx(); } }, a)));
+      ctx.style.left = `${e.pageX}px`; ctx.style.top = `${e.pageY}px`;
+      portals().append(ctx);
+    });
+    onDoc('mousedown', (e) => { if (ctx && !ctx.contains(e.target) && e.button === 0) closeCtx(); });
+    r7.append(file);
+    // Double-click a cell to edit it; Enter or leaving the field keeps the value, Escape drops it.
+    const r8 = row();
+    const cell = h('td', { title: 'Double-click to edit' }, '12');
+    cell.addEventListener('dblclick', () => {
+      if (D.cell.editing) return;
+      D.cell.editing = true;
+      const inp = h('input', { type: 'text', 'aria-label': 'Quantity for Widget', style: 'width:60px' });
+      inp.value = D.cell.value;
+      let done = false;
+      const end = (keep) => { if (done) return; done = true; if (keep) { D.cell.value = inp.value; D.cell.commits++; } D.cell.editing = false; cell.textContent = D.cell.value; };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); end(true); } else if (e.key === 'Escape') end(false); });
+      inp.addEventListener('blur', () => end(true));
+      cell.replaceChildren(inp); inp.focus(); inp.select();
+    });
+    r8.append(h('table', { class: 'grid' }, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Quantity')), h('tr', {}, h('td', {}, 'Widget'), cell)));
+    // Press and hold.
+    const r9 = row();
+    let holdT = 0;
+    const holdBtn = h('button', { type: 'button', class: 'hold' }, 'Hold to confirm');
+    holdBtn.addEventListener('pointerdown', () => { holdT = later(() => { D.hold++; holdBtn.textContent = 'Confirmed'; }, 600); });
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) holdBtn.addEventListener(ev, () => clearTimeout(holdT));
+    r9.append(holdBtn);
+  }
+
+  const CITIES = ['Paris', 'Parma', 'Perth', 'Porto', 'Prague', 'Lisbon', 'London', 'Lyon', 'Madrid', 'Milan', 'Munich', 'Oslo', 'Rome', 'Vienna', 'Zurich'];
+  window.resetWidgets = () => {
+    undo.forEach((f) => f()); undo = [];
+    document.body.style.pointerEvents = '';
+    for (const k of Object.keys(W)) delete W[k];
+    document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    portals().replaceChildren();
+    const app = document.getElementById('app');
+    app.replaceChildren();
+    const section = (title) => { const s = h('section', {}, h('h2', {}, title)); app.append(s); return s; };
+    const row = (s) => { const r = h('div', { class: 'row' }); s.append(r); return r; };
+
+    const combo = section('Comboboxes');
+    reactSelect(row(combo), { id: 'rs-country', label: 'Country', key: 'country', options: ['Austria', 'Canada', 'Chile', 'Denmark', 'Japan', 'Norway'] });
+    reactSelect(row(combo), { id: 'rs-size', label: 'T-shirt size', key: 'size', options: ['Small', 'Medium', 'Large'], searchable: false });
+    reactSelect(row(combo), { id: 'rs-skills', label: 'Skills', key: 'skills', options: ['Design', 'Python', 'Rust', 'Writing'], multi: true, creatable: true });
+    muiAutocomplete(row(combo), { id: 'ac-city', label: 'City', key: 'city', source: (q) => CITIES.filter((c) => c.toLowerCase().startsWith(q.toLowerCase())) });
+    radixSelect(row(combo), { id: 'rx-plan', label: 'Plan', key: 'plan', options: ['Starter', 'Team', 'Business', 'Enterprise'], value: 'Starter' });
+    const after = row(combo);
+    plainCombobox(after, { id: 'pc-fruit', label: 'Fruit', key: 'fruit', options: ['Apple', 'Apricot', 'Banana', 'Cherry'] });
+    W.afterCombo = 0;
+    after.append(h('button', { type: 'button', onclick: () => { W.afterCombo++; } }, 'Apply filters'));
+
+    const dates = section('Dates and times');
+    W.native = {};
+    const natRow = row(dates);
+    for (const [type, label, extra] of [['date', 'Start date', { min: '2026-01-01', max: '2027-12-31' }], ['time', 'Start time', {}], ['datetime-local', 'Reminder', {}], ['month', 'Billing month', {}], ['week', 'Sprint week', {}]]) {
+      const el = h('input', { id: `nt-${type}`, type, ...extra });
+      W.native[type] = '';
+      // React-controlled, as most native date inputs on app pages are.
+      controlled(el, () => W.native[type], (v) => { W.native[type] = v; });
+      natRow.append(h('label', { for: el.id }, label), el);
+    }
+    reactDatepicker(row(dates), { id: 'dp-checkin', label: 'Check-in', key: 'checkin' });
+    flatpickr(row(dates), { id: 'fp-depart', label: 'Departure', key: 'depart' });
+    muiDateField(row(dates), { id: 'mx-birth', label: 'Date of birth', key: 'birth' });
+    rangePicker(row(dates), { id: 'rg-stay', label: 'Stay', key: 'stay' });
+
+    const sliders = section('Sliders');
+    W.volume = { value: 30 };
+    const volRow = row(sliders);
+    const vol = h('input', { id: 'sl-volume', type: 'range', min: '0', max: '100', step: '5' });
+    controlled(vol, () => W.volume.value, (v) => { W.volume.value = +v; });
+    volRow.append(h('label', { for: 'sl-volume' }, 'Volume'), vol);
+    radixSlider(row(sliders), { label: 'Brightness', key: 'brightness', values: [40] });
+    muiSlider(row(sliders), { id: 'sl-price', label: 'Max price', key: 'price', min: 0, max: 500, step: 10, value: 100 });
+    radixSlider(row(sliders), { label: 'Budget', key: 'budget', min: 0, max: 1000, step: 50, values: [200, 800], names: ['Minimum', 'Maximum'] });
+
+    inputs(section('Inputs'));
+    const rich = section('Rich text');
+    quill(rich, { key: 'quill' });
+    modelEditor(rich, { key: 'notes' });
+    toggles(section('Toggles'));
+    disclosure(section('Disclosure'));
+    scrollTo(0, 0);
+  };
+  window.resetWidgets();
+})();
+</script>
+<script src="../keys.js"></script>
+<script src="../content.js"></script>
+<script src="widgets-checks.js"></script>
+</body>
+</html>

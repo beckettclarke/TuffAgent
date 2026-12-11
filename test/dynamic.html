@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runDynamicChecks">
+<title>TuffAgent dynamic fixture</title>
+<!--
+  Hand-written stand-ins for the page structures real web apps are built from:
+  web components, virtualized and lazily loaded lists, sticky chrome, portals,
+  modals, single-page routing, re-rendering lists and very large documents.
+  Nothing here is from a benchmark, and nothing loads from the network.
+  Each scene is mounted on demand by test/dynamic-checks.js (DYN.mount) and
+  records what was really done in its `state`, which the checks assert.
+-->
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 0; color: #111; }
+  #appbar { position: sticky; top: 0; height: 56px; background: #223; color: #fff; z-index: 50; display: flex; align-items: center; gap: 14px; padding: 0 16px; }
+  #appbar a { color: #cde; }
+  #stage { padding: 12px 16px 80px; }
+  button { font: inherit; }
+  .vscroll { height: 240px; overflow-y: auto; border: 1px solid #aaa; position: relative; width: 520px; }
+  .vrow { display: flex; gap: 10px; align-items: center; padding: 0 8px; box-sizing: border-box; white-space: nowrap; }
+  .vrow .id { font-weight: 600; width: 80px; } .vrow .who { width: 170px; } .vrow .amt { width: 80px; }
+  .grid { height: 220px; width: 520px; overflow: auto; border: 1px solid #aaa; position: relative; }
+  .grid [role=row] { position: absolute; left: 0; height: 28px; }
+  .grid [role=gridcell], .grid [role=columnheader] { position: absolute; top: 0; width: 108px; height: 26px; overflow: hidden; white-space: nowrap; }
+  .grid [role=columnheader] { font-weight: 700; background: #eef; }
+  .post { padding: 10px; border-bottom: 1px solid #ddd; min-height: 54px; }
+  .skeleton { height: 18px; margin: 8px 0; background: linear-gradient(90deg, #eee, #ddd, #eee); border-radius: 4px; }
+  .lazy { min-height: 420px; border-top: 1px solid #ddd; padding: 8px 0; }
+  #actionbar { position: fixed; left: 0; right: 0; bottom: 0; height: 48px; background: #f4f4f8; border-top: 1px solid #99a; z-index: 40; display: flex; align-items: center; gap: 12px; padding: 0 16px; }
+  .setting { display: flex; justify-content: space-between; align-items: center; height: 44px; border-bottom: 1px solid #eee; max-width: 520px; }
+  .carousel { width: 420px; overflow-x: auto; display: flex; gap: 8px; scroll-snap-type: x mandatory; border: 1px solid #aaa; }
+  .slide { flex: 0 0 200px; height: 90px; scroll-snap-align: start; border: 1px solid #ccc; padding: 8px; box-sizing: border-box; }
+  .tcar { width: 420px; overflow: hidden; border: 1px solid #aaa; } .tcar .track { display: flex; gap: 8px; transition: none; }
+  .outer { height: 230px; width: 420px; overflow-y: auto; border: 1px solid #888; }
+  .inner { height: 120px; overflow-y: auto; border: 1px solid #bbb; margin: 6px; }
+  .inner div { height: 30px; display: flex; justify-content: space-between; align-items: center; padding: 0 6px; }
+  .menu { position: fixed; background: #fff; border: 1px solid #888; box-shadow: 0 4px 16px #0003; z-index: 80; min-width: 160px; }
+  .menu [role=menuitem] { display: block; width: 100%; text-align: left; padding: 6px 10px; border: 0; background: none; cursor: pointer; }
+  .backdrop { position: fixed; inset: 0; background: #0006; z-index: 90; }
+  .modal { position: fixed; z-index: 91; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 420px; background: #fff; border-radius: 8px; padding: 12px; box-sizing: border-box; }
+  .modal .body { height: 150px; overflow-y: auto; border: 1px solid #ddd; margin: 8px 0; }
+  .modal .body label { display: block; padding: 5px 8px; }
+  .opt input, .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .opt { display: block; padding: 4px 0; cursor: pointer; } .opt .dot { display: inline-block; width: 14px; height: 14px; border: 2px solid #555; border-radius: 50%; vertical-align: middle; }
+  .switch { display: inline-block; width: 36px; height: 20px; background: #bbb; border-radius: 10px; position: relative; vertical-align: middle; cursor: pointer; }
+  .switch .knob { position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; background: #fff; border-radius: 50%; }
+  .pseudo-close { width: 96px; height: 28px; } .pseudo-close::before { content: "Close panel"; }
+  .price::before { content: "€"; } .req::after { content: " *"; color: #c00; } .badge { display: inline-block; min-width: 30px; } .badge.paid::after { content: "Paid"; } .badge.due::after { content: "Overdue"; }
+  .fa-download::before { content: "\f019"; }
+  .gridtable { display: grid; grid-template-columns: 120px 160px 80px; width: 380px; } .gridtable [role=row] { display: contents; } .gridtable [role=cell], .gridtable [role=columnheader] { padding: 3px 6px; border-bottom: 1px solid #eee; }
+  .toolbar button { width: 30px; height: 28px; padding: 0; } .toolbar svg { width: 14px; height: 14px; }
+  .cards { display: grid; grid-template-columns: repeat(4, 160px); gap: 10px; } .pcard { border: 1px solid #ccc; padding: 8px; }
+  a.linkcard { display: block; width: 220px; border: 1px solid #ccc; padding: 8px; color: inherit; text-decoration: none; }
+  .tile { position: relative; width: 260px; height: 110px; border: 1px solid #99c; cursor: pointer; padding: 6px; box-sizing: border-box; }
+  .tile .fav { position: absolute; left: 60px; top: 40px; width: 140px; height: 30px; }
+  table.people tr { cursor: pointer; } table { border-collapse: collapse; } td, th { border: 1px solid #ccc; padding: 3px 8px; }
+  .toast { position: fixed; right: 16px; bottom: 64px; background: #222; color: #fff; padding: 8px 12px; border-radius: 6px; z-index: 95; }
+  .big td { height: 20px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+<header id="appbar"><b>Northwind Console</b> <a href="#/home">Home</a> <a href="#/help">Help</a></header>
+<main id="stage"></main>
+<svg width="0" height="0" style="position:absolute"><symbol id="icon-trash" viewBox="0 0 10 10"><path d="M1 2h8v7H1z"/></symbol></svg>
+
+<script>
+(() => {
+  const stage = document.getElementById('stage');
+  const cleanups = [];
+  const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content; };
+  const later = {
+    sync: (f) => f(),
+    micro: (f) => queueMicrotask(f),
+    // A scheduler task, the way React flushes an update that came from a scroll event.
+    task: (f) => { const c = new MessageChannel(); c.port1.onmessage = () => f(); c.port2.postMessage(0); },
+    frame: (f) => requestAnimationFrame(() => f()),
+  };
+  const NAMES = ['Dana Whitfield', 'Omar Haddad', 'Priya Raman', 'Lucas Ferreira', 'Mei Tanaka', 'Sven Lindqvist', 'Amara Okoye', 'Tomas Novak', 'Ines Marchetti', 'Caleb Brooks', 'Yuki Sato', 'Nadia Rahman'];
+  const invoice = (i) => ({ id: `INV-${3000 + i}`, who: `${NAMES[i % NAMES.length]}${i >= NAMES.length ? ' ' + (Math.floor(i / NAMES.length) + 1) : ''}`, amount: `$${(120 + (i * 37) % 900).toFixed(2)}` });
+
+  // ── Web components ──
+  const closedRoots = new WeakMap();
+  const sceneState = () => window.DYN.state;
+  class XButton extends HTMLElement {
+    constructor() {
+      super();
+      const r = this.attachShadow({ mode: 'open' });
+      r.innerHTML = '<style>:host{display:inline-block} button{font:inherit;padding:4px 10px}</style><button part="base"><slot></slot></button>';
+      r.querySelector('button').addEventListener('click', () => {
+        this.setAttribute('data-clicked', (+this.getAttribute('data-clicked') || 0) + 1);
+        this.dispatchEvent(new CustomEvent('x-click', { bubbles: true, composed: true }));
+      });
+    }
+  }
+  class XField extends HTMLElement {
+    connectedCallback() {
+      if (this.shadowRoot) return;
+      const r = this.attachShadow({ mode: 'open', delegatesFocus: this.hasAttribute('delegates') });
+      const label = this.getAttribute('label'), by = this.getAttribute('mode') || 'for';
+      r.innerHTML = '<style>:host{display:block;margin:4px 0}</style>' + (by === 'for' ? `<label for="i">${label}</label> <input id="i">`
+        : by === 'labelledby' ? `<span id="l">${label}</span> <input aria-labelledby="l">`
+          : by === 'wrap' ? `<label>${label} <input></label>` : `<input aria-label="${label}">`);
+    }
+    get value() { return this.shadowRoot.querySelector('input').value; }
+  }
+  class XCard extends HTMLElement {
+    constructor() {
+      super();
+      const r = this.attachShadow({ mode: 'open' });
+      r.innerHTML = '<style>:host{display:inline-block;vertical-align:top;border:1px solid #ccc;padding:6px;margin:4px;width:200px} h3{margin:0 0 4px}</style><h3><slot name="title"></slot></h3><div class="body"><slot></slot></div><footer><x-button class="buy">Buy now</x-button> <a href="#/plans/details">Details</a></footer>';
+      r.querySelector('.buy').addEventListener('x-click', () => sceneState().bought.push(this.getAttribute('plan')));
+      r.querySelector('a').addEventListener('click', (e) => { e.preventDefault(); sceneState().details.push(this.getAttribute('plan')); });
+    }
+  }
+  class XClosed extends HTMLElement {
+    constructor() {
+      super();
+      const r = this.attachShadow({ mode: 'closed' });
+      closedRoots.set(this, r);
+      r.innerHTML = '<style>:host{display:block;padding:6px;border:1px dashed #999;width:300px;margin:4px 0}</style><p>Vault balance: $1,204.50</p><button>Withdraw funds</button>';
+      r.querySelector('button').onclick = () => { sceneState().withdrawn++; };
+    }
+  }
+  // Form-associated: its role and checked state live in ElementInternals, which
+  // nothing outside the element can read; `checked` is also reflected as an attribute.
+  class XToggle extends HTMLElement {
+    static formAssociated = true;
+    constructor() {
+      super();
+      this.internals = this.attachInternals();
+      const r = this.attachShadow({ mode: 'open' });
+      r.innerHTML = '<style>:host{display:inline-flex;align-items:center;gap:6px;cursor:pointer;margin:4px 0}.track{width:34px;height:18px;border-radius:9px;background:#bbb}:host([checked]) .track{background:#2a6}</style><span class="track"></span><slot></slot>';
+      this.internals.role = 'switch';
+      this.addEventListener('click', () => this.toggle());
+      this.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); this.toggle(); } });
+    }
+    connectedCallback() { this.tabIndex = 0; }
+    toggle() {
+      this.toggleAttribute('checked');
+      this.internals.ariaChecked = String(this.hasAttribute('checked'));
+      this.internals.setFormValue(this.hasAttribute('checked') ? 'on' : null);
+    }
+  }
+  // A dialog that lives in a shadow root, as component libraries render theirs.
+  class XDialog extends HTMLElement {
+    constructor() {
+      super();
+      const r = this.attachShadow({ mode: 'open' });
+      r.innerHTML = '<style>.panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:320px;background:#fff;border:2px solid #333;padding:12px;z-index:91}.ov{position:fixed;inset:0;background:#0005;z-index:90}:host(:not([open])) .panel,:host(:not([open])) .ov{display:none}</style><div class="ov"></div><div class="panel" role="dialog" aria-modal="true" aria-label="Confirm plan"><h2>Confirm your plan</h2><slot></slot><button class="ok">Confirm purchase</button></div>';
+      r.querySelector('.ok').onclick = () => { sceneState().confirmed++; this.removeAttribute('open'); };
+    }
+  }
+  for (const [n, c] of [['x-button', XButton], ['x-field', XField], ['x-card', XCard], ['x-closed', XClosed], ['x-toggle', XToggle], ['x-dialog', XDialog]]) customElements.define(n, c);
+
+  // ── A small virtualizer ──
+  // mode 'keyed': rows are created and removed as they enter and leave (react-window,
+  // TanStack Virtual). mode 'recycle': a fixed pool of row nodes is moved and
+  // refilled (vue-virtual-scroller, Angular CDK), so one node is many rows over time.
+  // schedule: when the rows are drawn after a scroll event.
+  function vlist({ scroller, mount = scroller, count, rowH = 30, mode = 'keyed', schedule = 'task', overscan = 2, fill, win = false }) {
+    const inner = document.createElement('div');
+    inner.style.cssText = `position:relative;height:${count * rowH}px`;
+    mount.appendChild(inner);
+    const live = new Map(), pool = [];
+    const viewH = () => (win ? innerHeight : scroller.clientHeight);
+    const top = () => (win ? Math.max(0, -inner.getBoundingClientRect().top) : scroller.scrollTop);
+    const paint = () => {
+      const first = Math.max(0, Math.floor(top() / rowH) - overscan), last = Math.min(count - 1, Math.ceil((top() + viewH()) / rowH) + overscan);
+      if (mode === 'keyed') {
+        for (const [i, n] of live) if (i < first || i > last) { n.remove(); live.delete(i); }
+        for (let i = first; i <= last; i++) {
+          if (live.has(i)) continue;
+          const n = document.createElement('div');
+          n.className = 'vrow'; n.dataset.idx = i;
+          n.style.cssText = `position:absolute;left:0;right:0;top:${i * rowH}px;height:${rowH - 2}px`;
+          fill(n, i); inner.appendChild(n); live.set(i, n);
+        }
+      } else {
+        const need = Math.ceil(viewH() / rowH) + 2 * overscan + 2;
+        while (pool.length < need) {
+          const n = document.createElement('div');
+          n.className = 'vrow'; n.style.cssText = `position:absolute;left:0;right:0;top:0;height:${rowH - 2}px`;
+          inner.appendChild(n); pool.push(n);
+        }
+        for (let i = first; i <= last; i++) {
+          const n = pool[i % pool.length];
+          if (n.dataset.idx === String(i)) continue;
+          n.dataset.idx = i; n.style.transform = `translateY(${i * rowH}px)`; fill(n, i);
+        }
+      }
+    };
+    let queued = false;
+    const onScroll = () => { if (queued) return; queued = true; later[schedule](() => { queued = false; paint(); }); };
+    (win ? window : scroller).addEventListener('scroll', onScroll, { passive: true });
+    cleanups.push(() => (win ? window : scroller).removeEventListener('scroll', onScroll));
+    paint();
+    return { inner, paint, refill(i) { const n = mode === 'keyed' ? live.get(i) : pool.find((p) => p.dataset.idx === String(i)); if (n) fill(n, i); } };
+  }
+  // An invoice row. Recycled rows keep their nodes and only change their text.
+  function invoiceFill(state) {
+    return (n, i) => {
+      const r = invoice(i);
+      if (!n.firstChild) n.append(h('<span class="id"></span><span class="who"></span><span class="amt"></span><button>Approve</button><span class="st"></span>'));
+      n.querySelector('.id').textContent = r.id; n.querySelector('.who').textContent = r.who; n.querySelector('.amt').textContent = r.amount;
+      n.querySelector('.st').textContent = state.approved.includes(r.id) ? 'approved' : '';
+    };
+  }
+  function invoiceList(root, state, opts) {
+    const list = vlist({ ...opts, fill: invoiceFill(state) });
+    list.inner.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      const i = +b.closest('.vrow').dataset.idx;
+      state.approved.push(invoice(i).id);
+      list.refill(i);
+    });
+    return list;
+  }
+
+  const SCENES = {
+    // ── Shadow DOM ──
+    shadow(root, state) {
+      Object.assign(state, { bought: [], details: [], withdrawn: 0, confirmed: 0, saved: 0 });
+      root.append(h(`
+        <h1>Plans</h1>
+        <x-card plan="pro"><span slot="title">Pro plan</span><p>$29 per month, 5 seats</p></x-card>
+        <x-card plan="team"><span slot="title">Team plan</span><p>$99 per month, 25 seats</p></x-card>
+        <form id="acct" onsubmit="return false">
+          <x-field label="Work email" mode="for"></x-field>
+          <x-field label="Phone number" mode="labelledby"></x-field>
+          <x-field label="Company" mode="wrap" delegates></x-field>
+          <x-field label="Promo code" mode="aria"></x-field>
+          <x-toggle name="news" id="news">Product newsletter</x-toggle>
+          <x-button id="saveAcct">Save account</x-button>
+        </form>
+        <x-closed></x-closed>
+        <x-button id="openDlg">Review plan</x-button>
+        <x-dialog id="dlg"><p>Pro plan, billed monthly.</p></x-dialog>`));
+      root.querySelector('#saveAcct').addEventListener('x-click', () => { state.saved++; });
+      root.querySelector('#openDlg').addEventListener('x-click', () => root.querySelector('#dlg').setAttribute('open', ''));
+      state.fields = () => [...root.querySelectorAll('x-field')].map((f) => f.value);
+      state.closedRoot = (el) => closedRoots.get(el) || null;
+    },
+
+    // ── Virtualized lists ──
+    // rows created and removed in an element scroller, drawn a task after the scroll event
+    vkeyed(root, state) {
+      state.approved = [];
+      root.append(h('<h2>Invoices to approve</h2><div class="vscroll" id="inv" aria-label="Invoices" tabindex="0"></div><p>2,000 invoices</p>'));
+      invoiceList(root, state, { scroller: root.querySelector('#inv'), count: 2000, mode: 'keyed', schedule: 'task' });
+    },
+    // a fixed pool of row nodes, refilled as the list scrolls
+    vrecycle(root, state) {
+      state.approved = [];
+      root.append(h('<h2>Invoices to approve</h2><div class="vscroll" id="inv" aria-label="Invoices" tabindex="0"></div><p>2,000 invoices</p>'));
+      invoiceList(root, state, { scroller: root.querySelector('#inv'), count: 2000, mode: 'recycle', schedule: 'micro' });
+    },
+    // the window is the scroller; rows are drawn a task after the browser's own scroll event
+    vwindow(root, state) {
+      state.approved = [];
+      root.append(h('<h2>All invoices</h2><div id="winlist"></div><p id="winEnd">End of invoices</p>'));
+      invoiceList(root, state, { scroller: window, mount: root.querySelector('#winlist'), count: 400, mode: 'keyed', schedule: 'task', win: true });
+    },
+    // a grid virtualized on both axes
+    vgrid(root, state) {
+      const ROWS = 300, COLS = 60, CW = 110, RH = 28;
+      const colName = (c) => (c === 47 ? 'Net revenue' : c === 0 ? 'Account' : `Metric ${c}`);
+      const cellText = (r, c) => (c === 0 ? `ACC-${100 + r}` : `${(r * 7 + c * 13) % 997}`);
+      state.cell = cellText; state.colName = colName;
+      root.append(h('<h2>Metrics grid</h2><div class="grid" id="grid" role="grid" aria-label="Metrics" tabindex="0"></div>'));
+      const sc = root.querySelector('#grid');
+      const inner = document.createElement('div');
+      inner.style.cssText = `position:relative;width:${COLS * CW}px;height:${(ROWS + 1) * RH}px`;
+      sc.appendChild(inner);
+      const paint = () => {
+        const r0 = Math.max(0, Math.floor(sc.scrollTop / RH) - 1), r1 = Math.min(ROWS - 1, r0 + Math.ceil(sc.clientHeight / RH) + 1);
+        const c0 = Math.max(0, Math.floor(sc.scrollLeft / CW) - 1), c1 = Math.min(COLS - 1, c0 + Math.ceil(sc.clientWidth / CW) + 1);
+        let html = `<div role="row" style="top:${sc.scrollTop}px;width:${COLS * CW}px;z-index:2">`;
+        for (let c = c0; c <= c1; c++) html += `<div role="columnheader" style="left:${c * CW}px">${colName(c)}</div>`;
+        html += '</div>';
+        for (let r = r0; r <= r1; r++) {
+          html += `<div role="row" style="top:${(r + 1) * RH}px;width:${COLS * CW}px">`;
+          for (let c = c0; c <= c1; c++) html += `<div role="gridcell" style="left:${c * CW}px">${cellText(r, c)}</div>`;
+          html += '</div>';
+        }
+        inner.innerHTML = html;
+      };
+      let queued = false;
+      sc.addEventListener('scroll', () => { if (queued) return; queued = true; later.task(() => { queued = false; paint(); }); });
+      paint();
+    },
+    // more posts load when a sentinel nears the viewport (IntersectionObserver), after a network-like delay
+    feed(root, state, { latency = 250, total = 120, page = 20 } = {}) {
+      state.loaded = 0; state.loads = 0;
+      root.append(h('<h2>Team feed</h2><div id="posts"></div><div id="sentinel" style="height:1px"></div><p id="feedStatus" role="status"></p>'));
+      const posts = root.querySelector('#posts'), sentinel = root.querySelector('#sentinel'), status = root.querySelector('#feedStatus');
+      const add = (n) => {
+        for (let k = 0; k < n && state.loaded < total; k++) {
+          const i = ++state.loaded;
+          posts.append(h(`<article class="post"><b>Post #${i}</b> by ${NAMES[i % NAMES.length]}<br><span>${i === 87 ? 'Quarterly numbers are in: churn fell to 2.1%' : `Update ${i} on the rollout`}</span> <button>Like</button></article>`));
+        }
+      };
+      add(page);
+      let loading = false;
+      const io = new IntersectionObserver((es) => {
+        if (!es.some((e) => e.isIntersecting) || loading || state.loaded >= total) return;
+        loading = true; status.textContent = 'Loading more posts…';
+        setTimeout(() => {
+          add(page); state.loads++; loading = false;
+          status.textContent = state.loaded >= total ? 'You are all caught up' : '';
+          io.unobserve(sentinel); io.observe(sentinel);
+        }, latency);
+      }, { rootMargin: '200px' });
+      io.observe(sentinel);
+      cleanups.push(() => io.disconnect());
+    },
+    // a "Load more" button instead of a sentinel
+    loadmore(root, state) {
+      state.loaded = 0;
+      root.append(h('<h2>Audit log</h2><ul id="log"></ul><button id="more">Load more</button>'));
+      const log = root.querySelector('#log');
+      const add = () => { for (let k = 0; k < 10; k++) { const i = ++state.loaded; log.append(h(`<li>Entry ${i}: ${i === 34 ? 'API key rotated by Priya Raman' : 'sign-in from a known device'}</li>`)); } };
+      add();
+      root.querySelector('#more').onclick = (e) => { e.target.disabled = true; setTimeout(() => { add(); e.target.disabled = false; if (state.loaded >= 60) e.target.remove(); }, 200); };
+    },
+    // sections that render only when scrolled near
+    lazy(root, state) {
+      state.exported = 0; state.rendered = [];
+      const names = ['Profile', 'Notifications', 'Security', 'Integrations', 'Export settings', 'Danger zone'];
+      names.forEach((n, i) => root.append(h(`<section class="lazy" data-i="${i}"><div class="skeleton" style="width:200px"></div></section>`)));
+      const io = new IntersectionObserver((es) => {
+        for (const e of es) {
+          if (!e.isIntersecting) continue;
+          io.unobserve(e.target);
+          setTimeout(() => {
+            const i = +e.target.dataset.i;
+            e.target.replaceChildren(h(`<h2>${names[i]}</h2><p>Options for ${names[i].toLowerCase()}.</p>${i === 4 ? '<button id="exp">Export CSV</button>' : i === 5 ? '<p>Retention window: 45 days</p>' : ''}`));
+            state.rendered.push(names[i]);
+            e.target.querySelector('#exp')?.addEventListener('click', () => { state.exported++; });
+          }, 150);
+        }
+      }, { rootMargin: '100px' });
+      root.querySelectorAll('.lazy').forEach((s) => io.observe(s));
+      cleanups.push(() => io.disconnect());
+    },
+    // placeholders, then the real rows
+    skeleton(root, state, { latency = 700 } = {}) {
+      root.append(h('<h2>Open orders</h2><p>Orders stay here until they are picked up or cancelled. Picked-up orders move to the archive after seven days, and cancelled ones are refunded to the original payment method.</p><section id="orders" aria-busy="true"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></section>'));
+      const t = setTimeout(() => {
+        const s = root.querySelector('#orders');
+        s.removeAttribute('aria-busy');
+        s.replaceChildren(h('<ul><li>Order 7781: 3 items, awaiting pickup</li><li>Order 7790: 1 item, packed</li></ul><button>Refresh orders</button>'));
+        state.loadedAt = performance.now();
+      }, latency);
+      cleanups.push(() => clearTimeout(t));
+    },
+
+    // ── Layout traps ──
+    sticky(root, state) {
+      state.on = [];
+      const names = ['Sync contacts', 'Offline mode', 'Beta features', 'Usage reports', 'Auto updates', 'Crash reports', 'Smart replies', 'Read receipts', 'Location sharing',
+        'Dark theme', 'Compact view', 'Keyboard hints', 'Desktop alerts', 'Sound effects', 'Weekly digest', 'Calendar sync', 'Link previews', 'Spell check', 'Auto archive', 'Two-step login'];
+      root.append(h(`<h2>Preferences</h2>${names.map((n) => `<div class="setting"><span>${n}</span><button data-n="${n}" aria-pressed="false">Enable ${n.toLowerCase()}</button></div>`).join('')}`));
+      root.addEventListener('click', (e) => { const b = e.target.closest('button[data-n]'); if (b) { b.setAttribute('aria-pressed', 'true'); state.on.push(b.dataset.n); } });
+      const bar = document.body.appendChild(document.createElement('div'));
+      bar.id = 'actionbar'; bar.innerHTML = '<span>Unsaved changes</span><button id="discard">Discard</button>';
+      bar.querySelector('button').onclick = () => { state.discarded = true; };
+      cleanups.push(() => bar.remove());
+    },
+    carousel(root, state) {
+      state.chosen = [];
+      const plans = ['Basic', 'Plus', 'Family', 'Student', 'Business', 'Enterprise', 'Nonprofit', 'Lifetime'];
+      const slides = (cls) => plans.map((p) => `<div class="slide ${cls}"><b>${p}</b><br><button data-p="${cls}:${p}">Choose ${p}</button></div>`).join('');
+      root.append(h(`<h2>Pick a plan</h2><div class="carousel" id="snap">${slides('s')}</div>
+        <h2>Add-ons</h2><div class="tcar" id="tcar"><div class="track">${plans.map((p) => `<div class="slide"><b>${p} pack</b><br><button data-p="t:${p}">Add ${p} pack</button></div>`).join('')}</div></div>
+        <button id="tnext">Next add-ons</button>`));
+      root.addEventListener('click', (e) => { const b = e.target.closest('button[data-p]'); if (b) state.chosen.push(b.dataset.p); });
+      let page = 0;
+      root.querySelector('#tnext').onclick = () => { page = (page + 1) % 4; root.querySelector('#tcar .track').style.transform = `translateX(${-page * 416}px)`; };
+    },
+    nested(root, state) {
+      state.archived = [];
+      root.append(h(`<h2>Mailboxes</h2><div class="outer" id="outer"><p>Pinned folders stay at the top of this panel.</p><div class="inner" id="inner" aria-label="Archive candidates" tabindex="0">${
+        Array.from({ length: 60 }, (_, i) => `<div><span>Thread ${i + 1}</span><button data-i="${i + 1}">Archive entry ${i + 1}</button></div>`).join('')}</div>${
+        Array.from({ length: 12 }, (_, i) => `<p>Folder note ${i + 1}</p>`).join('')}<button id="emptyTrash">Empty trash folder</button></div>`));
+      root.addEventListener('click', (e) => { const b = e.target.closest('button[data-i]'); if (b) state.archived.push(+b.dataset.i); if (e.target.id === 'emptyTrash') state.emptied = true; });
+    },
+    // a menu rendered at the end of <body>, far from its trigger in the DOM
+    portal(root, state) {
+      state.actions = [];
+      root.append(h('<h2>Files</h2><ul><li>Budget.xlsx <button class="more" data-f="Budget.xlsx" aria-haspopup="menu">Row actions ▾</button></li><li>Roadmap.pdf <button class="more" data-f="Roadmap.pdf" aria-haspopup="menu">Row actions ▾</button></li></ul><p>Tip: Duplicate keeps sharing settings.</p>'));
+      let open = null;
+      const close = () => { open?.remove(); open = null; };
+      root.addEventListener('click', (e) => {
+        const b = e.target.closest('.more');
+        if (!b) return;
+        close();
+        const r = b.getBoundingClientRect();
+        open = document.body.appendChild(document.createElement('div'));
+        open.className = 'menu'; open.setAttribute('role', 'menu'); open.style.cssText = `left:${r.left}px;top:${r.bottom + 2}px`;
+        open.innerHTML = ['Rename', 'Duplicate', 'Move to trash'].map((a) => `<button role="menuitem">${a}</button>`).join('');
+        open.onclick = (ev) => { const it = ev.target.closest('[role=menuitem]'); if (it) { state.actions.push(`${it.textContent}:${b.dataset.f}`); close(); } };
+        e.stopPropagation();
+      });
+      const away = () => close();
+      document.addEventListener('click', away);
+      cleanups.push(() => { document.removeEventListener('click', away); close(); });
+    },
+    // a fixed modal: scroll lock, focus trap, the page behind made inert
+    modal(root, state) {
+      Object.assign(state, { deleted: false, sent: null, open: false });
+      root.append(h('<h2>Workspace</h2><p>Members: 31</p><button id="invite">Invite members</button> <button id="del">Delete workspace</button>'));
+      root.querySelector('#del').onclick = () => { state.deleted = true; };
+      root.querySelector('#invite').onclick = () => {
+        state.open = true;
+        document.body.style.overflow = 'hidden';
+        stage.inert = true; stage.setAttribute('aria-hidden', 'true');
+        const bd = document.body.appendChild(document.createElement('div')); bd.className = 'backdrop';
+        const m = document.body.appendChild(document.createElement('div'));
+        m.className = 'modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); m.setAttribute('aria-labelledby', 'mt');
+        m.innerHTML = `<h2 id="mt">Invite members</h2><label>Message <input id="msg"></label><div class="body" id="mbody">${
+          Array.from({ length: 30 }, (_, i) => `<label><input type="checkbox" value="Member ${i + 1}"> Member ${i + 1}</label>`).join('')}</div><button id="send">Send invites</button> <button id="cancel">Cancel</button>`;
+        const closeM = () => { m.remove(); bd.remove(); document.body.style.overflow = ''; stage.inert = false; stage.removeAttribute('aria-hidden'); state.open = false; document.removeEventListener('keydown', trap, true); };
+        const trap = (e) => {
+          if (e.key === 'Escape') { closeM(); return; }
+          if (e.key !== 'Tab') return;
+          const f = [...m.querySelectorAll('input,button')];
+          const i = f.indexOf(document.activeElement);
+          e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+        };
+        document.addEventListener('keydown', trap, true);
+        m.querySelector('#cancel').onclick = closeM;
+        m.querySelector('#send').onclick = () => { state.sent = { msg: m.querySelector('#msg').value, who: [...m.querySelectorAll('input:checked')].map((c) => c.value) }; closeM(); };
+        m.querySelector('#msg').focus();
+        cleanups.push(() => { if (m.isConnected) closeM(); });
+      };
+    },
+    // things that are in the DOM but not there for a user, and things that are there but oddly built
+    hidden(root, state) {
+      Object.assign(state, { clicks: [], ship: null, alerts: false });
+      root.append(h(`
+        <h2>Odd markup</h2>
+        <div inert><button data-c="inert">Inert action</button></div>
+        <div aria-hidden="true"><button data-c="ariahidden">Decorated action</button></div>
+        <div style="visibility:hidden"><button data-c="ghost">Ghost button</button><p>Ghost text 5512</p></div>
+        <div style="content-visibility:hidden"><button data-c="skipped">Skipped button</button><p>Skipped text 6623</p></div>
+        <div style="opacity:0"><button data-c="clear">Transparent button</button><p>Transparent text 8834</p></div>
+        <details><summary>Shipping details</summary><p>Ships in 3 days, code 9945</p></details>
+        <div style="display:contents"><span>Contents wrapper text 1177</span></div>
+        <a href="#/tile" style="display:contents" id="dcLink"><div style="border:1px solid #99c;width:240px;padding:4px"><b>Contents link tile</b><p style="margin:0">Opens the tile</p></div></a>
+        <button style="display:contents" data-c="dcbtn"><span style="display:inline-block;padding:4px 10px;background:#dde;border-radius:12px">Contents button</span></button>
+        <div class="gridtable" role="table" aria-label="Seats"><div role="row"><span role="columnheader">Seat</span><span role="columnheader">Holder</span><span role="columnheader">Zone</span></div>
+          <div role="row"><span role="cell">A-14</span><span role="cell">Ines Marchetti</span><span role="cell">North</span></div>
+          <div role="row"><span role="cell">B-02</span><span role="cell">Caleb Brooks</span><span role="cell">South</span></div></div>
+        <p><button class="pseudo-close" data-c="pseudo"></button> Total: <span class="price">49.00</span> <span class="badge paid"></span> <label class="req" for="co">Company</label> <input id="co"></p>
+        <fieldset><legend>Shipping</legend>
+          <label class="opt"><input type="radio" name="ship" value="standard"> <span class="dot"></span> Standard shipping</label>
+          <label class="opt"><input type="radio" name="ship" value="express"> <span class="dot"></span> Express shipping</label></fieldset>
+        <p><span id="swl">Email alerts</span> <label class="switch"><input type="checkbox" id="alerts" aria-labelledby="swl"><span class="knob"></span></label></p>
+        <div style="transform:scale(.8) rotate(-3deg);transform-origin:0 0;width:300px"><button data-c="scaled">Scaled action</button></div>
+        <div style="zoom:1.4"><button data-c="zoomed">Zoomed action</button></div>
+        <x-button id="hx">Component action</x-button>`));
+      root.addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) state.clicks.push(b.dataset.c); if (e.target.closest('#dcLink')) { e.preventDefault(); state.clicks.push('dclink'); } });
+      root.addEventListener('change', (e) => { if (e.target.name === 'ship') state.ship = e.target.value; if (e.target.id === 'alerts') state.alerts = e.target.checked; });
+    },
+
+    // ── Naming ──
+    naming(root, state) {
+      Object.assign(state, { tools: [], cart: [], opened: [], fav: 0, mail: 0, rows: [], trial: 0 });
+      const icon = '<svg viewBox="0 0 10 10"><path d="M1 1h8v8H1z"/></svg>';
+      root.append(h(`
+        <h2>Editor</h2>
+        <div class="toolbar" role="toolbar" aria-label="Formatting">
+          <button data-t="bold" aria-label="Bold">${icon}</button>
+          <button data-t="italic" title="Italic">${icon}</button>
+          <button data-t="underline"><svg viewBox="0 0 10 10"><title>Underline</title><path d="M1 9h8"/></svg></button>
+          <span id="lnkLabel" hidden>Insert link</span><button data-t="link" aria-labelledby="lnkLabel">${icon}</button>
+          <button data-t="trash"><svg viewBox="0 0 10 10"><use href="#icon-trash"/></svg></button>
+          <button data-t="download" class="btn-icon"><i class="fa fa-download"></i></button>
+          <button data-t="more"><span class="sr">More formatting options</span>${icon}</button>
+        </div>
+        <section id="shop"><h2>Shirts</h2><div class="cards">${
+          [['Oxford shirt', '$54'], ['Flannel shirt', '$48'], ['Linen shirt', '$62'], ['Denim shirt', '$70']].map(([n, p]) => `<div class="pcard"><div class="pn">${n}</div><div>${p}</div><button data-p="${n}">Add to cart</button></div>`).join('')}</div></section>
+        <a class="linkcard" href="#/p/trail-runner" id="lc"><h3 style="margin:0">Trail runner</h3><p style="margin:0">Lightweight shoe for wet ground</p><span>$89</span></a>
+        <div class="tile" id="tile"><b>Winter jacket</b><div>$180, 3 colours</div><button class="fav">♥ Save for later</button></div>
+        <table class="people"><tr><th>Name</th><th>Email</th><th>Status</th></tr>
+          <tr data-r="Dana Whitfield"><td>Dana Whitfield</td><td><a href="mailto:dana@northwind.example">dana@northwind.example</a></td><td>Active</td></tr>
+          <tr data-r="Omar Haddad"><td>Omar Haddad</td><td><a href="mailto:omar@northwind.example">omar@northwind.example</a></td><td>Invited</td></tr></table>
+        <table id="sales"><caption>Sales by region</caption>
+          <tr><th>Region</th><th>Product</th><th>Q1</th><th>Q2</th></tr>
+          <tr><th rowspan="2">North</th><td>Widgets</td><td>10</td><td>12</td></tr>
+          <tr><td>Gadgets</td><td>7</td><td>9</td></tr>
+          <tr><th rowspan="2">South</th><td>Widgets</td><td>4</td><td>6</td></tr>
+          <tr><td>Gadgets</td><td>3</td><td>5</td></tr>
+          <tr><td colspan="2">Total</td><td>24</td><td>32</td></tr></table>
+        <table id="years"><caption>Headcount</caption>
+          <thead><tr><th rowspan="2">Office</th><th colspan="2">2024</th><th colspan="2">2025</th></tr><tr><th>H1</th><th>H2</th><th>H1</th><th>H2</th></tr></thead>
+          <tbody><tr><td>Lisbon</td><td>14</td><td>18</td><td>21</td><td>25</td></tr><tr><td>Osaka</td><td>8</td><td>9</td><td>12</td><td>16</td></tr></tbody></table>
+        <dl><dt>Plan</dt><dd>Team, 25 seats</dd><dt>Renews</dt><dd>March 3</dd></dl>
+        <a href="#/trial" role="button" id="trial">Start trial</a>
+        <div role="heading" aria-level="2">Usage this month</div>
+        <div role="img" aria-label="Usage chart: 62% of quota" style="width:160px;height:40px;background:#cde"></div>
+        <input type="checkbox" role="switch" aria-label="Beta channel" id="beta">
+        <span role="link" tabindex="0" id="terms">Terms of service</span>`));
+      root.addEventListener('click', (e) => {
+        const t = e.target.closest('[data-t]'); if (t) state.tools.push(t.dataset.t);
+        const p = e.target.closest('button[data-p]'); if (p) state.cart.push(p.dataset.p);
+        if (e.target.closest('a[href^="mailto:"]')) { e.preventDefault(); state.mail++; return; }
+        if (e.target.closest('.fav')) { state.fav++; e.stopPropagation(); return; }
+        if (e.target.closest('#tile')) state.opened.push('Winter jacket');
+        const r = e.target.closest('tr[data-r]'); if (r) state.rows.push(r.dataset.r);
+        if (e.target.closest('#lc')) { e.preventDefault(); state.opened.push('Trail runner'); }
+        if (e.target.closest('#trial')) { e.preventDefault(); state.trial++; }
+        if (e.target.closest('#terms')) state.opened.push('terms');
+      });
+    },
+
+    // ── Single-page app behaviour ──
+    // routes through history.pushState; every route replaces the whole view
+    spa(root, state) {
+      Object.assign(state, { saved: [], archived: [], route: null });
+      const home = location.href;
+      root.append(h('<nav id="spanav"><a href="/app/inbox" data-link>Inbox</a> <a href="/app/settings/profile" data-link>Profile</a> <a href="/app/settings/billing" data-link>Billing</a> <a href="/app/reports" data-link>Reports</a></nav><div id="view"></div>'));
+      const view = root.querySelector('#view');
+      const routes = {
+        '/app/inbox': () => `<h1>Inbox</h1><ul>${['Contract renewal', 'Lunch on Friday', 'Invoice overdue'].map((s) => `<li><span>${s}</span> <button data-a="${s}">Archive</button></li>`).join('')}</ul><button>Compose</button>`,
+        '/app/settings/profile': () => '<h1>Settings</h1><form onsubmit="return false"><label>Display name <input id="dn"></label> <button type="button" data-s="profile">Save</button></form>',
+        '/app/settings/billing': () => '<h1>Settings</h1><form onsubmit="return false"><label>Card holder <input id="ch"></label> <label>VAT number <input id="vat"></label> <button type="button" data-s="billing">Save</button> <button type="button">Remove card</button></form>',
+        '/app/reports': () => '<h1>Reports</h1><section id="rep" aria-busy="true"><div class="skeleton"></div><div class="skeleton"></div></section>',
+      };
+      const go = (path) => {
+        history.pushState({}, '', path);
+        state.route = path;
+        view.replaceChildren(h(routes[path]()));
+        if (path === '/app/reports') setTimeout(() => { const s = view.querySelector('#rep'); if (!s) return; s.removeAttribute('aria-busy'); s.replaceChildren(h('<table><tr><th>Report</th><th>Value</th></tr><tr><td>Q3 revenue</td><td>$418,200</td></tr><tr><td>Active seats</td><td>1,932</td></tr></table>')); }, 600);
+      };
+      root.addEventListener('click', (e) => {
+        const a = e.target.closest('a[data-link]'); if (a) { e.preventDefault(); go(a.getAttribute('href')); }
+        const s = e.target.closest('button[data-s]'); if (s) state.saved.push(s.dataset.s);
+        const ar = e.target.closest('button[data-a]'); if (ar) { state.archived.push(ar.dataset.a); ar.closest('li').remove(); }
+      });
+      go('/app/settings/profile');
+      cleanups.push(() => history.replaceState(null, '', home));
+    },
+    // a list whose every node is replaced on each keystroke
+    filterlist(root, state) {
+      state.opened = [];
+      root.append(h('<h2>People</h2><input aria-label="Filter people" id="flt"><ul id="people"></ul>'));
+      const ul = root.querySelector('#people');
+      const draw = (q) => { ul.innerHTML = NAMES.filter((n) => n.toLowerCase().includes(q.toLowerCase())).map((n) => `<li><span>${n}</span> <button data-n="${n}">Open</button></li>`).join(''); };
+      root.querySelector('#flt').addEventListener('input', (e) => draw(e.target.value));
+      ul.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) state.opened.push(b.dataset.n); });
+      draw('');
+    },
+    // rows keyed by index: deleting one keeps the nodes and shifts the people up
+    indexlist(root, state) {
+      state.deleted = [];
+      const rows = ['Alice Chen', 'Bob Marley', 'Carol Diaz', 'Dave Evans', 'Erin Fox'];
+      root.append(h('<section><h2>Team members</h2><p>Removing a member frees their seat at the end of the billing period.</p><div id="team"></div></section>'));
+      const box = root.querySelector('#team');
+      const draw = () => {
+        while (box.children.length > rows.length) box.lastChild.remove();
+        rows.forEach((n, i) => {
+          let li = box.children[i];
+          if (!li) { li = box.appendChild(document.createElement('div')); li.className = 'setting'; li.append(h('<span class="n"></span><button>Remove</button>')); }
+          li.querySelector('.n').textContent = n;
+        });
+      };
+      box.addEventListener('click', (e) => {
+        const b = e.target.closest('button'); if (!b) return;
+        const i = [...box.children].indexOf(b.parentElement);
+        state.deleted.push(rows[i]); rows.splice(i, 1); draw();
+      });
+      draw();
+      state.rows = rows;
+    },
+    // a row whose own text changes when it is acted on, and a table whose every row keeps changing
+    inplace(root, state) {
+      state.qty = { 'Blue mug': 1, 'Red mug': 1, 'Green mug': 1 }; state.bought = [];
+      root.append(h(`<h2>Basket</h2><div id="basket">${Object.keys(state.qty).map((n) => `<div class="setting" data-n="${n}"><span>${n}</span><span class="q">Qty 1</span><button>Add one</button></div>`).join('')}</div>
+        <h2>Prices</h2><div id="ticker">${['ACME', 'GLOBEX', 'INITECH'].map((s, i) => `<div class="setting" data-s="${s}"><span>${s}</span><span class="px">${(100 + i * 7).toFixed(2)}</span><button>Buy</button></div>`).join('')}</div>`));
+      root.querySelector('#basket').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; const r = b.parentElement; r.querySelector('.q').textContent = `Qty ${++state.qty[r.dataset.n]}`; });
+      root.querySelector('#ticker').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) state.bought.push(b.parentElement.dataset.s); });
+      let k = 0;
+      const t = setInterval(() => { k++; root.querySelectorAll('#ticker .px').forEach((p, i) => { p.textContent = (100 + i * 7 + (k % 50) * 0.15).toFixed(2); }); }, 120);
+      cleanups.push(() => clearInterval(t));
+    },
+    // an update shown at once and taken back when the server says no; messages that come late and leave
+    transient(root, state) {
+      Object.assign(state, { likes: 41, saves: 0 });
+      root.append(h('<h2>Release notes</h2><p>Version 4.2 ships today.</p><button id="like" aria-pressed="false">Like 41</button> <button id="save">Save settings</button><form onsubmit="return false"><label>Contact email <input id="mail"></label> <span id="mailErr"></span></form>'));
+      const toast = (role, text, ms) => { const t = document.body.appendChild(document.createElement('div')); t.className = 'toast'; t.setAttribute('role', role); t.textContent = text; const k = setTimeout(() => t.remove(), ms); cleanups.push(() => { clearTimeout(k); t.remove(); }); };
+      const like = root.querySelector('#like');
+      like.onclick = () => {
+        like.textContent = 'Like 42'; like.setAttribute('aria-pressed', 'true');
+        const k = setTimeout(() => { like.textContent = 'Like 41'; like.setAttribute('aria-pressed', 'false'); toast('status', 'Could not save your like. Try again.', 1500); }, 900);
+        cleanups.push(() => clearTimeout(k));
+      };
+      root.querySelector('#save').onclick = () => { state.saves++; const k = setTimeout(() => toast('alert', 'Error: display name is already taken', 1200), 500); cleanups.push(() => clearTimeout(k)); };
+      let deb = 0;
+      root.querySelector('#mail').addEventListener('input', (e) => {
+        clearTimeout(deb);
+        deb = setTimeout(() => { const err = root.querySelector('#mailErr'); if (!err) return; err.innerHTML = /^\S+@\S+\.\S+$/.test(e.target.value) ? '' : '<span role="alert">Enter a valid email address</span>'; }, 400);
+      });
+      cleanups.push(() => clearTimeout(deb));
+    },
+    // text that arrives word by word for a couple of seconds
+    stream(root, state, { ms = 2000 } = {}) {
+      state.done = false;
+      root.append(h('<h2>Assistant</h2><button id="ask">Ask</button><div id="answer"></div>'));
+      root.querySelector('#ask').onclick = () => {
+        const out = root.querySelector('#answer');
+        out.textContent = '';
+        const words = Array.from({ length: Math.round(ms / 40) }, (_, i) => `word${i}`);
+        let i = 0;
+        const t = setInterval(() => {
+          if (i < words.length) { out.append(words[i++] + ' '); return; }
+          clearInterval(t); out.append('END-OF-ANSWER'); state.done = true;
+        }, 40);
+        cleanups.push(() => clearInterval(t));
+      };
+    },
+
+    // ── A very large document ──
+    large(root, state, { rows = 3500 } = {}) {
+      Object.assign(state, { viewed: [], rows });
+      let html = '<h1>Ledger</h1><p>Every posting this year.</p><table class="big" id="ledger"><tr><th>Entry</th><th>Account</th><th>Debit</th><th>Credit</th><th>Memo</th><th></th></tr>';
+      for (let i = 0; i < rows; i++) html += `<tr><td>LED-${10000 + i}</td><td>${NAMES[i % NAMES.length]}</td><td>${(i * 13) % 700}.00</td><td>${(i * 29) % 500}.00</td><td>memo ${i}</td><td><button data-i="${i}">View</button></td></tr>`;
+      html += '</table><p id="ledgerEnd">End of ledger: 3,500 postings</p><div id="panel"></div>';
+      root.innerHTML = html;
+      root.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-i]'); if (!b) return;
+        state.viewed.push(`LED-${10000 + +b.dataset.i}`);
+        const p = root.querySelector('#panel');
+        p.style.cssText = 'position:fixed;right:10px;top:70px;background:#fff;border:1px solid #333;padding:8px;z-index:60';
+        p.innerHTML = `<b>Posting LED-${10000 + +b.dataset.i}</b> <button>Download PDF</button> <button>Close panel</button>`;
+      });
+    },
+  };
+
+  window.DYN = {
+    state: {},
+    scenes: Object.keys(SCENES),
+    // Mounts one scene into an empty stage; returns its state (what really happened).
+    mount(name, opts) {
+      this.clear();
+      this.state = {};
+      // A fresh root per scene, so one scene's listeners never see another's clicks.
+      const root = stage.appendChild(document.createElement('div'));
+      root.id = 'scene';
+      SCENES[name](root, this.state, opts);
+      return this.state;
+    },
+    clear() {
+      for (const f of cleanups.splice(0)) { try { f(); } catch {} }
+      stage.replaceChildren();
+      stage.inert = false; stage.removeAttribute('aria-hidden');
+      document.body.style.overflow = '';
+      scrollTo(0, 0);
+    },
+  };
+})();
+</script>
+<script src="../keys.js"></script>
+<script src="../content.js"></script>
+<script src="dynamic-checks.js"></script>
+</body>
+</html>

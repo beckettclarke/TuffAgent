@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runStreamChecks">
+<title>TuffAgent stream fixture</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0; }
+  header { padding: 6px 12px; background: #eee; }
+  main { padding: 12px 16px; max-width: 640px; }
+  .msg { border: 1px solid #ccc; border-radius: 6px; padding: 6px 10px; margin: 6px 0; }
+  .user { background: #eef; }
+  #composer { border: 1px solid #999; min-height: 24px; padding: 4px; }
+  pre { background: #f6f6f6; padding: 8px; max-height: 120px; overflow: auto; }
+</style>
+</head>
+<body>
+<!-- A page that streams text, as a chat app or a job log does: words arrive a few
+     at a time after a wait, sometimes with a pause, and then stop. Nothing here is
+     a copy of a real site. The clock rewrites its text four times a second, as the
+     timers on quiz and booking pages do. -->
+<header><span id="clock">00:00:00</span> remaining</header>
+<main>
+  <h1>Assistant</h1>
+  <div id="log"></div>
+  <div id="composer" contenteditable="true" role="textbox" aria-label="Message"></div>
+  <button id="send" type="button">Send</button>
+  <h2>Job log</h2>
+  <pre id="feed">ready
+</pre>
+  <div id="list"></div>
+</main>
+<script>
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let tick = 0;
+  setInterval(() => { tick++; document.getElementById('clock').textContent = `00:${String(59 - (tick >> 2) % 60).padStart(2, '0')}:${String(tick % 4 * 25).padStart(2, '0')}`; }, 250);
+
+  // Streams one reply into #log. think: wait before the first word; gap: ms between
+  // words; pauseAt/pause: a silence part-way; busy: what the page shows while it
+  // works ('aria' marks the log busy, 'stop' turns Send into Stop).
+  window.streamDone = true;
+  window.streamReply = async ({ prompt = 'A question', words = [], think = 100, gap = 40, pauseAt = -1, pause = 0, busy = '', perPara = 12 } = {}) => {
+    window.streamDone = false;
+    const log = document.getElementById('log'), send = document.getElementById('send');
+    const user = document.createElement('div'); user.className = 'msg user'; user.textContent = prompt; log.appendChild(user);
+    if (busy === 'aria') log.setAttribute('aria-busy', 'true');
+    if (busy === 'stop') send.textContent = 'Stop response';
+    await sleep(think);
+    const bot = document.createElement('div'); bot.className = 'msg bot'; log.appendChild(bot);
+    let p = null;
+    for (let i = 0; i < words.length; i++) {
+      if (i % perPara === 0) { p = document.createElement('p'); bot.appendChild(p); }
+      if (i === pauseAt) await sleep(pause);
+      p.appendChild(document.createTextNode((i % perPara ? ' ' : '') + words[i]));
+      if (gap) await sleep(gap);
+    }
+    log.removeAttribute('aria-busy');
+    send.textContent = 'Send';
+    window.streamDone = true;
+  };
+  // The ways apps put a reply on the page: an empty container made first and filled
+  // on later ticks ('late'), or the whole message node swapped for a new one on
+  // every word, as a keyed re-render does ('swap').
+  window.streamInto = async ({ words = [], mode = 'late', gap = 15, perPara = 10 } = {}) => {
+    window.streamDone = false;
+    const log = document.getElementById('log');
+    let bot = document.createElement('div'); bot.className = 'msg bot'; log.appendChild(bot);
+    await sleep(40);                                       // still empty when the page next looks
+    let text = [];
+    for (let i = 0; i < words.length; i++) {
+      text.push(words[i]);
+      if (mode === 'swap') {
+        const next = document.createElement('div'); next.className = 'msg bot';
+        for (let k = 0; k < text.length; k += perPara) { const p = document.createElement('p'); p.textContent = text.slice(k, k + perPara).join(' '); next.appendChild(p); }
+        bot.replaceWith(next); bot = next;
+      } else {
+        if (i % perPara === 0) { bot.appendChild(document.createElement('p')); await sleep(0); }
+        const span = document.createElement('span'); span.textContent = (i % perPara ? ' ' : '') + words[i]; bot.lastChild.appendChild(span);
+      }
+      if (gap) await sleep(gap);
+    }
+    window.streamDone = true;
+  };
+  window.resetStream = () => { document.getElementById('log').textContent = ''; document.getElementById('list').textContent = ''; document.getElementById('feed').textContent = 'ready\n'; };
+</script>
+<script src="../keys.js"></script>
+<script src="../content.js"></script>
+<script src="stream-checks.js"></script>
+</body>
+</html>

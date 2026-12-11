@@ -5,41 +5,140 @@
 
   const HOST_ID = '__tuff_host';
   const DOCUMENT_ID = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
-  const refs = new Map();
-  const ids = new WeakMap();
+  let refs = new Map();
+  let ids = new WeakMap();
   let seq = 0;
+  // In a cross-origin child frame the panel names this document ("f2", see
+  // frameInfo) and every ref carries that name ("f2e12"): refs from different
+  // frames, or from the document a frame held before it navigated, never collide.
+  let PREFIX = '';
 
   // role + name are kept so a ref whose element was re-rendered can be found again.
   const refOf = (el, role, name) => {
     let r = ids.get(el);
-    if (!r) { r = 'e' + (++seq); ids.set(el, r); refs.set(r, { w: new WeakRef(el) }); }
+    if (!r) { r = PREFIX + 'e' + (++seq); ids.set(el, r); refs.set(r, { w: new WeakRef(el) }); }
     if (role && name) Object.assign(refs.get(r), { role, name });
     return r;
   };
-  const isRef = (s) => /^e\d+$/.test(s);
-  // Where an element was, and the text around it (its row, card or section):
-  // what a re-rendered replacement must still match. textContent, not innerText:
-  // this runs for every control of every snapshot.
-  const ctxOf = (el) => { const g = el.closest(GROUP_SEL) || el.parentElement; return g ? clip(clean(g.textContent), 120) : ''; };
+  const isRef = (s) => /^(?:f\d+)?e\d+$/.test(s);
+
+  // ── Which row a ref means ──
+  // A list re-renders, sorts, drops a row or recycles its nodes as it scrolls, and
+  // the node a ref was read on ends up showing another record. So a ref to one of
+  // several controls with the same name ("Delete", "Approve") also remembers its
+  // row: the text of the largest box around it that holds no other control of
+  // that name. Using the ref later means that row, wherever it now is; when the
+  // row is gone the ref is stale, and the node's new row gets a new ref.
+  const CTX_MAX = 160;
+  // The parent in the tree as it is drawn: a slotted node's parent is its slot.
+  const upOf = (n) => n.assignedSlot || n.parentElement || n.parentNode?.host || null;
+  const holds = (box, n) => !!n && (box.contains(n) || (n.getRootNode() !== box.getRootNode() && within(box, n)));
+  // The text pieces under box (one per text node, in order), without skip's own.
+  function chunksOf(box, skip, max = 8, chars = CTX_MAX) {
+    const out = [];
+    const w = box.ownerDocument.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    let size = 0;
+    for (let n = w.nextNode(), k = 0; n && k < 60 * max && out.length < max && size < chars; n = w.nextNode(), k++) {
+      const t = clean(n.data);
+      if (!t || (skip && skip.contains(n))) continue;
+      const tn = n.parentElement?.tagName;
+      if (tn === 'SCRIPT' || tn === 'STYLE') continue;
+      out.push(clip(t, 60)); size += t.length;
+    }
+    return out.join('\n');
+  }
+  // The largest box around el (at most 8 up) that holds neither of the same-named
+  // controls nearest to it in page order: a box is a run of the page, so one that
+  // holds any other of them holds one of those two.
+  function rowBox(el, prev, next) {
+    let box = null;
+    for (let p = upOf(el), k = 0; p && k < 8 && p !== document.body && p !== document.documentElement; p = upOf(p), k++) {
+      if (holds(p, prev) || holds(p, next)) break;
+      box = p;
+    }
+    return box || upOf(el) || el;
+  }
+  // Still the same row: it starts the same and at least half of it reads the same
+  // (a count, a price or a status changed in place), or two thirds of it does
+  // whatever it starts with ("2 min ago" became "3 min ago"). Another record
+  // does neither; rows that differ in one cell of three are the known limit.
+  function sameRow(a, b) {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    const x = a.split('\n'), y = b.split('\n'), left = [...y];
+    const most = Math.max(x.length, y.length);
+    let common = 0;
+    for (const c of x) { const i = left.indexOf(c); if (i >= 0) { left.splice(i, 1); common++; } }
+    return common * 2 >= most && (x[0] === y[0] || common * 3 >= most * 2);
+  }
+  // Single-page apps change the page without loading one. The route is the path,
+  // plus the fragment when the app routes with it ("#/inbox", "#!/a", "#inbox/42").
+  const routeKey = () => location.pathname + (/^#!|\//.test(location.hash) ? location.hash : '');
+  // What a snapshot saw of a control: where it was, its row, and the route.
+  function noteRef(id, rect, box, ctx) {
+    const e = refs.get(id);
+    e.rect = rect; e.route = routeKey();
+    if (ctx == null) { if (!e.many) e.ctx = undefined; return; }
+    e.ctx = ctx; e.many = true;
+    if (e.row?.deref() !== box) e.row = new WeakRef(box);
+  }
+  // The node shows another row now: the old ref keeps meaning the old one.
+  const GONE = { deref: () => undefined };
+  function reissue(el, id) {
+    const e = refs.get(id);
+    e.w = GONE;
+    ids.delete(el);
+    return (e.moved = refOf(el, e.role, e.name));
+  }
+  // Does a connected element still show the row its ref was read in?
+  function stillMeant(el, e) {
+    if (e.ctx == null) return true;
+    const box = e.row?.deref();
+    if (!box || !box.isConnected || !holds(box, el)) return false;
+    const now = chunksOf(box, el);
+    if (!sameRow(e.ctx, now)) return false;
+    e.ctx = now;
+    return true;
+  }
   const byRef = (r) => {
     const id = String(r).trim().replace(/^\[|\]$/g, '');
     const e = refs.get(id);
     const el = e?.w.deref();
-    if (el && el.isConnected) return el;
+    if (el && el.isConnected && stillMeant(el, e)) return el;
     return e?.name ? refind(id, e) : null;
   };
-  // Frameworks swap nodes on re-render: take the one visible element with the same role and name.
-  // Several share a role and name (a list's "Delete" buttons): only the one still
-  // sitting where the old one was, in a row that still says the same thing, is
-  // it. Anything else stays stale: after a reorder the same position is another row.
+  // Frameworks swap nodes on re-render: find the control this ref meant among the
+  // visible ones with its role and name. One that was alone of its name when read
+  // is the one there now. One of several is the one whose row reads the same,
+  // wherever it moved to (after a filter, a sort, a row deleted above it); rows
+  // that read alike are told apart by where they were. No such row: stale.
   function refind(id, e) {
+    // After a route change the old page's controls are gone for good: a namesake
+    // on the new page is another control, however alike it looks.
+    if (e.route && e.route !== routeKey() && !e.w.deref()?.isConnected) return null;
     const hits = [];
     for (const el of elements(document.body || document.documentElement)) {
       if ((roleOf(el) || tag(el)) !== e.role || nameOf(el, e.role) !== e.name || !visible(el)) continue;
       hits.push(el);
-      if (hits.length > 1 && !e.rect) return null;
     }
-    const hit = hits.length === 1 ? hits[0] : hits.length > 1 && e.rect ? hits.find((el) => sameSpot(el, e.rect) && ctxOf(el) === e.ctx) : null;
+    let hit = null;
+    if (e.ctx == null) hit = hits.length === 1 ? hits[0] : hits.length > 1 && e.rect ? hits.find((el) => sameSpot(el, e.rect)) : null;
+    else if (hits.length === 1) {
+      // The last one left of several: its box now runs to the top of the list, so
+      // look for the old row's words inside it.
+      const box = rowBox(hits[0]), all = chunksOf(box, hits[0], 60, 3000).split('\n');
+      if (e.ctx.split('\n').every((c) => all.includes(c))) { hit = hits[0]; e.row = new WeakRef(box); }
+    } else {
+      const rows = hits.map((el, i) => { const box = rowBox(el, hits[i - 1], hits[i + 1]); return { el, box, ctx: chunksOf(box, el) }; });
+      const same = rows.filter((x) => x.ctx === e.ctx);
+      // A row that reads exactly as another ref's row is that ref's, not this one
+      // changed in place ("alpha" and "bravo" rows alike but for one cell).
+      const taken = new Set();
+      if (!same.length) for (const o of refs.values()) if (o !== e && o.ctx && o.role === e.role && o.name === e.name) taken.add(o.ctx);
+      const like = same.length ? same : rows.filter((x) => sameRow(e.ctx, x.ctx) && !taken.has(x.ctx));
+      const pick = like.length === 1 ? like[0] : like.length > 1 && e.rect ? like.find((x) => sameSpot(x.el, e.rect)) : null;
+      if (pick) { hit = pick.el; e.ctx = pick.ctx; e.row = new WeakRef(pick.box); }
+    }
     if (!hit) return null;
     ids.set(hit, id); e.w = new WeakRef(hit);
     return hit;
@@ -48,11 +147,27 @@
     const r = rectOf(el);
     return Math.abs(r.x - was.x) <= 6 && Math.abs(r.y - was.y) <= 6 && Math.abs(r.w - was.w) <= 6 && Math.abs(r.h - was.h) <= 6;
   };
+  // Why a ref no longer resolves, with what it was: enough to aim by label instead.
+  function staleMsg(id) {
+    const e = refs.get(id);
+    if (!e?.name) return `Ref ${id} is stale or unknown — the element is gone or was re-rendered. Use target (its label) or read_page again.`;
+    const what = `${e.role} "${e.name}"${e.ctx ? ` in the row "${clip(e.ctx.replace(/\n/g, ' · '), 70)}"` : ''}`;
+    if (e.route && e.route !== routeKey()) return `Ref ${id} is stale: it was ${what} on ${e.route}, and the page is now ${routeKey()}. Use a ref from the current page, or target (the label).`;
+    // The control that showed that row shows another now, under a ref of its own.
+    const there = e.moved && refs.get(e.moved);
+    const now = there?.w.deref()?.isConnected ? ` The control that was there is now [${e.moved}]${there.ctx ? `, in the row "${clip(there.ctx.replace(/\n/g, ' · '), 70)}"` : ''}.` : '';
+    return `Ref ${id} is stale: it was ${what}, and ${e.ctx ? 'that row is no longer on the page (the list was re-rendered, or the row scrolled out of a virtualized list)' : 'the element is gone or was re-rendered'}.${now} Use target (its label${e.ctx ? ', with near' : ''})${e.ctx ? ', scroll the row back in,' : ''} or read_page again.`;
+  }
 
   const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
   const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
   const tag = (el) => el.tagName.toLowerCase();
   const styleOf = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
+  // Firefox: a content script sees page objects through Xray wrappers, and what it
+  // puts into a DataTransfer through one belongs to the script, so the page's own
+  // handlers read it back empty. wrappedJSObject is the page's view of the same
+  // object. Chrome has no such wrapper and gets the object itself.
+  const pageSide = (o) => o?.wrappedJSObject || o;
 
   const ROLES = new Set(['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox',
     'menuitemradio', 'option', 'combobox', 'textbox', 'searchbox', 'slider', 'spinbutton', 'listbox', 'treeitem', 'file']);
@@ -117,10 +232,22 @@
     return el.getAttribute?.('draggable') === 'true' || grabCursor(el);
   }
 
+  // The last line is pointer(el) || isDraggableItem(el) with one style lookup
+  // instead of two: this runs for every element of every walk over the page.
   function isInteractive(el, role) {
     if (role && ROLES.has(role)) return true;
     if (el.hasAttribute('onclick') || (el.tabIndex >= 0 && el.hasAttribute('tabindex') && role !== 'heading')) return true;
-    return role !== 'heading' && (pointer(el) || isDraggableItem(el));
+    // A <label> styled as clickable, whose field is listed itself: one control, not two.
+    if (el.tagName === 'LABEL' && el.control && visible(el.control)) return false;
+    if (role === 'heading') return false;
+    if (el.getAttribute('draggable') === 'true') return true;
+    if (NO_POINTER.has(el.tagName)) return false;
+    const c = styleOf(el).cursor;
+    if (c !== 'pointer' && c !== 'grab' && c !== 'move') return false;
+    const p = el.parentElement || el.parentNode?.host;
+    if (!p) return true;
+    const pc = styleOf(p).cursor;
+    return c === 'pointer' ? pc !== 'pointer' : pc !== 'grab' && pc !== 'move';
   }
 
   // A field's label when the page didn't link one: the short text right before it.
@@ -142,7 +269,8 @@
   const HINT_SKIP = /^(icon|icons|ico|svg|btn|button|img|image|css|jsx|styled|material|symbols|outlined|rounded|filled|sharp|fas|far|fab|glyphicon|component|wrapper|container|root|inner|default|small|large|medium|primary|secondary|tertiary|ghost|base|item|wrap|text|label|style|styles|module|active|hover|focus|disabled|true|false|null|undefined)$/;
   function iconHint(el) {
     const words = [];
-    const from = [el, el.querySelector?.('svg, i, use, [class*="icon" i], [data-icon]')].filter(Boolean);
+    // The sprite's <use href="#icon-trash"> sits inside the <svg>, so take the first few, not the first.
+    const from = [el, ...(el.querySelectorAll?.('svg, i, use, [class*="icon" i], [data-icon]') || [])].slice(0, 4);
     for (const n of from) {
       const cls = typeof n.className === 'string' ? n.className : n.getAttribute('class') || '';
       const raw = [n.getAttribute('data-testid'), n.getAttribute('data-test-id'), n.getAttribute('data-icon'), n.id, cls,
@@ -159,38 +287,97 @@
     let n = el.getAttribute('aria-label') || '';
     if (!n) {
       const lb = el.getAttribute('aria-labelledby');
-      if (lb) n = lb.split(/\s+/).map((id) => el.ownerDocument.getElementById(id)?.textContent || '').join(' ');
+      // Ids are looked up in the element's own tree first: inside a shadow root they are that root's.
+      if (lb) { const scope = el.getRootNode(); n = lb.split(/\s+/).map((id) => (scope.getElementById?.(id) || el.ownerDocument.getElementById(id))?.textContent || '').join(' '); }
     }
     const field = role === 'textbox' || role === 'searchbox' || role === 'combobox' || role === 'spinbutton' || role === 'slider';
-    if (!n && el.labels?.length) n = [...el.labels].map((l) => l.textContent).join(' ');
+    const lbs = n ? null : labelsFor(el);
+    if (lbs?.length) n = [...lbs].map((l) => l.textContent).join(' ');
     if (!n) n = el.getAttribute('alt') || '';
-    if (!n && !field && tag(el) !== 'select') n = el.innerText || (el.namespaceURI === 'http://www.w3.org/2000/svg' ? el.textContent : '') || '';
+    // A listbox is not named by its options (it would read as all of them, and
+    // tie with a lone option on its label).
+    if (!n && !field && tag(el) !== 'select' && role !== 'listbox') n = shownText(el) || (el.namespaceURI === 'http://www.w3.org/2000/svg' ? el.textContent : '') || '';
     if (!n && tag(el) === 'input' && /^(submit|button|reset)$/.test(el.type)) n = el.value;
-    if (!n) n = el.getAttribute('title') || el.getAttribute('placeholder') || '';
+    if (!n) n = el.getAttribute('title') || el.getAttribute('data-tooltip') || el.getAttribute('placeholder') || '';
     if (!n && field) n = nearLabel(el);
     if (!n) n = el.getAttribute('name') || '';
     if (!n && !field) {
       const img = el.querySelector?.('img[alt], svg[aria-label], [title], svg title');
       if (img) n = img.getAttribute('alt') || img.getAttribute('aria-label') || img.getAttribute('title') || img.textContent || '';
     }
+    // A label that stands in for a hidden checkbox and holds no words (a drawn switch) is called what the input is.
+    if (!clean(n) && tag(el) === 'label') { const c = labelControl(el); if (c) n = c.getAttribute('aria-label') || [...(c.getAttribute('aria-labelledby') || '').split(/\s+/)].map((id) => (id && c.getRootNode().getElementById?.(id)?.textContent) || '').join(' ') || c.getAttribute('title') || ''; }
+    if (!clean(n) && !field) n = pseudoText(el);
     if (!clean(n) && !field && el.tagName !== 'IMG') n = iconHint(el);
     return clip(clean(n), 80);
   }
+  // innerText stops at a <slot>: a component's <button><slot></slot></button> has
+  // none of the label its user wrote between the tags. Read through slots there.
+  function shownText(el) {
+    if (el.getRootNode().host && el.querySelector('slot')) return clean(deepText(el));
+    return el.innerText || (el.tagName.includes('-') && shadowOf(el) ? clean(deepText(el)) : '');
+  }
+  // Text a stylesheet draws (content: "Close"), which the DOM never holds. Icon
+  // fonts put private-use glyphs there, and decorations put arrows and bullets:
+  // only words, numbers and money signs count.
+  function pseudoPart(el, which) {
+    const c = getComputedStyle(el, which).content;
+    if (!c || c === 'none' || c === 'normal') return '';
+    let out = '';
+    for (const m of c.matchAll(/"((?:[^"\\]|\\.)*)"|attr\(([\w-]+)\)/g)) out += m[2] ? el.getAttribute(m[2]) || '' : m[1].replace(/\\(.)/g, '$1');
+    out = out.replace(/[\uE000-\uF8FF]/g, '');
+    return /[\p{L}\p{N}$€£¥₹%*]/u.test(out) ? out : '';
+  }
+  const pseudoText = (el) => pseudoPart(el, '::before') + pseudoPart(el, '::after');
 
+  const VIS = { checkOpacity: true, checkVisibilityCSS: true };
+  // display:contents: no box of its own (so every visibility test says no), yet
+  // its children are drawn. Whole apps sit in such wrappers, and so do grid rows.
+  const boxless = (el) => !!el.firstChild && styleOf(el).display === 'contents';
+  function boxRect(el) {
+    const r = el.getBoundingClientRect();
+    if (r.width || r.height || !boxless(el)) return r;
+    const range = el.ownerDocument.createRange();
+    range.selectNodeContents(el);
+    return range.getBoundingClientRect();
+  }
   function visible(el) {
-    if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    if (el.checkVisibility && !el.checkVisibility(VIS) && !overlaid(el)) {
+      if (!boxless(el) || styleOf(el).visibility === 'hidden') return false;
+      const p = el.parentElement;
+      if (p && p.checkVisibility && !p.checkVisibility(VIS) && !visible(p)) return false;
+      const r = boxRect(el);
+      return r.width > 1 && r.height > 1;
+    }
     const r = el.getBoundingClientRect();
     return r.width > 1 && r.height > 1;
   }
+  // A checkbox or radio that is drawn by a box of its own, with the real input
+  // laid over it at opacity 0 (MUI, Ant Design): transparent, but it is what a
+  // click lands on and what holds the state, so it counts as shown. Only the
+  // input itself may be the transparent thing; one that is clipped to a pixel
+  // (screen-reader-only) stays hidden and its label stands in for it.
+  function overlaid(el) {
+    if (el.tagName !== 'INPUT' || (el.type !== 'checkbox' && el.type !== 'radio')) return false;
+    const p = el.parentElement;
+    return !!p && el.checkVisibility({ checkVisibilityCSS: true }) && p.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  }
 
+  // Where an <iframe>'s own viewport starts inside the element: past its border
+  // and its padding. (Padding used to be left out, so a control in a padded
+  // frame was aimed at that many pixels up and to the left of where it is.)
+  const frameInset = (f) => {
+    const st = f.ownerDocument.defaultView.getComputedStyle(f);
+    return { x: f.clientLeft + (parseFloat(st.paddingLeft) || 0), y: f.clientTop + (parseFloat(st.paddingTop) || 0) };
+  };
   // Rect in top-level viewport coordinates (adds same-origin iframe offsets).
   function rectOf(el) {
-    const r = el.getBoundingClientRect();
+    const r = boxRect(el);
     let x = r.left, y = r.top;
     let win = el.ownerDocument.defaultView;
     while (win && win !== window && win.frameElement) {
-      const fr = win.frameElement.getBoundingClientRect();
-      x += fr.left + win.frameElement.clientLeft; y += fr.top + win.frameElement.clientTop;
+      const fr = win.frameElement.getBoundingClientRect(), inset = frameInset(win.frameElement);
+      x += fr.left + inset.x; y += fr.top + inset.y;
       win = win.parent;
     }
     return { x, y, w: r.width, h: r.height, cx: x + r.width / 2, cy: y + r.height / 2, ox: x - r.left, oy: y - r.top };
@@ -204,19 +391,80 @@
     return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, ox: r.ox, oy: r.oy, full: r };
   }
 
+  // visible(el) && viewRect(el), measuring the element once (the walks that keep
+  // only what is on screen ask both of every control).
+  function inView(el) {
+    const r = viewRect(el);
+    return r && r.full.w > 1 && r.full.h > 1 && shown(el) ? r : null;
+  }
+
   const frameDoc = (f) => { try { return f.contentDocument; } catch { return null; } };
-  const within = (anc, n) => { while (n) { if (n === anc) return true; n = n.parentNode || n.host; } return false; };
+  // Is n inside anc, in the tree as it is drawn (a slotted node sits in its slot)?
+  const within = (anc, n) => { while (n) { if (n === anc) return true; n = n.assignedSlot || n.parentNode || n.host; } return false; };
+
+  // ── Shadow roots ──
+  // Open roots are on the element. Closed ones are reachable only through the
+  // extension API (chrome.dom in Chrome, a property in Firefox); a page script
+  // has neither, and then a closed component is honestly opaque. The API call
+  // crosses into the browser, so it is asked only where a root can be: custom
+  // elements, and childless boxes of the few built-in tags that can host one.
+  const HOSTS = new Set(['ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BODY', 'DIV', 'FOOTER', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'MAIN', 'NAV', 'P', 'SECTION', 'SPAN']);
+  const closedSeen = new WeakMap();
+  let noRoot = new WeakSet(), noRootAt = 0;
+  function shadowOf(el) {
+    const open = el.shadowRoot;
+    if (open) return open;
+    const t = el.tagName;
+    if (typeof t !== 'string' || !(t.includes('-') || (HOSTS.has(t) && !el.firstChild))) return null;
+    if ('openOrClosedShadowRoot' in el) return el.openOrClosedShadowRoot || null;
+    const api = globalThis.chrome?.dom?.openOrClosedShadowRoot;
+    if (!api) return null;
+    const known = closedSeen.get(el);
+    if (known) return known;
+    // "No root" can change (a component upgrades later), so it is only trusted briefly.
+    const now = performance.now();
+    if (now - noRootAt > 1500) { noRoot = new WeakSet(); noRootAt = now; }
+    if (noRoot.has(el)) return null;
+    let r = null;
+    try { r = api.call(globalThis.chrome.dom, el) || null; } catch {}
+    if (r) closedSeen.set(el, r); else noRoot.add(el);
+    return r;
+  }
+  // Every shadow root a walk has met, for the things a document-level query or
+  // observer cannot see into: dialogs, headings and mutations inside components.
+  const roots = new Set();
+  function liveRoots() {
+    for (const r of roots) if (!r.host?.isConnected) roots.delete(r);
+    return roots;
+  }
+  function deepAll(sel) {
+    const out = [...document.querySelectorAll(sel)];
+    for (const r of liveRoots()) out.push(...r.querySelectorAll(sel));
+    return out;
+  }
+  function observeAll(mo, opts) {
+    mo.observe(document.documentElement, opts);
+    for (const r of liveRoots()) mo.observe(r, opts);
+  }
+  // An element's child nodes as drawn: a shadow host shows its shadow root, and a
+  // slot shows what is assigned to it (its own children only when nothing is).
+  function kidsOf(el) {
+    const sr = shadowOf(el);
+    if (sr) return sr.childNodes;
+    if (el.tagName === 'SLOT') { const as = el.assignedNodes({ flatten: true }); if (as.length) return as; }
+    return el.childNodes;
+  }
 
   // Topmost element at a viewport point, descending into shadow roots and same-origin frames.
   function hitDeep(x, y) {
     let doc = document, lx = x, ly = y, el = doc.elementFromPoint(lx, ly);
     for (;;) {
-      while (el?.shadowRoot) { const inner = el.shadowRoot.elementFromPoint(lx, ly); if (!inner || inner === el) break; el = inner; }
+      for (let sr = el && shadowOf(el); sr; sr = shadowOf(el)) { const inner = sr.elementFromPoint(lx, ly); if (!inner || inner === el) break; el = inner; }
       if (el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) {
         const d = frameDoc(el);
         if (!d) break;
-        const fr = el.getBoundingClientRect();
-        lx -= fr.left + el.clientLeft; ly -= fr.top + el.clientTop;
+        const fr = el.getBoundingClientRect(), inset = frameInset(el);
+        lx -= fr.left + inset.x; ly -= fr.top + inset.y;
         doc = d; el = d.elementFromPoint(lx, ly);
         continue;
       }
@@ -225,17 +473,209 @@
     return { el, lx, ly };
   }
 
+  // ── Cross-origin child frames ──
+  // This script cannot see into them. The panel runs a copy of it inside each
+  // one worth reading and stitches the results together (tools.js, frames.js).
+  // Here are the two ends of that: what a document knows about its child frames
+  // (where they sit, which child of the window each is) and what a frame knows
+  // about itself.
+  const isFrameEl = (el) => el.tagName === 'IFRAME' || el.tagName === 'FRAME';
+  // Big enough to hold a control: a one-line card field is about 200×20, while
+  // tracking frames are 0×0 or 1×1 (and usually hidden, so never get this far).
+  const FRAME_MIN = { w: 40, h: 16, area: 2000 };
+  // Labelled as an advertisement by the page itself: listed, never read.
+  const AD_FRAME = /(?:^|[\s_/-])(?:ad|ads|adslot|adframe|advert\w*|sponsor\w*)(?:[\s_/-]|$)/i;
+  function crossFrame(el) {
+    if (frameDoc(el) || !visible(el)) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < FRAME_MIN.w || r.height < FRAME_MIN.h || r.width * r.height < FRAME_MIN.area) return null;
+    let host = '';
+    try { host = new URL(el.src, location.href).host; } catch {}
+    const label = [el.title, el.getAttribute('aria-label'), el.id, el.getAttribute('name'), typeof el.className === 'string' ? el.className : ''].filter(Boolean).join(' ');
+    return { host, ad: AD_FRAME.test(label) };
+  }
+  // The line a frame gets in a snapshot. The panel replaces a "contents hidden"
+  // one with what the frame shows; it stays as written when the frame can't be read.
+  const frameLine = (el, f) => `[${refOf(el)}] frame (cross-origin${f.host ? ' ' + f.host : ''}: ${f.ad ? 'advertisement, not read' : `contents hidden; run_js frame:"${f.host}" or screenshot`})`;
+  // Which child of its window an <iframe>'s document is (window[i]). The frame
+  // finds the same number for itself (frameInfo), which is how the panel tells
+  // which frame id belongs to which element. -1 in a shadow tree: a window
+  // doesn't list those frames.
+  function childIndex(el) {
+    try {
+      const w = el.ownerDocument.defaultView, c = el.contentWindow;
+      for (let i = 0, n = Math.min(w.length, 500); i < n; i++) if (w[i] === c) return i;
+    } catch {}
+    return -1;
+  }
+  function frames() {
+    const out = [];
+    for (const el of elements(document.body || document.documentElement)) {
+      const f = isFrameEl(el) ? crossFrame(el) : null;
+      if (!f || f.ad) continue;
+      // The way down from this window, through any same-origin frames around it.
+      const path = [childIndex(el)];
+      for (let w = el.ownerDocument.defaultView; w !== window && w.frameElement; w = w.parent) path.unshift(childIndex(w.frameElement));
+      const st = styleOf(el), pad = (k) => parseFloat(st[k]) || 0;
+      let src = '', fid;
+      try { src = new URL(el.src, location.href).href; } catch {}
+      // Firefox knows an element's frame id outright.
+      try { const rt = globalThis.browser?.runtime || globalThis.chrome?.runtime; if (typeof rt?.getFrameId === 'function') fid = rt.getFrameId(el); } catch {}
+      out.push({ ref: refOf(el), path, src, w: Math.round(el.clientWidth - pad('paddingLeft') - pad('paddingRight')), h: Math.round(el.clientHeight - pad('paddingTop') - pad('paddingBottom')),
+        ...(Number.isInteger(fid) && fid > 0 ? { fid } : {}) });
+      if (out.length >= 40) break;
+    }
+    return { documentId: DOCUMENT_ID, frames: out };
+  }
+  // An <iframe> in view that is still on the blank document it starts with has
+  // its content on the way (a payment or consent dialog that just opened): read
+  // now, it would look empty, and nothing later says it filled in. Waited for
+  // briefly, only while such a frame exists, and once per frame: one that stays
+  // blank (a blocked embed) is not waited for again.
+  const waitedOut = new WeakSet();
+  const framesPending = () => [...document.querySelectorAll('iframe[src]')].filter((f) => {
+    const src = f.getAttribute('src') || '';
+    if (waitedOut.has(f) || !src || /^(?:about:|javascript:|data:|blob:)/i.test(src)) return false;
+    const d = frameDoc(f);
+    if (!d || d.URL !== 'about:blank' || !visible(f) || !viewRect(f)) return false;
+    return !AD_FRAME.test([f.title, f.id, f.getAttribute('name'), typeof f.className === 'string' ? f.className : ''].filter(Boolean).join(' '));
+  });
+  async function awaitFrames(cap = 800) {
+    let left = framesPending();
+    if (!left.length) return false;
+    const t0 = performance.now();
+    while (left.length && performance.now() - t0 < cap) {
+      await new Promise((r) => setTimeout(r, 50));
+      left = framesPending();
+    }
+    for (const f of left) waitedOut.add(f);
+    return true;
+  }
+  // A frame's side: take the name the panel gives this document, and say which
+  // child of the parent window it is. The name is taken once; a different one
+  // only when forced (another panel's numbering), and then the refs issued under
+  // the old name are dropped rather than left to mean something else.
+  function frameInfo({ prefix, force } = {}) {
+    if (prefix && prefix !== PREFIX && (!PREFIX || force)) {
+      if (seq) { refs = new Map(); ids = new WeakMap(); }
+      PREFIX = String(prefix);
+      trackPointer();
+    }
+    let index = -1;
+    try {
+      const p = window.parent;
+      if (p && p !== window) for (let i = 0, n = Math.min(p.length, 500); i < n; i++) if (p[i] === window) { index = i; break; }
+    } catch {}
+    return { prefix: PREFIX, documentId: DOCUMENT_ID, index, w: innerWidth, h: innerHeight, url: location.href, title: document.title };
+  }
+  // Where the browser's own mouse last was in this frame. Trusted input is sent
+  // to the window, and the browser decides which frame a point belongs to from
+  // its last drawn picture, which lags a scroll by a frame or two: the panel
+  // moves the mouse first and asks here whether it arrived where it was meant to.
+  let lastMove = null, tracking = false;
+  function trackPointer() {
+    if (tracking) return;
+    tracking = true;
+    addEventListener('mousemove', (e) => { if (e.isTrusted) lastMove = { x: e.clientX, y: e.clientY }; }, { capture: true, passive: true });
+  }
+  async function pointerAt({ x, y, wait = 80 } = {}) {
+    const hit = () => !!lastMove && Math.abs(lastMove.x - x) <= 2 && Math.abs(lastMove.y - y) <= 2;
+    for (const t0 = performance.now(); !hit() && performance.now() - t0 < wait;) await new Promise((r) => setTimeout(r, 10));
+    return hit();
+  }
+  // A frame the page keeps but doesn't show (display:none) has no viewport.
+  const hiddenFrame = () => !!PREFIX && !(innerWidth > 1 && innerHeight > 1);
+  // Where a child frame's viewport sits in this one, to turn a point in the
+  // frame into a point here: the <iframe>'s content box (inside its border and
+  // padding) and the scale a transform gives it. Rotation and skew are not
+  // handled. With x/y (frame coordinates) the point is brought into view first,
+  // since a frame can be taller than the window or scrolled half out of it, and
+  // whatever covers the point here (a sticky header, an overlay) is named.
+  function frameBox({ ref, x, y, reveal = true } = {}) {
+    const el = byRef(ref);
+    if (!el || !isFrameEl(el)) throw new Error(`Frame ${ref} is no longer on the page.`);
+    const unit = (n, d) => { const v = d ? n / d : 1; return Math.abs(v - 1) < 0.01 ? 1 : v; };
+    const box = () => {
+      const r = rectOf(el), inset = frameInset(el);
+      const sx = unit(r.w, el.offsetWidth), sy = unit(r.h, el.offsetHeight);
+      return { ox: r.x + inset.x * sx, oy: r.y + inset.y * sy, sx, sy };
+    };
+    let b = box();
+    if (x == null || y == null) return b;
+    const was = b;
+    const at = () => ({ x: b.ox + x * b.sx, y: b.oy + y * b.sy });
+    const inView = (p) => p.x >= 0 && p.y >= 0 && p.x <= innerWidth && p.y <= innerHeight;
+    const cover = (p) => { const hit = inView(p) ? hitDeep(p.x, p.y).el : null; return hit && hit !== el && hit.id !== HOST_ID ? hit : null; };
+    // Move the nearest scroll area so the point sits mid-window.
+    const center = (sc) => {
+      const p = at();
+      sc.scrollBy({ left: Math.round(p.x - innerWidth / 2), top: Math.round(p.y - innerHeight / 2), behavior: 'instant' });
+      b = box();
+    };
+    let p = at();
+    if (reveal && !inView(p)) {
+      center(scrollerFrom(el));
+      p = at();
+      if (!inView(p)) {
+        // A scroll area that is itself out of view: bring the frame in, then the point.
+        el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        b = box();
+        if (!inView(at())) center(document.scrollingElement || document.documentElement);
+        p = at();
+      }
+    }
+    let over = cover(p);
+    if (over && reveal) {
+      // Under a sticky header, footer or banner: centered, it may be in the clear.
+      center(scrollerFrom(el));
+      p = at();
+      over = cover(p);
+    }
+    return { ...b, x: p.x, y: p.y, visible: inView(p), covered: over ? describe(over) : '', moved: Math.abs(b.ox - was.ox) > 0.5 || Math.abs(b.oy - was.oy) > 0.5 };
+  }
+  // The cross-origin frame that has keyboard focus, when focus is inside one.
+  function activeFrame() {
+    const a = deepActive();
+    return a && isFrameEl(a) && !frameDoc(a) ? refOf(a) : null;
+  }
+  // Would this label resolve in this document, and to an exact match? On a page
+  // with frames the panel asks each document before it picks the one to act in.
+  function labelProbe(t = {}) {
+    const ref = t.ref != null ? String(t.ref).trim().replace(/^\[|\]$/g, '') : '';
+    const label = t.target || (ref && !isRef(ref) ? ref : '');
+    if (!label) return null;
+    try {
+      const { note } = byLabel({ target: label, role: t.role, near: t.near, nth: t.nth });
+      return { ok: true, exact: !/\(no exact match for /.test(note) };
+    } catch (e) { return { ok: false, why: String(e.message).split('\n')[0] }; }
+  }
+
   // Not hidden behind a dialog, sticky header, etc.
   function onTop(el, r) {
     const hit = el.ownerDocument.elementFromPoint(r.cx - r.ox, r.cy - r.oy);
     return !hit || within(el, hit) || within(hit, el);
+  }
+  // A drawn line's box centre is seldom on the line (a curve, an elbow): for
+  // those the test point is the middle of the stroke. Without it a screenshot
+  // tagged 4 of the 7 connectors a batch had made, and the model took the
+  // legend for a count and doubted the other 3.
+  function strokeOnTop(el) {
+    if (!el.ownerSVGElement || !/^(?:path|line|polyline)$/.test(tag(el))) return false;
+    try {
+      const len = el.getTotalLength(), m = el.getScreenCTM();
+      if (!(len > 0) || !m) return false;
+      const p = el.getPointAtLength(len / 2);
+      const hit = el.ownerDocument.elementFromPoint(p.x * m.a + p.y * m.c + m.e, p.x * m.b + p.y * m.d + m.f);
+      return !!hit && (within(el, hit) || within(hit, el));
+    } catch { return false; }
   }
 
   // The element that really has keyboard focus (through shadow roots and frames).
   function deepActive() {
     let a = document.activeElement;
     for (;;) {
-      if (a?.shadowRoot?.activeElement) { a = a.shadowRoot.activeElement; continue; }
+      const inner = a && shadowOf(a)?.activeElement;
+      if (inner) { a = inner; continue; }
       if (a && (a.tagName === 'IFRAME' || a.tagName === 'FRAME')) {
         const d = frameDoc(a);
         if (d?.activeElement) { a = d.activeElement; continue; }
@@ -249,7 +689,35 @@
   // text box): reading them as well doubles each text and aims clicks at nothing.
   const MIRROR = /^accessibility_dom/;
 
+  // A control's <label>s. el.labels searches the whole document on each control's
+  // first read, so naming every control of a page that way is quadratic (123 ms
+  // for 520 buttons among 17,000 elements). While a walk over the page is under
+  // way (none of them changes the DOM) each tree's labels are collected once.
+  let walking = 0, labelMaps = null;
+  function labelsFor(el) {
+    if (!walking) return el.labels;
+    const root = el.getRootNode();
+    let m = (labelMaps ||= new Map()).get(root);
+    if (!m) {
+      m = new Map();
+      for (const l of root.querySelectorAll?.('label') || []) { const c = l.control; if (c) (m.get(c) || m.set(c, []).get(c)).push(l); }
+      labelMaps.set(root, m);
+    }
+    return m.get(el);
+  }
+
   function* elements(root) {
+    walking++;
+    try { yield* walk(root); }
+    finally { if (!--walking) labelMaps = null; }
+  }
+  // The same for a loop that names many controls without walking (a legend).
+  function named(fn) {
+    walking++;
+    try { return fn(); }
+    finally { if (!--walking) labelMaps = null; }
+  }
+  function* walk(root) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
     let node = walker.currentNode;
     if (node.nodeType !== 1) node = walker.nextNode();
@@ -274,10 +742,25 @@
         node = nextSkipping(walker, node); continue;
       }
       yield node;
-      if (node.shadowRoot) yield* elements(node.shadowRoot);
+      // The tree as drawn: a shadow host shows its shadow root, and its own
+      // children appear where its slots put them (unslotted ones not at all).
+      // Tree order would list a card's footer button before the card's title.
+      const sr = shadowOf(node);
+      if (sr) {
+        roots.add(sr);
+        yield* walk(sr);
+        node = nextSkipping(walker, node); continue;
+      }
+      if (t === 'SLOT') {
+        const as = node.assignedElements({ flatten: true });
+        if (as.length) {
+          for (const a of as) yield* walk(a);
+          node = nextSkipping(walker, node); continue;
+        }
+      }
       if (t === 'IFRAME' || t === 'FRAME') {
         const d = frameDoc(node);
-        if (d?.body) yield* elements(d.body);
+        if (d?.body) yield* walk(d.body);
       }
       node = walker.nextNode();
     }
@@ -294,36 +777,100 @@
     return null;
   }
 
+  // A custom select often keeps its real combobox input out of sight (1 px or
+  // transparent: React Select and Ant Design when they are not searchable). The
+  // box around it is what a person sees and clicks, so it stands in for the
+  // input, the way a label stands in for a hidden checkbox.
+  const standsFor = new WeakMap();
+  function standIn(el) {
+    if (el.getAttribute('role') !== 'combobox' || !el.isConnected || visible(el)) return null;
+    if (el.checkVisibility && !el.checkVisibility({ checkVisibilityCSS: true })) return null;
+    for (let p = el.parentElement, k = 0; p && k < 4; p = p.parentElement, k++) {
+      const r = p.getBoundingClientRect();
+      if (r.width < 24 || r.height < 14 || !visible(p)) continue;
+      if (p.querySelectorAll('input:not([type=hidden]),textarea,select').length > 1) return null;
+      standsFor.set(p, el);
+      return p;
+    }
+    return null;
+  }
+  function standInLine(el, box) {
+    const name = nameOf(el, 'combobox');
+    let s = `[${refOf(box, 'combobox', name)}] combobox${name ? ` "${name}"` : ''}`;
+    const v = plainText(box, 80).replace(ARROWS, '').trim();
+    if (v && v !== name) s += ` shows="${clip(v, 60)}"`;
+    if (el.getAttribute('aria-expanded')) s += ` expanded=${el.getAttribute('aria-expanded')}`;
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') s += ' disabled';
+    return s;
+  }
+
   function describe(el) {
+    const hidden = standsFor.get(el);
+    if (hidden?.isConnected) { const name = nameOf(hidden, 'combobox'); return `[${refOf(el, 'combobox', name)}] combobox${name ? ` "${name}"` : ''}`; }
     const role = roleOf(el) || tag(el);
     const name = nameOf(el, role);
     return `[${refOf(el, role, name)}] ${role}${name ? ` "${name}"` : ''}`;
+  }
+
+  // What a combobox with nothing in its input shows as chosen: React Select and
+  // Ant Design keep the value (or the placeholder) in an element beside the
+  // input, and a button-style select (Radix, MUI Select) in its own text.
+  const ARROWS = /[►▸▶◄◀▾▴▼▲›‹⌄˅]/g;
+  function comboShows(el) {
+    if (!isField(el)) return clean((el.innerText || '').replace(ARROWS, ''));
+    for (let p = el.parentElement, k = 0; p && k < 3; p = p.parentElement, k++) {
+      if (p.querySelectorAll('input:not([type=hidden]),textarea,select').length > 1 || [...(el.labels || [])].some((l) => within(p, l))) break;
+      const txt = plainText(p, 80).replace(ARROWS, '').trim();
+      if (txt) return txt;
+    }
+    return '';
+  }
+  const optionList = (opts) => `[${opts.slice(0, 12).map((o) => clip(clean(o.text || o.label || o.value), 30)).join(' | ')}${opts.length > 12 ? ` …+${opts.length - 12}` : ''}]`;
+  // Inputs the browser checks itself: a value it marks invalid, and why.
+  const BOUNDED = new Set(['number', 'date', 'time', 'datetime-local', 'month', 'week']);
+  function invalidNote(el) {
+    try { return el.willValidate && el.value && !el.validity.valid ? clean(el.validationMessage) || 'invalid' : ''; } catch { return ''; }
   }
 
   function line(el, role, name) {
     let s = `[${refOf(el, role, name)}] ${role}`;
     if (name) s += ` "${name}"`;
     const t = tag(el);
+    const aria = (a) => el.getAttribute(a);
     if (t === 'input' || t === 'textarea') {
-      if (el.type === 'checkbox' || el.type === 'radio') s += el.checked ? ' checked' : '';
+      if (el.type === 'checkbox' || el.type === 'radio') s += el.indeterminate ? ' mixed' : el.checked ? ' checked' : '';
       else if (el.type === 'password') s += el.value ? ' value=•••' : '';
       else {
         if (el.value) s += ` value="${clip(clean(el.value), 60)}"`;
         else if (el.placeholder && el.placeholder !== name) s += ` placeholder="${clip(el.placeholder, 40)}"`;
         if (el.type && el.type !== 'text' && el.type !== 'textarea' && (role === 'textbox' || role === 'slider')) s += ` type=${el.type}`;
         if (el.type === 'range') s += ` min=${el.min || 0} max=${el.max || 100}`;
+        else if (BOUNDED.has(el.type)) s += (el.min ? ` min=${el.min}` : '') + (el.max ? ` max=${el.max}` : '');
+        if ((el.type === 'range' || el.type === 'number') && el.step && el.step !== '1' && el.step !== 'any') s += ` step=${el.step}`;
+        // A <datalist> is the browser's own suggestion list: never in the page, so listed here.
+        if (el.list?.options?.length) s += ` options=${optionList([...el.list.options])}`;
+        if (el.readOnly) s += ' readonly';
       }
       if (el.required) s += ' required';
     } else if (t === 'select') {
-      const opts = [...el.options].slice(0, 12).map((o) => clip(clean(o.text), 30));
-      s += ` value="${clip(clean(el.selectedOptions[0]?.text || ''), 40)}" options=[${opts.join(' | ')}${el.options.length > 12 ? ` …+${el.options.length - 12}` : ''}]`;
+      const chosen = el.multiple ? [...el.selectedOptions].map((o) => clip(clean(o.text), 30)).join(' | ') : clip(clean(el.selectedOptions[0]?.text || ''), 40);
+      s += ` value="${chosen}" options=${optionList([...el.options])}`;
+      if (el.multiple) s += ' multiple';
+      if (el.required) s += ' required';
     } else if (t === 'label') {
-      if (el.control?.checked) s += ' checked';
+      if (el.control?.indeterminate) s += ' mixed';
+      else if (el.control?.checked) s += ' checked';
     } else if (role === 'link') {
       const href = el.getAttribute('href') || '';
       if (href && !href.startsWith('javascript:') && href !== '#') {
         let h = href;
-        try { const u = new URL(href, location.href); h = u.origin === location.origin ? u.pathname + u.search : u.href; } catch {}
+        // A link to a place on this page is its fragment ("#/home", "#pricing"), not this page's own path.
+        try {
+          const u = new URL(href, location.href);
+          h = u.origin !== location.origin ? u.href
+            : u.hash && u.pathname === location.pathname && u.search === location.search ? u.hash
+              : u.pathname + u.search + (/^#[!/]/.test(u.hash) ? u.hash : '');
+        } catch {}
         s += ` → ${clip(h, 70)}`;
       }
       if (el.target === '_blank') s += ' (new tab)';
@@ -331,17 +878,34 @@
       const v = clean(el.innerText);
       if (v) s += ` value="${clip(v, 60)}"`;
     }
-    const aria = (a) => el.getAttribute(a);
-    if (aria('aria-checked') === 'true') s += ' checked';
+    // A custom element's own role and state live where nothing outside it can
+    // read them (ElementInternals); the attributes it reflects are what there is.
+    const custom = t.includes('-');
+    if (role === 'combobox' && t !== 'select' && !(isField(el) && el.value)) {
+      const v = comboShows(el);
+      if (v && v !== name) s += ` shows="${clip(v, 60)}"`;
+    }
+    // The option the arrow keys are on: what Enter would pick.
+    const act = aria('aria-activedescendant') && el.ownerDocument.getElementById(aria('aria-activedescendant'));
+    if (act) { const an = nameOf(act, roleOf(act)); if (an) s += ` active="${clip(an, 40)}"`; }
+    if (aria('aria-checked') === 'true' || (custom && el.hasAttribute('checked'))) s += ' checked';
     else if (aria('aria-checked') === 'mixed') s += ' mixed';
-    if (aria('aria-selected') === 'true') s += ' selected';
+    if (aria('aria-selected') === 'true' || (custom && el.hasAttribute('selected'))) s += ' selected';
     if (aria('aria-current') && aria('aria-current') !== 'false') s += ' current';
     if (aria('aria-expanded')) s += ` expanded=${aria('aria-expanded')}`;
+    // <details> and the popover API keep their open state out of ARIA.
+    else if (t === 'summary' && el.parentElement?.tagName === 'DETAILS') s += ` expanded=${el.parentElement.open}`;
+    else if (el.popoverTargetElement) { try { s += ` expanded=${el.popoverTargetElement.matches(':popover-open')}`; } catch {} }
     if (aria('aria-pressed') === 'true') s += ' pressed';
-    if (aria('aria-invalid') === 'true') s += ' invalid';
-    if (el.disabled || aria('aria-disabled') === 'true') s += ' disabled';
+    if (aria('aria-invalid') === 'true' || ((t === 'input' || t === 'textarea' || t === 'select') && aria('aria-invalid') == null && invalidNote(el))) s += ' invalid';
+    if (aria('aria-required') === 'true' && !el.required) s += ' required';
+    if (aria('aria-readonly') === 'true' && !el.readOnly) s += ' readonly';
+    if (el.disabled || aria('aria-disabled') === 'true' || (custom && el.hasAttribute('disabled'))) s += ' disabled';
+    else if (inertOf(el)) s += ' inert';
     if (isDraggableItem(el) && !ROLES.has(role)) s += ' draggable';
-    if (role === 'slider' && t !== 'input' && aria('aria-valuenow') != null) s += ` value=${aria('aria-valuetext') || aria('aria-valuenow')}`;
+    if ((role === 'slider' || role === 'spinbutton') && t !== 'input' && aria('aria-valuenow') != null) {
+      s += ` value=${aria('aria-valuetext') || aria('aria-valuenow')}` + (aria('aria-valuemin') != null ? ` min=${aria('aria-valuemin')}` : '') + (aria('aria-valuemax') != null ? ` max=${aria('aria-valuemax')}` : '');
+    }
     if (!isField(el) && el !== document.body && el !== document.documentElement && el.scrollHeight > el.clientHeight + 120 && /(auto|scroll|overlay)/.test(styleOf(el).overflowY)) {
       s += ` (scrollable, ${Math.round(el.scrollTop)}/${Math.round(el.scrollHeight - el.clientHeight)}px)`;
     }
@@ -352,7 +916,7 @@
   // ── Reading text the way a person sees it ──
 
   // Hidden elements (display:none, visibility, sr-only clips) don't count.
-  const shown = (el) => !el.checkVisibility || el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  const shown = (el) => !el.checkVisibility || el.checkVisibility(VIS) || (boxless(el) && styleOf(el).visibility !== 'hidden' && (!el.parentElement || shown(el.parentElement)));
 
   // A block's own words: its text and inline children's, but not nested blocks
   // (listed on their own) or controls (listed with refs).
@@ -360,21 +924,36 @@
   // [text](ref) and collected, so prose reads as prose in snapshots.
   function ownText(el, links) {
     let s = '';
-    for (const n of el.childNodes) {
+    for (const n of kidsOf(el)) {
       if (n.nodeType === 3) s += n.data;
       else if (n.nodeType === 1) {
         if (n.tagName === 'BR') s += ' ';
+        // A slot is where a component shows what its user put between its tags.
+        else if (n.tagName === 'SLOT') s += ownText(n, links);
         else if (!INLINE.has(n.tagName) || !shown(n)) continue;
-        else if (links && n.tagName === 'A' && n.hasAttribute('href')) {
+        else if (links && n.tagName === 'A' && n.hasAttribute('href') && (n.getAttribute('role') || 'link') === 'link') {
           const name = nameOf(n, 'link');
           // Footnote markers ("[12]") stay plain text.
           if (!name || /^\[[^\]]{1,4}\]$/.test(name)) { s += name; (links.notes ||= []).push(n); continue; }
-          s += `[${name}](${refOf(n, 'link', name)})`;
+          s += `${apart(n) ? ' ' : ''}[${name}](${refOf(n, 'link', name)})`;
           links.push(n);
-        } else if (!n.matches(CONTROL_SEL) && !isInteractive(n, roleOf(n))) s += ownText(n, links);
+        } else if (!n.matches(CONTROL_SEL) && !isInteractive(n, roleOf(n))) {
+          let t = ownText(n, links);
+          if (n.hasAttribute('class') && t.length <= 40) t = withPseudo(n, t);
+          // Spans laid out as the items of a flex or grid row are separate things
+          // on screen with no space between them in the markup ("INV-3003" "Dana").
+          s += apart(n) ? ` ${t} ` : t;
+        }
       }
     }
     return s;
+  }
+  // An inline tag that is laid out as a block of its own (a flex or grid item).
+  const apart = (n) => { const d = styleOf(n).display; return d !== 'inline' && d !== 'contents' && !d.startsWith('inline'); };
+  // Its text with what the stylesheet draws before and after it ("€" "49.00", "Paid").
+  function withPseudo(el, t) {
+    const b = pseudoPart(el, '::before'), a = pseudoPart(el, '::after');
+    return b || a ? b + t + a : t;
   }
 
   // Visible text under root, minus what sits inside controls.
@@ -397,51 +976,186 @@
   }
 
   const ROW_ROLES = new Set(['row']);
-  // A table row on one line: "| cell | cell |".
-  function rowText(tr) {
+  // A table row on one line: "| cell | cell |". A cell that spans rows is
+  // repeated on the rows it covers, and one that spans columns keeps its width
+  // (a header repeats, a data cell leaves blanks), so every value stays in its
+  // column: under rowspan a row has fewer cells than the table has columns.
+  // carry: the table's cells still running down from rows above (per column).
+  const spanOf = (c, k) => Math.max(1, Math.min(200, +c[k] || +c.getAttribute(`aria-${k.toLowerCase()}`) || 1));
+  function rowText(tr, carry) {
     // A row holding whole tables is page layout (old-school sites): its inner rows speak for it.
     if (tr.querySelector('table, [role=grid], [role=table]')) return '';
     const cells = [...tr.children].filter((c) => /^(TD|TH)$/.test(c.tagName) || /^(cell|gridcell|columnheader|rowheader)$/.test(c.getAttribute('role')));
     if (!cells.length) return '';
-    const parts = cells.map((c) => clip(clean(c.innerText), 80));
+    const parts = [];
+    const down = () => { while (carry?.[parts.length]?.left > 0) { const c = carry[parts.length]; c.left--; parts.push(c.text); } };
+    // A lone cell across the whole table ("No results") is said once; other spans stop at the table's width.
+    const wide = carry?.width || 60;
+    for (const c of cells) {
+      down();
+      const text = clip(clean(c.innerText), 80), cs = cells.length === 1 ? 1 : spanOf(c, 'colSpan'), rs = spanOf(c, 'rowSpan');
+      const head = c.tagName === 'TH' || /header/.test(c.getAttribute('role') || '');
+      for (let k = 0; k < cs && (k === 0 || parts.length < wide); k++) {
+        if (rs > 1 && carry) carry[parts.length] = { left: rs - 1, text: k && !head ? '' : text };
+        parts.push(k && !head ? '' : text);
+      }
+    }
+    down();
+    if (carry) carry.width = Math.max(carry.width || 0, parts.length);
     return parts.some(Boolean) ? clip(`| ${parts.join(' | ')} |`, 400) : '';
   }
 
   // The open modal, if any: everything else is behind it.
   function openModal() {
-    for (const d of document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]')) {
+    for (const d of deepAll('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]')) {
       if (!visible(d)) continue;
       if (d.matches('dialog') ? d.matches(':modal') : d.getAttribute('aria-modal') === 'true' || d.getAttribute('role') === 'alertdialog') return d;
     }
     return null;
   }
 
+  // ── Loading ──
+  // What a user reads as "still loading": a busy region, a progress bar with no
+  // value, placeholder blocks, a spinner, a status line that says so.
+  const LOADING_SEL = '[aria-busy="true"], [role=progressbar]:not([aria-valuenow]), [class*="skeleton" i], [class*="shimmer" i], [class*="spinner" i]';
+  const LOADING_TEXT = /\bloading\b|\bfetching\b|\bplease wait\b/i;
+  // Indicators that outlasted a whole wait (a spinner that never leaves) are not waited for again.
+  const stuck = new WeakSet();
+  const loadingSince = new WeakMap();
+  function* loadingEls(all) {
+    for (const el of deepAll(LOADING_SEL)) {
+      if ((!all && stuck.has(el)) || !visible(el) || !viewRect(el)) continue;
+      // Matched by its class name alone: something that holds controls (a number "spinner") is a widget.
+      if (el.getAttribute('aria-busy') !== 'true' && el.getAttribute('role') !== 'progressbar' && (el.matches('input,button,select,textarea,a[href]') || el.querySelector('input,button,select,textarea,a[href]'))) continue;
+      if (!loadingSince.has(el)) loadingSince.set(el, performance.now());
+      yield el;
+    }
+    for (const el of deepAll('[role=status], [aria-live]')) {
+      const t = el.textContent;
+      if (t.length < 80 && LOADING_TEXT.test(t) && (all || !stuck.has(el)) && visible(el) && viewRect(el)) { if (!loadingSince.has(el)) loadingSince.set(el, performance.now()); yield el; }
+    }
+  }
+  // Loading that began a short while ago is worth telling the model about; a
+  // "spinner" that has sat there for long is part of the furniture.
+  const LOADING_NOTE_MS = 12000;
+  function loadingNote() {
+    const now = performance.now();
+    for (const el of loadingEls(true)) if (now - loadingSince.get(el) < LOADING_NOTE_MS) return true;
+    return false;
+  }
+  const loadingEl = (all = false) => loadingEls(all).next().value || null;
+  const giveUpLoading = () => { for (const el of loadingEls(false)) stuck.add(el); };
+  // Give what is loading on screen up to `cap` ms to finish. Returns what still is.
+  const LOAD_WAIT_MS = 2000;
+  async function loadWait(cap = LOAD_WAIT_MS) {
+    let el = loadingEl();
+    if (!el) return null;
+    const t0 = performance.now();
+    while (el && performance.now() - t0 < cap) { await settle(120, 400); el = loadingEl(); }
+    if (el) giveUpLoading(); else await settle(60, 300);
+    return el;
+  }
+  // Is there this much text to read? innerText knows nothing of shadow roots, so
+  // a page built from components is counted through them, up to "enough".
+  function enoughText(n) {
+    const root = document.body;
+    if (!root) return false;
+    if ((root.innerText || '').trim().length >= n) return true;
+    let size = 0;
+    for (const el of elements(root)) {
+      if (!el.shadowRoot && !el.getRootNode().host) continue;
+      for (const c of kidsOf(el)) if (c.nodeType === 3 && (size += c.data.trim().length) >= n) return true;
+    }
+    return false;
+  }
+
   // Wait for the page to have something to show: DOM ready, quiet, and past the
   // near-empty shell that client-rendered apps paint first.
+  // The wait for text is for a shell that is about to fill in. A short page is
+  // not one: a sign-in form, a canvas app, an error page. Two things end it early.
+  // A form or a drawing surface is usable as it is once the document has loaded,
+  // or SPARSE_GRACE_MS on when something on the page never finishes loading (a
+  // hanging image, a long-poll script): that used to cost the whole cap on every
+  // read. And a page that was waited for once and has not changed since is not
+  // waited for again (sparseDone; any node or text change on it forgets that).
+  const SPARSE_GRACE_MS = 450;
+  let sparseDone = null;
+  function rememberSparse() {
+    sparseDone?.mo.disconnect();
+    const mo = new MutationObserver((ms) => {
+      // The agent's own overlay coming and going is not the page changing.
+      if (ms.every((m) => m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].every((n) => n.id === HOST_ID))) return;
+      mo.disconnect();
+      sparseDone = null;
+    });
+    mo.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+    sparseDone = { url: location.href, mo };
+  }
   async function ready(cap = 2500) {
     if (document.readyState === 'loading') {
       await new Promise((r) => { document.addEventListener('DOMContentLoaded', r, { once: true }); setTimeout(r, cap); });
     }
-    const busy = () => !!document.querySelector('body > [aria-busy=true], main[aria-busy=true]');
-    const sparse = () => (document.body?.innerText || '').trim().length < 150 || busy();
+    // A child frame is read as it stands: a small widget (a captcha box, a sign-in
+    // button) never grows the amount of text a page is waited on for.
+    if (PREFIX) { await settle(60, 300); return; }
+    const busy = () => !!loadingEl();
+    const sparse = () => !enoughText(150) || busy();
+    const usable = () => !!document.querySelector('canvas, input:not([type=hidden]), textarea, select');
     // A loaded page that already shows content, a form or a drawing surface (a
     // short login form, a canvas app) only needs a brief quiet, not the wait for text.
-    if (document.readyState === 'complete' && !busy() && (!sparse() || document.querySelector('canvas, input:not([type=hidden]), textarea, select'))) {
+    if (!busy() && ((document.readyState === 'complete' && (!sparse() || usable())) || sparseDone?.url === location.href)) {
       await settle(60, 300);
       return;
     }
     await settle(120, 1000);
     const t0 = performance.now();
-    while (sparse() && performance.now() - t0 < cap) await settle(150, 500);
+    while (sparse()) {
+      const waited = performance.now() - t0;
+      if (waited >= cap || (!busy() && usable() && (document.readyState === 'complete' || waited >= SPARSE_GRACE_MS))) {
+        if (!busy()) rememberSparse();
+        break;
+      }
+      await settle(150, 500);
+    }
+    giveUpLoading();
   }
+
+  // Inside the viewport by its box, yet cut off by a scroll container it sits in
+  // (a carousel's later slides, rows scrolled out of a short pane). The hit test
+  // settles it: a menu positioned outside an overflow:hidden ancestor is drawn.
+  function clippedOut(el, r, boxes) {
+    const x = r.x - r.ox, y = r.y - r.oy;
+    for (let p = upOf(el), k = 0; p && k < 12 && p !== document.body && p !== document.documentElement; p = upOf(p), k++) {
+      let box = boxes.get(p);
+      if (box === undefined) {
+        const st = styleOf(p);
+        box = st.overflowX !== 'visible' || st.overflowY !== 'visible' ? p.getBoundingClientRect() : null;
+        boxes.set(p, box);
+      }
+      if (box && (x >= box.right - 1 || x + r.w <= box.left + 1 || y >= box.bottom - 1 || y + r.h <= box.top + 1)) {
+        const cx = x + r.w / 2, cy = y + r.h / 2;
+        if (cx < 0 || cy < 0 || cx > innerWidth || cy > innerHeight) return false;
+        const hit = el.ownerDocument.elementFromPoint(cx, cy);
+        return !(hit && (within(el, hit) || (hit !== p && within(p, hit) && within(hit, el))));
+      }
+    }
+    return false;
+  }
+  const inertOf = (el) => { for (let n = el; n; n = n.getRootNode().host) if (n.closest('[inert]')) return true; return false; };
 
   // The page in reading order: text blocks, headings, table rows and controls
   // with refs. When it doesn't fit, what's on screen (and an open dialog) wins,
   // then whatever is nearest to the viewport.
+  const WALK_MS = 4000;
   async function snapshot({ mode = 'all', maxChars = 24000, viewportOnly = false, wait = false } = {}) {
-    if (wait) await ready();
+    if (wait) { await ready(); await awaitFrames(1000); }
+    watchNotices();
     const all = mode !== 'interactive';
-    const items = [];
+    // Lines are held only while they could still be printed: the nearest to the
+    // viewport, many more than a budget prints. (A fixed cap on the walk itself
+    // listed the top of a long page and nothing of where the reader was.)
+    const KEEP = Math.max(5000, Math.ceil(maxChars / 20));
+    let items = [], found = 0;
     let above = 0, below = 0, capped = false;
     const vh = innerHeight, vw = innerWidth;
     const modal = openModal();
@@ -449,20 +1163,24 @@
     const listed = new WeakMap();
     // Links already written inside a text line.
     const inlined = new WeakSet();
+    // Named controls, to work out each one's row once all of its namesakes are known.
+    const ctl = [];
+    const carries = new WeakMap(), boxes = new Map();
+    const t0 = performance.now();
+    let walked = 0;
     for (const el of elements(document.body || document.documentElement)) {
-      if (items.length > 5000) { capped = true; break; }
+      if ((++walked & 511) === 0 && performance.now() - t0 > WALK_MS) { capped = true; break; }
       const t = el.tagName;
       const role = roleOf(el);
       const interactive = isInteractive(el, role);
-      let s = null;
-      if (!interactive) {
+      let s = null, named = null, at = el;
+      // A cross-origin frame is listed as one line (and read by the panel), even
+      // one the page made focusable.
+      const cross = t === 'IFRAME' || t === 'FRAME' ? crossFrame(el) : null;
+      if (cross) s = frameLine(el, cross);
+      else if (!interactive) {
         if ((t === 'IFRAME' || t === 'FRAME') && !frameDoc(el) && visible(el)) {
-          const r = el.getBoundingClientRect();
-          if (r.width > 40 && r.height > 20) {
-            let host = '';
-            try { host = new URL(el.src, location.href).host; } catch {}
-            s = `[${refOf(el)}] frame (cross-origin${host ? ' ' + host : ''}: contents hidden; run_js frame:"${host}" or screenshot)`;
-          }
+          // Too small to hold anything: not listed.
         } else if (role === 'heading') {
           if (visible(el)) s = line(el, role, nameOf(el, role));
           if (s) doneText.add(el);
@@ -481,18 +1199,29 @@
         } else if (el.namespaceURI === 'http://www.w3.org/2000/svg' && t !== 'svg' && t !== 'SVG' && visible(el)) {
           const nm = nameOf(el, role);
           if (nm) s = line(el, role || tag(el), nm);
+        } else if (t.includes('-') && !el.firstElementChild && !shadowOf(el) && el.matches(':defined') && !clean(el.textContent) && visible(el)) {
+          // A component drawn from a closed shadow root that nothing here can open.
+          const r = el.getBoundingClientRect();
+          if (r.width >= 24 && r.height >= 16) s = `[${refOf(el)}] ${tag(el)} (closed component: its contents cannot be read here; use screenshot, then click x/y)`;
         } else if (all) {
           if (t === 'TR' || ROW_ROLES.has(el.getAttribute('role'))) {
-            if (visible(el)) { s = rowText(el); if (s) doneText.add(el); }
+            if (visible(el)) {
+              const tb = el.closest('table, [role=table], [role=grid], [role=treegrid]');
+              let carry = tb && carries.get(tb);
+              if (tb && !carry) carries.set(tb, carry = []);
+              s = rowText(el, carry);
+              if (s) doneText.add(el);
+            }
           } else if (role === 'img') {
-            const alt = clean(el.getAttribute('alt'));
+            const alt = clean(el.getAttribute('alt') || el.getAttribute('aria-label') || (t === 'IMG' ? '' : el.getAttribute('title')) || '');
             if (alt.length > 2 && !el.closest(CONTROL_SEL) && visible(el)) s = `img "${clip(alt, 80)}"`;
           } else if (!INLINE.has(t)) {
             let p = el.parentElement, dup = false;
             for (let k = 0; p && k < 40; p = p.parentElement, k++) if (doneText.has(p) && (p.tagName === 'TR' || p.matches('[role=row]'))) { dup = true; break; }
             if (!dup && !el.closest(CONTROL_SEL)) {
               const links = [];
-              const txt = clean(ownText(el, links));
+              const own = ownText(el, links);
+              const txt = clean(el.hasAttribute('class') && own.length <= 40 ? withPseudo(el, own) : own);
               // A lone link is a control, not prose: it keeps its own line (with its URL).
               const lone = links.length === 1 && txt === `[${nameOf(links[0], 'link')}](${refOf(links[0])})`;
               if ((txt.length > 1 || /^[0-9A-Za-z]$/.test(txt)) && !lone && visible(el)) {
@@ -513,20 +1242,51 @@
         // Skip a control that just repeats the control around it (div[tabindex] > button).
         let p = el.parentElement, dup = false;
         for (let k = 0; p && k < 3; p = p.parentElement, k++) if (listed.get(p) === name && name) { dup = true; break; }
-        if (!dup) { s = line(el, role || tag(el), name); listed.set(el, name); }
+        if (!dup) { s = line(el, role || tag(el), name); listed.set(el, name); named = name ? `${role || tag(el)}\n${name}` : null; }
+      } else if (role === 'combobox' && !inlined.has(el)) {
+        // A custom select whose own input is 1px or transparent: listed and aimed at through its box.
+        const box = standIn(el);
+        if (box) { s = standInLine(el, box); at = box; }
       }
       if (!s) continue;
-      const r = rectOf(el);
-      // A control's ref remembers where it was and what surrounds it, so a
-      // re-rendered replacement can be told from a different row's control.
-      const rid = /^\[(e\d+)\]/.exec(s)?.[1];
-      if (rid) Object.assign(refs.get(rid), { rect: r, ctx: ctxOf(el) });
-      const off = r.y + r.h < 0 ? 'above' : r.y > vh ? 'below' : (r.x + r.w < 0 || r.x > vw) ? 'side' : '';
+      const r = rectOf(at);
+      let off = r.y + r.h < 0 ? 'above' : r.y > vh ? 'below' : (r.x + r.w < 0 || r.x > vw) ? 'side' : '';
+      if (!off && clippedOut(at, r, boxes)) off = 'clipped';
       if (off === 'above') above++;
       if (off === 'below') below++;
-      if (viewportOnly && off) continue;
-      const dist = modal && within(modal, el) ? -1 : off === 'above' ? -(r.y + r.h) : off === 'below' ? r.y - vh : off ? vw : 0;
-      items.push({ s: off ? s + ' ·off' : s, dist });
+      const dist = modal && within(modal, at) ? -1 : off === 'above' ? -(r.y + r.h) : off === 'below' ? r.y - vh : off === 'clipped' ? 1 : off ? vw : 0;
+      const it = viewportOnly && off ? null : { s: off ? s + ' ·off' : s, dist, n: found++ };
+      // A control's ref remembers where it was and what row it sat in, so a
+      // re-rendered replacement can be told from a different row's control.
+      const rid = /^\[((?:f\d+)?e\d+)\]/.exec(s)?.[1];
+      if (named) ctl.push({ el, key: named, rid, r, it });
+      else if (rid) refs.get(rid).rect = r;
+      if (!it) continue;
+      items.push(it);
+      if (items.length >= KEEP * 2) {
+        const near = items.map((_, i) => i).sort((a, b) => items[a].dist - items[b].dist || a - b).slice(0, KEEP).sort((a, b) => a - b);
+        items = near.map((i) => items[i]);
+      }
+    }
+
+    // Rows: each named control with its namesakes, in page order.
+    const groups = new Map();
+    for (const c of ctl) { const g = groups.get(c.key); if (g) g.push(c); else groups.set(c.key, [c]); }
+    for (const g of groups.values()) {
+      for (let i = 0; i < g.length; i++) {
+        const c = g[i];
+        if (g.length === 1) { noteRef(c.rid, c.r); continue; }
+        const box = rowBox(c.el, g[i - 1]?.el, g[i + 1]?.el), ctx = chunksOf(box, c.el);
+        const was = refs.get(c.rid).ctx;
+        if (was != null && !sameRow(was, ctx)) {
+          // This node showed another row when its ref was read (a recycled or
+          // re-keyed list): that ref keeps meaning the old row, this row gets its own.
+          const id = reissue(c.el, c.rid);
+          if (c.it) c.it.s = c.it.s.replace(`[${c.rid}]`, `[${id}]`);
+          c.rid = id;
+        }
+        noteRef(c.rid, c.r, box, ctx);
+      }
     }
 
     // Fit the budget: keep the lines nearest the viewport, print them in page order.
@@ -543,13 +1303,14 @@
       }
     }
     const out = [];
-    let gap = 0;
+    const gap = (g) => out.push(`… ${g} line${g === 1 ? '' : 's'} not shown (scroll there, or find / get_text query)`);
+    let last = -1;
     items.forEach((it, i) => {
-      if (keep && !keep[i]) { gap++; return; }
-      if (gap) { out.push(`… ${gap} line${gap === 1 ? '' : 's'} not shown (scroll there, or find / get_text query)`); gap = 0; }
-      out.push(it.s);
+      if (keep && !keep[i]) return;
+      if (it.n - last > 1) gap(it.n - last - 1);
+      out.push(it.s); last = it.n;
     });
-    if (gap) out.push(`… ${gap} line${gap === 1 ? '' : 's'} not shown (scroll there, or find / get_text query)`);
+    if (found - last > 1) gap(found - last - 1);
     if (capped) out.push('… page too large; stopped listing. Use find, get_text with query, or scroll + viewport_only.');
     if (!out.length) out.push('(nothing found — page may still be loading, or content is in a canvas/cross-origin frame: try screenshot)');
 
@@ -562,6 +1323,11 @@
     ];
     if (focus && focus !== document.body && focus !== document.documentElement && isField(focus)) head.push(`focused: ${line(focus, roleOf(focus) || tag(focus), nameOf(focus, roleOf(focus)))}`);
     if (modal) head.push(`A dialog is open: ${describe(modal)} — its contents are listed first; the page behind it is blocked.`);
+    // One line at most (the header stays a handful of lines): what is still
+    // loading on screen, and messages the page showed that are not listed below.
+    const said = takeNotices(out);
+    const loading = loadingNote() ? 'part of the page on screen is still loading (placeholders or a spinner), so its content is not listed yet: wait for text or idle, then read again' : '';
+    if (loading || said) head.push(`Note: ${[loading, said].filter(Boolean).join('; ')}`);
     return head.concat('', out).join('\n');
   }
 
@@ -609,7 +1375,7 @@
     return [nameOf(el, role), el.getAttribute('placeholder') || ''].filter(Boolean);
   }
 
-  function find({ query, limit = 25 }) {
+  function find({ query, limit = 25, occurrence, reveal = false }) {
     const q = clean(query).toLowerCase();
     if (!q) throw new Error('Empty query');
     const words = q.split(' ');
@@ -637,13 +1403,27 @@
       const s = (interactive ? line(el, role || tag(el), nameOf(el, role)) : `[${refOf(el)}] ${role === 'heading' ? line(el, role, name).split('] ')[1] : `text "${clip(name, 120)}"`}`) + off;
       // A label that is exactly the query leads, whatever else contains its words.
       const same = labelsOf(el, role, interactive).some((l) => labelKey(l) === norm(query));
-      if (exact) hits.push({ score: (same ? 10 : 0) + (interactive ? 2 : 0) + (nm === q ? 3 : 0) + (hay.startsWith(q) ? 1 : 0) + (off ? 0 : 0.5), s });
-      else near.push({ score: got / label.length * 4 + (nm === phrase ? 6 : nm.startsWith(phrase) ? 2 : label.includes(nm) ? 3 : 0) + (roleWant.includes(role) ? 2 : 0) + (interactive ? 1 : 0), s });
+      if (exact) hits.push({ el, score: (same ? 10 : 0) + (interactive ? 2 : 0) + (nm === q ? 3 : 0) + (hay.startsWith(q) ? 1 : 0) + (off ? 0 : 0.5), s });
+      else near.push({ el, score: got / label.length * 4 + (nm === phrase ? 6 : nm.startsWith(phrase) ? 2 : label.includes(nm) ? 3 : 0) + (roleWant.includes(role) ? 2 : 0) + (interactive ? 1 : 0), s });
     }
-    const top = (list) => list.sort((a, b) => b.score - a.score).slice(0, limit).map((h) => h.s).join('\n');
-    if (hits.length) return top(hits);
-    if (near.length) return `No exact match for "${query}"; closest by label words:\n${top(near)}`;
-    return `No matches for "${query}". find matches visible label text — query with the words on the element, e.g. "Playfair Display".`;
+    const ordered = (list) => list.sort((a, b) => b.score - a.score);
+    const chosen = hits.length ? ordered(hits) : near.length ? ordered(near) : [];
+    if (!chosen.length) return `No matches for "${query}". find matches visible label text — query with the words on the element, e.g. "Playfair Display".`;
+    if (occurrence != null || reveal) {
+      const idx = occurrence != null ? Math.max(1, Math.floor(+occurrence || 1)) : 1;
+      if (idx > chosen.length) return `Occurrence ${idx} out of range for "${query}" (only ${chosen.length} match${chosen.length === 1 ? '' : 'es'}).`;
+      const pick = chosen[idx - 1];
+      let note = '';
+      if (reveal && pick.el?.scrollIntoView) {
+        pick.el.scrollIntoView({ block: 'center', inline: 'nearest' });
+        note = ' (scrolled into view)';
+      }
+      const prefix = hits.length ? '' : `No exact match for "${query}"; closest match #${idx} of ${chosen.length}:\n`;
+      return `${prefix}${pick.s}${note}${chosen.length > 1 ? ` (match ${idx} of ${chosen.length})` : ''}`;
+    }
+    const top = (list) => list.slice(0, limit).map((h) => h.s).join('\n');
+    if (hits.length) return top(chosen);
+    return `No exact match for "${query}"; closest by label words:\n${top(chosen)}`;
   }
 
   // Rows, list items and cards: the unit "near" means "in the same one as".
@@ -677,11 +1457,14 @@
       if (!exact && !interactive && r !== 'heading' && name.length > want.length + 24) continue;
       let s = exact ? 100 : name.startsWith(want) ? 60 : wordRe.test(name) ? 45
         : name.includes(want) ? 30 : words.length > 1 && words.every((w) => name.includes(w)) ? 15 : 0;
-      if (!s || !visible(el)) continue;
+      if (!s) continue;
+      // A combobox input kept out of sight is aimed at through the box that stands in for it.
+      const at = visible(el) ? el : r === 'combobox' ? standIn(el) : null;
+      if (!at) continue;
       if (interactive) s += 20;
-      if (viewRect(el)) s += 3;
+      if (viewRect(at)) s += 3;
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') s -= 40;
-      cands.push({ el, s, exact });
+      cands.push({ el: at, s, exact });
     }
     // A control and the text inside it are one match; so are a container whose
     // words include the label and the element that is the label. Keep the better
@@ -718,15 +1501,29 @@
     if (near) {
       const anchors = byLabelAnchors(near);
       if (!anchors.length) throw new Error(`near: nothing visible says "${near}"`);
-      const d = (el) => Math.min(...anchors.map((a) => {
-        const g = a.closest(GROUP_SEL);
-        if (g && within(g, el)) return 0;
-        const ra = rectOf(a), re = rectOf(el);
-        return Math.hypot(ra.cx - re.cx, (ra.cy - re.cy) * 2) + 1;
-      }));
-      // Among the labels left, the one in the anchor's row, card or list item wins.
-      tier = pool.filter((c) => c.s >= best - 45).map((c) => ({ ...c, d: d(c.el) })).sort((a, b) => a.d - b.d || b.s - a.s);
-      return chosen(tier[0].el, '');
+      // Among the labels left, the one that shares the smallest box with the anchor
+      // text wins: its row, card or list item, whatever tags that is built from (a
+      // grid of <div> cards inside one <section> is one section, and four cards).
+      // An anchor whose box holds a single label beats one whose box holds several
+      // (the same words in a breadcrumb); labels in one box go by distance.
+      const cands = pool.filter((c) => c.s >= best - 45);
+      let pick = null;
+      for (const a of anchors) {
+        const chain = new Map();
+        for (let p = a, h = 0; p; p = upOf(p), h++) chain.set(p, h);
+        let low = Infinity, lows = [];
+        for (const c of cands) {
+          let h = Infinity;
+          for (let p = c.el; p; p = upOf(p)) { const v = chain.get(p); if (v != null) { h = v; break; } }
+          if (h < low) { low = h; lows = [c]; } else if (h === low) lows.push(c);
+        }
+        const ra = rectOf(a);
+        const d = (c) => { const re = rectOf(c.el); return Math.hypot(ra.cx - re.cx, (ra.cy - re.cy) * 2); };
+        const got = lows.map((c) => ({ c, d: d(c) })).sort((x, y) => x.d - y.d || y.c.s - x.c.s)[0];
+        const cand = { el: got.c.el, n: lows.length, h: low, d: got.d };
+        if (!pick || cand.n < pick.n || (cand.n === pick.n && (cand.h < pick.h || (cand.h === pick.h && cand.d < pick.d)))) pick = cand;
+      }
+      return chosen(pick.el, '');
     }
     if (nth) {
       const c = tier[Math.max(0, Math.min(tier.length, +nth) - 1)];
@@ -754,19 +1551,22 @@
 
   // ref, a label (target, or a non-ref string passed as ref), or a CSS selector.
   let lastNote = '';
+  // The element the running action aimed at: once it has settled, its ref means
+  // the row as the action left it (a count went up, a status changed).
+  let acted = null;
   function resolve(t = {}) {
     lastNote = '';
     const ref = t.ref != null ? String(t.ref).trim().replace(/^\[|\]$/g, '') : '';
     if (ref && isRef(ref)) {
       const el = byRef(ref);
-      if (el) return el;
-      if (!t.target) throw new Error(`Ref ${ref} is stale or unknown — the element is gone or was re-rendered. Use target (its label) or read_page again.`);
+      if (el) return (acted = el);
+      if (!t.target) throw new Error(staleMsg(ref));
     }
     const label = t.target || (ref && !isRef(ref) ? ref : '');
     if (label) {
       const { el, note } = byLabel({ target: label, role: t.role, near: t.near, nth: t.nth });
       lastNote = note;
-      return el;
+      return (acted = el);
     }
     if (t.selector) {
       const el = document.querySelector(t.selector);
@@ -808,62 +1608,207 @@
   }
 
   // Wait until the DOM goes quiet (or a cap). Keeps actions fast but stable.
+  // Shadow roots are watched too: a document's observer hears nothing from
+  // inside them, and a page built from components would always seem quiet.
+  // unsettled: the cap ended the wait while the page was still writing.
+  let unsettled = false;
   function settle(quiet = 80, cap = 700) {
     const t0 = performance.now();
     return new Promise((res) => {
-      let timer = setTimeout(done, quiet);
+      let timer = setTimeout(() => done(false), quiet), moved = 0;
+      const opts = { subtree: true, childList: true, attributes: true, characterData: true };
       const mo = new MutationObserver((muts) => {
         if (muts.every((m) => noise(m, t0))) return;
-        clearTimeout(timer); timer = setTimeout(done, quiet);
+        moved = performance.now();
+        adopt(muts, mo, opts);
+        clearTimeout(timer); timer = setTimeout(() => done(false), quiet);
       });
-      const capT = setTimeout(done, cap);
-      function done() { mo.disconnect(); clearTimeout(timer); clearTimeout(capT); res(); }
-      mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+      const capT = setTimeout(() => done(true), cap);
+      function done(byCap) { mo.disconnect(); clearTimeout(timer); clearTimeout(capT); unsettled = byCap && performance.now() - moved < quiet + 40; res(); }
+      observeAll(mo, opts);
     });
+  }
+  // Components that arrive while an observer runs: watch inside them as well.
+  function adopt(muts, mo, opts) {
+    for (const m of muts) {
+      if (m.type !== 'childList') continue;
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1 || n.id === HOST_ID) continue;
+        let k = 0;
+        for (const el of elements(n)) {
+          if (++k > 600) break;
+          const sr = shadowOf(el);
+          if (sr) mo.observe(sr, opts);
+        }
+      }
+    }
+  }
+
+  // ── Messages that come and go ──
+  // A toast or an inline error can show up after the action that caused it has
+  // reported, and be gone before the next one looks: "could not save" for two
+  // seconds, read by nobody. While the agent works a page, text that appears in
+  // an alert, status or live region is kept, and handed over with the next
+  // result if that result does not already show it.
+  const NOTICE_SEL = '[role=alert], [role=status], [role=alertdialog], [aria-live=polite], [aria-live=assertive]';
+  const NOTICE_SKIP = /^(log|timer|marquee|progressbar)$/;
+  const NOTICE_IDLE_MS = 180000;
+  let notices = [], noticeMo = null, noticeAt = 0;
+  function watchNotices() {
+    noticeAt = performance.now();
+    if (noticeMo) return;
+    const opts = { subtree: true, childList: true, characterData: true };
+    noticeMo = new MutationObserver((ms) => {
+      // Nobody has asked for a while: stop listening to the page.
+      if (performance.now() - noticeAt > NOTICE_IDLE_MS) { noticeMo.disconnect(); noticeMo = null; notices = []; return; }
+      const seen = new Set();
+      for (const m of ms) {
+        const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+        const at = t?.closest?.(NOTICE_SEL);
+        if (at) seen.add(at);
+        else if (m.type === 'childList') for (const n of m.addedNodes) {
+          if (n.nodeType !== 1) continue;
+          if (n.matches(NOTICE_SEL)) seen.add(n);
+          else if (n.firstElementChild) for (const x of n.querySelectorAll(NOTICE_SEL)) seen.add(x);
+        }
+      }
+      for (const el of seen) noteNotice(el);
+      adopt(ms, noticeMo, opts);
+    });
+    observeAll(noticeMo, opts);
+  }
+  function noteNotice(el) {
+    if (!el.isConnected || NOTICE_SKIP.test(el.getAttribute('role') || '') || within(document.getElementById(HOST_ID), el)) return;
+    // A region holding a whole transcript is not a message.
+    if (el.textContent.length > 400) return;
+    const text = clip(clean(el.textContent), 200);
+    if (text.length < 3 || LOADING_TEXT.test(text) && text.length < 80) return;
+    // Regions kept for screen readers alone (a pixel wide) were never shown.
+    const r = el.getBoundingClientRect();
+    if (r.width <= 2 || r.height <= 2 || styleOf(el).display === 'none') return;
+    const now = performance.now();
+    const same = notices.find((x) => x.el.deref() === el) || notices.find((x) => x.text === text && now - x.at < 10000);
+    if (same) {
+      // A region that keeps rewriting itself (a countdown, a ticker) is reported once, then left alone.
+      if (same.text !== text) { same.text = text; same.told = ++same.edits > 3; }
+      same.at = now;
+      return;
+    }
+    notices.push({ el: new WeakRef(el), text, at: now, told: false, edits: 0 });
+    if (notices.length > 6) notices.shift();
+  }
+  // The messages not yet handed over and not in `lines` (what the result already shows).
+  function takeNotices(lines) {
+    if (!notices.length) return '';
+    const shownNow = lines.join('\n');
+    const out = [];
+    for (const x of notices) {
+      if (x.told) continue;
+      x.told = true;
+      if (shownNow.includes(x.text)) continue;
+      const el = x.el.deref();
+      const there = !!el && el.isConnected && clean(el.textContent).includes(x.text) && shown(el);
+      out.push(`"${x.text}" (${there ? 'still shown' : 'no longer shown'})`);
+    }
+    notices = notices.filter((x) => performance.now() - x.at < 60000);
+    return out.length ? `the page showed ${out.join(', ')}` : '';
   }
 
   // ── What an action changed ──
   // Controls that came on screen or changed state, and text that appeared
   // (errors, toasts, results), so the model can chain menu → submenu → dialog
   // and see what happened without re-reading the page.
-  function onScreen(budget = 150) {
+  let SCREEN_MS = 150;
+  function onScreen(budget = SCREEN_MS) {
     const map = new Map(), t0 = performance.now();
     let n = 0;
     for (const el of elements(document.body || document.documentElement)) {
       if ((++n & 255) === 0 && performance.now() - t0 > budget) return null;
+      // A cross-origin frame that came on screen (a payment or consent dialog) is news too.
+      const cross = isFrameEl(el) ? crossFrame(el) : null;
+      if (cross) { if (!cross.ad && viewRect(el)) map.set(el, frameLine(el, cross)); continue; }
       const role = roleOf(el);
-      if (!isInteractive(el, role) || !visible(el) || !viewRect(el)) continue;
+      if (!isInteractive(el, role) || !inView(el)) continue;
       map.set(el, line(el, role || tag(el), nameOf(el, role)));
     }
     return map;
   }
-  let watch = null, added = null, mo = null, majorChange = false, watchHeadings = null, headingsBefore = null;
+  let watch = null, added = null, revealed = null, mo = null, majorChange = false, watchHeadings = null, headingsBefore = null, routeBefore = null, loadingBefore = null;
+  // Attributes that uncover what was already in the page: an accordion panel, a
+  // tab's panel, <details>, a <dialog>. Their text is as new to the reader as
+  // text that was just inserted, and used to be left out of the report.
+  const REVEAL_ATTRS = ['hidden', 'open', 'aria-expanded', 'aria-selected', 'style'];
+  function reveal(m) {
+    if (!revealed || revealed.size >= 40) return;
+    const el = m.target, a = m.attributeName;
+    if (a === 'hidden') { if (m.oldValue != null && !el.hasAttribute('hidden')) revealed.add(el); }
+    else if (a === 'open') { if (m.oldValue == null && el.hasAttribute('open')) revealed.add(el); }
+    else if (a === 'style') { if (m.oldValue && /display:\s*none|visibility:\s*hidden/.test(m.oldValue)) revealed.add(el); }
+    // A control that says it has expanded (or a tab that is now selected) names what it shows.
+    else if (m.oldValue !== 'true' && el.getAttribute(a) === 'true') {
+      for (const id of (el.getAttribute('aria-controls') || '').split(/\s+/)) { const c = id && el.ownerDocument.getElementById(id); if (c) revealed.add(c); }
+    }
+  }
+  // The popover API opens without touching an attribute; it says so with an event.
+  const onToggle = (e) => { if (revealed && revealed.size < 40 && e.newState === 'open' && e.target?.nodeType === 1) revealed.add(e.target); };
   function visibleHeadings() {
     const out = [];
-    for (const h of document.querySelectorAll('h1,h2,[role=heading][aria-level="1"],[role=heading][aria-level="2"]')) {
+    for (const h of deepAll('h1,h2,[role=heading][aria-level="1"],[role=heading][aria-level="2"]')) {
       if (h.id === HOST_ID || !visible(h)) continue;
-      const t = clean(h.textContent);
+      const t = clean(h.textContent) || nameOf(h, 'heading');
       if (t) out.push(t);
       if (out.length >= 12) break;
     }
     return out.join('\n');
   }
   function begin() {
+    watchNotices();
+    disarm();
     watch = onScreen();
     watchHeadings = visibleHeadings();
+    routeBefore = routeKey();
+    // What was already loading is not this action's doing, and is not waited for.
+    loadingBefore = loadingEl(true);
     added = new Set();
+    revealed = new Set();
     majorChange = false;
     mo?.disconnect();
-    mo = new MutationObserver((ms) => record(ms));
-    mo.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+    mo = new MutationObserver((ms) => { record(ms); adopt(ms, mo, RECORD); });
+    observeAll(mo, RECORD);
+    document.addEventListener('toggle', onToggle, true);
+    tailStart('action');
     return true;
   }
+  const RECORD = { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: REVEAL_ATTRS, attributeOldValue: true };
   function record(ms) {
     for (const m of ms) {
-      if (added.size > 2000) return;
+      if (m.type === 'attributes') { reveal(m); continue; }
+      if (added.size > 2000) continue;
       if (m.type === 'childList') m.addedNodes.forEach((n) => added.add(n));
       else added.add(m.target);
     }
+  }
+  // An action that brought up "Loading…" (or a busy mark) has not shown its
+  // result yet: an autocomplete fetching its options, a list being filtered.
+  // Wait for the mark to go, up to a cap, instead of handing back the spinner.
+  const BUSY_TEXT = /^(?:loading|searching|fetching|working|please wait)\b[^\n]{0,24}$/i;
+  const BUSY_CAP_MS = 2500;
+  const isBusy = (e) => e.isConnected && shown(e) && (e.getAttribute('aria-busy') === 'true' || e.getAttribute('role') === 'progressbar' || BUSY_TEXT.test((e.textContent || '').trim()));
+  async function busyWait(cap = BUSY_CAP_MS) {
+    if (!mo || !added) return false;
+    record(mo.takeRecords());
+    const marks = [];
+    let seen = 0;
+    for (const n of added) {
+      if (++seen > 300) break;
+      const e = n.nodeType === 1 ? n : n.parentElement;
+      if (e && e.id !== HOST_ID && isBusy(e)) marks.push(e);
+    }
+    if (!marks.length) return false;
+    const t0 = performance.now();
+    while (performance.now() - t0 < cap && marks.some(isBusy)) await new Promise((r) => setTimeout(r, 50));
+    await settle(60, 400);
+    return true;
   }
   // Text nodes and inline bits belong to the block around them.
   const blockOf = (n) => {
@@ -875,13 +1820,30 @@
     if (!mo) return '';
     record(mo.takeRecords());
     mo.disconnect(); mo = null;
+    document.removeEventListener('toggle', onToggle, true);
     const els = new Set();
+    const host = document.getElementById(HOST_ID);
     for (const n of added) {
       const e = blockOf(n);
-      if (e?.isConnected && !within(document.getElementById(HOST_ID), e) && !/^(SCRIPT|STYLE|NOSCRIPT|HEAD|TITLE)$/.test(e.tagName)) els.add(e);
+      // Text inside a control is that control's name: its own line carries it.
+      if (e?.isConnected && !within(host, e) && !/^(SCRIPT|STYLE|NOSCRIPT|HEAD|TITLE)$/.test(e.tagName) && !e.closest(CONTROL_SEL)) els.add(e);
     }
-    added = null;
+    for (const e of revealed) if (e.isConnected && !within(host, e)) els.add(e);
+    added = null; revealed = null;
     const top = [...els].filter((e) => { for (let p = e.parentElement; p; p = p.parentElement) if (els.has(p)) return false; return true; });
+    // Controls inside what was added, for when the whole-page walk ran out of time.
+    addedControls = [];
+    let walked = 0;
+    for (const e of top) {
+      if (addedControls.length >= 50 || walked > 5000) break;
+      if (!shown(e) || !viewRect(e)) continue;
+      for (const el of elements(e)) {
+        if (++walked > 5000) break;
+        const role = roleOf(el);
+        if (isInteractive(el, role) && visible(el) && viewRect(el)) addedControls.push(line(el, role || tag(el), nameOf(el, role)));
+        if (addedControls.length >= 50) break;
+      }
+    }
     const out = [];
     let size = 0;
     for (const e of top) {
@@ -891,16 +1853,40 @@
       if (s.length < 2 || out.includes(s)) continue;
       out.push(s); size += s.length;
     }
-    return out.length ? `\n\nNew text:\n${out.map((s) => '· ' + s).join('\n')}` : '';
+    // Text that was still being written when the wait gave up (a reply streaming
+    // in): what is listed is a part of it, and the model has to know that.
+    const moving = unsettled && out.length ? ' (still arriving when this was read: wait for idle, or for the text that ends it, before relying on it)' : '';
+    unsettled = false;
+    const said = takeNotices(out);
+    return (out.length ? `\n\nNew text${moving}:\n${out.map((s) => '· ' + s).join('\n')}` : '') + (said ? `\n\nSince the last result ${said}.` : '');
   }
-  function changes() {
+  // Lists a section of the action result, capped.
+  const listOf = (title, ls, max) => {
+    if (!ls.length) return '';
+    let s = '';
+    for (let i = 0; i < ls.length; i++) {
+      if (i >= max || s.length + ls[i].length > 3500) { s += `\n… ${ls.length - i} more (read_page for all)`; break; }
+      s += '\n' + ls[i];
+    }
+    return `\n\n${title}:${s}`;
+  };
+  let addedControls = [];
+  // Leads with where a real click landed, when that was not its target.
+  const changes = () => missed() + changed();
+  function changed() {
     const before = watch;
     watch = null;
+    // The row an action was aimed at may read differently now (its count, its
+    // status): the ref goes on meaning that control, as the action left it.
+    const aimed = acted, e = aimed && refs.get(ids.get(aimed));
+    acted = null;
+    if (e?.ctx != null && aimed.isConnected) { const box = e.row?.deref(); if (box?.isConnected && holds(box, aimed)) e.ctx = chunksOf(box, aimed); }
     const text = newText();
-    if (!before) return text;
-    const after = onScreen();
-    if (!after) return text;
-    const sig = (l) => l.replace(/^\[e\d+\] /, '');
+    // A page too large to walk twice in time (tens of thousands of elements on a
+    // busy machine) still reports the controls the action added.
+    const after = before && onScreen();
+    if (!after) return listOf('New on screen', addedControls, 50) + text;
+    const sig = (l) => l.replace(/^\[(?:f\d+)?e\d+\] /, '');
     const goneSigs = new Map();
     let goneRaw = 0;
     for (const [el, l] of before) {
@@ -921,19 +1907,15 @@
       } else if (was !== l) changed.push(`${l}  (was: ${sig(was)})`);
     }
     const gone = Math.max(0, goneRaw - rerendered);
-    const list = (title, ls, max) => {
-      if (!ls.length) return '';
-      let s = '';
-      for (let i = 0; i < ls.length; i++) {
-        if (i >= max || s.length + ls[i].length > 3500) { s += `\n… ${ls.length - i} more (read_page for all)`; break; }
-        s += '\n' + ls[i];
-      }
-      return `\n\n${title}:${s}`;
-    };
+    const list = listOf;
     const headingChanged = watchHeadings != null && visibleHeadings() !== watchHeadings;
     headingsBefore = watchHeadings;
     watchHeadings = null;
-    majorChange = headingChanged || (fresh.length >= 2 && gone >= 4) || (fresh.length >= 3 && gone >= 3) || (fresh.length >= 10 && gone >= 2);
+    // A single-page app that moved to another route has a new page on screen,
+    // whatever its heading says: its controls come back with the action, with new refs.
+    const routed = routeBefore != null && routeKey() !== routeBefore;
+    routeBefore = null;
+    majorChange = headingChanged || routed || (fresh.length >= 2 && gone >= 4) || (fresh.length >= 3 && gone >= 3) || (fresh.length >= 10 && gone >= 2);
     // When majorChange appends a full viewport snapshot ("Page context after major update"),
     // skip dumping a redundant 50-line "New on screen" list right above it.
     const textOut = (majorChange ? '' : list('New on screen', fresh, 50)) + list('Changed', changed, 15) + text +
@@ -946,40 +1928,218 @@
     const s = await snapshot({ mode: 'all', viewportOnly: true, maxChars: 5000 });
     return s ? `\n\nPage context after major update:\n${s}` : '';
   }
+  // What this action set loading (placeholders, a spinner, a busy region) gets a
+  // bounded wait before the report, so the report shows the rows and not the
+  // skeleton. Nothing loading, or only what was loading before: no wait at all.
+  async function loadSettle() {
+    const el = loadingEl();
+    if (!el || el === loadingBefore) return;
+    await loadWait();
+  }
   // After a Submit/Next-style click whose settle saw no new heading: the next
   // step's h1/h2 often renders a beat later. Watch a little longer; if the
   // heading changes, return the major-update context so the model doesn't
   // spend a round reading the page. Stops early once the page goes quiet.
-  async function headingWait({ cap = 1200, idle = 300 } = {}) {
+  // structural: only elements that come or go count as the page still moving. A
+  // clock or counter that rewrites its text several times a second would
+  // otherwise hold every wait to its cap (a Save button's wait ran 1.2 s on a
+  // page with a ticking timer, for a heading that was never going to change).
+  async function headingWait({ cap = 1200, idle = 300, structural = false } = {}) {
     const before = headingsBefore;
     headingsBefore = null;
     if (before == null) return '';
     const changed = () => visibleHeadings() !== before;
+    const moving = (ms) => !structural || ms.some((m) => m.type === 'childList'
+      && [...m.addedNodes, ...m.removedNodes].some((n) => n.nodeType === 1 && n.id !== HOST_ID));
     if (!changed()) {
       const hit = await new Promise((res) => {
         let idleT = setTimeout(() => end(false), idle);
         const capT = setTimeout(() => end(changed()), cap);
-        const obs = new MutationObserver(() => {
+        const obs = new MutationObserver((ms) => {
           if (changed()) return end(true);
+          if (!moving(ms)) return;
           clearTimeout(idleT); idleT = setTimeout(() => end(false), idle);
         });
         function end(v) { obs.disconnect(); clearTimeout(idleT); clearTimeout(capT); res(v); }
-        obs.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+        observeAll(obs, RECORD);
       });
       if (!hit) return '';
     }
     await settle(80, 600);
+    await loadWait();
     const s = await snapshot({ mode: 'all', viewportOnly: true, maxChars: 5000 });
     return s ? `\n\nPage context after major update:\n${s}` : '';
   }
+  // Does Enter in this field move a multi-step page on, the way its Submit button
+  // would? A one-line input in a form (or step) that has a Submit / Next /
+  // Continue control. A chat box or search field is not one: nothing there says
+  // a new step is coming, and waiting for one would slow every message sent.
+  const STEP_BUTTON = /\b(?:submit|next|continue|finish|done)\b/i;
+  function entersStep({ focused = false } = {}) {
+    const el = focused ? deepActive() : lastField;
+    if (!el || tag(el) !== 'input' || /^(?:search|checkbox|radio|file|button|submit|range|color)$/i.test(el.type || '')) return false;
+    if (roleOf(el) === 'combobox' || el.getAttribute('aria-autocomplete')) return false;
+    let scope = el.form;
+    for (let p = el.parentElement, up = 0; !scope && p && up < 5; p = p.parentElement, up++) {
+      if (/^(?:FORM|SECTION|ARTICLE|MAIN|FIELDSET|DIALOG)$/.test(p.tagName) || /^(?:form|dialog|group)$/.test(p.getAttribute('role') || '')) scope = p;
+    }
+    if (!scope) return false;
+    let seen = 0;
+    for (const b of scope.querySelectorAll('button,input[type=submit],input[type=button],[role=button]')) {
+      if (++seen > 40) break;
+      if (b.disabled || !visible(b)) continue;
+      if (STEP_BUTTON.test(nameOf(b, roleOf(b)) || b.value || '')) return true;
+    }
+    return false;
+  }
+  // ── What arrived since the last action ──
+  // An action's own report ends when the page settles (0.7 s at most). A reply
+  // that streams in afterwards (another site's chat answer, a job's log, results
+  // that load in stages) used to cost a wait round and then one to four rounds
+  // of guessing where the new text was. So every action also starts a longer
+  // record: the blocks added or rewritten from then until the next action.
+  // wait stable:true reads it, and gets a reply whole even when the wait was
+  // called after it had begun.
+  const TAIL_MAX = 300;
+  // block → { added: it is new itself, len0: how much text it held before its
+  // first change, n: how many times it changed }.
+  let tail = null, tailMo = null, tailAt = 0, tailFrom = '', tailFull = false, tailEnd = 0;
+  // Followed for ten minutes at most: a page left open after the run is not
+  // watched for the rest of its life.
+  const TAIL_LIFE_MS = 600000;
+  const TAIL_OPTS = { subtree: true, childList: true, characterData: true, characterDataOldValue: true };
+  function tailStart(from) {
+    tailMo?.disconnect(); clearTimeout(tailEnd);
+    tail = new Map(); tailFull = false; tailAt = Date.now(); tailFrom = from;
+    // Shadow roots too: a reply streamed into a component is heard nowhere else.
+    const mo = tailMo = new MutationObserver((ms) => { tailNote(ms); if (tailMo === mo) adopt(ms, mo, TAIL_OPTS); });
+    observeAll(mo, TAIL_OPTS);
+    tailEnd = setTimeout(() => { tailMo?.disconnect(); tailMo = null; }, TAIL_LIFE_MS);
+  }
+  const textOf = (nodes) => { let t = ''; for (const n of nodes) t += n.textContent || ''; return t; };
+  function tailNote(ms) {
+    const host = document.getElementById(HOST_ID);
+    // Kept by its block, so a reply streamed a word at a time is one entry (its
+    // container, once that is in), not one per word. grew: characters this
+    // change added, to work back to what the block held before its first one.
+    const note = (n, grew) => {
+      const e = blockOf(n);
+      if (!e || e === host) return;
+      const have = tail.get(e);
+      if (have) { have.n++; return; }
+      for (let p = e.parentNode; p; p = p.parentNode || p.host) if (p === host || tail.get(p)?.added) return;
+      tail.set(e, { added: n === e, len0: n === e ? 0 : Math.max(0, (e.textContent || '').length - grew), n: 1 });
+    };
+    for (const m of ms) {
+      if (m.type === 'characterData') {
+        if (m.oldValue !== m.target.data) note(m.target, m.target.data.length - (m.oldValue || '').length);
+        continue;
+      }
+      // Something taken away is not something that arrived; the same text put
+      // back (a framework re-rendering a label) is no change. A new element counts
+      // even while empty: it is the container the words are about to land in.
+      if (!m.addedNodes.length) continue;
+      const was = textOf(m.removedNodes), now = textOf(m.addedNodes);
+      let element = false;
+      for (const n of m.addedNodes) if (n.nodeType === 1) { element = true; break; }
+      if (!element && was === now) continue;
+      for (const n of m.addedNodes) note(n, now.length - was.length);
+    }
+    if (tail.size > TAIL_MAX) tailCompact();
+  }
+  // Entries that have left the page go first (a framework that swaps the whole
+  // message node on every word leaves hundreds). Then many siblings (rows
+  // appended to a list that was already there) fold into their parent. A page
+  // that still overflows is no longer followed.
+  function tailCompact() {
+    for (const e of [...tail.keys()]) if (!e.isConnected) tail.delete(e);
+    if (tail.size <= TAIL_MAX / 2) return;
+    const byParent = new Map();
+    for (const e of tail.keys()) { const p = e.parentElement; if (p) byParent.set(p, (byParent.get(p) || 0) + 1); }
+    for (const [p, n] of byParent) {
+      if (n < 8 || p === document.body || p === document.documentElement) continue;
+      let had = 0;
+      for (const [e, v] of [...tail]) if (e.parentElement === p) { had += v.added ? (e.textContent || '').length : Math.max(0, (e.textContent || '').length - v.len0); tail.delete(e); }
+      tail.set(p, { added: false, len0: Math.max(0, (p.textContent || '').length - had), n: 1 });
+    }
+    if (tail.size > TAIL_MAX) { tailFull = true; tailMo?.disconnect(); tailMo = null; }
+  }
+  // Rewritten again and again without growing: a clock, a counter, a typing
+  // indicator. Not something that arrived.
+  const ticker = (e, v) => !v.added && v.n >= 2 && Math.abs((e.textContent || '').length - v.len0) <= TEXT_JITTER;
+  // The record as text: the outermost blocks, in page order. Short ones whole,
+  // long ones sharing what is left of `max`, each keeping its start and its end
+  // (an answer leads with its point or ends on it).
+  function arrived({ max = 6000 } = {}) {
+    if (tailMo) tailNote(tailMo.takeRecords());
+    const from = tailFrom === 'action' ? 'since your last action on this page' : 'during this wait';
+    const host = document.getElementById(HOST_ID);
+    // What the agent itself is typing into is not news.
+    const own = deepActive();
+    const mine = own && isField(own) ? own : null;
+    const els = [...(tail || [])].filter(([e, v]) => e.isConnected && !/^(SCRIPT|STYLE|NOSCRIPT|HEAD|TITLE|HTML|BODY)$/.test(e.tagName)
+      && !within(host, e) && !(mine && within(mine, e)) && !ticker(e, v) && shown(e)).map(([e]) => e);
+    const set = new Set(els);
+    const top = els.filter((e) => { for (let p = e.parentNode; p; p = p.parentNode || p.host) if (set.has(p)) return false; return true; })
+      .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
+    const texts = [];
+    for (const e of top) {
+      const t = (e.innerText ?? e.textContent ?? '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+      if (t.length < 2 || texts.includes(t)) continue;
+      texts.push(t);
+    }
+    if (!texts.length) return { text: `Nothing new has appeared ${from}.`, blocks: 0, from: tailFrom, full: tailFull };
+    const SMALL = 300, MAX_BLOCKS = 12;
+    const kept = texts.length > MAX_BLOCKS ? [...texts].sort((a, b) => b.length - a.length).slice(0, MAX_BLOCKS) : texts;
+    const shownTexts = texts.filter((t) => kept.includes(t));
+    const long = shownTexts.filter((t) => t.length > SMALL);
+    const room = Math.max(SMALL, Math.floor((max - shownTexts.filter((t) => t.length <= SMALL).reduce((n, t) => n + t.length, 0)) / Math.max(1, long.length)));
+    const cut = (t) => {
+      if (t.length <= Math.max(SMALL, room)) return t;
+      const head = Math.floor(room * 0.4), end = room - head;
+      return `${t.slice(0, head)}\n… [${t.length - room} characters left out here; get_text has all of it] …\n${t.slice(-end)}`;
+    };
+    const more = texts.length - shownTexts.length;
+    return {
+      text: `Arrived ${from}${shownTexts.length > 1 ? ` (${shownTexts.length} blocks, in page order)` : ''}:\n${shownTexts.map(cut).join('\n---\n')}` +
+        (more > 0 ? `\n(${more} shorter block${more === 1 ? '' : 's'} left out)` : '') + (tailFull ? '\n(The page changed too much to follow all of it: read_page or get_text for the rest.)' : ''),
+      blocks: texts.length, from: tailFrom, full: tailFull,
+    };
+  }
+
   // changes() and changedContext() in one page call (one round trip per action).
-  async function changeReport() { return changes() + await changedContext(); }
+  async function changeReport() {
+    // A frame the action opened is reported once it has a document to read.
+    if (await awaitFrames()) await settle(60, 300);
+    await busyWait();
+    await loadSettle();
+    return changes() + await changedContext();
+  }
   async function finish(quiet, cap) {
     await settle(quiet, cap);
     // Firefox: the panel watches the network with webRequest. Let it wait for the
     // requests this action started, then let the DOM settle on what they returned.
     if (netHold && await chrome.runtime.sendMessage({ tuffNet: 1 }).catch(() => false)) await settle(60, cap);
-    return changes() + await changedContext();
+    return changeReport();
+  }
+  // Something the pointer resting there brings up after a delay: a tooltip (Radix
+  // waits 700 ms, MUI 100 ms), a hover card. A hover that changed nothing waits
+  // this long for it before saying so.
+  const HOVER_WAIT_MS = 900;
+  async function lateChanges(cap = HOVER_WAIT_MS) {
+    begin();
+    const host = document.getElementById(HOST_ID);
+    const came = await new Promise((res) => {
+      const obs = new MutationObserver((ms) => {
+        if (ms.some((m) => !within(host, m.target) && (m.type === 'attributes' ? !trivial(m) : [...m.addedNodes].some((n) => n.nodeType === 1 && n.id !== HOST_ID)))) end(true);
+      });
+      const timer = setTimeout(() => end(false), cap);
+      function end(v) { obs.disconnect(); clearTimeout(timer); res(v); }
+      obs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'open', 'style', 'class', 'aria-describedby', 'aria-expanded', 'data-state'] });
+    });
+    if (came) return finish(80, 500);
+    changes();
+    return '';
   }
 
   // ── Firefox stand-ins for what Chrome does through the DevTools protocol ──
@@ -1043,14 +2203,23 @@
   // it). covered = what sits on top when every spot is taken.
   const SPOTS = [[0.5, 0.5], [0.3, 0.5], [0.7, 0.5], [0.5, 0.3], [0.5, 0.7], [0.15, 0.5], [0.85, 0.5], [0.2, 0.2], [0.8, 0.8], [0.8, 0.2], [0.2, 0.8]];
   function clickPoint(el, r) {
-    let cover = null;
+    let cover = null, inner = null;
     for (const [fx_, fy] of SPOTS) {
       const x = r.x + r.w * fx_, y = r.y + r.h * fy;
       const hit = hitDeep(x, y).el;
-      if (!hit || hit.id === HOST_ID || within(el, hit) || within(hit, el)) return { x, y };
-      cover ||= hit;
+      if (!hit || hit.id === HOST_ID || within(hit, el)) return { x, y };
+      if (!within(el, hit)) { cover ||= hit; continue; }
+      // Inside the target, but on a control of its own (the "Save for later" in
+      // the middle of a card, the link in a row's middle cell): that control
+      // would take the click, so look for a spot that is the target's alone.
+      if (!nestedControl(el, hit)) return { x, y };
+      inner ||= { x, y };
     }
-    return { x: r.cx, y: r.cy, cover };
+    return inner || { x: r.cx, y: r.cy, cover };
+  }
+  function nestedControl(el, hit) {
+    for (let e = hit; e && e !== el; e = upOf(e)) if (isInteractive(e, roleOf(e))) return true;
+    return false;
   }
 
   // The open list, menu or popover an element belongs to: when one of these covers
@@ -1062,6 +2231,144 @@
       if (e.matches(POPUP_SEL) || POPUP_CLASS.test(typeof e.className === 'string' ? e.className : '')) return e;
     }
     return null;
+  }
+
+  // ── What covers a target ──
+  // The words and consent rules live in obstacles.js, loaded before this file. A
+  // page that loads only this file (an older fixture) still works without them.
+  const OB = globalThis.TuffObstacles || null;
+  const DIALOG_SEL = 'dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]';
+  // The layer an element is part of: the nearest dialog around it, else its
+  // outermost fixed or sticky ancestor (a same-origin frame counts as its
+  // <iframe>). null for ordinary page content.
+  function layerOf(el) {
+    let found = null;
+    for (let e = el, k = 0; e && e.nodeType === 1 && k < 60; k++) {
+      if (e === document.body || e === document.documentElement) break;
+      if (e.matches(DIALOG_SEL)) return { el: e, kind: 'dialog' };
+      const pos = styleOf(e).position;
+      if (pos === 'fixed' || pos === 'sticky') found = { el: e, kind: pos };
+      e = e.parentElement || e.parentNode?.host || (e.tagName === 'HTML' ? e.ownerDocument.defaultView?.frameElement : null);
+    }
+    return found;
+  }
+  // 0 for a see-through background. Colors come back as rgb(), rgba() or, for
+  // newer color spaces, "name(… / alpha)".
+  const alphaOf = (c) => {
+    if (!c || c === 'transparent') return 0;
+    const m = /^rgba\((?:[^,]+,){3}\s*([\d.]+)\)$/.exec(c) || /\/\s*([\d.]+%?)\s*\)$/.exec(c);
+    return m ? parseFloat(m[1]) / (m[1].endsWith('%') ? 100 : 1) : 1;
+  };
+  // Something a person would see there: words, a control, a picture, or a veil over the page.
+  function seen(e) {
+    const s = styleOf(e);
+    if (alphaOf(s.backgroundColor) > 0.03 || s.backgroundImage !== 'none' || (s.backdropFilter && s.backdropFilter !== 'none')) return true;
+    return !!clean(e.innerText || e.shadowRoot?.textContent || '') || !!e.querySelector?.('button,a[href],input,select,textarea,img,svg,canvas,video,iframe,[role=button]') || /^I?FRAME$/.test(e.tagName);
+  }
+  // The buttons that get a dialog or banner out of the way: one that closes it,
+  // one that turns it down, and failing both, what it has.
+  function dismissOf(root) {
+    const out = { close: null, decline: null, others: [] };
+    let n = 0;
+    for (const b of elements(root)) {
+      if (++n > 1500) break;
+      const role = roleOf(b);
+      if (!isInteractive(b, role) || role === 'heading' || !visible(b)) continue;
+      const name = nameOf(b, role);
+      const how = OB?.closes(name) || (b.matches('[data-dismiss],[data-bs-dismiss],[data-close],[data-micromodal-close],[data-a11y-dialog-hide],[command=close],.btn-close,.close,.modal-close')
+        || /\b(?:close|dismiss|fermer|schlie(?:ss|ß)en|cerrar|chiudi|sluiten|fechar)\b/i.test(b.getAttribute('aria-label') || b.getAttribute('title') || '') ? 'close' : null);
+      if (how === 'close') out.close ||= b;
+      else if (how === 'decline') out.decline ||= b;
+      else if (name && out.others.length < 4) out.others.push(b);
+    }
+    return out;
+  }
+  // What is on top of a target and how to get it out of the way. blocks: a
+  // dialog, or a layer over most of the view, that the target is not part of:
+  // a real click cannot get through it, and one sent to the element underneath
+  // would act on a page the user cannot reach. A bar or widget that overlaps
+  // part of the page (a sticky header, a cookie strip, a chat bubble) does not
+  // block; neither does an empty see-through layer, which is a click-catcher.
+  function coverOf(hit, el) {
+    const layer = layerOf(hit);
+    let top = layer?.el || hit, behind = false;
+    // A bare backdrop says nothing: speak of the dialog it sits behind.
+    if (layer && !clean(top.innerText || '') && !top.querySelector('button,a[href],input,[role=button],iframe')) {
+      const c = hitDeep(innerWidth / 2, innerHeight / 2).el;
+      const m = openModal() || (c && layerOf(c)?.el);
+      if (m && m !== top && !within(m, el) && !within(top, m)) { top = m; behind = true; }
+    }
+    const most = (l) => { const r = viewRect(l); return !!r && r.w * r.h >= 0.5 * innerWidth * innerHeight; };
+    // A box in front of a veil that dims the whole page (a modal without the
+    // dialog role): the veil is found at the view's corners.
+    const veiled = () => [[4, 4], [innerWidth - 4, innerHeight - 4]].some(([x, y]) => {
+      const v = layerOf(hitDeep(x, y).el || document.body)?.el;
+      return !!v && v !== layer.el && !within(v, el) && styleOf(v).position === 'fixed' && most(v) && seen(v);
+    });
+    const blocks = !!layer && layer.kind !== 'sticky' && !within(layer.el, el) && (layer.kind === 'dialog' || most(layer.el) || veiled()) && (behind || seen(layer.el) || seen(hit));
+    const frame = /^I?FRAME$/.test(hit.tagName) && !frameDoc(hit) ? hit : null;
+    return { top, blocks, frame, ...(frame ? { close: null, decline: null, others: [] } : dismissOf(top)),
+      escape: top.matches('dialog') ? top.matches(':modal') : top.matches(DIALOG_SEL) };
+  }
+  // How to clear it, with refs, so the next call can do it without a read.
+  function wayOut(c, force = false) {
+    const esc = c.escape ? ' (or key Escape)' : '';
+    if (c.frame) return 'It is a frame from another site, so its buttons have no refs: take a screenshot and click its close or reject button by x/y.';
+    if (c.close) return `Close it first with ${describe(c.close)}${esc}, then try again.`;
+    if (c.decline) return `Turn it down first with ${describe(c.decline)}${esc}, then try again.`;
+    const push = force ? ' To click through it anyway, repeat with force:true.' : '';
+    if (c.others.length) return `It has no close button. Its controls: ${c.others.map(describe).join(', ')}.${c.escape ? ' Key Escape may close it.' : ''} Deal with it first, then try again.${push}`;
+    return `It has no controls${c.escape ? '; key Escape may close it' : ''}. If it is a loading or closing overlay, wait for it to go (wait with gone:true).${push}`;
+  }
+  const blockedText = (el, c, did) => `${describe(el)}${lastNote} is covered by ${describe(c.top)}, so nothing was ${did}. ${wayOut(c, did === 'clicked')}`;
+  // A cover on its way out (a closing dialog's fade, a loading veil) is waited
+  // for a moment before it is reported: true once the target is clear.
+  const COVER_WAIT_MS = 600;
+  async function uncover(t = {}, ms = COVER_WAIT_MS) {
+    const end = performance.now() + ms;
+    for (;;) {
+      let a;
+      try { a = aim(t); } catch { return false; }
+      if (!a.block) return true;
+      if (performance.now() >= end) return false;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+  }
+
+  // ── Where a real click landed ──
+  // The panel presses at a point. Between aiming and the press the page can
+  // shift (an image loads, a banner slides in) or put something on top (a
+  // tooltip the hover raised). point() listens for the press it is about to
+  // cause, and the action's report says so when another element took it.
+  let armed = null;
+  function disarm() {
+    const st = armed;
+    armed = null;
+    if (st) for (const w of st.wins) w.removeEventListener('pointerdown', st.on, true);
+    return st;
+  }
+  function arm(el) {
+    disarm();
+    const st = { el, hit: null, wins: new Set([window, el.ownerDocument.defaultView].filter(Boolean)) };
+    st.on = (e) => { st.hit = e.composedPath?.()[0] || e.target; for (const w of st.wins) w.removeEventListener('pointerdown', st.on, true); };
+    for (const w of st.wins) w.addEventListener('pointerdown', st.on, true);
+    armed = st;
+  }
+  const MISSED = ' — but the click landed on ';
+  function missed() {
+    const st = disarm();
+    let hit = st?.hit;
+    // A target re-rendered under the mouse is a new node with the same job: no verdict.
+    if (!hit || !st.el.isConnected) return '';
+    if (hit.nodeType !== 1) hit = hit.parentElement;
+    if (!hit || hit.id === HOST_ID || within(st.el, hit) || within(hit, st.el)) return '';
+    const lab = hit.closest?.('label');
+    if (lab && (lab.control === st.el || within(lab, st.el))) return '';
+    if (st.el.labels && [...st.el.labels].some((l) => within(l, hit))) return '';
+    let ctl = hit;
+    for (let e = hit, k = 0; e && e.nodeType === 1 && k < 6; e = e.parentElement || e.parentNode?.host, k++) if (isInteractive(e, roleOf(e))) { ctl = e; break; }
+    const layer = layerOf(hit)?.el;
+    return `${MISSED}${describe(ctl)}${layer && layer !== ctl && !within(layer, st.el) ? `, part of ${describe(layer)},` : ''} instead: it came between the aim and the press, and it took the click.`;
   }
 
   function surfaceOf(el) {
@@ -1422,6 +2729,8 @@
   // Click target + top-level and local (frame) coords for a ref/label/selector or a viewport x/y.
   function aim(t) {
     const el = resolve(t);
+    const shut = el && shutText(el, 'clicked');
+    if (shut) throw new Error(shut);
     // Explicit coordinates win over an opaque surface ref (e.g. clicking x/y on a canvas/SVG
     // while also passing its ref would otherwise click the surface center).
     const onSurface = el && t.x != null && t.y != null && opaqueSurface(el);
@@ -1434,6 +2743,9 @@
       }
     }
     if (el && !onSurface) {
+      // inert: the page has switched this part off (the page behind a dialog). A
+      // user's click never reaches it; a scripted one would act behind the dialog.
+      if (inertOf(el)) throw new Error(`${describe(el)}${lastNote} is inert: the page has switched this part off (usually while a dialog is open), so it cannot be used. Work in the dialog, or close it first.`);
       let r = focusTarget(el);
       let p = clickPoint(el, r);
       if (p.cover) {
@@ -1443,9 +2755,16 @@
         p = clickPoint(el, r);
         fx.cursor(p.x, p.y);
       }
-      const cover = p.cover && p.cover.id !== HOST_ID ? ` (warning: covered by ${describe(p.cover)})` : '';
-      const popup = cover ? popupOf(p.cover) : null;
-      return { el, x: p.x, y: p.y, lx: p.x - r.ox, ly: p.y - r.oy, covered: !!cover, popup: popup ? describe(popup) : '', desc: describe(el) + lastNote + cover, coordinate: false };
+      // Named by the layer it belongs to (the banner, not a paragraph inside it), with the button that closes it.
+      const c = p.cover && p.cover.id !== HOST_ID ? coverOf(p.cover, el) : null;
+      const note = lastNote;
+      const cover = c ? ` (warning: covered by ${describe(c.top)}${c.close ? `; ${describe(c.close)} closes it` : ''})` : '';
+      const popup = c ? popupOf(p.cover) : null;
+      // block: the text of the refusal, when a real click could not reach it.
+      const block = c?.blocks && !popup ? blockedText(el, c, 'clicked') : '';
+      lastNote = note;
+      return { el, x: p.x, y: p.y, lx: p.x - r.ox, ly: p.y - r.oy, covered: !!cover, popup: popup ? describe(popup) : '', block,
+        way: popup && c && (c.close || c.decline) ? ` ${wayOut(c)}` : '', desc: describe(el) + note + cover, coordinate: false };
     }
     if (t.x == null || t.y == null) throw new Error('needs ref, target (visible label), selector, or x/y');
     const x = +t.x, y = +t.y;
@@ -1480,7 +2799,7 @@
     press(deepActive() || document.body, TuffKeys.parse('Escape')[0]);
     await settle(60, 400);
     const b = aim(t);
-    if (b.popup) throw new Error(`${b.desc}: an open list or menu (${b.popup}) covers it and Escape did not close it. Pick an option in it or close it first.`);
+    if (b.popup) throw new Error(`${b.desc}: an open list or menu (${b.popup}) covers it and Escape did not close it. ${b.way ? `Nothing was clicked.${b.way}` : 'Pick an option in it or close it first.'}`);
     return { ...b, desc: `${b.desc} (closed an open list that covered it)` };
   }
 
@@ -1528,7 +2847,7 @@
       if (!surface || surfaceOf(end) !== surface) throw new Error(`Path ${i + 1} must start and end on one opaque canvas/SVG surface; no input was sent.`);
       if (root && root !== surface) throw new Error(`Path ${i + 1} is on a different surface; no input was sent.`);
       root ||= surface;
-      dragged = null;
+      dragged = null; unwire();
       return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, desc: `${from.desc} to ${to.desc}`, surface: true, draggable: !!dragSource(from.el), vectorBefore: vectorState(surface) };
     });
     return paths;
@@ -1579,31 +2898,84 @@
     setTimeout(() => { try { if (host.isConnected && host.getAttribute('target') === '_self') host.setAttribute('target', prev); } catch {} }, 800);
   }
 
-  const isDisabled = (el) => !!(el && (el.disabled || el.getAttribute?.('aria-disabled') === 'true' || el.matches?.(':disabled')));
+  const isDisabled = (el) => !!(el && (el.disabled || el.getAttribute?.('aria-disabled') === 'true' || el.matches?.(':disabled') || (el.tagName?.includes('-') && el.hasAttribute('disabled'))));
+
+  // Where a press puts focus: the nearest thing that can take it (the whole
+  // editor for a spot inside one), or nothing.
+  function pressFocus(target) {
+    for (let e = target; e && e.nodeType === 1; e = e.parentElement || e.parentNode?.host) {
+      if (e.isContentEditable) { while (e.parentElement?.isContentEditable) e = e.parentElement; return e; }
+      if (!e.disabled && (e.tabIndex >= 0 || e.hasAttribute('tabindex'))) return e;
+    }
+    return null;
+  }
+  // A press, as the browser runs it. A cancelled pointerdown stops the mouse
+  // events that would follow; a cancelled pointerdown or mousedown stops the focus
+  // change (how a toolbar button keeps the caret in its editor, and a list option
+  // keeps its input from closing the list on blur). Otherwise focus goes to
+  // whatever under the pointer can take it, and whatever had it loses it.
+  // Returns whether the mouse events are still due.
+  function pressDown(target, x, y, init, detail) {
+    const doc = target.ownerDocument;
+    const focused = () => { let a = doc.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; };
+    const had = focused();
+    const pointer = mouse(target, 'pointerdown', x, y, init);
+    const down = pointer && mouse(target, 'mousedown', x, y, { detail, ...init });
+    // Only if the page's own handlers left focus where it was.
+    if (down && focused() === had) {
+      const f = pressFocus(target);
+      if (f && f !== had) f.focus({ preventScroll: true });
+      // Nothing there takes focus: the field that had it loses it, which is what
+      // commits an edit or closes a list on blur. (Focus held by a frame is left alone.)
+      if ((!f || focused() !== f) && focused() === had && had && had !== doc.body && had !== doc.documentElement && had.tagName !== 'IFRAME' && had.tagName !== 'FRAME') had.blur();
+    }
+    return pointer;
+  }
+  const HOLD_MAX_MS = 3000;
 
   // Synthetic click: the event sequence a mouse makes, dispatched on the element.
+  // button:"right" is always made here, in both modes: a real right-click that
+  // the page does not handle opens the browser's own menu, which nothing here
+  // can see or close. hold: ms between press and release (press-and-hold).
   async function click(t = {}) {
-    const a = await clearPopup(t, aim(t));
-    if (t.x == null && isDisabled(a.el)) throw new Error(`${a.desc} is disabled and cannot be clicked.`);
+    let a = await clearPopup(t, aim(t));
+    // Under a dialog or an overlay: nothing is clicked through it unless asked (force).
+    if (a.block && !t.force) {
+      if (!await uncover(t)) throw new Error(a.block);
+      a = aim(t);
+      if (a.block) throw new Error(a.block);
+    }
+    if (t.x == null && isDisabled(a.el)) a = await enabledAgain(t, a);
     begin();
     let { el } = a;
     if (t.singleTab) keepInTab(el);
     const doc = el.ownerDocument;
     let target = el;
-    const top = doc.elementFromPoint(a.lx, a.ly);
+    // The element a real click at this point would land on: through shadow roots,
+    // where a component's own listener sits on a button the host only wraps.
+    const top = hitDeep(a.x, a.y).el;
     if (top && top !== el && within(el, top)) target = top;
     fx.ripple(a.x, a.y);
-    const n = Math.max(1, Math.min(3, +t.clicks || (t.double ? 2 : 1)));
+    const right = t.button === 'right';
+    const n = right ? 1 : Math.max(1, Math.min(3, +t.clicks || (t.double ? 2 : 1)));
     const mods = MODS(t.modifiers);
+    const hold = Math.max(0, Math.min(+t.hold || 0, HOLD_MAX_MS));
+    const down = right ? { button: 2, buttons: 2, ...mods } : mods;
+    const up = right ? { button: 2, ...mods } : mods;
+    let handled = false;
     for (let i = 0; i < n; i++) {
       mouse(target, 'pointerover', a.lx, a.ly, mods); mouse(target, 'mouseover', a.lx, a.ly, mods);
-      mouse(target, 'pointerdown', a.lx, a.ly, mods); mouse(target, 'mousedown', a.lx, a.ly, { detail: i + 1, ...mods });
-      if (target.focus && doc.activeElement !== target) (target.closest('input,textarea,select,button,a,[tabindex],[contenteditable]') || target).focus({ preventScroll: true });
-      mouse(target, 'pointerup', a.lx, a.ly, mods); mouse(target, 'mouseup', a.lx, a.ly, { detail: i + 1, ...mods });
-      mouse(target, 'click', a.lx, a.ly, { detail: i + 1, ...mods });
+      const mouseDue = pressDown(target, a.lx, a.ly, down, i + 1);
+      // On macOS and Linux the menu opens on the press; a page that shows its own cancels this.
+      if (right) handled = !mouse(target, 'contextmenu', a.lx, a.ly, up);
+      if (hold) await new Promise((r) => setTimeout(r, hold));
+      mouse(target, 'pointerup', a.lx, a.ly, up);
+      if (mouseDue) mouse(target, 'mouseup', a.lx, a.ly, { detail: i + 1, ...up });
+      if (!right) mouse(target, 'click', a.lx, a.ly, { detail: i + 1, ...mods });
     }
     if (n >= 2) mouse(target, 'dblclick', a.lx, a.ly, { detail: 2, ...mods });
-    const text = `Clicked ${a.desc}${a.covered ? ' — sent the click to the element itself' : ''}${selectHint(el)}`;
+    const text = (right ? `Right-clicked ${a.desc}${handled ? '' : ' — the page did not handle it: there is no menu of its own here (the browser\'s own menu is out of reach)'}`
+      : `${hold ? `Pressed and held (${hold} ms)` : 'Clicked'} ${a.desc}${a.covered ? ' — sent the click to the element itself' : ''}${selectHint(el)}`);
     if (t.defer) return text;
     if (a.coordinate && opaqueSurface(el)) {
       const settleMs = await paintSettle(t.settle_ms);
@@ -1613,20 +2985,148 @@
     return t.report ? { text: text + changed, surface: false, settleMs: Math.round(performance.now() - q0), coordinate: !!a.coordinate, x: a.x, y: a.y } : text + changed;
   }
 
+  // A button that is busy right now ("Saving", "Loading…") is waited on for a moment
+  // before a click is refused: Docs' Share dialog turns Done into a disabled
+  // "Saving" for about a second after a change, and a run lost a round on it.
+  const BUSY_LABEL = /\b(?:saving|loading|updating|processing|sending|submitting|uploading|working|please wait)\b|…\W*$/i;
+  const BUSY_ENABLE_MS = 2500;
+  async function untilEnabled(t = {}) {
+    if (t.x != null || t.y != null) return 0;
+    const started = performance.now();
+    let a;
+    try { a = aim(t); } catch { return 0; }
+    if (!isDisabled(a.el) || !BUSY_LABEL.test(a.desc)) return 0;
+    while (performance.now() - started < BUSY_ENABLE_MS) {
+      await new Promise((r) => setTimeout(r, 100));
+      try { a = aim(t); } catch { return 0; }
+      if (!isDisabled(a.el)) return Math.round(performance.now() - started);
+    }
+    return 0;
+  }
+  // The target once it is enabled again, or the refusal.
+  async function enabledAgain(t, a) {
+    const waited = await untilEnabled(t);
+    if (!waited) throw new Error(`${a.desc} is disabled and cannot be clicked.`);
+    const b = aim(t);
+    b.desc += ` (after ${waited} ms: it was busy and disabled)`;
+    return b;
+  }
+
   // Coordinates for trusted (CDP) input; the panel dispatches the real events.
-  function point(t = {}) {
-    const a = aim(t);
-    if (!t.hover && !a.coordinate && isDisabled(a.el)) throw new Error(`${a.desc} is disabled and cannot be clicked.`);
+  async function point(t = {}) {
+    lastMove = null;
+    let a = aim(t);
+    if (!t.hover && !a.coordinate && isDisabled(a.el)) a = await enabledAgain(t, a);
     if (t.singleTab && !t.hover) keepInTab(a.el);
     begin();
     if (!t.hover) fx.ripple(a.x, a.y);
     const r = roleOf(a.el);
     const menuTrigger = !!(r?.startsWith('menuitem') || a.el.hasAttribute('aria-haspopup') || a.el.getAttribute('aria-expanded') === 'false' || /[›▸►▶▾▼]\s*$/.test(nameOf(a.el, r)));
-    return { x: a.x, y: a.y, desc: a.desc + selectHint(a.el), covered: a.covered, popup: a.popup, coordinate: !!a.coordinate, surface: !!opaqueSurface(a.el), menuTrigger };
+    // arm: the panel is about to press here for real, and wants to know where it lands.
+    if (t.arm && !t.hover && !a.covered && !a.popup && !a.coordinate) arm(a.el);
+    return { x: a.x, y: a.y, desc: a.desc + selectHint(a.el), covered: a.covered, popup: a.popup, block: t.force ? '' : a.block || '', way: a.way || '',
+      coordinate: !!a.coordinate, surface: !!opaqueSurface(a.el), menuTrigger,
+      ...(t.hover ? { title: titleTip(a.el) } : {}) };
+  }
+  // The browser's own tooltip (a title attribute) is never in the page, so a
+  // hover cannot find it there: hand its text over with the hover.
+  function titleTip(el) {
+    for (let e = el, k = 0; e && e.nodeType === 1 && k < 3; e = e.parentElement, k++) {
+      const tip = clean(e.getAttribute('title') || '');
+      if (tip) return tip === nameOf(el, roleOf(el)) ? '' : `\nTooltip (title): “${clip(tip, 300)}”`;
+    }
+    return '';
   }
 
   // ── Drag ──
   let dragged = null;
+
+  // What a drag drew. A drag inside an SVG drawing that leaves its start where
+  // it was (a port on a node, a handle) is how diagram editors make a
+  // connection, and the only other evidence is the picture: lines that cross
+  // can't be read back into "which two did I join", and a model that can't
+  // tell clears and redoes correct work (12 rounds in one logged run). So the
+  // drawing's lines are compared before and after, and a new line whose two
+  // ends sit on the drag's two ends is said to join them. Editors often commit
+  // the line a beat after the mouse-up, so that is waited for (DRAWN.cap).
+  const DRAWN = { lines: 'path, line, polyline', cap: 400, quiet: 50, reach: 14, max: 2000 };
+  let wired = null;
+  const unwire = () => { wired?.mo.disconnect(); wired = null; };
+  // A line's geometry: a list drawn again from the app's state (new elements,
+  // same shapes) is then not a set of new lines.
+  const lineKey = (el) => `${el.getAttribute('d') || ''}|${el.getAttribute('points') || ''}|${['x1', 'y1', 'x2', 'y2'].map((k) => el.getAttribute(k) || '').join(',')}|${el.getAttribute('transform') || ''}`;
+  const drawnLines = (root) => [...root.querySelectorAll(DRAWN.lines)].filter((el) => !el.closest('defs, marker, symbol, pattern, clipPath, mask'));
+  function wire(from, to, toEl) {
+    unwire();
+    const root = from.el?.ownerSVGElement;
+    if (!root) return;
+    const lines = drawnLines(root);
+    if (lines.length > DRAWN.max) return;
+    // Where the drag ends: the named destination, or what lies under the drop
+    // point when that is a part of the drawing and not its background.
+    let dest = toEl && within(root, toEl) ? toEl : null;
+    if (!dest) {
+      const area = (e) => { const r = e.getBoundingClientRect(); return r.width * r.height; };
+      const whole = area(root) || 1;
+      for (let e = hitDeep(to.x, to.y).el; e && e !== root && within(root, e); e = e.parentElement) if (area(e) <= whole / 4) dest = e;
+    }
+    const r = rectOf(from.el);
+    const w = { root, el: from.el, x: r.x, y: r.y, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, dest, count: lines.length, keys: new Set(lines.map(lineKey)), kids: false, attrs: false };
+    w.mo = new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'childList') w.kids = true; else w.attrs = true; } });
+    w.mo.observe(root, { subtree: true, childList: true, attributes: true });
+    wired = w;
+  }
+  // The two ends of a line in viewport coordinates.
+  function lineEnds(el, off) {
+    try {
+      const len = el.getTotalLength(), m = el.getScreenCTM();
+      if (!(len > 0) || !m) return null;
+      const at = (d) => { const p = el.getPointAtLength(d); return { x: p.x * m.a + p.y * m.c + m.e + off.ox, y: p.x * m.b + p.y * m.d + m.f + off.oy }; };
+      return [at(0), at(len)];
+    } catch { return null; }
+  }
+  async function drawn() {
+    const w = wired;
+    if (!w) return '';
+    try {
+      if (!w.root.isConnected) return '';
+      const count = () => drawnLines(w.root).length;
+      const r = w.el.isConnected ? rectOf(w.el) : null;
+      const put = !!r && Math.abs(r.x - w.x) <= 3 && Math.abs(r.y - w.y) <= 3;
+      // Wait for a line that is still to come, unless the drag was plainly something
+      // else: the start moved (a node dragged along), or only attributes changed (a pan).
+      if (put && count() === w.count && !(w.attrs && !w.kids)) {
+        await new Promise((res) => {
+          let quietT = 0;
+          const end = () => { clearTimeout(capT); clearTimeout(quietT); obs.disconnect(); res(); };
+          const capT = setTimeout(end, DRAWN.cap);
+          // Lines drawn again from state are removed and re-added: let that finish.
+          const obs = new MutationObserver(() => { if (count() === w.count) return; clearTimeout(quietT); quietT = setTimeout(end, DRAWN.quiet); });
+          obs.observe(w.root, { subtree: true, childList: true });
+        });
+      }
+      const now = drawnLines(w.root), fresh = now.filter((el) => !w.keys.has(lineKey(el)));
+      if (!fresh.length) {
+        if (now.length < w.count) return ` (the drawing lost ${w.count - now.length} line${w.count - now.length === 1 ? '' : 's'})`;
+        w.mo.takeRecords().forEach((m) => { if (m.type === 'childList') w.kids = true; else w.attrs = true; });
+        return put && !w.kids && !w.attrs ? ' (nothing in the drawing changed)' : '';
+      }
+      const off = rectOf(w.root), reach = DRAWN.reach;
+      const box = (el) => { if (!el?.isConnected) return null; const b = rectOf(el); return { x1: b.x - reach, y1: b.y - reach, x2: b.x + b.w + reach, y2: b.y + b.h + reach }; };
+      const fromBox = box(w.el), toBox = box(w.dest);
+      const on = (p, pt, b) => Math.hypot(p.x - pt.x, p.y - pt.y) <= reach || (!!b && p.x >= b.x1 && p.x <= b.x2 && p.y >= b.y1 && p.y <= b.y2);
+      const joins = fresh.some((el) => {
+        const ends = lineEnds(el, off);
+        if (!ends) return false;
+        const [a, b] = ends;
+        return (on(a, w.from, fromBox) && on(b, w.to, toBox)) || (on(b, w.from, fromBox) && on(a, w.to, toBox));
+      });
+      if (joins) return ' (a new line now joins the two)';
+      const gained = now.length - w.count;
+      return gained > 0 ? ` (the drawing gained ${gained} line${gained === 1 ? '' : 's'})` : '';
+    } finally { unwire(); }
+  }
+
   function dragEnds(t = {}) {
     if (!t.ref && !t.target && !t.selector && (t.x == null || t.y == null)) {
       const surfaces = [...document.querySelectorAll('canvas,svg[role="img"]')].filter((e) => visible(e) && viewRect(e));
@@ -1667,6 +3167,7 @@
     const r = rectOf(from.el);
     dragged = { el: from.el, ref: refOf(from.el), x: r.x, y: r.y, parent: from.el.parentElement, index: [...(from.el.parentElement?.children || [])].indexOf(from.el),
       sel: String(from.el.ownerDocument.getSelection() || ''), value: valueNow(from.el), lines: svgLines(from.el) };
+    wire(from, to, toEl);
     begin();
     return { from, to };
   }
@@ -1675,9 +3176,9 @@
   function dragPoints(t) {
     const { from, to } = dragEnds(t);
     const surfaceEl = opaqueSurface(from.el);
-    if (surfaceEl) dragged = null;
+    if (surfaceEl) dragged = null; else unwire();
     return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, desc: `${from.desc} to ${to.desc}`, coordinate: t.x != null || t.to_x != null, surface: !!surfaceEl,
-      draggable: !!dragSource(from.el), vectorBefore: vectorState(surfaceEl) };
+      draggable: !!dragSource(from.el), vectorBefore: vectorState(surfaceEl), drawing: !!wired };
   }
   function listOrder(parent) {
     const items = parent ? [...parent.children].filter(visible) : [];
@@ -1728,6 +3229,7 @@
   async function drag(t) {
     const { from, to } = dragEnds(t);
     const surface = opaqueSurface(from.el);
+    if (!surface || t.deferSurface) unwire();
     const vectorBefore = vectorState(surface);
     const mods = MODS(t.modifiers);
     // Let the ghost cursor land on the grab point before pressing; it then tracks the drag move for move.
@@ -1744,9 +3246,12 @@
     };
     if (src) {
       dt = new DataTransfer();
-      if (src.matches('a[href]')) { dt.setData('text/uri-list', src.href); dt.setData('text/plain', src.href); }
-      else if (src.matches('img')) dt.setData('text/uri-list', src.currentSrc || src.src);
-      else if (!src.draggable) dt.setData('text/plain', String(src.ownerDocument.getSelection()));
+      // What the browser would put there itself. Set from the page's side, or the
+      // page's drop handler reads empty strings (see pageSide).
+      const data = pageSide(dt);
+      if (src.matches('a[href]')) { data.setData('text/uri-list', src.href); data.setData('text/plain', src.href); }
+      else if (src.matches('img')) data.setData('text/uri-list', src.currentSrc || src.src);
+      else if (!src.draggable) data.setData('text/plain', String(src.ownerDocument.getSelection()));
       if (!dragEv(src, 'dragstart', from.lx, from.ly)) dt = null;
     }
     const steps = 12;
@@ -1783,8 +3288,9 @@
     if (surface) {
       dragged = null;
       const settleMs = t.deferSurface ? 0 : await paintSettle(t.settle_ms);
+      const drew = await drawn();
       const vec = t.vectorEvidence !== false ? vectorChange(vectorBefore, vectorState(surface)) : '';
-      const text = `Dragged ${from.desc} to ${to.desc}${how}${vec}`;
+      const text = `Dragged ${from.desc} to ${to.desc}${how}${vec || drew}`;
       return t.report ? { text, surface: true, settleMs } : text;
     }
     const q0 = performance.now(), diff = await finish(100, 900);
@@ -1822,7 +3328,8 @@
       throw new Error(`${describe(el)} is no longer shown on the page, so typing there would go nowhere. read_page again, or aim with target (the field's label).`);
     }
     if (el && tag(el) === 'label' && el.control) el = el.control;
-    if (el && !isField(el)) {
+    if (el && own && inertOf(el)) throw new Error(`${describe(el)} is inert: the page has switched this part off (usually while a dialog is open), so it takes no input.`);
+    if (el && !isField(el) && !ariaSlider(el)) {
       const inner = el.querySelector?.('input:not([type=hidden]),textarea,select,[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"]');
       // A wrapper that calls itself a text box (canvas editors) types at the caret.
       const box = /^(textbox|searchbox|combobox|document|application)$/.test(roleOf(el) || '') || within(el, active);
@@ -1831,12 +3338,25 @@
       // Keys go to whatever element was named (a button, a list, a grid).
       else if (!t.anyElement) throw new Error(`${describe(el)}${lastNote} is not a text field. Pass the field's ref, or its label as target.`);
     }
+    if (el && !t.anyElement && tag(el) === 'input' && NO_TEXT.test(el.type)) {
+      throw new Error(`${describe(el)}${lastNote} is a ${el.type} control, not a text field${el.type === 'checkbox' || el.type === 'radio' ? ': click it to change it' : ''}. Nothing was typed.`);
+    }
     el ||= active;
     if (!el || el === document.body && !el.isContentEditable) throw new Error('Nothing is focused — pass a ref or target, or click into the field first.');
+    // Typing "at the caret" with focus on a button, link or checkbox goes nowhere
+    // (or sets off whatever shortcut the letters are), and used to be reported as typed.
+    if (!own && !t.anyElement && !el.isContentEditable && (NO_TEXT_TAGS.test(el.tagName) || (tag(el) === 'input' && NO_TEXT.test(el.type)) || NO_TEXT_ROLES.test(el.getAttribute('role') || ''))) {
+      throw new Error(`Nothing that takes text has focus: focus is on ${describe(el)}. Pass the field's ref or its label as target, or click into the editor first. Nothing was typed.`);
+    }
     return { el, own };
   }
+  const NO_TEXT = /^(?:checkbox|radio|button|submit|reset|image|file|hidden)$/;
+  const NO_TEXT_TAGS = /^(?:BUTTON|A|SUMMARY)$/;
+  const NO_TEXT_ROLES = /^(?:button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option)$/;
+  // A slider that is only ARIA (role=slider on a thumb): no value to set, it moves by keys.
+  const ariaSlider = (el) => !!el && !isField(el) && el.getAttribute('role') === 'slider';
   const kindOf = (el) => (tag(el) === 'select' ? 'select' : tag(el) === 'input' && VALUE_TYPES.has(el.type) ? 'value'
-    : tag(el) === 'input' || tag(el) === 'textarea' ? 'plain' : 'rich');
+    : tag(el) === 'input' || tag(el) === 'textarea' ? 'plain' : ariaSlider(el) ? 'slider' : 'rich');
   // The kind of field a type call would go to, without touching focus or selection.
   function fieldKind(t) { return kindOf(pickField(t).el); }
 
@@ -1865,10 +3385,12 @@
     }
     return false;
   }
-  // Controls that commit something hard to undo: sending, paying, deleting,
-  // publishing. With "Ask before irreversible actions" on, the panel asks the
-  // user before clicking one. Mirrored in tools.js (RISKY) for menu labels.
-  const COMMITS = /\b(submit|send|pay|pay now|purchase|buy|buy now|place (?:your )?order|check ?out|complete (?:order|purchase|payment)|confirm (?:order|purchase|payment|transfer|deletion)|delete|remove|discard|erase|destroy|empty trash|unsubscribe|cancel (?:subscription|order|account|membership)|close account|publish|post|tweet|reply|share|transfer|withdraw|donate|book now|reserve|sign up|subscribe|move to trash)\b/i;
+  // Controls that commit something hard to undo: paying, sending, deleting.
+  // Settings › Agent › Ask before acting: 'risky' asks before clicking one;
+  // 'all' also before ASK_COMMITS (submit, save, confirm…) and canvas clicks.
+  // Mirror RISKY and COMMITS in safety.js (test/unit.mjs checks they match).
+  const ASK_RISKY = /\b(send|pay|pay now|purchase|buy|buy now|place (?:your )?order|complete (?:order|purchase|payment)|confirm (?:order|purchase|payment|transfer|deletion)|delete|erase|destroy|empty trash|move to trash|cancel (?:subscription|order|account|membership)|close account|publish|post|tweet|reply|transfer|withdraw|donate)\b/i;
+  const ASK_COMMITS = /\b(submit|confirm|continue|proceed|save|approve|merge|archive|accept|agree|authori[sz]e|allow|grant|remove|discard|unsubscribe|check ?out|share|reserve|book(?: now)?|sign up|subscribe|install|apply)\b/i;
   function riskOf(t = {}) {
     // Coordinates aim at whatever is under them, including x/y on a surface ref (as aim() does).
     const pt = t.x != null && t.y != null;
@@ -1876,11 +3398,49 @@
     if (pt && (!el || opaqueSurface(el))) el = hitDeep(+t.x, +t.y)?.el || null;
     const ctl = el?.closest?.('button,[role=button],input[type=submit],input[type=button],[role=menuitem],[role=menuitemcheckbox],[role=option],a[href]') || el;
     if (!ctl) return null;
+    // A point on a canvas or drawing surface has no label to judge: 'all' asks once per site.
+    if (t.mode === 'all' && pt && (tag(ctl) === 'canvas' || opaqueSurface(ctl))) return { what: describe(ctl), canvas: true };
     const role = roleOf(ctl) || tag(ctl);
     if (!/^(button|menuitem|menuitemcheckbox|option|link|input|a)$/.test(role) && !(tag(ctl) === 'input' && /submit|button/.test(ctl.type))) return null;
     const name = clean(nameOf(ctl, roleOf(ctl)) || ctl.value || ctl.innerText || '').slice(0, 80);
-    if (!name || !COMMITS.test(name)) return null;
+    if (!name || !(ASK_RISKY.test(name) || (t.mode === 'all' && ASK_COMMITS.test(name)))) return null;
     return { what: describe(ctl), name };
+  }
+
+  // What Enter in this field would commit, for the approval gate: a chat
+  // composer sends; a form field submits the form (its submit control's label
+  // says what that does). null for search boxes, multi-line text and loose fields.
+  function enterTarget(el) {
+    if (!el || el.nodeType !== 1) return null;
+    if (el.isContentEditable || tag(el) === 'textarea') return isComposer(el) ? { name: 'Send', what: `${describe(el)} (Enter sends)`, composer: true } : null;
+    if (tag(el) !== 'input' || /^(?:search|checkbox|radio|file|button|submit|reset|range|color|image|hidden)$/i.test(el.type || '')) return null;
+    const form = el.form;
+    if (!form || form.getAttribute('role') === 'search' || el.closest('[role=search]') || /^(?:q|query|search|s|keywords?)$/i.test(el.name || '')) return null;
+    const btn = form.querySelector('button[type=submit],button:not([type]),input[type=submit],input[type=image]');
+    const name = btn ? clean(nameOf(btn, roleOf(btn)) || btn.value || btn.innerText || '').slice(0, 60) : '';
+    return { name, what: `${describe(el)} (Enter submits${name ? ` “${name}”` : ' its form'})` };
+  }
+  function enterRisk(t = {}) {
+    let el = null;
+    try { el = t.ref != null || t.target != null ? resolve(t) : deepActive(); } catch { return null; }
+    return enterTarget(el);
+  }
+  // Fields whose value is a secret: a card number or security code, a one-time
+  // code, a password. Typing into one waits for the user's approval.
+  function secretKind(el) {
+    if (!el || tag(el) !== 'input') return null;
+    const ac = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+    const ids = `${el.name || ''} ${el.id || ''}`;
+    if (ac.some((x) => /^cc-(?:number|csc|exp)/.test(x)) || /(?:^|[^a-z])(?:card.?number|cc.?num(?:ber)?|cvv|cvc)(?:[^a-z]|$)/i.test(ids)) return 'card';
+    if (ac.includes('one-time-code') || /(?:^|[^a-z])(?:otp|one.?time.?code|totp)(?:[^a-z]|$)/i.test(ids)) return 'code';
+    if (el.type === 'password' || ac.includes('current-password') || ac.includes('new-password')) return 'password';
+    return null;
+  }
+  // The field a type call would go to: is it secret, and what would Enter do there?
+  function fieldRisk(t = {}) {
+    let el;
+    try { el = pickField(t).el; } catch { return null; }
+    return { secret: secretKind(el), what: describe(el), enter: enterTarget(el) };
   }
 
   // Whether the caret really sits in this editor (some only take focus from a click).
@@ -1898,14 +3458,49 @@
   function prepField(t) {
     const { el, own } = pickField(t);
     const desc = (own ? describe(el) : 'the focused element') + lastNote;
+    const kind = kindOf(el);
+    if (!t.anyElement) {
+      const shut = shutText(el, 'typed');
+      if (shut) throw new Error(shut);
+      // Setting a value from script would get past both of these; a person cannot.
+      if (isDisabled(el)) throw new Error(`${desc} is disabled, so it cannot be typed into. Nothing was typed.`);
+      if (kind !== 'rich' && kind !== 'select' && (el.readOnly || el.getAttribute('aria-readonly') === 'true')) {
+        throw new Error(`${desc} is read-only: it cannot be typed into. If it opens a picker (a calendar, a list), click it and choose there; a custom dropdown takes select_option. Nothing was typed.`);
+      }
+    }
+    let was = null, typed = false;
     if (own) {
       const r = focusTarget(el);
       fx.ripple(r.cx, r.cy);
+      was = deepActive();
+      typed = !t.anyElement && (kind === 'plain' || kind === 'rich');
+      // A dialog or overlay on top of a field that doesn't have the caret: keys
+      // would go to whatever holds the focus there, so nothing is typed.
+      if (typed && !t.force && was !== el && !within(el, was)) {
+        const p = clickPoint(el, r);
+        const c = p.cover && p.cover.id !== HOST_ID && !popupOf(p.cover) ? coverOf(p.cover, el) : null;
+        if (c?.blocks) throw new Error(blockedText(el, c, 'typed'));
+      }
+    }
+    // Watching starts before focus moves: what leaving the last field set off (its
+    // validation message, a list closing, a value it dropped) belongs to this report.
+    begin();
+    if (own) {
       if (deepActive() !== el) el.focus({ preventScroll: true });
+      // The focus did not move at all (the field is disabled, or the page is
+      // inert behind a modal): typing would land in the element that kept it.
+      const now = deepActive();
+      if (typed && now !== el && now === was && !within(el, now) && !within(now, el)) {
+        const held = now && now !== document.body && now !== document.documentElement ? `; the focus stayed on ${describe(now)}` : '';
+        throw new Error(`${desc} could not take the focus (it is disabled, or something open in front of it holds the focus${held}), so nothing was typed. Clear what is in front of it, or enable the field, then type again.`);
+      }
+      // A field that would not take focus must not be typed "into": the keys would
+      // land on whatever still has it.
+      if (!t.anyElement && kind !== 'rich' && kind !== 'slider' && deepActive() !== el) {
+        throw new Error(`${desc} did not take focus (it is hidden, switched off or behind a dialog), so nothing was typed.`);
+      }
     }
     lastField = el;
-    begin();
-    const kind = kindOf(el);
     let cleared = false;
     // Typing replaces a field's text unless told otherwise; only rich editors
     // without a named field (Docs at the caret) insert where the cursor is.
@@ -1929,7 +3524,29 @@
       el.type === 'search' || /listbox|menu|dialog|grid|tree/.test(el.getAttribute('aria-haspopup') || '');
     const rich = kind === 'rich';
     return { el, cleared, kind, plain: kind === 'plain', replace: clear, suggest: !!suggest, ref: refOf(el), password: el.type === 'password', desc, own,
+      step: kind === 'plain' && entersStep(),
       ...(rich ? { focused: editorFocused(), composer: isComposer(el) } : {}) };
+  }
+  // What the browser itself has put out of reach: content under [inert], and
+  // everything outside an open modal <dialog>. A click dispatched from script
+  // still gets through to such an element, which no person could do.
+  // The refusal for a control behind a modal <dialog> or in an inert part of the
+  // page: with the dialog's way out (its close button, Escape) where obstacles'
+  // cover report can name one, else blocker's plain sentence.
+  function shutText(el, did) {
+    const shut = blocker(el);
+    if (!shut) return '';
+    const d = [...el.ownerDocument.querySelectorAll('dialog[open]')].find((x) => x.matches(':modal') && !within(x, el));
+    const c = d ? coverOf(d, el) : null;
+    return c?.top ? blockedText(el, c, did) : `${describe(el)}${lastNote} ${shut}${did === 'typed' ? ' Nothing was typed.' : ''}`;
+  }
+  function blocker(el) {
+    if (!el?.closest || el.closest('dialog:modal')) return '';
+    const doc = el.ownerDocument;
+    for (const d of doc.querySelectorAll('dialog[open]')) {
+      if (d.matches(':modal') && !within(d, el)) return `is behind the open dialog ${describe(d)} and cannot be used until that is closed: act inside the dialog, or close it first.`;
+    }
+    return el.closest('[inert]') ? 'is in a part of the page that is switched off right now (inert), usually behind an open dialog or panel: deal with that first.' : '';
   }
   // What a rich editor shows after typing, to check the text landed.
   function editorText() {
@@ -1979,49 +3596,207 @@
       const fmt = { date: 'YYYY-MM-DD', time: 'HH:MM', 'datetime-local': 'YYYY-MM-DDTHH:MM', month: 'YYYY-MM', week: 'YYYY-W##', color: '#rrggbb' }[el.type];
       throw new Error(`The ${el.type} input rejected "${value}"${fmt ? ` (format: ${fmt})` : ''}${el.min || el.max ? `, allowed ${el.min || '…'} to ${el.max || '…'}` : ''}.`);
     }
-    return `Set ${describe(el)} to "${el.value}"`;
+    return `Set ${describe(el)} to "${el.value}"` + invalidText(el);
+  }
+  // The value went in, but the browser's own check fails it (below min, above
+  // max, off the step, not an email): the form will not accept it as it is.
+  const invalidText = (el) => { const why = invalidNote(el); return why ? ` — the value is in, but the browser marks it invalid: ${why}` : ''; };
+
+  // An ARIA slider moves by keys: Home and End for its ends, PageUp/PageDown in
+  // large steps where it has them, arrows one step at a time. The step is not
+  // in the markup, so each press is measured against aria-valuenow. Synthetic
+  // key events in both modes: a thumb's key handler is page script either way.
+  const SLIDER_KEYS = 500;
+  const nextTask = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
+  async function setSlider({ value } = {}) {
+    const el = lastField;
+    if (!ariaSlider(el)) throw new Error('No slider prepared');
+    const num = (a) => parseFloat(el.getAttribute(a));
+    const now = () => num('aria-valuenow');
+    const want = parseFloat(String(value).replace(/,(?=\d{3}\b)/g, '').replace(/[^\d.+-]/g, ''));
+    const min = num('aria-valuemin'), max = num('aria-valuemax');
+    const range = Number.isFinite(min) && Number.isFinite(max) ? ` (${min} to ${max})` : '';
+    if (!Number.isFinite(want)) throw new Error(`${describe(el)} is a slider: type the number to set it to${range}. Nothing was changed.`);
+    if ((Number.isFinite(min) && want < min) || (Number.isFinite(max) && want > max)) throw new Error(`${describe(el)} goes from ${min} to ${max}; ${want} is outside that. Nothing was changed.`);
+    const start = now();
+    if (!Number.isFinite(start)) throw new Error(`${describe(el)} does not say its value (no aria-valuenow), so it cannot be set by number. Drag it (drag with to_dx) or use arrow keys.`);
+    if (deepActive() !== el) el.focus?.({ preventScroll: true });
+    let cur = start, n = 0;
+    // The frameworks behind these thumbs may write aria-valuenow a beat after the key.
+    const key = async (name) => { n++; press(el, TuffKeys.parse(name)[0]); await nextTask(); return now(); };
+    if (cur !== want && want === min) cur = await key('Home');
+    else if (cur !== want && want === max) cur = await key('End');
+    // Large steps while they stay short of the target; one that overshoots is taken back.
+    while (cur !== want && n < SLIDER_KEYS) {
+      const before = cur, k = want > cur ? 'PageUp' : 'PageDown';
+      const next = await key(k);
+      if (next === before) break;
+      if ((want - before) * (want - next) < 0 || Math.abs(want - next) > Math.abs(want - before)) { cur = await key(k === 'PageUp' ? 'PageDown' : 'PageUp'); break; }
+      cur = next;
+    }
+    let flip = false, flipped = false;
+    while (cur !== want && n < SLIDER_KEYS) {
+      const before = cur;
+      const k = (want > cur) !== flip ? 'ArrowRight' : 'ArrowLeft';
+      const next = await key(k);
+      if (next === before) break;
+      // A right-to-left slider: the arrows run the other way.
+      if (Math.abs(want - next) > Math.abs(want - before) && !flipped) { flip = flipped = true; cur = next; continue; }
+      // Stepped over it: the number is not one of this slider's stops. Keep the nearer one.
+      if ((want - before) * (want - next) < 0) { cur = Math.abs(before - want) < Math.abs(next - want) ? await key(k === 'ArrowRight' ? 'ArrowLeft' : 'ArrowRight') : next; break; }
+      cur = next;
+    }
+    if (cur === want) return `Set ${describe(el)} to ${el.getAttribute('aria-valuetext') || cur}`;
+    if (cur === start) throw new Error(`${describe(el)} did not move with the keyboard (still ${cur}). Drag it instead: drag with its ref and to_dx.`);
+    throw new Error(`${describe(el)} would not go to ${want}: it is now at ${cur} (was ${start}). Its steps, or another thumb, allow nothing closer${range}.`);
   }
   // After typing: does the field hold what was typed (units, rounding and masks
   // allowed)? Fields that re-select or reformat as you type, and scripts that eat
   // input, leave something else ("72" → "2", "230" → "5230 px").
+  // moved: focus is no longer in the field (it passed the text on), so nothing
+  // more may be typed "into it". spread: a row of short boxes (a one-time code,
+  // a date in three parts) holds the text between them. consumed: the page took
+  // the first part as it was typed (a tag made at each comma) and the field
+  // holds the rest. limit: the field's maxlength, when the text is longer.
   function fieldState(expect, replace = true) {
     const el = lastField;
     if (!el || !('value' in el) || tag(el) === 'select') return { ok: true };
     const v = el.value;
     if (el.type === 'password') return { ok: replace ? v.length === expect.length : v.length >= expect.length, shown: `${v.length} characters` };
-    return { ok: TuffKeys.sameValue(v, expect, replace), shown: clip(v, 80) };
+    const noted = (st) => ({ ...st, moved: deepActive() !== el, note: typeNote({ ...st, invalid: invalidNote(el) }) });
+    if (TuffKeys.sameValue(v, expect, replace)) return noted({ ok: true, shown: clip(v, 80) });
+    const boxes = replace ? segments(el) : [];
+    if (boxes.length > 1) {
+      const joined = boxes.map((b) => b.value).join('');
+      if (TuffKeys.sameValue(joined, expect, true) || joined === expect.replace(/[\s/.:-]/g, '')) return noted({ ok: true, spread: boxes.length, shown: clip(joined, 80) });
+    }
+    const rest = v.trim();
+    if (replace && rest.length < expect.trim().length && expect.trim().endsWith(rest) && grewDuring()) return noted({ ok: true, consumed: true, shown: clip(v, 80) });
+    return noted({ ok: false, shown: clip(v, 80), limit: el.maxLength > 0 && expect.length > el.maxLength ? el.maxLength : 0 });
+  }
+  // The row of short boxes a field belongs to, from that field on: several text
+  // inputs with a maxlength under one near ancestor (one-time codes, card
+  // numbers and dates split into parts). Typing moves through them.
+  function segments(el) {
+    if (tag(el) !== 'input' || !(el.maxLength > 0)) return [];
+    for (let p = el.parentElement, k = 0; p && k < 3; p = p.parentElement, k++) {
+      const all = [...p.querySelectorAll('input')].filter((i) => i.maxLength > 0 && i.maxLength <= 8 && !NO_TEXT.test(i.type) && visible(i));
+      if (all.length > 12) return [];
+      if (all.length > 1 && all.includes(el)) return all.slice(all.indexOf(el));
+    }
+    return [];
+  }
+  // Did the page add anything while the text went in (a chip, a tag)?
+  function grewDuring() {
+    if (!mo || !added) return false;
+    record(mo.takeRecords());
+    for (const n of added) if (n.nodeType === 1 && n.isConnected && n.id !== HOST_ID && shown(n)) return true;
+    return false;
   }
   const typeFailed = (text, desc, st) => new Error(`Typed "${clip(text, 60)}" into ${desc}, but the field shows "${st.shown}". ` +
+    (st.limit ? `It takes at most ${st.limit} characters. ` : '') +
     'The page changed or rejected the input. Read the field, then type the whole value again (or use the app\'s own control for it).');
+  // What to add to "Typed …" when the text is in but not simply sitting in the field.
+  const typeNote = (st) => (st?.spread ? ` (spread over ${st.spread} boxes: "${st.shown}")` : st?.consumed ? ` (the page took the first part as it was typed; the field now holds "${st.shown}")` : '') +
+    (st?.invalid ? ` — the value is in, but the browser marks it invalid: ${st.invalid}` : '');
+
+  // What a keystroke does before the browser edits anything: fire beforeinput.
+  // execCommand skips that event, and editors that keep their own model (Lexical,
+  // Slate) take their text from it and put back any DOM change they did not
+  // make. true = the editor cancelled it, so it did the edit itself.
+  const offered = (el, inputType, data = null) => !el.dispatchEvent(new InputEvent('beforeinput', { inputType, data, bubbles: true, cancelable: true, composed: true }));
+  const words = (v) => String(v).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  // Fields that suggest as you type get a quiet spell longer than the usual
+  // debounce (300 ms) before "nothing came" is believed.
+  const SUGGEST_QUIET_MS = 350, SUGGEST_CAP_MS = 1500;
+
+  // prepField, once a cover that is on its way out (a closing dialog) has gone.
+  const COVERED = /is covered by [\s\S]*so nothing was typed\./;
+  async function fieldWhenClear(t) {
+    try { return prepField(t); }
+    catch (e) {
+      if (!COVERED.test(e.message) || !await uncover(t)) throw e;
+      return prepField(t);
+    }
+  }
 
   async function type(t = {}) {
     const text = String(t.text ?? '');
-    const { el, cleared, desc, kind, replace } = prepField(t);
+    const { el, cleared, desc, kind, replace, suggest, own, composer } = await fieldWhenClear(t);
     const doc = el.ownerDocument;
     if (kind === 'select') return selectOption({ ref: refOf(el), value: text });
     if (kind === 'value') return setValue({ value: text }) + await finish();
+    if (kind === 'slider') return await setSlider({ value: text }) + await finish();
     const isInput = kind === 'plain';
     if (isInput && replace) await reselect();
     const before = isInput ? el.value : el.innerText;
-    let ok = false;
-    if (text) ok = doc.execCommand('insertText', false, text);
-    else if (cleared) ok = doc.execCommand('delete');
+    let ok = false, note = '';
     if (isInput) {
-      const expect = replace ? text : before + text;
-      if (!ok || !TuffKeys.sameValue(el.value, expect, true)) {
-        setNative(el, expect);
-        el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }));
+      // A person cannot type past maxlength; text set from script can.
+      const room = el.maxLength > 0 ? Math.max(0, el.maxLength - (replace ? 0 : before.length)) : Infinity;
+      const boxes = replace && text.length > room ? segments(el) : [];
+      if (boxes.length > 1) {
+        // A row of short boxes passes focus on as each one fills: the characters
+        // go in one at a time, each to whichever box has focus by then.
+        for (const ch of text) { press(deepActive() || el, TuffKeys.parse(ch === ' ' ? 'Space' : ch)[0] || { key: ch, keyCode: 0, code: '' }); await nextTask(); }
+      } else {
+        const put = text.slice(0, room);
+        if (put) ok = doc.execCommand('insertText', false, put);
+        else if (cleared && !text) ok = doc.execCommand('delete');
+        const landed = replace ? put : before + put;
+        if (!ok || !TuffKeys.sameValue(el.value, landed, true)) {
+          setNative(el, landed);
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: put }));
+        }
       }
       el.dispatchEvent(new Event('change', { bubbles: true }));
       const st = fieldState(text, replace);
       if (!st.ok) throw typeFailed(text, desc, st);
-    } else if (!ok && el.isContentEditable) {
-      if (cleared) el.textContent = text; else el.textContent += text;
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }));
+      note = st.note;
+    } else {
+      // prepField left everything selected when the text is to be replaced; give
+      // the editor's own selection tracking a beat to see that.
+      await nextTask();
+      const lines = text.split('\n');
+      const edit = (inputType, data, cmd) => offered(el, inputType, data) || doc.execCommand(cmd, false, data);
+      if (cleared && replace && !text) ok = edit('deleteContentBackward', null, 'delete');
+      lines.forEach((ln, i) => {
+        if (i) ok = edit(composer ? 'insertLineBreak' : 'insertParagraph', null, composer ? 'insertLineBreak' : 'insertParagraph') || ok;
+        if (ln) ok = edit('insertText', ln, 'insertText') || ok;
+      });
+      if (!ok && text && el.isContentEditable) {
+        if (cleared) el.textContent = text; else el.textContent += text;
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }));
+      }
+      // A named editor should now show the last line typed (it may restyle the
+      // text, so only the words are compared). Without trusted input there is no
+      // second way in, so say so instead of reporting it typed.
+      const last = own && el.isContentEditable ? words(lines.filter(Boolean).at(-1) || '') : '';
+      if (last) {
+        await nextTask();
+        const shownNow = words(editorText());
+        if (!shownNow.includes(last)) throw new Error(`Typed "${clip(text, 60)}" into ${desc}, but the editor does not show it (it shows “${clip(shownNow, 80)}”). It did not take the text; try paste, or click into it and type without a ref.`);
+      }
     }
     let tail = '';
     if (t.submit) { press(deepActive() || el, TuffKeys.parse('Enter')[0]); tail = ' and pressed Enter'; }
-    return `Typed "${clip(text, 60)}" into ${desc}${tail}` + await finish(60, t.submit ? 700 : 400);
+    const wait = suggest && !t.submit;
+    return `Typed "${clip(text, 60)}" into ${desc}${tail}${note}` + await finish(wait ? SUGGEST_QUIET_MS : 60, wait ? SUGGEST_CAP_MS : t.submit ? 700 : 400);
+  }
+
+  // A paste event carrying what fill(dt) puts into a DataTransfer. Chrome takes the
+  // DataTransfer in the constructor. Gecko ignores it there (its init takes only
+  // `data` and `dataType`, one string) and gives the event an empty one of its
+  // own, which is filled instead. null when the data can't be put on the event:
+  // a page handler would then read an empty clipboard and still call it handled.
+  function pasteEvent(fill) {
+    const dt = new DataTransfer();
+    fill(dt);
+    const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true, composed: true });
+    const own = ev.clipboardData;
+    if (own === dt) return ev;
+    try { fill(pageSide(own)); } catch { return null; }
+    return own?.types?.length ? ev : null;
   }
 
   // Paste text/HTML at the caret as a ClipboardEvent, the way editors (Docs,
@@ -2031,10 +3806,11 @@
     const { el, desc } = prepField({ ref: t.ref, target: t.target, near: t.near, nth: t.nth, selector: t.selector, clear: false });
     const target = deepActive() || el;
     const doc = target.ownerDocument;
-    const dt = new DataTransfer();
-    if (t.html) dt.setData('text/html', t.html);
-    dt.setData('text/plain', t.text || '');
-    const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true, composed: true });
+    const ev = pasteEvent((dt) => {
+      if (t.html) dt.setData('text/html', t.html);
+      dt.setData('text/plain', t.text || '');
+    });
+    if (!ev) return { unhandled: true, desc };
     if (target.dispatchEvent(ev)) {
       const isInput = tag(target) === 'input' || tag(target) === 'textarea';
       if (isInput) {
@@ -2050,8 +3826,79 @@
     return { text: `Pasted ${t.html ? 'formatted ' : ''}text (${(t.text || '').length} chars) into ${desc}` + await finish(80, 900) };
   }
 
+  // Synthetic image paste via ClipboardEvent + DataTransfer File.
+  async function pasteImage(t = {}) {
+    const { el, desc } = prepField({ ref: t.ref, target: t.target, near: t.near, nth: t.nth, selector: t.selector, clear: false });
+    const target = deepActive() || el;
+    const dataUrl = String(t.dataUrl || '');
+    const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+    if (!m) throw new Error('pasteImage requires a base64 image data URL.');
+    const mime = m[1] || 'image/png';
+    const bin = atob(m[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const file = new File([bytes], 'clipboard.png', { type: mime });
+    const ev = pasteEvent((dt) => { dt.items.add(file); });
+    const notHandled = !ev || target.dispatchEvent(ev);
+    if (notHandled) return { unhandled: true, desc };
+    return { text: `Pasted image (${bytes.length} bytes) into ${desc}` + await finish(100, 900) };
+  }
+
+  // Copy text from current selection or element, or capture a canvas/image element.
+  function clipboardCopy(t = {}) {
+    const hasTarget = ['ref', 'target', 'selector'].some((k) => t[k] != null);
+    if (!hasTarget) {
+      if (t.kind === 'image') throw new Error('clipboard copy with kind:"image" needs ref, target, or selector (or use screenshot with to_clipboard:true).');
+      const sel = String(window.getSelection?.()?.toString() || '');
+      if (!sel) {
+        const a = deepActive();
+        if (a && (tag(a) === 'input' || tag(a) === 'textarea') && a.selectionStart !== a.selectionEnd) {
+          const slice = a.value.slice(a.selectionStart, a.selectionEnd);
+          if (slice) return { kind: 'text', text: slice, source: 'selection' };
+        }
+        throw new Error('No text is currently selected. Select text first, or pass ref/target/selector to copy an element.');
+      }
+      return { kind: 'text', text: sel, source: 'selection' };
+    }
+    const el = resolve(t);
+    if (!el) throw new Error('Could not find element to copy.');
+    const isCanvas = tag(el) === 'canvas';
+    const isImg = tag(el) === 'img' || tag(el) === 'svg';
+    if (t.kind === 'image' || isCanvas || (isImg && t.kind !== 'text')) {
+      if (isCanvas) {
+        try {
+          const dataUrl = el.toDataURL('image/png');
+          return { kind: 'image', dataUrl, width: el.width, height: el.height, source: describe(el) };
+        } catch {
+          // Tainted canvas: fall back to clean viewport crop of its rect.
+          const r = focusTarget(el);
+          return { kind: 'crop', rect: { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.w.toFixed(2), h: +r.h.toFixed(2) }, source: describe(el) };
+        }
+      }
+      const r = focusTarget(el);
+      return { kind: 'crop', rect: { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.w.toFixed(2), h: +r.h.toFixed(2) }, source: describe(el) };
+    }
+    const txt = (tag(el) === 'input' || tag(el) === 'textarea') ? el.value : (el.innerText || el.textContent || '');
+    const cleaned = String(txt).trim();
+    if (!cleaned) throw new Error(`${describe(el)} has no text to copy.`);
+    return { kind: 'text', text: cleaned, source: describe(el) };
+  }
+
   // ── Menus: find a visible item by its label, preferring open popups ──
   const MENU_ROLES = new Set(['menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'tab', 'treeitem', 'button', 'link', 'combobox', 'listbox']);
+  // Strip trailing keyboard shortcuts (⌘C, Ctrl+Shift+V, Alt+F4, ⇧⌘Z, F2) and
+  // common menu badges ("New", "Beta", "Pro", numeric counters) when matching.
+  const MENU_SHORTCUT_RE = /(?:\s+(?:(?:Ctrl|Control|Cmd|Command|Meta|Alt|Option|Shift)\+)+(?:[A-Za-z0-9]|F\d{1,2}|Enter|Esc|Escape|Tab|Space|Backspace|Delete|Up|Down|Left|Right)|\s+[⌘⌃⌥⇧]+(?:[A-Za-z0-9]|F\d{1,2}|[↩↵⇥⌫⌦↑↓←→])|\s+(?:F\d{1,2}|Esc|Tab|Del|Backspace))$/i;
+  const MENU_BADGE_RE = /\s+(?:New|Beta|Pro|Preview|Alpha|Labs)$/i;
+  function stripMenuSuffix(raw) {
+    let s = String(raw || '').trim();
+    for (let i = 0; i < 3; i++) {
+      const next = s.replace(MENU_SHORTCUT_RE, '').replace(MENU_BADGE_RE, '').trim();
+      if (!next || next === s) break;
+      s = next;
+    }
+    return s;
+  }
   // offscreen: also items scrolled out of view inside a long menu (they get scrolled in).
   // strict (the menu tool, a named pick): an exact label first; a partial one
   // only if it is the only item that contains the words and changes nothing
@@ -2069,12 +3916,15 @@
       if ((!role || !ok.has(role)) && !pointerItem) continue;
       if (!visible(el) || (!offscreen && !viewRect(el))) continue;
       const raw = nameOf(el, role);
-      const name = norm(raw);
+      const stripped = stripMenuSuffix(raw);
+      const tooltip = clean(el.getAttribute('data-tooltip') || '');
+      const name = norm(stripped || raw);
       const popup = !!el.closest('[role=menu],[role=listbox],[role=dialog],[role=tree]');
       if (popup && name && popupNames.length < 40 && !popupNames.includes(raw)) popupNames.push(raw);
-      if (!name) continue;
-      const exact = labelKey(raw) === want;
-      let s = exact ? 100 : name.startsWith(want) ? 60 : name.includes(want) ? 30 : words.every((w) => name.includes(w)) ? 15 : 0;
+      if (!name && !tooltip) continue;
+      const exact = labelKey(raw) === want || (stripped && labelKey(stripped) === want) || (tooltip && labelKey(tooltip) === want);
+      const hay = name || norm(tooltip);
+      let s = exact ? 100 : hay.startsWith(want) ? 60 : hay.includes(want) ? 30 : words.every((w) => hay.includes(w)) ? 15 : 0;
       if (!s) continue;
       if (role?.startsWith('menuitem') || role === 'option') s += 10;
       if (popup) s += 5;
@@ -2123,22 +3973,73 @@
     const proceed = target.dispatchEvent(new KeyboardEvent('keydown', init));
     if (proceed && (k.key.length === 1 || k.key === 'Enter') && !k.ctrl && !k.meta) target.dispatchEvent(new KeyboardEvent('keypress', { ...init, charCode: k.key === 'Enter' ? 13 : k.key.charCodeAt(0) }));
     if (proceed && !k.ctrl && !k.meta && !k.alt) {
-      const editable = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
+      const doc = target.ownerDocument;
+      const type = target.tagName === 'INPUT' ? (target.type || 'text').toLowerCase() : '';
+      // Inputs that hold text; a checkbox, radio, button or slider is an INPUT too, and takes none.
+      const textual = (target.tagName === 'INPUT' && !NO_TEXT.test(type) && type !== 'range' && type !== 'color') || target.tagName === 'TEXTAREA';
+      const editable = textual || target.isContentEditable;
+      // In an editor the key is offered as beforeinput first, as a real one is.
+      const ce = target.isContentEditable;
       if (k.key === 'Enter' && target.tagName === 'INPUT' && target.form) target.form.requestSubmit();
-      else if (k.key === 'Enter' && (target.tagName === 'TEXTAREA' || target.isContentEditable)) target.ownerDocument.execCommand(target.isContentEditable ? 'insertParagraph' : 'insertText', false, '\n');
-      else if (k.key.length === 1 && editable) target.ownerDocument.execCommand('insertText', false, k.key);
-      else if (k.key === 'Backspace' && editable) target.ownerDocument.execCommand('delete');
-      else if (k.key === 'Delete' && editable) target.ownerDocument.execCommand('forwardDelete');
+      else if (k.key === 'Enter' && ce) { const how = k.shift ? 'insertLineBreak' : 'insertParagraph'; if (!offered(target, how)) doc.execCommand(how); }
+      else if (k.key === 'Enter' && target.tagName === 'TEXTAREA') doc.execCommand('insertText', false, '\n');
+      else if (k.key.length === 1 && editable) { if (!ce || !offered(target, 'insertText', k.key)) doc.execCommand('insertText', false, k.key); }
+      else if (k.key === 'Backspace' && editable) { if (!ce || !offered(target, 'deleteContentBackward')) doc.execCommand('delete'); }
+      else if (k.key === 'Delete' && editable) { if (!ce || !offered(target, 'deleteContentForward')) doc.execCommand('forwardDelete'); }
       else if (k.key === 'Tab') {
-        const list = focusables(target.ownerDocument);
+        const list = focusables(doc);
         const i = list.indexOf(target);
         list[(i + (k.shift ? -1 : 1) + list.length) % list.length]?.focus();
-      } else if (k.key === 'Enter' && (target.tagName === 'A' || target.tagName === 'BUTTON')) target.click();
+      } else if (k.key === 'Enter' && (target.tagName === 'A' || target.tagName === 'BUTTON' || target.tagName === 'SUMMARY')) target.click();
+      else keyDefault(target, k, type);
     }
     if (proceed && (k.ctrl || k.meta) && k.key.toLowerCase() === 'a' && (target.select || target.isContentEditable)) {
       target.select ? target.select() : target.ownerDocument.execCommand('selectAll');
     }
     target.dispatchEvent(new KeyboardEvent('keyup', init));
+  }
+
+  // What the browser does with a key on its own controls, which a key event
+  // made in script does not set off: Space presses a button or flips a checkbox,
+  // arrows step a number or range input, move through a radio group and a
+  // <select>, Escape closes the open modal <dialog> or popover.
+  function keyDefault(target, k, type) {
+    const doc = target.ownerDocument;
+    const fire = (el) => { el.dispatchEvent(new Event('input', { bubbles: true, composed: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+    const arrow = /^Arrow(Up|Down|Left|Right)$/.exec(k.key)?.[1];
+    const fwd = arrow === 'Up' || arrow === 'Right';
+    if (k.key === ' ') {
+      if (target.tagName === 'BUTTON' || target.tagName === 'SUMMARY' || /^(?:checkbox|radio|button|submit|reset)$/.test(type)) target.click();
+    } else if (k.key === 'Escape') {
+      const dlg = [...doc.querySelectorAll('dialog[open]')].filter((d) => d.matches(':modal')).at(-1);
+      if (dlg) { if (dlg.dispatchEvent(new Event('cancel', { cancelable: true }))) dlg.close(); return; }
+      let pop = null;
+      try { pop = [...doc.querySelectorAll('[popover]:popover-open')].filter((p) => (p.getAttribute('popover') || 'auto') !== 'manual').at(-1); } catch {}
+      pop?.hidePopover();
+    } else if (target.disabled || target.readOnly) {
+      // nothing more happens on a control that is switched off
+    } else if (type === 'number' && (arrow === 'Up' || arrow === 'Down')) {
+      const v = target.value;
+      try { arrow === 'Up' ? target.stepUp() : target.stepDown(); } catch {}
+      if (target.value !== v) fire(target);
+    } else if (type === 'range' && (arrow || /^(?:Home|End|PageUp|PageDown)$/.test(k.key))) {
+      const v = target.value, big = Math.max(1, Math.round(((+target.max || 100) - (+target.min || 0)) / 10 / (+target.step || 1)));
+      try {
+        if (k.key === 'Home') setNative(target, target.min || 0); else if (k.key === 'End') setNative(target, target.max || 100);
+        else if (k.key === 'PageUp') target.stepUp(big); else if (k.key === 'PageDown') target.stepDown(big);
+        else fwd ? target.stepUp() : target.stepDown();
+      } catch {}
+      if (target.value !== v) fire(target);
+    } else if (type === 'radio' && arrow && target.name) {
+      const group = [...(target.form || doc).querySelectorAll('input[type=radio]')].filter((r) => r.name === target.name && r.form === target.form && !r.disabled);
+      const next = group[(group.indexOf(target) + (arrow === 'Down' || arrow === 'Right' ? 1 : -1) + group.length) % group.length];
+      if (next && next !== target) { next.focus(); next.click(); }
+    } else if (target.tagName === 'SELECT' && !target.multiple && (arrow === 'Up' || arrow === 'Down')) {
+      const opts = [...target.options];
+      let i = target.selectedIndex;
+      do { i += arrow === 'Down' ? 1 : -1; } while (opts[i] && (opts[i].disabled || opts[i].parentElement?.disabled));
+      if (opts[i]) { target.selectedIndex = i; fire(target); }
+    }
   }
 
   async function key(t = {}) {
@@ -2192,80 +4093,128 @@
 
   const tickFrame = () => new Promise((r) => (document.hidden ? setTimeout(r, 16) : requestAnimationFrame(() => r())));
 
+  // Controls that bring in the rest of a list that does not load by itself.
+  const MORE_LABEL = /^(?:load|show|see|view)\s+(?:\d+\s+)?(?:more|older|next|all)\b|^more\s+(?:results|items|posts|comments|entries|rows)\b|^next\s+page\b|^older\b/i;
+  const SCAN_MS = 4500, SCAN_MAX_MS = 9000;
+  // Find text by scrolling for it: through a virtualized list (rows exist only
+  // near the viewport), a feed that loads as its end is reached, sections that
+  // render when scrolled near. Looks in the list that was named, then the page,
+  // then the other scrolling areas in view; down first, then across.
   async function scrollFind(t, el) {
     const needle = clean(t.find).toLowerCase();
     if (!needle) throw new Error('scroll find needs non-empty text');
-    let sc = null;
-    if (el) {
-      if (scrollable(el)) sc = el;
-      else {
-        const inner = [...el.querySelectorAll('*')].filter((e) => visible(e) && scrollable(e) && e.scrollHeight > e.clientHeight + 80);
-        inner.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
-        sc = inner[0] || scrollerFrom(el);
-      }
-    } else if (t.x != null && t.y != null) {
-      sc = scrollerFrom(hitDeep(+t.x, +t.y).el);
-    } else {
-      const scrollers = [...document.querySelectorAll('*')].filter((e) => e !== document.body && e !== document.documentElement && visible(e) && viewRect(e) && scrollable(e) && e.scrollHeight > e.clientHeight + 120);
-      scrollers.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
-      sc = scrollers[0] || document.scrollingElement || document.documentElement;
-    }
-    const page = sc === document.scrollingElement || sc === document.documentElement;
-    const where = page ? 'the page' : describe(sc);
-    const y0 = sc.scrollTop;
-    const textOf = () => clean(page ? pageText(document.body || document.documentElement) : (sc.innerText || sc.textContent || '')).toLowerCase();
-    const centerMatch = async () => {
-      let best = null, bestLen = Infinity;
-      for (const n of elements(page ? (document.body || document.documentElement) : sc)) {
-        if (!visible(n)) continue;
-        const txt = clean(n.innerText || n.textContent || '');
-        if (!txt || txt.length >= bestLen) continue;
-        if (txt.toLowerCase().includes(needle)) { best = n; bestLen = txt.length; }
-      }
-      if (best) {
-        best.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-        await tickFrame();
-      }
-    };
-    const q0 = performance.now();
-    let found = textOf().includes(needle);
-    let max = Math.max(0, sc.scrollHeight - sc.clientHeight);
-    if (!found && max > 0) {
-      const step = Math.max(100, Math.floor((page ? innerHeight : sc.clientHeight) * 0.75));
-      let prevTxt = textOf();
-      let asyncRender = false;
-      const deadline = performance.now() + 4500;
-      for (let pos = 0, k = 0; k < 260 && performance.now() < deadline; k++) {
-        sc.scrollTop = pos;
-        sc.dispatchEvent(new Event('scroll'));
+    const pageSc = document.scrollingElement || document.documentElement;
+    const isPage = (sc) => sc === pageSc || sc === document.documentElement;
+    const scrollersIn = (list, min) => list.filter((e) => e !== document.body && e !== document.documentElement && e.scrollHeight > e.clientHeight + min && scrollable(e) && visible(e))
+      .sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
+    let first;
+    if (el) first = scrollable(el) ? el : scrollersIn([...el.querySelectorAll('*')], 80)[0] || scrollerFrom(el);
+    else if (t.x != null && t.y != null) first = scrollerFrom(hitDeep(+t.x, +t.y).el);
+    const others = scrollersIn(deepAll('*'), 120).filter((e) => viewRect(e));
+    first ||= others[0] || pageSc;
+    const queue = [first, ...(isPage(first) ? [] : [pageSc]), ...others.filter((e) => e !== first).slice(0, 2)];
+    const q0 = performance.now(), hardEnd = q0 + SCAN_MAX_MS;
+    let deadline = q0 + SCAN_MS;
+    const home = new Map();
+    // One scroller along one axis, from its start. True: the text is on the page now.
+    const scan = async (sc, across) => {
+      const page = isPage(sc), deep = hasHiddenText(page ? document.body : sc);
+      const textOf = () => clean(page ? pageText(document.body || document.documentElement) : deep ? deepText(sc) : (sc.innerText || sc.textContent || '')).toLowerCase();
+      const range = () => Math.max(0, across ? sc.scrollWidth - sc.clientWidth : sc.scrollHeight - sc.clientHeight);
+      const go = (v) => {
+        if (across) sc.scrollLeft = v; else sc.scrollTop = v;
+        // Lists that draw on the scroll event get it now (the browser's own comes with the next frame).
+        (page ? document : sc).dispatchEvent(new Event('scroll', { bubbles: page }));
+      };
+      let prev = textOf();
+      if (prev.includes(needle)) return true;
+      let max = range();
+      if (max <= 0) return false;
+      if (!home.has(sc)) home.set(sc, [sc.scrollLeft, sc.scrollTop]);
+      const step = Math.max(100, Math.floor((across ? sc.clientWidth : page ? innerHeight : sc.clientHeight) * 0.75));
+      let late = false;
+      for (let pos = 0, k = 0; k < 400 && performance.now() < deadline; k++) {
+        go(pos);
         let cur = textOf();
-        if (asyncRender || (k === 0 && cur === prevTxt)) {
+        if (late || cur === prev) {
+          // Not drawn in the event itself: a frame brings the browser's scroll
+          // event, and a task after it the update a framework scheduled there.
           await tickFrame();
-          cur = textOf();
-          if (k === 0 && cur !== prevTxt) asyncRender = true;
-        } else if (cur === prevTxt) {
-          await tickFrame();
-          cur = textOf();
-          if (cur !== prevTxt) asyncRender = true;
+          await new Promise((r) => setTimeout(r, 0));
+          const now = textOf();
+          if (now !== cur) late = true;
+          cur = now;
         }
-        prevTxt = cur;
-        if (cur.includes(needle)) { found = true; break; }
-        max = Math.max(0, sc.scrollHeight - sc.clientHeight);
-        if (pos >= max) break;
+        prev = cur;
+        if (cur.includes(needle)) return true;
+        max = range();
+        if (pos >= max) {
+          // The end, for now. A list that loads more, or a section that renders
+          // when near, answers a moment later: wait for it, and go on if it grew.
+          await settle(250, 700);
+          const until = Math.min(hardEnd, performance.now() + 2500);
+          while (range() <= max + 4 && performance.now() < until && loadingEl()) await settle(150, 400);
+          if (textOf().includes(needle)) return true;
+          if (range() <= max + 4) break;
+          max = range();
+          deadline = Math.min(hardEnd, deadline + 1500);
+        }
         pos = Math.min(max, pos + step);
       }
+      return false;
+    };
+    let hit = null, across = false;
+    const tried = [];
+    for (const sc of queue) {
+      if (performance.now() >= deadline) break;
+      tried.push(sc);
+      if (await scan(sc, false)) { hit = sc; break; }
+      // Down found nothing. A wide grid may hold it to the side: its row labels
+      // in the first columns when it stands scrolled right, its far columns otherwise.
+      if (sc.scrollWidth > sc.clientWidth + 80 && scrollable(sc)) {
+        const [x, y] = home.get(sc) || [sc.scrollLeft, sc.scrollTop];
+        if (x > 0) { sc.scrollLeft = 0; if (await scan(sc, false)) { hit = sc; break; } }
+        sc.scrollTop = y;
+        if (await scan(sc, true)) { hit = sc; across = true; break; }
+      }
+      const [x, y] = home.get(sc) || [sc.scrollLeft, sc.scrollTop];
+      sc.scrollLeft = x; sc.scrollTop = y;
+      (isPage(sc) ? document : sc).dispatchEvent(new Event('scroll', { bubbles: isPage(sc) }));
     }
-    if (!found) {
-      sc.scrollTop = y0;
-      sc.dispatchEvent(new Event('scroll'));
+    const whereOf = (sc) => (isPage(sc) ? 'the page' : describe(sc));
+    if (!hit) {
+      const sc = tried[0];
       const note = sc.querySelector('canvas') ? ' (This scrollable area draws on a canvas, so scroll find cannot read its text — use the site\'s find/select tool or scroll by direction.)' : '';
-      const text = `Scrolled through ${where} (0–${Math.round(max)}px) and did not find "${t.find}".${note}`;
+      // A list that grows only on request: say so, with the control that grows it.
+      let more = '';
+      for (const b of elements(document.body || document.documentElement)) {
+        const role = roleOf(b);
+        if (!isInteractive(b, role) || !visible(b)) continue;
+        const name = nameOf(b, role);
+        if (MORE_LABEL.test(name)) { more = ` More may load on request: ${describe(b)} is on the page; click it, then search again.`; break; }
+      }
+      const max = Math.max(0, sc.scrollHeight - sc.clientHeight);
+      const also = tried.length > 1 ? ` (also looked in ${tried.slice(1).map(whereOf).join(' and ')})` : '';
+      const text = `Scrolled through ${whereOf(sc)} (0–${Math.round(max)}px)${also} and did not find "${t.find}".${note}${more}`;
       return t.wheelProbe ? { text, moved: false, surface: false, settleMs: Math.round(performance.now() - q0) } : text;
     }
-    await centerMatch();
-    max = Math.max(0, sc.scrollHeight - sc.clientHeight);
+    // Centre the smallest element that says it.
+    const page = isPage(hit);
+    let best = null, bestLen = Infinity;
+    for (const n of elements(page ? (document.body || document.documentElement) : hit)) {
+      const txt = clean(n.innerText || n.textContent || '');
+      if (!txt || txt.length >= bestLen || !txt.toLowerCase().includes(needle) || !visible(n)) continue;
+      best = n; bestLen = txt.length;
+    }
+    if (best) {
+      best.scrollIntoView({ block: 'center', inline: across ? 'center' : 'nearest', behavior: 'instant' });
+      await tickFrame();
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    const max = Math.max(0, hit.scrollHeight - hit.clientHeight);
     const view = await snapshot({ mode: 'all', viewportOnly: true, maxChars: 5000 });
-    const text = `Found "${t.find}" in ${where} at scroll ${Math.round(sc.scrollTop)}/${Math.round(max)}\n\nOn screen now:\n${view.split('\n').slice(2).join('\n').trim()}`;
+    const side = across ? `, ${Math.round(hit.scrollLeft)}/${Math.round(Math.max(0, hit.scrollWidth - hit.clientWidth))} across` : '';
+    const text = `Found "${t.find}" in ${whereOf(hit)} at scroll ${Math.round(hit.scrollTop)}/${Math.round(max)}${side}\n\nOn screen now:\n${view.split('\n').slice(2).join('\n').trim()}`;
     return t.wheelProbe ? { text, moved: true, surface: false, settleMs: Math.round(performance.now() - q0) } : text;
   }
 
@@ -2297,7 +4246,7 @@
     const page = sc === document.scrollingElement || sc === document.documentElement;
     const amt = +t.amount || Math.round((page ? innerHeight : sc.clientHeight) * 0.85);
     const opts = { behavior: 'instant' };
-    const y0 = sc.scrollTop, x0 = sc.scrollLeft;
+    const y0 = sc.scrollTop, x0 = sc.scrollLeft, loadingWas = loadingEl(true);
     if (dir === 'top') sc.scrollTo({ top: 0, ...opts });
     else if (dir === 'bottom') sc.scrollTo({ top: sc.scrollHeight, ...opts });
     else if (dir === 'up') sc.scrollBy({ top: -amt, ...opts });
@@ -2307,7 +4256,14 @@
     // Infinite lists load more when they reach the bottom; opaque surfaces use paint timing.
     let settleMs = 0;
     const q0 = performance.now();
-    if (!surface) { await settle(120, 900); settleMs = Math.round(performance.now() - q0); }
+    if (!surface) {
+      await settle(120, 900);
+      // A list that answers reaching its end by loading more shows a spinner or
+      // a "loading" line first: wait (bounded) for the rows, so this result has
+      // them and not the spinner. Nothing newly loading: no wait.
+      if ((dir === 'down' || dir === 'bottom') && loadingEl() && loadingEl() !== loadingWas) await loadWait();
+      settleMs = Math.round(performance.now() - q0);
+    }
     const max = Math.max(0, sc.scrollHeight - sc.clientHeight);
     let moved = sc.scrollTop !== y0 || sc.scrollLeft !== x0;
     const canvasScroll = !!(surface && (!moved || t.x != null || t.y != null));
@@ -2363,32 +4319,147 @@
     mouse(a.el, 'pointermove', a.lx, a.ly, {});
     mouse(a.el, 'mousemove', a.lx, a.ly, {});
     lastHover = a.el;
-    const diff = await (t.fast ? finish(50, 200) : finish());
+    let diff = await (t.fast ? finish(50, 200) : finish());
+    if (!t.fast && !diff) diff = await lateChanges();
     const r = roleOf(a.el);
     const menuTrigger = !!(r?.startsWith('menuitem') || a.el.hasAttribute('aria-haspopup') || a.el.getAttribute('aria-expanded') === 'false' || /[›▸►▶▾▼]\s*$/.test(nameOf(a.el, r)));
     const hint = !t.fast && menuTrigger && !/\n\n(New on screen|Changed):/.test(diff)
       ? '\n(No submenu appeared on hover — if it opens on click or uses CSS :hover, try click or menu.)'
       : '';
-    return `Hovered ${a.desc}` + diff + hint;
+    return `Hovered ${a.desc}` + diff + (t.fast ? '' : titleTip(a.el)) + hint;
   }
 
+  // One option of a <select> by its value or label: exact, else starts with, else contains.
+  function nativeOption(el, value) {
+    const want = clean(String(value)).toLowerCase();
+    const opts = [...el.options];
+    return opts.find((o) => o.value.toLowerCase() === want || clean(o.text).toLowerCase() === want)
+      || opts.find((o) => clean(o.text).toLowerCase().startsWith(want)) || opts.find((o) => clean(o.text).toLowerCase().includes(want)) || null;
+  }
+  // A <select>, a <select multiple>, or a custom dropdown (see selectCustom).
+  // On a <select multiple> one value is added to the selection, and several
+  // ("Cheese, Olives") become the selection: one call per option is how a
+  // single-value tool gets used, and it used to drop the option before it.
   async function selectOption(t = {}) {
     let el = resolve(t);
     if (el && tag(el) !== 'select') el = el.querySelector?.('select') || (tag(el) === 'label' ? el.control : null) || el;
-    if (!el || tag(el) !== 'select') throw new Error('select_option needs a native <select> — for custom dropdowns, click to open them, then click the option (target: its label).');
+    if (!el || tag(el) !== 'select') return selectCustom(t);
+    const shut = blocker(el);
+    if (shut) throw new Error(`${describe(el)} ${shut}`);
+    if (el.disabled) throw new Error(`${describe(el)} is disabled.`);
     focusTarget(el);
     begin();
-    const want = String(t.value).toLowerCase().trim();
     const opts = [...el.options];
-    const opt = opts.find((o) => o.value.toLowerCase() === want || clean(o.text).toLowerCase() === want)
-      || opts.find((o) => clean(o.text).toLowerCase().startsWith(want)) || opts.find((o) => clean(o.text).toLowerCase().includes(want));
-    if (!opt) throw new Error(`No option "${t.value}". Options: ${opts.map((o) => clean(o.text)).join(' | ')}`);
-    if (opt.disabled) throw new Error(`Option "${clean(opt.text)}" is disabled.`);
-    setNative(el, opt.value);
-    opt.selected = true;
+    const none = (v) => new Error(`No option "${v}". Options: ${opts.map((o) => clean(o.text)).join(' | ')}`);
+    let picks = [nativeOption(el, t.value)], exactly = false;
+    if (el.multiple && !picks[0]) {
+      const parts = String(t.value).split(/\s*[,;|\n]\s*/).filter(Boolean);
+      picks = parts.map((v) => { const o = nativeOption(el, v); if (!o) throw none(v); return o; });
+      exactly = picks.length > 0;
+    }
+    if (!picks[0]) throw none(t.value);
+    const off = picks.find((o) => o.disabled);
+    if (off) throw new Error(`Option "${clean(off.text)}" is disabled.`);
+    if (el.multiple) {
+      if (exactly) for (const o of opts) o.selected = picks.includes(o); else picks[0].selected = true;
+    } else { setNative(el, picks[0].value); picks[0].selected = true; }
     el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
-    return `Selected "${clean(opt.text)}" in ${describe(el)}` + await finish();
+    const now = el.multiple ? ` — now selected: ${[...el.selectedOptions].map((o) => clean(o.text)).join(' | ') || 'nothing'}${exactly ? '' : ' (several at once: value "A, B" sets exactly those)'}` : '';
+    return `Selected ${picks.map((o) => `"${clean(o.text)}"`).join(', ')} in ${describe(el)}${now}` + await finish();
+  }
+
+  // ── Custom dropdowns ──
+  // The ARIA combobox / listbox pattern, whatever draws it (Radix, MUI, Headless
+  // UI, React Select, Ant Design, downshift): a button or an input that opens a
+  // list of role=option elements. select_option on one opens it, finds the
+  // option by its label (typing the value first where the list is filtered or
+  // fetched as you type), clicks it and reads back what the control then shows.
+  function comboOf(el) {
+    if (!el) return null;
+    const hidden = standsFor.get(el);
+    if (hidden?.isConnected) return hidden;
+    if (tag(el) === 'label' && el.control) el = el.control;
+    const is = (e) => e.getAttribute('role') === 'combobox' || /^(?:listbox|menu|tree|grid|dialog|true)$/.test(e.getAttribute('aria-haspopup') || '')
+      || e.hasAttribute('aria-autocomplete') || (e.hasAttribute('aria-expanded') && e.hasAttribute('aria-controls'));
+    return is(el) ? el : el.querySelector?.('[role=combobox],[aria-haspopup=listbox],[aria-autocomplete]') || null;
+  }
+  let combo = null;
+  const comboBox = (el) => (visible(el) ? el : standIn(el) || el);
+  // Options on show for a combobox: those in the list it names (aria-controls /
+  // aria-owns), else every role=option on the page that was not there before it opened.
+  function comboOptions() {
+    const el = combo.el, doc = el.ownerDocument;
+    const ids = `${el.getAttribute('aria-controls') || ''} ${el.getAttribute('aria-owns') || ''}`.split(/\s+/).filter(Boolean);
+    const lists = ids.map((id) => doc.getElementById(id)).filter(Boolean);
+    const isOption = (o) => /^(?:option|menuitemradio|menuitem|treeitem)$/.test(o.getAttribute?.('role') || '');
+    let opts = [];
+    for (const l of lists) for (const o of elements(l)) if (isOption(o) && visible(o)) opts.push(o);
+    if (opts.length) return opts;
+    for (const o of elements(document.body || document.documentElement)) if (o.getAttribute('role') === 'option' && visible(o)) opts.push(o);
+    const fresh = opts.filter((o) => !combo.before.has(o));
+    return fresh.length || !combo.wasOpen ? fresh : opts;
+  }
+  function comboInfo(t = {}) {
+    const named = resolve(t);
+    if (!named) throw new Error('select_option needs ref or target: the dropdown, or its label.');
+    const sel = tag(named) === 'select' ? named : named.querySelector?.('select') || (tag(named) === 'label' && named.control && tag(named.control) === 'select' ? named.control : null);
+    if (sel) return { native: true };
+    const el = comboOf(named);
+    if (!el) throw new Error(`${describe(named)}${lastNote} is not a dropdown: select_option takes a <select> or a combobox (a control that opens a list of options). Click it to see what it does.`);
+    const box = comboBox(el), desc = describe(box) + lastNote;
+    const shut = blocker(el);
+    if (shut) throw new Error(`${desc} ${shut}`);
+    if (isDisabled(el)) throw new Error(`${desc} is disabled.`);
+    const before = new WeakSet();
+    for (const o of elements(document.body || document.documentElement)) if (o.getAttribute('role') === 'option' && visible(o)) before.add(o);
+    combo = { el, before, wasOpen: el.getAttribute('aria-expanded') === 'true' };
+    combo.wasOpen = combo.wasOpen && comboOptions().length > 0;
+    return { native: false, ref: refOf(box, 'combobox', nameOf(el, 'combobox')), desc, open: combo.wasOpen,
+      // A field of its own to type the value into, which filters the list (or fetches it).
+      typable: tag(el) === 'input' && !el.readOnly && el.getAttribute('aria-readonly') !== 'true' && visible(el) ? refOf(el) : null };
+  }
+  function optionFind({ value } = {}) {
+    if (!combo?.el.isConnected) throw new Error('The dropdown is gone; read the page again.');
+    const want = norm(value);
+    const all = comboOptions().map((o) => { const name = nameOf(o, 'option'); return { o, name, key: labelKey(name) }; }).filter((x) => x.key);
+    // An exact label, else the one option that starts with it, else the one that contains it.
+    const starts = all.filter((x) => x.key.startsWith(want)), has = all.filter((x) => x.key.includes(want));
+    const hit = all.find((x) => x.key === want) || (starts.length === 1 ? starts[0] : null) || (has.length === 1 ? has[0] : null);
+    if (!hit) return { options: [...new Set(all.map((x) => x.name))].slice(0, 30), more: Math.max(0, all.length - 30), open: combo.el.getAttribute('aria-expanded') === 'true' };
+    if (hit.o.getAttribute('aria-disabled') === 'true') throw new Error(`Option "${hit.name}" is disabled.`);
+    return { ref: refOf(hit.o, 'option', hit.name), name: hit.name };
+  }
+  // What the control shows as chosen, and whether the option says it is selected.
+  function comboValue({ ref } = {}) {
+    const el = combo?.el;
+    if (!el?.isConnected) return { shown: '' };
+    const o = ref && byRef(ref);
+    return { shown: (isField(el) && el.value) || comboShows(visible(el) ? el : comboBox(el)) || '', selected: o?.getAttribute?.('aria-selected') === 'true' || o?.getAttribute?.('aria-checked') === 'true', open: el.getAttribute('aria-expanded') === 'true' };
+  }
+  const noOption = (value, info, opt, typed) => `No option "${value}" in ${info.desc}` + (typed ? ` (after typing it to filter the list)` : '') + '. '
+    + (opt.options.length ? `It offers: ${opt.options.join(' | ')}${opt.more ? ` …+${opt.more}` : ''}.` : 'Its list showed no options.');
+  const pickedNote = (name, v) => (v.shown && norm(v.shown).includes(norm(name)) ? '' : v.selected ? ' (marked selected in its list, which is still open)'
+    : v.shown ? ` — the control now shows "${clip(v.shown, 60)}": check that this is it` : '');
+  // The trusted path (tools.js) clicks and types with real input and asks these for the words.
+  const comboDone = ({ ref, name } = {}) => pickedNote(name, comboValue({ ref }));
+  function comboMiss({ value, desc, typed } = {}) {
+    const opt = optionFind({ value });
+    return { open: !!opt.open, text: noOption(value, { desc }, opt, typed) };
+  }
+  const afterFirstLine = (r) => { const i = String(r).indexOf('\n'); return i < 0 ? '' : String(r).slice(i); };
+  async function selectCustom(t = {}) {
+    const info = comboInfo(t), value = String(t.value ?? '');
+    if (!info.open) await click({ ref: info.ref });
+    let opt = optionFind({ value }), typed = false;
+    if (!opt.ref && info.typable) { await type({ ref: info.typable, text: value }); typed = true; opt = optionFind({ value }); }
+    if (!opt.ref) {
+      // Leave no list hanging open over the page.
+      if (opt.open) { press(deepActive() || document.body, TuffKeys.parse('Escape')[0]); await settle(60, 300); }
+      throw new Error(noOption(value, info, opt, typed) + (opt.open ? ' The list was closed again.' : ''));
+    }
+    const r = await click({ ref: opt.ref });
+    return `Selected "${opt.name}" in ${info.desc}${pickedNote(opt.name, comboValue({ ref: opt.ref }))}` + afterFirstLine(r);
   }
 
   // ── Reading ──
@@ -2398,7 +4469,7 @@
   // Salesforce, YouTube) or framed content read as nearly empty.
   function hasHiddenText(root) {
     for (const el of elements(root)) {
-      if (el.shadowRoot?.childNodes.length) return true;
+      if (shadowOf(el)?.childNodes.length) return true;
       if ((el.tagName === 'IFRAME' || el.tagName === 'FRAME') && frameDoc(el)?.body?.childNodes.length) return true;
     }
     return false;
@@ -2409,23 +4480,30 @@
   function deepText(root) {
     const out = [];
     const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'svg', 'SVG']);
-    const walk = (n) => {
-      if (n.nodeType === 3) { out.push(n.data.replace(/\s+/g, ' ')); return; }
-      if (n.nodeType === 11) { n.childNodes.forEach(walk); return; }
+    // seen: whether text directly in this element is drawn (visibility is inherited, and a child can turn it back on).
+    const walk = (n, seen) => {
+      if (n.nodeType === 3) { if (seen) out.push(n.data.replace(/\s+/g, ' ')); return; }
+      if (n.nodeType === 11) { n.childNodes.forEach((c) => walk(c, seen)); return; }
       if (n.nodeType !== 1 || SKIP.has(n.tagName) || n.id === HOST_ID || MIRROR.test(n.id)) return;
       if (n.tagName === 'BR') { out.push('\n'); return; }
       const st = styleOf(n);
-      if (st.display === 'none') return;
+      // Not rendered, as innerText has it: display:none, skipped contents, a closed <details>.
+      if (st.display === 'none' || st.contentVisibility === 'hidden') return;
+      const vis = st.visibility === 'visible';
       const cell = st.display === 'table-cell';
       const block = !cell && !st.display.startsWith('inline') && st.display !== 'contents';
       if (block) out.push('\n');
-      if (n.tagName === 'IFRAME' || n.tagName === 'FRAME') { const d = frameDoc(n); if (d?.body) walk(d.body); }
-      else if (n.tagName === 'SLOT') { const as = n.assignedNodes({ flatten: true }); (as.length ? as : [...n.childNodes]).forEach(walk); }
-      else if (n.shadowRoot) n.shadowRoot.childNodes.forEach(walk);
-      else n.childNodes.forEach(walk);
+      const sr = shadowOf(n);
+      if (n.tagName === 'IFRAME' || n.tagName === 'FRAME') { const d = frameDoc(n); if (d?.body) walk(d.body, true); }
+      else if (n.tagName === 'SLOT') { const as = n.assignedNodes({ flatten: true }); (as.length ? as : [...n.childNodes]).forEach((c) => walk(c, c.nodeType === 3 ? slotSeen(c) : vis)); }
+      else if (sr) sr.childNodes.forEach((c) => walk(c, vis));
+      else if (n.tagName === 'DETAILS' && !n.open) { for (const c of n.children) if (c.tagName === 'SUMMARY') { walk(c, vis); break; } }
+      else n.childNodes.forEach((c) => walk(c, vis));
       if (cell) out.push('\t'); else if (block) out.push('\n');
     };
-    walk(root);
+    // A slotted text node is drawn as its own parent (the host) is, not as the slot.
+    const slotSeen = (c) => !c.parentElement || styleOf(c.parentElement).visibility === 'visible';
+    walk(root, root.nodeType !== 1 || styleOf(root).visibility === 'visible');
     return out.join('').replace(/ *\n */g, '\n').replace(/\t+\n/g, '\n');
   }
 
@@ -2433,7 +4511,8 @@
     return hasHiddenText(root) ? deepText(root) : (root.innerText || '');
   }
 
-  function text({ maxChars = 15000, selector, query, any = false } = {}) {
+  function text({ maxChars = 15000, offset = 0, selector, query, any = false } = {}) {
+    if (hiddenFrame()) return '';
     let root = selector ? document.querySelector(selector) : null;
     if (selector && !root) throw new Error(`No element matches ${selector}`);
     root ||= document.body;
@@ -2441,8 +4520,13 @@
     const head = `${document.title} — ${location.href}`;
     if (query) return `${head}\n\n${grep(t, query, maxChars, any)}`;
     const total = t.length;
-    if (t.length > maxChars) t = t.slice(0, maxChars) + `\n… (${total - maxChars} more chars; pass query, a selector, or a larger max_chars)`;
-    return `${head}\n\n${t}`;
+    const start = Math.max(0, Math.floor(+offset || 0));
+    if (start >= total && total > 0) return `${head}\n\n(offset ${start} is past end of text; total ${total} chars)`;
+    const slice = t.slice(start, start + maxChars);
+    const rem = total - (start + slice.length);
+    const meta = start > 0 ? `[chars ${start}–${start + slice.length} of ${total}]\n` : '';
+    const more = rem > 0 ? `\n… (${rem} more chars; pass offset:${start + slice.length}, query, a selector, or a larger max_chars)` : '';
+    return `${head}\n\n${meta}${slice}${more}`;
   }
   // Lines that mention the query, best first, each with a line of context.
   // A paragraph without line breaks is one "line" to search and would be clipped
@@ -2478,16 +4562,24 @@
   // Text as a user perceives it: rendered text (shadow roots and frames
   // included) plus the labels of visible controls — a "Stop response" button
   // is often only an aria-label, which innerText never contains.
-  function onPage(txt) {
+  // light: the caller knows the page keeps nothing in shadow roots or frames
+  // (waitFor checks once and then watches what is added), so the labels are a
+  // native query instead of a walk over every element. A wait polls this ten
+  // times a second: two walks per poll were 28 ms at 17,000 elements.
+  const LABEL_ATTRS = ['aria-label', 'title', 'placeholder', 'alt'];
+  function onPage(txt, light = false) {
+    if (hiddenFrame()) return false;
     const want = String(txt).toLowerCase();
     const root = document.body || document.documentElement;
     if ((root.innerText || '').toLowerCase().includes(want)) return true;
-    for (const el of elements(root)) {
-      for (const at of ['aria-label', 'title', 'placeholder', 'alt']) {
-        const v = el.getAttribute(at);
-        if (v && v.toLowerCase().includes(want) && visible(el)) return true;
+    const says = (el) => LABEL_ATTRS.some((at) => { const v = el.getAttribute(at); return !!v && v.toLowerCase().includes(want); }) && visible(el);
+    if (light) {
+      for (const el of root.querySelectorAll('[aria-label],[title],[placeholder],[alt]')) {
+        if (says(el) && !el.closest(`#${HOST_ID},[id^="accessibility_dom"],template,noscript`)) return true;
       }
+      return false;
     }
+    for (const el of elements(root)) if (says(el)) return true;
     return hasHiddenText(root) && deepText(root).toLowerCase().includes(want);
   }
 
@@ -2495,21 +4587,88 @@
   // reply hasn't started streaming), give it a moment to show up first instead
   // of answering "gone" at once.
   const GONE_GRACE = 1500;
-  async function waitFor({ text: txt, selector, timeout = 5000, gone = false } = {}) {
-    const present = () => (selector ? !!document.querySelector(selector) : onPage(txt));
-    const what = selector || `"${txt}"`;
+  // How much text the page holds: its own, plus that of the open shadow roots
+  // and same-origin frames the last walk found (textContent stops at both).
+  let textRoots = null, textRootsAt = 0;
+  function textSize() {
+    const body = document.body || document.documentElement;
+    const now = performance.now();
+    if (!textRoots || now - textRootsAt > 2000) {
+      textRoots = []; textRootsAt = now;
+      for (const el of elements(body)) {
+        if (el.shadowRoot) textRoots.push(el.shadowRoot);
+        else if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') { const d = frameDoc(el); if (d?.body) textRoots.push(d.body); }
+      }
+    }
+    let n = body.textContent.length;
+    for (const r of textRoots) n += r.isConnected === false ? 0 : r.textContent.length;
+    return n;
+  }
+  // What a page shows while it is still working on an answer: aria-busy, or a
+  // Stop control (chat apps turn Send into one for as long as a reply streams).
+  function busySign() {
+    for (const el of document.querySelectorAll('[aria-busy="true"]')) if (el.id !== HOST_ID && visible(el)) return 'part of it is marked busy';
+    let seen = 0;
+    for (const el of document.querySelectorAll('button,[role=button]')) {
+      if (++seen > 600) break;
+      const name = (el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent || '').trim();
+      if (name.length <= 40 && /^stop\b/i.test(name) && !el.disabled && visible(el)) return `a "${clean(name)}" control is showing`;
+    }
+    return '';
+  }
+  // Text that is still arriving: wait until the amount of it has stood still
+  // for `quiet` ms. The amount, not the mutations: a clock or a counter that
+  // rewrites itself in place is busy for ever and says nothing new.
+  const TEXT_JITTER = 2;
+  async function textStable({ quiet = 1200, timeout = 60000 } = {}) {
+    const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+    if (!tail) tailStart('wait');
+    const t0 = performance.now();
+    let base = textSize(), last = t0, moved = false;
+    for (;;) {
+      await nap(Math.max(50, Math.min(200, quiet / 4)));
+      const now = performance.now(), n = textSize();
+      if (Math.abs(n - base) > TEXT_JITTER) { base = n; last = now; moved = true; }
+      const done = now - last >= quiet;
+      if (done || now - t0 >= timeout) {
+        return { ok: done, moved, ms: Math.round(now - t0), quietMs: Math.round(now - last), busy: busySign(), actedAt: tailAt, from: tailFrom };
+      }
+    }
+  }
+  async function waitFor({ text: txt, selector, timeout = 5000, gone = false, idle = false, stable = false, quiet } = {}) {
     const cap = Math.min(timeout, 300000);
+    if (stable) return textStable({ quiet, timeout: cap });
+    if (idle && !txt && !selector) {
+      await settle(350, cap);
+      return 'Page DOM is idle';
+    }
+    // Whether the page keeps text in shadow roots or same-origin frames takes a
+    // walk over every element to know. Looked up when the wait begins, again
+    // every second, and in between only inside what the page has added since.
+    let deep = null, deepAt = 0;
+    const grown = [];
+    const light = () => {
+      const now = performance.now();
+      if (deep == null || deep || now - deepAt > 1000) { deep = hasHiddenText(document.body || document.documentElement); deepAt = now; }
+      else if (grown.length) deep = grown.some((n) => n.isConnected && hasHiddenText(n));
+      grown.length = 0;
+      return !deep;
+    };
+    const present = () => (selector ? !!document.querySelector(selector) : onPage(txt, light()));
+    const what = selector || `"${txt}"`;
     const until = (want, ms) => new Promise((res) => {
       if (present() === want) return res(true);
       let queued = 0;
       // Streaming pages mutate constantly: test at most every 100ms.
-      const mo = new MutationObserver(() => {
+      const mo = new MutationObserver((muts) => {
+        // Too much to look through piece by piece: the next poll walks the page again.
+        if (!selector && deep === false) for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) { if (grown.length < 200) grown.push(n); else deep = null; }
         if (queued) return;
         queued = setTimeout(() => { queued = 0; if (present() === want) end(true); }, 100);
       });
       const timer = setTimeout(() => end(present() === want), ms);
       function end(ok) { mo.disconnect(); clearTimeout(timer); clearTimeout(queued); res(ok); }
-      mo.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
+      observeAll(mo, { subtree: true, childList: true, characterData: true, attributes: true });
     });
     const t0 = performance.now();
     if (!gone) {
@@ -2544,10 +4703,10 @@
   function layoutFingerprint() {
     let hash = 2166136261, n = 0;
     const add = (s) => { for (let i = 0; i < s.length; i++) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619); };
+    // (elements() never yields the agent's own overlay.)
     for (const el of elements(document.body || document.documentElement)) {
-      if (el.id === HOST_ID || within(document.getElementById(HOST_ID), el)) continue;
-      if (el.tagName !== 'CANVAS' && !isInteractive(el, roleOf(el)) || !visible(el)) continue;
-      const r = viewRect(el);
+      if (el.tagName !== 'CANVAS' && !isInteractive(el, roleOf(el))) continue;
+      const r = inView(el);
       if (!r) continue;
       // 8 px buckets: a 1 px jitter somewhere on the page shouldn't make every view stale.
       add(`${el.tagName}:${Math.round(r.x / 8)},${Math.round(r.y / 8)},${Math.round(r.w / 8)},${Math.round(r.h / 8)};`);
@@ -2596,7 +4755,9 @@
     }
     if (!best) return null;
     const { el, r } = best;
-    return { key: `${location.pathname}|${visibleHeadings()}|${tag(el)}|${Math.round(r.w / 20)}x${Math.round(r.h / 20)}`, desc: describe(el) };
+    // rect: the part of it in view, for the panel to crop the capture to.
+    return { key: `${location.pathname}|${visibleHeadings()}|${tag(el)}|${Math.round(r.w / 20)}x${Math.round(r.h / 20)}`, desc: describe(el),
+      rect: { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.w.toFixed(2), h: +r.h.toFixed(2) }, viewport: { w: innerWidth, h: innerHeight } };
   }
 
   // ── Screenshot labels: a ref tag on every clickable element in view ──
@@ -2606,9 +4767,9 @@
     for (const el of elements(document.body || document.documentElement)) {
       if ((++n & 255) === 0 && performance.now() - t0 > 120) break;
       const role = roleOf(el);
-      if (!isInteractive(el, role) || !visible(el)) continue;
-      const r = viewRect(el);
-      if (!r || r.w < 4 || r.h < 4 || !onTop(el, r)) continue;
+      if (!isInteractive(el, role)) continue;
+      const r = inView(el);
+      if (!r || r.w < 4 || r.h < 4 || !(onTop(el, r) || strokeOnTop(el))) continue;
       // Skip a child that just repeats its interactive parent's box.
       const p = out[out.length - 1];
       if (p && within(p.el, el) && Math.abs(p.r.x - r.x) < 5 && Math.abs(p.r.y - r.y) < 5 && Math.abs(p.r.w - r.w) < 8 && Math.abs(p.r.h - r.h) < 8) continue;
@@ -2626,12 +4787,15 @@
     if (labels) {
       const list = markable();
       refs = list.length;
+      // The legend first: reading names after the tags are drawn lays the page out again.
+      named(() => {
+        for (const m of list) {
+          const l = line(m.el, m.role || tag(m.el), nameOf(m.el, m.role));
+          if (legend.length + l.length > 3000) { legend += '\n…'; break; }
+          legend += (legend ? '\n' : '') + l;
+        }
+      });
       fx.marks(list.map((m) => ({ r: m.r, ref: refOf(m.el) })));
-      for (const m of list) {
-        const l = line(m.el, m.role || tag(m.el), nameOf(m.el, m.role));
-        if (legend.length + l.length > 3000) { legend += '\n…'; break; }
-        legend += (legend ? '\n' : '') + l;
-      }
     }
     await fx.capture(true);
     // Few refs, or a canvas that dominates the page: the panel adds a coordinate grid to the model's copy.
@@ -2834,16 +4998,528 @@
     return { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.w.toFixed(2), h: +r.h.toFixed(2) };
   }
 
+  function fullPageSize() {
+    const de = document.documentElement, b = document.body;
+    const width = Math.max(de?.scrollWidth || 0, b?.scrollWidth || 0, innerWidth || 0);
+    const height = Math.max(de?.scrollHeight || 0, b?.scrollHeight || 0, innerHeight || 0);
+    return { width, height };
+  }
+
+  // Fast full page text snapshot for expect.text_landed absent-to-present verification.
+  function expectText() {
+    const root = document.body || document.documentElement;
+    return root && !hiddenFrame() ? pageText(root) : '';
+  }
+
+  // Check if a targeted element is a direct http(s) download link (<a href>).
+  function resolveDownloadLink(t = {}) {
+    const el = resolve(t);
+    if (!el) throw new Error('Could not find download link or control.');
+    const a = tag(el) === 'a' ? el : el.closest?.('a[href]');
+    if (a?.href && /^https?:/i.test(a.href) && (a.hasAttribute('download') || /\.(pdf|csv|xlsx?|docx?|pptx?|zip|tar|gz|png|jpe?g|webp|svg|txt|json|xml|mp3|mp4|wav|dmg|exe|apk)(?:[?#]|$)/i.test(a.href))) {
+      return { url: a.href, filename: a.getAttribute('download') || '', desc: describe(a) };
+    }
+    return { url: null, desc: describe(el) };
+  }
+
+  // Where link refs lead (get_text urls:["e12", …] reads those pages in the
+  // background). A ref on something that wraps or holds a link counts as it.
+  function hrefs(list = []) {
+    return list.map((r) => {
+      const el = byRef(r);
+      const a = el && (el.closest('a[href], area[href]') || el.querySelector?.('a[href]'));
+      return a?.href || null;
+    });
+  }
+
+  // ── File inputs (including hidden inputs, open shadow roots, same-origin iframes) ──
+  function collectFileInputs(root = document, out = [], frameIdx = null) {
+    const walk = (node) => {
+      if (!node) return;
+      if (node.nodeType === 1) {
+        if (node.id === HOST_ID || MIRROR.test(node.id || '')) return;
+        if (node.tagName === 'INPUT' && node.type === 'file') out.push({ el: node, frameIdx });
+        if (node.shadowRoot) walk(node.shadowRoot);
+        if (node.tagName === 'IFRAME' || node.tagName === 'FRAME') {
+          const d = frameDoc(node);
+          if (d) collectFileInputs(d, out, out.length);
+          return;
+        }
+      }
+      for (const ch of node.children || []) walk(ch);
+    };
+    walk(root);
+    return out;
+  }
+
+  function fileInputLabel(el) {
+    let n = nameOf(el, 'button');
+    if (!n || /^\[icon:/.test(n)) {
+      const box = el.closest('label, .dropzone, [role="button"], form, fieldset, div');
+      if (box) {
+        const btn = box.querySelector('label, button, [role="button"]');
+        n = clean((btn || box).innerText || '').slice(0, 80);
+      }
+    }
+    return clip(clean(n || el.name || el.id || 'file input'), 80);
+  }
+
+  function findFileInput(t = {}) {
+    // Clear previous upload tokens
+    const all = collectFileInputs(document);
+    for (const { el } of all) el.removeAttribute('data-tuff-upload');
+    if (!all.length) throw new Error('No <input type="file"> element was found on this page (checked main document, shadow roots, and same-origin iframes).');
+
+    let matched = all;
+    if (t.ref) {
+      const el = byRef(t.ref);
+      const hit = el && (tag(el) === 'input' && el.type === 'file' ? el : el.querySelector?.('input[type="file"]') || el.closest?.('label')?.querySelector('input[type="file"]'));
+      if (!hit) throw new Error(`Ref ${t.ref} is not a file input and does not contain one.`);
+      matched = all.filter((x) => x.el === hit);
+      if (!matched.length) matched = [{ el: hit, frameIdx: null }];
+    } else if (t.selector) {
+      let el = document.querySelector(t.selector);
+      if (!el) matched = [];
+      else {
+        const hit = (tag(el) === 'input' && el.type === 'file') ? el : el.querySelector?.('input[type="file"]');
+        matched = hit ? [{ el: hit, frameIdx: null }] : [];
+      }
+      if (!matched.length) throw new Error(`Selector "${t.selector}" did not match a file input.`);
+    } else if (t.target) {
+      const want = norm(t.target);
+      const nearWant = t.near ? norm(t.near) : '';
+      const scored = all.map((entry, idx) => {
+        const lbl = fileInputLabel(entry.el);
+        const nl = norm(lbl);
+        const exact = nl === want;
+        const inc = nl.includes(want);
+        const nearOk = !nearWant || norm(entry.el.closest(GROUP_SEL)?.innerText || '').includes(nearWant);
+        const score = (exact ? 10 : inc ? 5 : 0) + (nearOk && nearWant ? 4 : 0);
+        return { ...entry, idx: idx + 1, lbl, score };
+      }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
+      if (!scored.length) {
+        const list = all.map((x, i) => `  ${i + 1}. "${fileInputLabel(x.el)}"${x.el.accept ? ` accept="${x.el.accept}"` : ''}${x.el.multiple ? ' (multiple)' : ''}`).join('\n');
+        throw new Error(`No file input matched "${t.target}". Available file inputs:\n${list}\nPass index (1-based) to choose one.`);
+      }
+      if (t.nth != null) {
+        const pick = scored[Math.max(0, (+t.nth || 1) - 1)];
+        if (!pick) throw new Error(`File input match #${t.nth} out of range (only ${scored.length} matched "${t.target}").`);
+        matched = [pick];
+      } else {
+        const top = scored[0].score;
+        matched = scored.filter((x) => x.score === top);
+      }
+    }
+
+    if (t.index != null) {
+      const idx = Math.floor(+t.index);
+      if (!Number.isInteger(idx) || idx < 1 || idx > all.length) {
+        throw new Error(`File input index ${t.index} is out of range (1–${all.length}).`);
+      }
+      matched = [all[idx - 1]];
+    }
+
+    if (matched.length > 1) {
+      const list = all.map((x, i) => `  ${i + 1}. "${fileInputLabel(x.el)}"${x.el.accept ? ` accept="${x.el.accept}"` : ''}${x.el.multiple ? ' (multiple)' : ''}${visible(x.el) ? '' : ' (hidden)'}`).join('\n');
+      throw new Error(`Ambiguous file input (${matched.length} candidates). Re-call upload with a 1-based index:\n${list}`);
+    }
+
+    const chosen = matched[0].el;
+    const token = `tuff-up-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    chosen.setAttribute('data-tuff-upload', token);
+    const beforeFiles = [...(chosen.files || [])].map((f) => ({ name: f.name, size: f.size }));
+    return {
+      token,
+      label: fileInputLabel(chosen),
+      accept: chosen.accept || '',
+      multiple: !!chosen.multiple,
+      hidden: !visible(chosen),
+      inIframe: chosen.ownerDocument !== document,
+      beforeFiles,
+    };
+  }
+
+  function findTaggedFileInput(token) {
+    const search = (root) => {
+      if (!root) return null;
+      if (root.querySelector) {
+        const direct = root.querySelector(`input[type="file"][data-tuff-upload="${token}"]`);
+        if (direct) return direct;
+      }
+      for (const el of root.querySelectorAll ? root.querySelectorAll('*') : []) {
+        if (el.shadowRoot) { const hit = search(el.shadowRoot); if (hit) return hit; }
+        if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+          const d = frameDoc(el);
+          if (d) { const hit = search(d); if (hit) return hit; }
+        }
+      }
+      return null;
+    };
+    return search(document);
+  }
+
+  function verifyFileInput({ token, dispatch = false } = {}) {
+    const el = findTaggedFileInput(token);
+    if (!el) return { replaced: true, files: [] };
+    if (dispatch) {
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    const files = [...(el.files || [])].map((f) => ({ name: f.name, size: f.size, type: f.type || '' }));
+    el.removeAttribute('data-tuff-upload');
+    return { replaced: false, files };
+  }
+
+  // content: text; base64: a binary file the user attached in the panel.
+  function assignFileInputSynthetic({ token, name, content, base64, mimeType = 'text/plain' } = {}) {
+    const el = findTaggedFileInput(token);
+    if (!el) throw new Error('File input was replaced before the file could be attached.');
+    let body = String(content ?? '');
+    if (base64 != null) {
+      const bin = atob(String(base64).replace(/^data:[^,]*,/, ''));
+      body = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) body[i] = bin.charCodeAt(i);
+    }
+    const file = new File([body], String(name || 'upload.txt'), { type: mimeType });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    el.files = dt.files;
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    const files = [...(el.files || [])].map((f) => ({ name: f.name, size: f.size, type: f.type || '' }));
+    el.removeAttribute('data-tuff-upload');
+    return { replaced: !el.isConnected, files };
+  }
+
+  // ── HTML & ARIA data tables by cell address ──
+  function collectTables() {
+    const found = [];
+    for (const el of elements(document.body || document.documentElement)) {
+      const t = tag(el);
+      const r = (el.getAttribute('role') || '').toLowerCase();
+      if (t !== 'table' && r !== 'table' && r !== 'grid') continue;
+      if (r === 'presentation' || r === 'none') continue;
+      if (!visible(el)) continue;
+      // Skip nested layout tables that have no headers, no controls, and <2 rows
+      const grid = parseTableGrid(el);
+      if (!grid.rows.length) continue;
+      const hasControls = grid.rows.some((row) => row.cells.some((c) => c.control));
+      if (!grid.headers.length && !hasControls && grid.rows.length < 2) continue;
+      found.push({ el, grid });
+    }
+    return found;
+  }
+
+  function cellControl(cell) {
+    const ctrl = cell.querySelector('input:not([type="hidden"]), textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="spinbutton"], [role="checkbox"], [role="switch"]');
+    if (!ctrl || !visible(ctrl)) return null;
+    const t = tag(ctrl);
+    const disabled = !!ctrl.disabled || ctrl.readOnly === true || ctrl.getAttribute('aria-disabled') === 'true' || ctrl.getAttribute('aria-readonly') === 'true';
+    let kind = 'textbox', value = '';
+    if (t === 'select') {
+      kind = 'select';
+      value = ctrl.options?.[ctrl.selectedIndex]?.text || ctrl.value || '';
+    } else if (t === 'input' && (ctrl.type === 'checkbox' || ctrl.type === 'radio')) {
+      kind = ctrl.type;
+      value = ctrl.checked ? 'true' : 'false';
+    } else if (t === 'input' || t === 'textarea') {
+      kind = ctrl.type === 'number' ? 'number' : 'textbox';
+      value = ctrl.value ?? '';
+    } else if (ctrl.getAttribute('role') === 'checkbox' || ctrl.getAttribute('role') === 'switch') {
+      kind = 'checkbox';
+      value = ctrl.getAttribute('aria-checked') === 'true' ? 'true' : 'false';
+    } else {
+      kind = 'contenteditable';
+      value = clean(ctrl.innerText || ctrl.textContent || '');
+    }
+    return { el: ctrl, kind, value, readonly: disabled };
+  }
+
+  // The table as a grid. A cell that spans rows or columns fills every slot it
+  // covers (only its first slot is editable), so a value is read under the
+  // header it sits under: a row below a rowspan has fewer cells than columns.
+  // Two or three header rows (a year over its quarters) name a column together.
+  function parseTableGrid(tableEl) {
+    const isHtml = tag(tableEl) === 'table';
+    const rawRows = isHtml
+      ? [...tableEl.querySelectorAll('tr')].filter((tr) => tr.closest('table') === tableEl && visible(tr))
+      : [...tableEl.querySelectorAll('[role="row"]')].filter((row) => row.closest('[role="table"],[role="grid"]') === tableEl && visible(row));
+    const headRows = [];
+    const dataRows = [];
+    const carry = [];
+    for (let i = 0; i < rawRows.length; i++) {
+      const tr = rawRows[i];
+      const cells = isHtml
+        ? [...tr.children].filter((c) => (tag(c) === 'th' || tag(c) === 'td') && visible(c))
+        : [...tr.querySelectorAll('[role="columnheader"],[role="rowheader"],[role="cell"],[role="gridcell"]')].filter((c) => c.closest('[role="row"]') === tr && visible(c));
+      if (!cells.length) continue;
+      const allHeaders = cells.every((c) => tag(c) === 'th' || c.getAttribute('role') === 'columnheader');
+      const inThead = isHtml && !!tr.closest('thead');
+      const isHead = (allHeaders || inThead) && !dataRows.length && headRows.length < 3;
+      const slots = [];
+      const down = () => { while (carry[slots.length]?.left > 0) { const c = carry[slots.length]; c.left--; slots.push(c.cell); } };
+      for (const c of cells) {
+        down();
+        const control = isHead ? null : cellControl(c);
+        const text = isHead ? clip(clean(c.innerText || c.getAttribute('aria-label') || ''), 60) : control ? control.value : clip(clean(c.innerText || c.textContent || ''), 120);
+        const cell = { el: c, text, control, isRowHeader: tag(c) === 'th' || c.getAttribute('role') === 'rowheader' };
+        const head = isHead || cell.isRowHeader;
+        const cs = spanOf(c, 'colSpan'), rs = spanOf(c, 'rowSpan');
+        for (let k = 0; k < cs && slots.length < 200; k++) {
+          // The slots a span covers beyond its first: the same words under a header, blank in the data, never a second control.
+          const slot = k === 0 ? cell : { ...cell, control: null, text: head ? text : '' };
+          if (rs > 1) carry[slots.length] = { left: rs - 1, cell: { ...slot, control: null } };
+          slots.push(slot);
+        }
+      }
+      down();
+      if (isHead) { headRows.push(slots.map((x) => x.text)); continue; }
+      const rowLabel = slots[0]?.isRowHeader ? slots[0].text : (slots[0] && !slots[0].control ? slots[0].text : '');
+      dataRows.push({ el: tr, rowLabel, cells: slots });
+    }
+    // A column's name: its header cells top to bottom ("2024 H1"), a repeat said once.
+    const width = Math.max(0, ...headRows.map((r) => r.length));
+    const headers = Array.from({ length: width }, (_, c) => clip([...new Set(headRows.map((r) => r[c] || '').filter(Boolean))].join(' '), 60));
+    const caption = clip(clean(tableEl.querySelector?.('caption')?.innerText || tableEl.getAttribute('aria-label') || ''), 80);
+    return { caption, headers, rows: dataRows };
+  }
+
+  function tableRead({ table, maxRows = 100 } = {}) {
+    const tables = collectTables();
+    if (!tables.length) return 'No visible HTML data tables or ARIA grids were found on this page.';
+    const cap = Math.max(1, Math.min(+maxRows || 100, 200));
+    const list = table != null
+      ? (() => {
+        const idx = Math.floor(+table);
+        if (!Number.isInteger(idx) || idx < 1 || idx > tables.length) throw new Error(`Table ${table} out of range (found ${tables.length} table${tables.length === 1 ? '' : 's'}).`);
+        return [{ ...tables[idx - 1], idx }];
+      })()
+      : tables.map((t, i) => ({ ...t, idx: i + 1 }));
+
+    const out = [];
+    for (const { idx, grid } of list) {
+      const cols = Math.max(grid.headers.length, ...grid.rows.map((r) => r.cells.length), 0);
+      out.push(`Table ${idx}${grid.caption ? ` ("${grid.caption}")` : ''}: ${grid.rows.length} row${grid.rows.length === 1 ? '' : 's'} × ${cols} col${cols === 1 ? '' : 's'}`);
+      if (grid.headers.length) out.push(`  Headers: ${grid.headers.map((h, i) => `${i + 1}:${h || '(blank)'}`).join(' | ')}`);
+      const shown = grid.rows.slice(0, cap);
+      for (let r = 0; r < shown.length; r++) {
+        const row = shown[r];
+        const cells = row.cells.map((c, ci) => {
+          const h = grid.headers[ci] ? `${grid.headers[ci]}=` : `c${ci + 1}=`;
+          const mode = c.control ? (c.control.readonly ? '[ro]' : `[${c.control.kind}]`) : '[ro]';
+          return `${h}${JSON.stringify(c.text)}${mode}`;
+        });
+        out.push(`  Row ${r + 1}${row.rowLabel ? ` (${row.rowLabel})` : ''}: ${cells.join(' | ')}`);
+      }
+      if (grid.rows.length > cap) out.push(`  … (${grid.rows.length - cap} more rows omitted)`);
+    }
+    return out.join('\n');
+  }
+
+  function resolveTableAxis(spec, labels, kind) {
+    if (typeof spec === 'number' && Number.isInteger(spec)) {
+      if (spec < 1 || spec > labels.length) throw new Error(`${kind} ${spec} is out of range (1–${labels.length}).`);
+      return spec - 1;
+    }
+    const raw = String(spec ?? '').trim();
+    if (/^\d+$/.test(raw)) {
+      const n = +raw;
+      if (n < 1 || n > labels.length) throw new Error(`${kind} ${n} is out of range (1–${labels.length}).`);
+      return n - 1;
+    }
+    const want = norm(raw);
+    if (!want) throw new Error(`Empty ${kind} address.`);
+    const exact = [];
+    for (let i = 0; i < labels.length; i++) if (norm(labels[i]) === want) exact.push(i);
+    if (exact.length === 1) return exact[0];
+    if (exact.length > 1) throw new Error(`Ambiguous ${kind} "${raw}" matches indexes ${exact.map((i) => i + 1).join(', ')}. Use a 1-based index.`);
+    throw new Error(`No ${kind} named "${raw}". Available: ${labels.map((l, i) => `${i + 1}:"${l}"`).slice(0, 20).join(', ')}`);
+  }
+
+  async function tableWrite({ table, edits } = {}) {
+    if (!Array.isArray(edits) || edits.length < 1 || edits.length > 100) {
+      throw new Error('table write needs edits: an array of 1–100 {column, row, value} objects. Nothing was changed.');
+    }
+    const tables = collectTables();
+    if (!tables.length) throw new Error('No visible HTML data tables found on this page. Nothing was changed.');
+    let idx = table != null ? Math.floor(+table) : (tables.length === 1 ? 1 : null);
+    if (idx == null) {
+      const names = tables.map((t, i) => `${i + 1}${t.grid.caption ? ` ("${t.grid.caption}")` : ''}`).join(', ');
+      throw new Error(`Multiple tables on page (${names}); specify table (1-based index). Nothing was changed.`);
+    }
+    if (!Number.isInteger(idx) || idx < 1 || idx > tables.length) {
+      throw new Error(`Table ${table} out of range (1–${tables.length}). Nothing was changed.`);
+    }
+    const { grid } = tables[idx - 1];
+    const rowLabels = grid.rows.map((r) => r.rowLabel || '');
+    const colCount = Math.max(grid.headers.length, ...grid.rows.map((r) => r.cells.length), 0);
+    const colLabels = Array.from({ length: colCount }, (_, i) => grid.headers[i] || '');
+
+    // Pre-validate every edit before mutating any cell.
+    const plan = edits.map((e, i) => {
+      if (!e || typeof e !== 'object') throw new Error(`edits[${i}] must be an object {column, row, value}. Nothing was changed.`);
+      const rIdx = resolveTableAxis(e.row, rowLabels, 'row');
+      const row = grid.rows[rIdx];
+      const cIdx = resolveTableAxis(e.column, colLabels, 'column');
+      const cell = row.cells[cIdx];
+      if (!cell) throw new Error(`edits[${i}]: cell (row ${rIdx + 1}, col ${cIdx + 1}) does not exist. Nothing was changed.`);
+      if (!cell.control || cell.control.readonly) {
+        throw new Error(`edits[${i}]: cell (row ${rIdx + 1}, col ${cIdx + 1}) is read-only and has no editable control. Nothing was changed.`);
+      }
+      return { rIdx, cIdx, cell, value: e.value == null ? '' : String(e.value) };
+    });
+
+    begin();
+    const applied = [];
+    for (let i = 0; i < plan.length; i++) {
+      const { rIdx, cIdx, cell, value } = plan[i];
+      const ctrl = cell.control.el;
+      const kind = cell.control.kind;
+      const addr = `r${rIdx + 1}c${cIdx + 1}`;
+      try {
+        focusTarget(ctrl);
+        ctrl.focus?.();
+        let actual;
+        if (kind === 'select') {
+          const opts = [...ctrl.options];
+          const opt = opts.find((o) => o.value === value)
+            || opts.find((o) => clean(o.text).toLowerCase() === clean(value).toLowerCase())
+            || opts.find((o) => clean(o.text).toLowerCase().includes(clean(value).toLowerCase()));
+          if (!opt) throw new Error(`Option "${value}" not found in select at ${addr}.`);
+          ctrl.value = opt.value;
+          ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+          ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+          actual = ctrl.options[ctrl.selectedIndex]?.text || ctrl.value;
+        } else if (kind === 'checkbox' || kind === 'radio') {
+          const want = /^(true|1|yes|on|checked)$/i.test(value.trim());
+          if (tag(ctrl) === 'input') {
+            if (ctrl.checked !== want) ctrl.click();
+            actual = ctrl.checked ? 'true' : 'false';
+          } else {
+            const cur = ctrl.getAttribute('aria-checked') === 'true';
+            if (cur !== want) ctrl.click();
+            actual = ctrl.getAttribute('aria-checked') === 'true' ? 'true' : 'false';
+          }
+          if (actual !== (want ? 'true' : 'false')) throw new Error(`Checkbox at ${addr} stayed ${actual} instead of ${want}.`);
+        } else if (kind === 'contenteditable') {
+          ctrl.textContent = value;
+          ctrl.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: value }));
+          ctrl.dispatchEvent(new Event('blur', { bubbles: true }));
+          actual = clean(ctrl.innerText || ctrl.textContent || '');
+          if (clean(actual) !== clean(value)) throw new Error(`Cell ${addr} read back "${actual}" instead of "${value}".`);
+        } else {
+          setNative(ctrl, value);
+          ctrl.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: value }));
+          ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+          actual = ctrl.value;
+          if (!TuffKeys.sameValue(actual, value, true)) throw new Error(`Cell ${addr} read back "${actual}" instead of "${value}".`);
+        }
+        applied.push(`${addr}=${JSON.stringify(actual)}`);
+      } catch (e) {
+        const doneNote = applied.length ? ` Applied ${applied.length} earlier edit(s) before stopping: ${applied.join(', ')}.` : ' Nothing was changed.';
+        throw new Error(`Table ${idx} write failed at edit ${i + 1} (${addr}): ${e.message}${doneNote}`);
+      }
+    }
+    const diff = await finish(60, 500);
+    return `Updated ${applied.length} cell${applied.length === 1 ? '' : 's'} in table ${idx} (verified by readback): ${applied.join(', ')}` + diff;
+  }
+
+  // ── Consent banners ──
+  // obstacles.js knows the platforms and the words; here it gets eyes. Nothing
+  // on this side clicks: the panel does, through the click path every click takes.
+  const obEnv = () => ({ doc: document, win: window, visible, hitDeep, layerOf, HOST_ID });
+  // A banner that mounts after the page: waited for only when a known platform
+  // is on the page with its choice still open, and only on a page that just loaded.
+  const CONSENT_WATCH_MS = 500, CONSENT_YOUNG_MS = 8000;
+  const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+  const refFor = (el) => { const role = roleOf(el) || tag(el); return refOf(el, role, nameOf(el, role)); };
+  const sayOf = (el) => clip(clean(OB.labelOf(el)) || nameOf(el, roleOf(el)) || 'the button', 60);
+  // A button still sliding or fading in is not where it will be when the click
+  // arrives: wait (briefly) for the animations it is part of, then for its box
+  // to hold still.
+  async function still(el, cap = 600) {
+    const end = performance.now() + cap;
+    const moving = (document.getAnimations?.() || []).filter((a) => a.playState === 'running' && a.effect?.target && within(a.effect.target, el)
+      && a.effect.getComputedTiming?.().iterations !== Infinity);
+    if (moving.length) await Promise.race([Promise.allSettled(moving.map((a) => a.finished)), tick(cap)]);
+    const box = () => { const r = el.getBoundingClientRect(); return `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)}`; };
+    for (let was = box(); ;) {
+      await tick(50);
+      const now = box();
+      if (now === was || performance.now() > end) return;
+      was = now;
+    }
+  }
+  // What the panel needs to act: the button to click (pick, ref, label), or why
+  // none is clicked (left with what the banner offers; frame for one this
+  // document cannot reach into).
+  async function consentPlan(found) {
+    const base = { id: found.p.id, name: found.p.name };
+    if (found.frame) return { ...base, frame: describe(found.frame) };
+    if (!found.pick) return { ...base, left: true, ...(found.pay ? { pay: true } : {}), offers: Object.entries(found.buttons).map(([kind, el]) => ({ kind, label: sayOf(el), ref: refFor(el) })) };
+    const el = found.buttons[found.pick];
+    await still(el);
+    return { ...base, pick: found.pick, ref: refFor(el), label: sayOf(el) };
+  }
+  // null when the page has no consent banner; { watched } when a wait for a late one found none.
+  // youngMs: how long after its load a page still counts as one whose banner may be on its way.
+  async function consentScan({ policy = 'reject', watch = true, youngMs = CONSENT_YOUNG_MS } = {}) {
+    if (!OB || policy === 'off') return null;
+    const t0 = performance.now(), env = obEnv();
+    let found = OB.find(env, { policy }), watched = 0;
+    const scanMs = performance.now() - t0;
+    if (!found && watch && t0 < youngMs && OB.pending(env)) {
+      while (!found && performance.now() - t0 < CONSENT_WATCH_MS) { await tick(60); found = OB.find(env, { policy }); }
+      watched = Math.round(performance.now() - t0);
+    }
+    if (!found) return watched ? { watched } : null;
+    return { ...await consentPlan(found), watched, scanMs: +scanMs.toFixed(2) };
+  }
+  // After a consent click: { gone }, the settings layer's next button, or { stuck }.
+  // A banner fading out is given time to go before anything else is concluded.
+  async function consentNext({ id, after } = {}) {
+    if (!OB) return { gone: true };
+    const t0 = performance.now(), env = obEnv();
+    for (;;) {
+      const n = OB.next(env, { id, after }), dt = performance.now() - t0;
+      // After "manage" the banner goes before its settings come: gone only once that has lasted.
+      if (n.gone && (after !== 'manage' || dt >= 1200)) return { gone: true };
+      if (n.pick && dt >= (n.last || after !== 'manage' ? 700 : 0)) { await still(n.el); return { pick: n.pick, ref: refFor(n.el), label: sayOf(n.el) }; }
+      if (dt >= 2000) return { stuck: true };
+      await tick(60);
+    }
+  }
+  // A page's first view for the panel: wait for it to render, see to a consent
+  // banner, and when none needs a click hand back the snapshot in the same call,
+  // so a page without one costs no extra trip.
+  async function opening({ policy = 'off', maxChars = 10000, watch = true, wait = true, view = true, youngMs } = {}) {
+    if (wait) await ready();
+    const t0 = performance.now();
+    const c = await consentScan({ policy, watch, youngMs });
+    const out = { consentMs: +(performance.now() - t0).toFixed(2), watched: c?.watched || 0 };
+    if (c?.id) out.consent = c;
+    if (view && !c?.pick) out.snapshot = await snapshot({ mode: 'all', maxChars });
+    return out;
+  }
+
   window.__tuff = {
-    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, scroll, hover, selectOption, drag, dragPoints, dragCheck, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, menuFind, menuHas, elementRect,
+    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, elementRect,
+    fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, tableRead, tableWrite,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
-    setValue, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf,
+    setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, fieldRisk,
+    comboInfo, optionFind, comboValue, comboDone, comboMiss, lateChanges,
     dragDone: (desc, diff) => { const c = dragCheck(); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },
-    text, waitFor, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext, changeReport, headingWait, surfaceAppeared,
+    text, waitFor, arrived, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext, changeReport, headingWait, entersStep, surfaceAppeared,
     settle: (q, c) => finish(q, c),
+    // Tests: how long the whole-page walk behind the change report may take.
+    screenBudget: (ms) => { SCREEN_MS = ms; },
     quiet: (q, c) => settle(q, c).then(() => true),
     capturePrep, captureDone,
+    frames, frameInfo, frameBox, activeFrame, labelProbe, pointerAt, framePrefix: () => PREFIX,
     overlay: (on, label) => fx.show(on, label),
     cursorTo: (x, y, track) => fx.cursor(x, y, track),
+    hrefs,
   };
+  // Obstacles: covers, and consent banners.
+  Object.assign(window.__tuff, { uncover, opening, consentScan, consentNext });
 })();

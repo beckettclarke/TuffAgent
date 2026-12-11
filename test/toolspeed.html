@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runToolspeedChecks">
+<title>TuffAgent: time inside tools</title>
+<!--
+  Page-level checks for the work the page runtime does per call on big pages and
+  for how long it waits on a page to be ready. Open in Chrome and run
+  `await runToolspeedChecks()`, or node scripts/run-browser-checks.mjs --only toolspeed.
+  The page itself is small: each check builds what it needs and removes it again.
+-->
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0; padding: 8px 12px; }
+  .card { cursor: pointer; border: 1px solid #ccc; padding: 6px; display: inline-block; }
+  .grab { cursor: grab; padding: 6px; background: #def; display: inline-block; }
+  button { font: inherit; }
+</style>
+</head>
+<body>
+<main id="stage"></main>
+<script src="../keys.js"></script>
+<script src="../content.js"></script>
+<script src="toolspeed-checks.js"></script>
+</body>
+</html>

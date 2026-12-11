@@ -16,6 +16,14 @@ window.runChecks = async () => {
   };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const $ = (s) => document.querySelector(s);
+  // The page's record of what its canvas received. This file also runs inside the
+  // extension's content script (the Firefox gate), where the page's globals sit behind
+  // wrappedJSObject and its arrays cannot be handed our callbacks: read a copy.
+  const pad = {
+    get live() { return window.padEvents || window.wrappedJSObject.padEvents; },
+    clear() { this.live.length = 0; },
+    get events() { return JSON.parse(JSON.stringify(this.live)); },
+  };
   scrollTo(0, 0);
 
   const snap = await T.snapshot({ mode: 'all', maxChars: 60000 });
@@ -85,7 +93,8 @@ window.runChecks = async () => {
   });
   await check('click: bounded DOM repeat executes every click with one result', async () => {
     const r = await T.clickRepeat({ target: 'Zoom out', repeat: 4 });
-    return $('#repeatCount').textContent === '4' ? has(r, '4 times') : { pass: false, detail: r.text };
+    // clickRepeat reports { text, surface, settleMs }.
+    return $('#repeatCount').textContent === '4' ? has(r.text, '4 times') : { pass: false, detail: r.text };
   });
   await check('click: major DOM replacement returns current page context', async () => {
     const r = await T.click({ target: 'Replace app' });
@@ -244,6 +253,49 @@ window.runChecks = async () => {
     const s = await T.headingWait();
     return s === '' && performance.now() - t0 < 700 || { pass: false, detail: JSON.stringify({ s, ms: performance.now() - t0 }) };
   });
+  await check('headingWait: a clock rewriting its text holds the plain wait to its cap, not the structural one', async () => {
+    const clock = document.body.appendChild(document.createElement('span'));
+    clock.style.cssText = 'position:fixed;top:4px;right:4px';
+    let n = 0;
+    const tick = setInterval(() => { clock.textContent = `00:${String(++n).padStart(2, '0')}`; }, 100);
+    try {
+      T.begin(); T.changes();
+      let t0 = performance.now();
+      const plain = await T.headingWait({ cap: 700 });
+      const plainMs = performance.now() - t0;
+      T.begin(); T.changes();
+      t0 = performance.now();
+      const quiet = await T.headingWait({ cap: 700, structural: true });
+      const quietMs = performance.now() - t0;
+      return (plain === '' && quiet === '' && plainMs >= 650 && quietMs < 500) || { pass: false, detail: JSON.stringify({ plain, quiet, plainMs, quietMs }) };
+    } finally { clearInterval(tick); clock.remove(); }
+  });
+  await check('headingWait: the structural wait still catches a late heading beside a ticking clock', async () => {
+    const clock = document.body.appendChild(document.createElement('span'));
+    const tick = setInterval(() => { clock.textContent = String(performance.now() | 0); }, 80);
+    const h = document.createElement('h2');
+    h.style.cssText = 'position:fixed;top:40px;left:40px;z-index:9;background:#fff';
+    try {
+      T.begin(); T.changes();
+      setTimeout(() => { h.textContent = 'Step three: late heading'; document.body.append(h); }, 180);
+      const s = await T.headingWait({ cap: 600, structural: true });
+      return has(s, 'Page context after major update', 'Step three: late heading');
+    } finally { clearInterval(tick); clock.remove(); h.remove(); }
+  });
+  await check('entersStep: Enter submits a step in a form with a Submit button, not in a lone search or chat box', async () => {
+    const wrap = document.body.appendChild(document.createElement('div'));
+    wrap.style.cssText = 'position:fixed;top:60px;left:40px;z-index:9;background:#fff;padding:6px';
+    wrap.innerHTML = `<form onsubmit="return false"><label>Step answer <input type="text" id="stepAns"></label><button type="button">Submit</button></form>
+      <section><label>Loose note <input type="text" id="looseNote"></label><button type="button">Bold</button></section>
+      <form onsubmit="return false"><label>Site search <input type="search" id="siteSearch"></label><button type="button">Next</button></form>`;
+    try {
+      const a = T.prepField({ selector: '#stepAns' }).step;
+      const b = T.prepField({ selector: '#looseNote' }).step;
+      const c = T.prepField({ selector: '#siteSearch' }).step;
+      T.changes();
+      return (a === true && b === false && c === false) || { pass: false, detail: JSON.stringify({ a, b, c }) };
+    } finally { wrap.remove(); }
+  });
   await check('canvas: dominant application canvas selects initial visual context', async () => {
     $('#pad').scrollIntoView({ block: 'center' });
     const r = T.autoView();
@@ -251,9 +303,9 @@ window.runChecks = async () => {
   });
   await check('canvas: complete burst is validated before any input', async () => {
     const r = $('#pad').getBoundingClientRect();
-    padEvents.length = 0;
+    pad.clear();
     try { await T.clickBurst({ points: [{ x: r.left + 20, y: r.top + 20 }, { x: -1, y: 20 }] }); return { pass: false, detail: 'no error' }; }
-    catch (e) { return padEvents.length === 0 ? has(e.message, 'outside', 'no input was sent') : { pass: false, detail: 'input fired before validation completed' }; }
+    catch (e) { return pad.events.length === 0 ? has(e.message, 'outside', 'no input was sent') : { pass: false, detail: 'input fired before validation completed' }; }
   });
   await check('svg: ports named by <title> and nodes labelled by <text> get refs and resolve by label', async () => {
     const y0 = scrollY;
@@ -283,20 +335,44 @@ window.runChecks = async () => {
   });
   await check('canvas: x/y outside the named surface ref is refused before input', async () => {
     const r = $('#pad').getBoundingClientRect();
-    padEvents.length = 0;
+    pad.clear();
     try { T.point({ selector: '#pad', x: Math.max(0, r.left - 40), y: Math.max(0, r.top - 40) }); return { pass: false, detail: 'no error' }; }
-    catch (e) { return padEvents.length === 0 ? has(e.message, 'outside', 'no input was sent') : { pass: false, detail: 'input fired' }; }
+    catch (e) { return pad.events.length === 0 ? has(e.message, 'outside', 'no input was sent') : { pass: false, detail: 'input fired' }; }
   });
   await check('canvas: riskOf with x/y on a surface ref looks under the point', async () => {
     const r = $('#pad').getBoundingClientRect();
     return T.riskOf({ selector: '#pad', x: r.left + 20, y: r.top + 20 }) === null && T.riskOf({ x: r.left + 20, y: r.top + 20 }) === null;
   });
+  await check('approval: canvas points ask only in "all"; Save asks only in "all", Send in both', () => {
+    const r = $('#pad').getBoundingClientRect();
+    const box = document.body.appendChild(document.createElement('div'));
+    box.innerHTML = '<button id="apSave">Save</button><button id="apSend">Send</button>';
+    try {
+      const all = T.riskOf({ x: r.left + 20, y: r.top + 20, mode: 'all' });
+      const ok = all?.canvas === true && T.riskOf({ selector: '#apSave', mode: 'risky' }) === null
+        && T.riskOf({ selector: '#apSave', mode: 'all' })?.name === 'Save' && T.riskOf({ selector: '#apSend', mode: 'risky' })?.name === 'Send';
+      return ok || { pass: false, detail: JSON.stringify({ all, save: T.riskOf({ selector: '#apSave', mode: 'all' }) }) };
+    } finally { box.remove(); }
+  });
+  await check('approval: secret fields and what Enter submits', () => {
+    const box = document.body.appendChild(document.createElement('div'));
+    box.innerHTML = `<form><input id="apPw" type="password"><input id="apCard" autocomplete="cc-number"><input id="apOtp" autocomplete="one-time-code"><input id="apName"><button>Place order</button></form>
+      <form role="search"><input id="apQ"><button>Search</button></form>`;
+    try {
+      const at = (id) => { $(id).focus(); return { field: T.fieldRisk({}), enter: T.enterRisk({}) }; };
+      const pw = at('#apPw'), card = at('#apCard'), otp = at('#apOtp'), name = at('#apName'), q = at('#apQ');
+      const ok = pw.field?.secret === 'password' && card.field?.secret === 'card' && otp.field?.secret === 'code' && name.field?.secret === null
+        && name.enter?.name === 'Place order' && q.enter === null;
+      return ok || { pass: false, detail: JSON.stringify({ pw, card, otp, name, q }) };
+    } finally { box.remove(); }
+  });
   await check('canvas: one pointer sequence per burst point and one aggregate settle', async () => {
     const r = $('#pad').getBoundingClientRect();
-    padEvents.length = 0;
+    pad.clear();
     const started = performance.now();
     const result = await T.clickBurst({ points: [{ x: r.left + 30, y: r.top + 30 }, { x: r.left + 70, y: r.top + 50 }], settle_ms: 35 });
     const elapsed = performance.now() - started;
+    const padEvents = pad.events;
     const n = (type) => padEvents.filter((e) => e.type === type).length;
     return n('pointerdown') === 2 && n('pointerup') === 2 && n('click') === 2 && result.settleMs >= 30 && elapsed >= 30 ? true :
       { pass: false, detail: JSON.stringify({ events: padEvents, result, elapsed }) };
@@ -342,7 +418,8 @@ window.runChecks = async () => {
   });
   await check('snapshot: draggable items and visual surfaces get refs immediately', async () => {
     const s = await T.snapshot({ mode: 'all', maxChars: 60000 });
-    return has(s, 'li "One" draggable', 'canvas (', 'svg "Flowchart test"');
+    // The canvas line may carry a name before its size: canvas "…" (640×360).
+    return /\] canvas\b[^\n]*\(\d+×\d+\)/.test(s) ? has(s, 'li "One" draggable', 'svg "Flowchart test"') : { pass: false, detail: `no canvas line in:\n${s.slice(0, 1500)}` };
   });
   await check('drag paths: all endpoints validate before input and a burst shares one settle', async () => {
     const a = $('#vectorStart').getBoundingClientRect(), b = $('#vectorEnd').getBoundingClientRect();
@@ -397,7 +474,8 @@ window.runChecks = async () => {
     return r.count >= 2 && Array.isArray(r.by_color) && r.by_color.length >= 1 && r.by_color[0].shapes?.square >= 2 ? true : { pass: false, detail: JSON.stringify(r) };
   });
   await check('surface inspect: touching shapes are flagged as compound (not star) and info preserves region', () => {
-    const c = document.createElement('canvas'); c.width = 240; c.height = 160; c.style.cssText = 'position:fixed;left:0;top:0;z-index:99';
+    // By id: "canvas:last-of-type" is the last canvas of any parent, and the fixture's own pad came first.
+    const c = document.createElement('canvas'); c.id = 'touchTest'; c.width = 240; c.height = 160; c.style.cssText = 'position:fixed;left:0;top:0;z-index:99';
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#1d1d22'; ctx.fillRect(0, 0, 240, 160);
     ctx.fillStyle = '#e5484d';
@@ -405,8 +483,8 @@ window.runChecks = async () => {
     ctx.fillRect(40, 30, 44, 44);
     ctx.fillRect(82, 72, 44, 44);
     document.body.appendChild(c);
-    const comp = T.surfaceInspect({ selector: 'canvas:last-of-type', operation: 'components', min_area: 50 });
-    const info = T.surfaceInspect({ selector: 'canvas:last-of-type', operation: 'info', region: [35, 25, 100, 100] });
+    const comp = T.surfaceInspect({ selector: '#touchTest', operation: 'components', min_area: 50 });
+    const info = T.surfaceInspect({ selector: '#touchTest', operation: 'info', region: [35, 25, 100, 100] });
     c.remove();
     return comp.shape_counts?.compound === 1 && !comp.shape_counts?.star && /compound/.test(comp.note || '') &&
       info.region?.x === 35 && info.region?.w === 100 ? true : { pass: false, detail: JSON.stringify({ comp, info }) };
@@ -434,18 +512,31 @@ window.runChecks = async () => {
       return ms < 480 || { pass: false, detail: `settle took ${Math.round(ms)}ms (the cap is 700)` };
     } finally { clearInterval(tick); s.remove(); }
   });
+  // The two checks below need the page to still be animating when the grace
+  // period ends (on a still page the settle is over in 80 ms, long before the
+  // change, and there is nothing to test): the same spinner as above runs
+  // through them. The change lands 290 ms in, between the end of the grace
+  // period (250) and the moment the filtered settle would otherwise end (330).
+  const animating = () => {
+    const sp = document.createElement('div');
+    sp.style.cssText = 'position:fixed;bottom:0;left:0;width:20px;height:20px;z-index:99;background:#c00';
+    document.body.appendChild(sp);
+    const tick = setInterval(() => sp.classList.toggle('on'), 16);
+    return () => { clearInterval(tick); sp.remove(); };
+  };
   await check('settle: a dialog that appears by a style change after the grace period is still waited for', async () => {
     const d = document.createElement('div');
     d.style.cssText = 'display:none;position:fixed;top:0;left:0;width:200px;height:100px;z-index:99;background:#00c';
     d.textContent = 'Late dialog';
     document.body.appendChild(d);
-    setTimeout(() => { d.style.display = 'block'; }, 320);
+    const stop = animating();
+    setTimeout(() => { d.style.display = 'block'; }, 290);
     try {
       const t0 = performance.now();
       await T.quiet(80, 700);
       const ms = performance.now() - t0;
-      return ms >= 390 || { pass: false, detail: `settle returned after ${Math.round(ms)}ms, before the dialog showed` };
-    } finally { d.remove(); }
+      return ms >= 360 || { pass: false, detail: `settle returned after ${Math.round(ms)}ms, before the dialog showed` };
+    } finally { stop(); d.remove(); }
   });
   await check('settle: a connector (a text-less SVG path) added after the grace period is still waited for', async () => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -453,13 +544,14 @@ window.runChecks = async () => {
     svg.style.cssText = 'position:fixed;top:0;left:0;z-index:99;background:#fff';
     svg.innerHTML = '<circle cx="40" cy="50" r="12" fill="#333"/><circle cx="260" cy="50" r="12" fill="#333"/>';
     document.body.appendChild(svg);
-    setTimeout(() => svg.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'path')).setAttribute('d', 'M52 50 L248 50'), 320);
+    const stop = animating();
+    setTimeout(() => svg.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'path')).setAttribute('d', 'M52 50 L248 50'), 290);
     try {
       const t0 = performance.now();
       await T.quiet(80, 700);
       const ms = performance.now() - t0;
-      return ms >= 390 || { pass: false, detail: `settle returned after ${Math.round(ms)}ms, before the connector was drawn` };
-    } finally { svg.remove(); }
+      return ms >= 360 || { pass: false, detail: `settle returned after ${Math.round(ms)}ms, before the connector was drawn` };
+    } finally { stop(); svg.remove(); }
   });
   await check('get_text query: a match deep inside one long paragraph is not clipped away', () => {
     const p = document.createElement('p');
@@ -469,7 +561,7 @@ window.runChecks = async () => {
     try { return has(T.text({ query: 'zanzibar', selector: '#greptest' }), '» The secret word is zanzibar here.'); }
     finally { p.remove(); }
   });
-  await check('refs: a re-rendered control is found again by its spot and row text, but not after a reorder', async () => {
+  await check('refs: a re-rendered control is found again by its row, follows it through a reorder, and is stale once the row is gone', async () => {
     const box = document.createElement('ul');
     box.style.cssText = 'position:fixed;top:60px;left:40px;z-index:99;background:#fff;margin:0;padding:0;list-style:none';
     box.innerHTML = '<li>Alpha row <button>Rm</button></li><li>Beta row <button>Rm</button></li>';
@@ -481,11 +573,129 @@ window.runChecks = async () => {
       rerender();
       const p = T.point({ ref });
       if (document.elementFromPoint(p.x, p.y) !== box.querySelector('button')) return { pass: false, detail: `not found at its spot: ${p.desc}` };
+      // Alpha is the second row now: the ref means Alpha's button, not whatever sits where it was.
       box.prepend(box.children[1]);
       rerender();
-      try { T.point({ ref }); return { pass: false, detail: 'the ref resolved to another row\'s button after a reorder' }; }
+      const q = T.point({ ref });
+      if (document.elementFromPoint(q.x, q.y) !== box.children[1].querySelector('button')) return { pass: false, detail: `after a reorder the ref did not follow its row: ${q.desc}` };
+      box.children[1].remove();
+      rerender();
+      try { T.point({ ref }); return { pass: false, detail: 'the ref resolved to another row\'s button once its own row was gone' }; }
       catch (e) { return has(e.message, 'stale'); }
-    } finally { box.remove(); }
+    } finally { T.changes(); box.remove(); }
+  });
+
+  await check('table: tableRead and tableWrite address cells by header/row name and verify readback', async () => {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `<table id="editGrid" aria-label="Inventory">
+      <thead><tr><th>Item</th><th>Qty</th><th>Status</th><th>Active</th></tr></thead>
+      <tbody>
+        <tr><th>Apples</th><td><input type="text" value="3"></td><td><select><option value="in">In Stock</option><option value="out">Out</option></select></td><td><input type="checkbox"></td></tr>
+        <tr><th>Pears</th><td><input type="text" value="1"></td><td><select><option value="in">In Stock</option><option value="out">Out</option></select></td><td><input type="checkbox" checked></td></tr>
+      </tbody></table>`;
+    document.body.appendChild(wrap);
+    try {
+      const read = T.tableRead({});
+      if (!read.includes('Inventory') || !read.includes('Apples') || !read.includes('[textbox]')) {
+        return { pass: false, detail: read };
+      }
+      const idx = (read.match(/Table (\d+) \("Inventory"\)/) || [])[1];
+      const w = await T.tableWrite({
+        table: +idx,
+        edits: [
+          { row: 'Apples', column: 'Qty', value: '12' },
+          { row: 'Apples', column: 'Status', value: 'Out' },
+          { row: 'Apples', column: 'Active', value: 'true' },
+        ],
+      });
+      const tr = wrap.querySelector('tbody tr');
+      const ok = tr.querySelector('input[type=text]').value === '12'
+        && tr.querySelector('select').value === 'out'
+        && tr.querySelector('input[type=checkbox]').checked === true;
+      if (!ok) return { pass: false, detail: 'DOM did not update: ' + w };
+      // Read-only cell refuses before mutating.
+      try {
+        await T.tableWrite({ table: +idx, edits: [{ row: 'Apples', column: 'Item', value: 'Bananas' }] });
+        return { pass: false, detail: 'allowed writing read-only cell' };
+      } catch (e) {
+        return has(e.message, 'read-only', 'Nothing was changed');
+      }
+    } finally { wrap.remove(); }
+  });
+
+  await check('upload: finds hidden file inputs, reports ambiguity indexes, and attaches synthetically', () => {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = '<label>Resume <input type="file" accept=".pdf" style="display:none"></label><label>Cover <input type="file"></label>';
+    document.body.appendChild(wrap);
+    try {
+      let ambig = '';
+      try { T.findFileInput({}); } catch (e) { ambig = e.message; }
+      if (!ambig.includes('Ambiguous file input') || !ambig.includes('1.')) return { pass: false, detail: ambig };
+      const found = T.findFileInput({ target: 'Resume' });
+      if (!found.hidden || found.accept !== '.pdf') return { pass: false, detail: JSON.stringify(found) };
+      const res = T.assignFileInputSynthetic({ token: found.token, name: 'cv.txt', content: 'Hello CV', mimeType: 'text/plain' });
+      return (res.files?.[0]?.name === 'cv.txt' && res.files?.[0]?.size === 8) || { pass: false, detail: JSON.stringify(res) };
+    } finally { wrap.remove(); }
+  });
+
+  await check('clipboard: copies element text and canvas PNG, and dispatches synthetic image paste', async () => {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = '<p id="cpSrc">Exact snippet 42</p><canvas id="cpCan" width="16" height="16"></canvas><div id="cpDst" contenteditable="true"></div>';
+    document.body.appendChild(wrap);
+    try {
+      const t = T.clipboardCopy({ selector: '#cpSrc' });
+      if (t.kind !== 'text' || t.text !== 'Exact snippet 42') return { pass: false, detail: JSON.stringify(t) };
+      const can = wrap.querySelector('#cpCan');
+      can.getContext('2d').fillRect(0, 0, 8, 8);
+      const im = T.clipboardCopy({ selector: '#cpCan' });
+      if (im.kind !== 'image' || !im.dataUrl.startsWith('data:image/png;base64,')) return { pass: false, detail: JSON.stringify(im) };
+      let gotMime = '';
+      wrap.querySelector('#cpDst').addEventListener('paste', (e) => {
+        e.preventDefault();
+        gotMime = e.clipboardData?.files?.[0]?.type || '';
+      });
+      await T.pasteImage({ selector: '#cpDst', dataUrl: im.dataUrl });
+      return gotMime === 'image/png' || { pass: false, detail: 'gotMime=' + gotMime };
+    } finally { wrap.remove(); }
+  });
+
+  await check('menu: strips trailing shortcuts and badges and reads data-tooltip', () => {
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    menu.style.cssText = 'position:fixed;top:40px;left:40px;z-index:99;background:#fff;padding:8px';
+    menu.innerHTML = '<div role="menuitem">Command Palette ⌘K</div><div role="menuitem">Smart Export New</div><button data-tooltip="Pin sidebar"></button>';
+    document.body.appendChild(menu);
+    try {
+      const a = T.menuFind({ label: 'Command Palette', strict: true });
+      const b = T.menuFind({ label: 'Smart Export', strict: true });
+      const c = T.menuFind({ label: 'Pin sidebar', strict: true });
+      return (a.exact && b.exact && c.exact) || { pass: false, detail: JSON.stringify([a, b, c]) };
+    } finally { menu.remove(); }
+  });
+
+  await check('find: occurrence picks Nth match and reveal scrolls into view', () => {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = '<button>DupAction</button><button style="margin-top:1600px">DupAction</button>';
+    document.body.appendChild(wrap);
+    try {
+      const res = T.find({ query: 'DupAction', occurrence: 2, reveal: true });
+      return has(res, 'match 2 of 2', 'scrolled into view');
+    } finally { wrap.remove(); scrollTo(0, 0); }
+  });
+
+  await check('text & waitFor & fullPageSize: offset pagination, idle wait, and page size', async () => {
+    const p = document.createElement('p');
+    p.id = 'pgTest';
+    p.textContent = '0123456789ABCDEFGHIJ';
+    document.body.appendChild(p);
+    try {
+      const slice = T.text({ selector: '#pgTest', offset: 10, maxChars: 5 });
+      if (!slice.includes('ABCDE') || !slice.includes('offset:15')) return { pass: false, detail: slice };
+      const idle = await T.waitFor({ idle: true, timeout: 1000 });
+      if (!idle.includes('idle')) return { pass: false, detail: idle };
+      const sz = T.fullPageSize();
+      return (sz.width > 0 && sz.height > 0 && T.expectText().includes('ABCDEFGHIJ')) || { pass: false, detail: JSON.stringify(sz) };
+    } finally { p.remove(); }
   });
 
   await sleep(0);

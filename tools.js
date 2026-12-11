@@ -8,10 +8,22 @@ import { consultTool, runConsult } from './consult.js';
 import { findFile, readText } from './context.js';
 import { validateTextOutput, normalizeImageFilename, formatBytes } from './outputs.js';
 import { planBatch, batchRefs, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from './batch.js';
-import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, captureOutputSize } from './visual.js';
-
-// Mirrors RISKY in content.js, for labels the panel sees directly (menu paths).
-const RISKY = /\b(submit|send|pay|pay now|purchase|buy|buy now|place (?:your )?order|check ?out|complete (?:order|purchase|payment)|confirm (?:order|purchase|payment|transfer|deletion)|delete|remove|discard|erase|destroy|empty trash|unsubscribe|cancel (?:subscription|order|account|membership)|close account|publish|post|tweet|reply|share|transfer|withdraw|donate|book now|reserve|sign up|subscribe|move to trash)\b/i;
+import { createCallGuard } from './guard.js';
+import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor, expectBatchStepSchema } from './expect.js';
+import { PlanStore, PLAN_LIMITS } from './plan.js';
+import { searchUrl } from './prompt.js';
+import { readUrls, wantedUrls, READ, setPdfExtractor } from './reader.js';
+import { pdfText } from './pdftext.js';
+import { isPdfTab, pdfGetText, pdfView, resetPdfCache } from './pdftab.js';
+// get_text urls reads PDFs with the same extractor as PDF tabs, page-marked the same way.
+setPdfExtractor(async (bytes, { signal }) => {
+  const { pages, info } = await pdfText(bytes, { maxPages: 200, signal });
+  const text = pages.map((t, i) => `[page ${i + 1} of ${info.pages}]\n${t}`).join('\n\n');
+  return { text, title: info.title || undefined, pages: info.pages };
+});
+import { createFrames, refPrefix } from './frames.js';
+import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
+import { confirmMode, labelAsks, enterAsks, pressesEnter, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote } from './safety.js';
 
 export const agent = {
   tabId: null,
@@ -32,29 +44,158 @@ export const agent = {
   touched: new Set(),
   // The expert model the consult tool asks (set by the panel per run; null when off).
   consult: null,
-  // With "Ask before irreversible actions" on: async ({ action, site }) => approved?
-  // The run waits on the user's answer. null when the setting is off.
+  // async ({ action, site }) => approved? The run waits on the user's answer.
+  // The panel always sets it: some asks (a disk path to upload, a password the
+  // user didn't give) happen whatever `confirm` says. null (tests, no panel):
+  // nothing asks, and an upload from a disk path is refused.
   approve: null,
+  // Settings › Agent › Ask before acting: 'off' | 'risky' | 'all' (safety.js).
+  confirm: 'risky',
+  // Settings › Agent › Site rules, [{ host, rule: 'blocked' | 'readonly' }].
+  siteRules: [],
+  // Settings › Agent › Run JavaScript: off removes run_js.
+  runJs: true,
+  // What the user typed in this chat (string, or a function returning it):
+  // with asking off, a password or code the user gave goes in without a card.
+  userText: '',
   // Whether the model can see images (set by the panel per run).
   vision: true,
+  // Cookie banners (Settings › Agent): 'reject' declines where a banner offers
+  // it and never accepts, 'accept' accepts, 'off' leaves them to the model.
+  consent: 'reject',
+  // Search engine for a plain-text navigate (Settings › Agent; prompt.js SEARCH_ENGINES).
+  search: 'google',
   // Files the user attached for this run, [{ id, name, content }], and the
   // names read_context has already returned in full this run.
   contextFiles: [],
   contextRead: new Set(),
+  // Diagnostics: with this on, each tool result's metrics carry `trace`, the
+  // page calls, DevTools commands and waits the call made with their ms
+  // (scripts/bench-replay.mjs --trace). Off, it costs one check per call.
+  trace: false,
 };
 
-// Before a click on a send / pay / delete / submit control: ask, and refuse
-// unless the user approves. Nothing is clicked while the question is open.
-async function approveRisk(tabId, a, label) {
-  if (!agent.approve) return;
-  const risk = label != null
-    ? (RISKY.test(label) ? { what: `“${clip(label, 60)}”` } : null)
-    : await cs(tabId, 'riskOf', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, x: a.x, y: a.y });
-  if (!risk) return;
-  const tab = await chrome.tabs.get(tabId).catch(() => null);
-  const ok = await agent.approve({ action: `Click ${risk.what}`, site: hostOf(tab?.url || '') });
-  if (!ok) throw new Error(`The user denied clicking ${risk.what}, so nothing was clicked. Don't do it another way: move on, or ask the user what they want instead.`);
+// One list per exec(); steps of the tools that run at the same time (reads) may
+// land in each other's list, which is fine for a diagnostic.
+let tracing = null;
+const traced = (what, t0) => { if (tracing) tracing.push([what, performance.now() - t0]); };
+// "cs point 6 · cdp mouseMoved 3 · sleep 80 …", repeats folded ("cdp keyDown ×12 9").
+export function traceText(list, total) {
+  const out = [];
+  let own = total;
+  for (const [what, ms] of list) {
+    own -= ms;
+    const last = out.at(-1);
+    if (last && last.what === what) { last.n++; last.ms += ms; } else out.push({ what, n: 1, ms });
+  }
+  const parts = out.map((x) => `${x.what}${x.n > 1 ? ` ×${x.n}` : ''} ${Math.round(x.ms)}`);
+  // What is left is the panel's own work, and whatever overlapped is counted twice (shown as 0).
+  parts.push(`rest ${Math.max(0, Math.round(own))}`);
+  return parts.join(' · ');
 }
+
+// ── Ask before acting (safety.js has the policy) ──
+// The approval mode while asking is possible: 'off', 'risky' or 'all'; null without a panel to ask.
+const askMode = () => (agent.approve ? confirmMode(agent.confirm) : null);
+const userText = () => { try { return String((typeof agent.userText === 'function' ? agent.userText() : agent.userText) ?? ''); } catch { return ''; } };
+// Shows the Approve/Deny card and waits; a denial ends the call with `denied`.
+// A control in an embedded frame belongs to the frame's site, not the page's.
+// `at` is a tab id, a frame handle, or the URL the action goes to.
+async function askUser(at, action, denied) {
+  const tab = at == null ? null : typeof at === 'string' ? { url: at } : typeof at === 'object' ? at : await chrome.tabs.get(at).catch(() => null);
+  const ok = await agent.approve({ action, site: hostOf(tab?.url || '') });
+  if (!ok) throw new Error(`${denied} Don't do it another way: move on, or ask the user what they want instead.`);
+}
+// Sites where 'all' mode approved canvas clicks this run (asked once per site).
+const canvasOk = new Set();
+async function approveCanvas(at) {
+  if (askMode() !== 'all') return;
+  const tab = typeof at === 'object' ? at : await chrome.tabs.get(at).catch(() => null);
+  const site = hostOf(tab?.url || '');
+  if (canvasOk.has(site)) return;
+  await askUser(at, 'Click on the drawing surface (asked once per site this run)', 'The user denied clicks on this drawing surface, so nothing was clicked.');
+  canvasOk.add(site);
+}
+
+// Before a click on a send / pay / delete control (and, in 'all', submit, save,
+// confirm… and the canvas): ask, and refuse unless the user approves. Nothing
+// is clicked while the question is open.
+async function approveRisk(at, a, label) {
+  const mode = askMode();
+  if (!mode || mode === 'off') return;
+  const risk = label != null
+    ? (labelAsks(label, mode) ? { what: `“${clip(label, 60)}”` } : null)
+    : await cs(at, 'riskOf', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, x: a.x, y: a.y, mode });
+  if (!risk) return;
+  if (risk.canvas) return approveCanvas(at);
+  await askUser(at, `Click ${risk.what}`, `The user denied clicking ${risk.what}, so nothing was clicked.`);
+}
+
+// type: a password, card number or one-time code asks in every mode (with
+// asking off, only a value the user didn't give in the chat); Enter after it
+// (submit:true) asks as key Enter does.
+async function approveField(at, a) {
+  const mode = askMode();
+  if (!mode) return;
+  const s = String(a.text ?? '');
+  const secretCheck = !!s && (mode !== 'off' || !userText().includes(s));
+  const enterCheck = !!a.submit && mode !== 'off';
+  if (!secretCheck && !enterCheck) return;
+  const r = await cs(at, 'fieldRisk', { ref: a.ref, target: a.target, near: a.near, nth: a.nth }).catch(() => null);
+  if (!r || typeof r !== 'object') return;
+  if (secretCheck && secretAsks(r.secret, mode, s, userText())) {
+    await askUser(at, `Type into the ${SECRET_NAMES[r.secret]} field ${r.what}`, `The user denied typing into ${r.what}, so nothing was typed.`);
+  }
+  if (enterCheck && enterAsks(r.enter, mode)) {
+    await askUser(at, `Type, then press Enter in ${r.enter.what}`, `The user denied submitting ${r.enter.what}, so nothing was typed.`);
+  }
+}
+
+// key: Enter that would send a message or submit a form.
+async function approveEnter(at, a) {
+  const mode = askMode();
+  if (!mode || mode === 'off' || !pressesEnter(a.keys)) return;
+  const named = a.ref != null || a.target != null;
+  const e = await cs(at, 'enterRisk', named ? { ref: a.ref, target: a.target, near: a.near, nth: a.nth } : {}).catch(() => null);
+  if (e && typeof e === 'object' && enterAsks(e, mode)) {
+    await askUser(at, `Press Enter in ${e.what}`, `The user denied pressing Enter in ${e.what}, so no key was pressed.`);
+  }
+}
+
+// ── Site rules (Settings › Agent) ──
+// Tool calls carry their name here (run sets it), so resolveTab can tell a
+// read from an action. A symbol: it never reaches logs or JSON.
+const TOOL = Symbol('tool');
+async function siteGate(id, a) {
+  const name = a?.[TOOL];
+  if (!name || !agent.siteRules?.length) return;
+  const t = await chrome.tabs.get(id).catch(() => null);
+  const r = siteRuleFor(agent.siteRules, t?.url);
+  if (!r) return;
+  if (r.rule === 'blocked') throw new Error(blockedText(r.host));
+  if (mutates(name, a)) throw new Error(readOnlyText(r.host, name));
+}
+// navigate / tab_open: never to a blocked site.
+function urlGate(url) {
+  const r = siteRuleFor(agent.siteRules, url);
+  if (r?.rule === 'blocked') throw new Error(blockedText(r.host));
+}
+// Sites the run has opened (navigate, tab_open): background reads of them carry cookies.
+const runSites = new Set();
+const noteSite = (url) => { try { runSites.add(siteOf(new URL(url).hostname)); } catch {} };
+
+// Files the user picked in the panel for this chat: [{ name, type, data (base64) }].
+// upload attaches one by name (user_file) without asking. The panel calls this
+// whenever the chat's picked files change, and with [] for a new chat.
+let userFiles = [];
+export function setUserFiles(files) {
+  userFiles = (Array.isArray(files) ? files : [])
+    .filter((f) => f && typeof f.name === 'string' && f.name.trim() && typeof f.data === 'string')
+    .map((f) => ({ name: f.name.trim(), type: String(f.type || ''), data: f.data }));
+}
+// Files output_file made, by name (newest wins), for upload output_file.
+const madeFiles = new Map();
+const MADE_MAX = 20;
 
 export async function setLockedTab(tabId) {
   const prev = agent.lockedTabId;
@@ -86,16 +227,25 @@ async function bringUser(id) {
 let runSignal = null;
 const stoppedError = () => new DOMException('Stopped', 'AbortError');
 const halted = () => !!runSignal?.aborted;
+// Hard per-run loop guard and Docs failure circuit (guard.js).
+const callGuard = createCallGuard();
+export function resetCallGuard() { callGuard.reset(); }
+
 export function bindRun(signal) {
   runSignal = signal;
   viewCtx = null; // the last run's final tool position means nothing to this one
+  callGuard.reset();
+  canvasOk.clear();
+  runSites.clear();
+  plan.beginTurn();
   signal.addEventListener('abort', () => { killJs(); }, { once: true });
 }
 const sleep = (ms) => new Promise((r, j) => {
   const s = runSignal;
   if (s?.aborted) return j(stoppedError());
+  const t0 = performance.now();
   const on = () => { clearTimeout(t); j(stoppedError()); };
-  const t = setTimeout(() => { s?.removeEventListener('abort', on); r(); }, ms);
+  const t = setTimeout(() => { s?.removeEventListener('abort', on); traced('sleep', t0); r(); }, ms);
   s?.addEventListener('abort', on, { once: true });
 });
 // Resolves with an AbortError once the run is stopped.
@@ -192,14 +342,18 @@ function loaded(tabId, timeout = 8000) {
     const t = setTimeout(done, timeout);
     const evs = [chrome.webNavigation.onDOMContentLoaded, chrome.webNavigation.onErrorOccurred,
       chrome.webNavigation.onReferenceFragmentUpdated, chrome.webNavigation.onHistoryStateUpdated];
+    // A tab that closes (a URL that became a download) is done loading too.
+    const gone = (id) => { if (id === tabId) done(); };
     function done() {
       for (const ev of evs) ev.removeListener(f);
       chrome.tabs.onUpdated.removeListener(u);
+      chrome.tabs.onRemoved?.removeListener(gone);
       clearTimeout(t); res();
     }
     off = done;
     for (const ev of evs) ev.addListener(f);
     chrome.tabs.onUpdated.addListener(u);
+    chrome.tabs.onRemoved?.addListener(gone);
   });
   p.cancel = off;
   return p;
@@ -209,7 +363,7 @@ function loaded(tabId, timeout = 8000) {
 function friendly(e) {
   const m = String(e?.message || e);
   if (/Cannot access|cannot be scripted|chrome:\/\/|extensions gallery|Cannot script|webstore/i.test(m))
-    return new Error('This page is restricted (chrome://, Web Store, PDF viewer, etc.) — it cannot be read or clicked. Navigate to a normal web page.');
+    return new Error('This page is restricted (chrome://, Web Store, a browser PDF viewer, etc.) — scripts cannot read or click it. If it is a PDF, get_text and read_page still return its text and screenshot shows it; otherwise navigate to a normal web page.');
   if (FIREFOX && /Missing host permission/i.test(m))
     return new Error('TuffAgent is not allowed on this site. In Firefox, open about:addons › TuffAgent › Permissions and turn on "Access your data for all websites".');
   if (/No tab with id/i.test(m)) return new Error('That tab no longer exists. Call tabs_list.');
@@ -230,6 +384,28 @@ function within(p, ms) {
   return Promise.race([p, late]).finally(() => clearTimeout(t));
 }
 
+// A tab the browser has discarded or frozen (memory saver, a background tab)
+// never answers a page call: after TAB_PROBE_MS of waiting, check, and say so
+// then instead of after the whole CS_TIMEOUT. Docs 1.25.0 waited out "did not
+// respond in 15s" four times running. A busy page that is merely slow still
+// gets the full time.
+const TAB_PROBE_MS = 2500;
+function unlessAsleep(tabId, p) {
+  let t, done = false;
+  const probe = new Promise((_, rej) => {
+    const check = async () => {
+      let tab = null;
+      try { tab = await chrome.tabs.get(tabId); } catch {}
+      if (done) return;
+      const state = tab?.discarded ? 'discarded' : tab?.frozen ? 'frozen' : '';
+      if (state) rej(Object.assign(new Error(`tab ${state}`), { late: true, asleep: state }));
+      else t = setTimeout(check, TAB_PROBE_MS);
+    };
+    t = setTimeout(check, TAB_PROBE_MS);
+  });
+  return Promise.race([p, probe]).finally(() => { done = true; clearTimeout(t); });
+}
+
 // Compact intermediate batch steps: strip obsolete "Page context after major
 // update" blocks before they pollute SnapshotDeltas, and emit one final view.
 let batchSuppressMajor = false;
@@ -242,54 +418,85 @@ function stripBatchMajor(text) {
 }
 
 // Internal page calls that never show the "Working" overlay pill.
-const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect',
-  'cursorTo', 'quiet', 'changes', 'capturePrep', 'paintSettle', 'begin']);
-async function cs(tabId, method, ...args) {
+const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'entersStep', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect', 'fullPageSize', 'expectText', 'resolveDownloadLink', 'findFileInput', 'verifyFileInput', 'tableRead',
+  'cursorTo', 'quiet', 'changes', 'capturePrep', 'paintSettle', 'begin', 'viewport', 'frames', 'frameInfo', 'frameBox', 'activeFrame', 'labelProbe', 'pointerAt', 'arrived', 'drawn', 'hrefs', 'uncover', 'consentNext']);
+// Page calls whose result can list a cross-origin frame: a snapshot, or an
+// action's report of what came on screen. frames.js writes the frame's contents in.
+const FRAME_VIEWS = new Set(['snapshot', 'settle', 'changeReport', 'changedContext', 'headingWait', 'scroll', 'click', 'clickRepeat', 'type', 'key', 'hover', 'selectOption', 'drag', 'paste', 'pasteImage', 'tableWrite']);
+// Cross-origin iframes (frames.js). A frame handle stands in for a tab id in
+// cs(), settleAfter() and the tools below; tabOf gives the tab either way.
+const FR = createFrames({ cs: (...a) => cs(...a), sleep: (ms) => sleep(ms), move: (tabId, x, y) => mouseEv(tabId, 'mouseMoved', x, y, {}), onFrame: () => watchFrameNet() });
+const tabOf = (at) => (typeof at === 'object' ? at.tabId : at);
+// For tests, and for code that wants a page's frames without a snapshot (FR.scan).
+export const _frames = FR;
+// For page calls made after an action's input: a frame the action sent to a new
+// document has no answer, which is the action's outcome and not an error.
+const after = (p) => p.catch((e) => { if (e?.code === 'FRAME_GONE') return null; throw e; });
+async function cs(at, method, ...args) {
+  if (!tracing) return csCall(at, method, args);
+  const t0 = performance.now();
+  try { return await csCall(at, method, args); } finally { traced(`cs ${method}`, t0); }
+}
+async function csCall(at, method, args) {
   if (halted()) throw stoppedError();
-  const target = { tabId };
-  const ov = agent.overlay && !QUIET_CALLS.has(method) ? agent.label || 'Working' : null;
+  const fr = typeof at === 'object' ? at : null, tabId = fr ? fr.tabId : at;
+  const target = fr ? { tabId, frameIds: [fr.frameId] } : { tabId };
+  // The pill and glow belong to the page, not to a frame in it.
+  const ov = !fr && agent.overlay && !QUIET_CALLS.has(method) ? agent.label || 'Working' : null;
   // Calls that wait on purpose get their own wait on top.
   const ms = CS_TIMEOUT + (method === 'waitFor' ? Math.min(+args[0]?.timeout || 5000, WAIT_MAX) : 0);
   const fx = !CAN_DEBUG;
   if (fx) watchTab(tabId);
   if (dialogs.has(tabId)) throw dialogError(dialogs.get(tabId));
-  const call = () => within(raceDialog(tabId, chrome.scripting.executeScript({
+  const call = () => within(unlessAsleep(tabId, raceDialog(tabId, chrome.scripting.executeScript({
     target,
-    func: async (m, a, ov, fx) => {
+    func: async (m, a, ov, fx, pre) => {
       const t = window.__tuff;
-      if (!t) return { missing: 1 };
+      // A named frame answers only as the document that was given that name.
+      if (!t || (pre && t.framePrefix?.() !== pre)) return { missing: 1 };
       try { if (ov) t.overlay(true, ov); if (fx) t.guard(); return { v: await t[m](...a) }; }
       catch (e) { return { err: String(e?.message || e) }; }
     },
-    args: [method, args, ov, fx],
-  })), ms);
+    args: [method, args, ov, fx, fr?.prefix || null],
+  }))), ms);
   const attempt = async () => {
     try { return (await call())[0]?.result; }
     catch (e) {
       if (e.code === 'DIALOG_OPEN') throw e;
+      if (e.asleep) throw new Error(`The page did not respond: the browser has ${e.asleep} this tab to save memory. Bring it back first: tab_switch to it, or navigate with url "reload".`);
       if (!e.late) { const f = friendly(e); if (f) throw f; return null; }
       // Blocked by a JS dialog: report it, or clear it and try once more.
       if (await unblock(tabId)) return (await call().catch(() => [{ result: null }]))[0]?.result;
       throw new Error(`The page did not respond in ${ms / 1000}s (frozen or busy). Try screenshot, key Escape, or navigate.`);
     }
   };
-  let res = await attempt();
+  let res;
+  // A named frame that was removed, or whose document went away mid-call: like
+  // a page that navigates under a call, there is no answer (and no frame any more).
+  try { res = await attempt(); }
+  catch (e) { if (!fr?.prefix || e.code === 'DIALOG_OPEN' || e.name === 'AbortError' || /did not respond/.test(e.message)) throw e; FR.lost(fr); return null; }
   if (res?.missing) {
-    try { await within(chrome.scripting.executeScript({ target, files: ['keys.js', 'content.js'] }), CS_TIMEOUT); }
+    // Another document sits in the frame now: its refs are stale (FRAME_GONE).
+    if (fr?.prefix) throw FR.gone(fr);
+    try { await within(chrome.scripting.executeScript({ target, files: ['keys.js', 'obstacles.js', 'content.js'] }), CS_TIMEOUT); }
     catch (e) { if (e.late) throw new Error('The page did not respond (frozen or busy).'); const f = friendly(e); if (f) throw f; return null; }
     res = await attempt();
   }
   if (ov) agent.touched.add(tabId);
   if (res == null) return null;
   if (res.err) throw new Error(res.err);
-  const v = res.v;
+  let v = res.v;
+  if (FRAME_VIEWS.has(method)) v = await FR.expand(at, method, args, v);
+  if (fr) v = FR.label(fr, v);
+  // A frame's views are compared with that frame's earlier ones, not the page's.
+  const kind = fr ? `viewport:${fr.prefix}` : 'viewport';
   if (batchSuppressMajor) {
     if (typeof v === 'string' && v.includes(MAJOR)) return stripBatchMajor(v);
     if (v && typeof v.text === 'string' && v.text.includes(MAJOR)) return { ...v, text: stripBatchMajor(v.text) };
     return v;
   }
-  if (typeof v === 'string' && v.includes(MAJOR)) return deltaTail(tabId, v);
-  if (v && typeof v.text === 'string' && v.text.includes(MAJOR)) return { ...v, text: await deltaTail(tabId, v.text) };
+  if (typeof v === 'string' && v.includes(MAJOR)) return deltaTail(tabId, v, kind);
+  if (v && typeof v.text === 'string' && v.text.includes(MAJOR)) return { ...v, text: await deltaTail(tabId, v.text, kind) };
   return v;
 }
 
@@ -313,21 +520,42 @@ const takeNotes = () => (notes.length ? '\n\n' + notes.splice(0).join('\n') : ''
 // only printed against a full snapshot the model can still read.
 const deltas = new SnapshotDeltas();
 let viewCtx = null;
-export function resetSnapshots() { deltas.reset(); }
+export function resetSnapshots() { deltas.reset(); resetPdfCache(); }
+
+// A tab showing a PDF is read from the file (pdftab.js), not the viewer's DOM,
+// which holds no text. The tab, or null for a web page.
+async function pdfTabOf(id) {
+  let tab = null;
+  try { tab = await chrome.tabs.get(id); } catch {}
+  return tab && (await isPdfTab(tab)) ? tab : null;
+}
 async function deltaSnapshot(tabId, kind, text, { full = false, ordinal = viewCtx?.ordinal, floor = viewCtx?.floor } = {}) {
   if (typeof text !== 'string' || !text) return text;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   return deltas.apply(`${tabId} ${kind} ${viewPageUrl(tab?.url)}`, text, { full, ordinal, floor });
 }
 const MAJOR = '\n\nPage context after major update:\n';
+// How content.js's action report opens when a real click landed on another element.
+const MISSED = ' — but the click landed on ';
+// A field under a dialog or overlay (content.js blockedText): nothing was typed.
+const COVERED = /is covered by [\s\S]*so nothing was typed\./;
 // Buttons that usually move a multi-step page on to its next step.
-const SUBMITS = /^Clicked (?:\[e\d+\] )?(?:button|link|input)\b[^"]*"[^"]*\b(?:submit|next|continue|check|done|finish|verify|confirm|save)\b/i;
+const SUBMITS = /^Clicked (?:\[(?:f\d+)?e\d+\] )?(?:button|link|input)\b[^"]*"[^"]*\b(?:submit|next|continue|check|done|finish|verify|confirm|save)\b/i;
+// A plain Save seldom changes the heading: it gets a shorter watch that a
+// ticking clock can't hold open ("Save and continue" keeps the full one).
+const MOVES_ON = /\b(?:submit|next|continue|check|done|finish|verify|confirm)\b/i;
+const stepWatch = (line) => (MOVES_ON.test(line) ? {} : { cap: 600, structural: true });
+// The next step's heading, when a submit-like action is still waiting for it.
+async function nextStep(at, t0, text, watch = {}) {
+  if (text.includes(MAJOR) || navStartedSince(tabOf(at), t0)) return '';
+  return (await cs(at, 'headingWait', watch).catch(() => '')) || '';
+}
 // Action reports end with the page's settle output, whose last part may be a
 // viewport snapshot after a major update.
-async function deltaTail(tabId, text) {
+async function deltaTail(tabId, text, kind = 'viewport') {
   const i = typeof text === 'string' ? text.lastIndexOf(MAJOR) : -1;
   if (i < 0) return text;
-  return text.slice(0, i + MAJOR.length) + await deltaSnapshot(tabId, 'viewport', text.slice(i + MAJOR.length));
+  return text.slice(0, i + MAJOR.length) + await deltaSnapshot(tabId, kind, text.slice(i + MAJOR.length));
 }
 
 // ── Page dialogs left open for the model (confirm, prompt, beforeunload) ──
@@ -368,6 +596,10 @@ function raceDialog(tabId, p) {
   return Promise.race([p, opened]).finally(() => set.delete(reject));
 }
 export const pendingDialog = (tabId) => dialogs.get(tabId) || null;
+// A dialog the page raised since `t0` that still wants the model's answer: one that
+// is open (Chrome), or one answered "cancel" for now (Firefox, which cannot hold a
+// dialog open: fxDialogs below).
+const dialogSince = (tabId, t0) => dialogs.has(tabId) || (fxDialogs.get(tabId)?.at ?? -1) >= t0;
 // For tests.
 export const _dialogs = { opened: dialogOpened, clear: () => { dialogs.clear(); dialogWaiters.clear(); } };
 
@@ -390,7 +622,19 @@ chrome.debugger?.onEvent.addListener((src, method, p) => {
   if (!reqs) return;
   if (method === 'Network.requestWillBeSent') {
     if (p.type === 'XHR' || p.type === 'Fetch') reqs.set(p.requestId, { at: performance.now(), key: String(p.request?.url || '').split(/[?#]/)[0] });
-  } else if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') reqs.delete(p.requestId);
+  } else if (method === 'Network.responseReceived') {
+    const r = reqs.get(p.requestId);
+    if (r) Object.assign(r, answered(p.response, performance.now()));
+  } else if (method === 'Network.dataReceived') {
+    const r = reqs.get(p.requestId);
+    if (r) { r.last = performance.now(); r.got = (r.got || 0) + (p.dataLength || 0); }
+  } else if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') {
+    const r = reqs.get(p.requestId);
+    // An endpoint whose answer took longer than any action waits (a long-poll
+    // that has just returned and is about to be asked again) is not waited for.
+    if (r && performance.now() - r.at > NET_CAP) slowKey(tabId, r.key);
+    reqs.delete(p.requestId);
+  }
 });
 
 async function ensureBackgroundFocus(tabId) {
@@ -424,6 +668,11 @@ async function attach(tabId) {
 // Commands that undo a half-done action (a held button or key), still sent after a stop.
 const releases = new Set(['mouseReleased', 'keyUp', 'dragCancel', 'touchEnd', 'touchCancel']);
 async function cdp(tabId, method, params = {}) {
+  if (!tracing) return cdpCall(tabId, method, params);
+  const t0 = performance.now();
+  try { return await cdpCall(tabId, method, params); } finally { traced(`cdp ${params.type || method.split('.').pop()}`, t0); }
+}
+async function cdpCall(tabId, method, params = {}) {
   if (halted() && !releases.has(params.type) && method !== 'Input.setInterceptDrags' && params.enabled !== false) throw stoppedError();
   if (!dbg.has(tabId)) await attach(tabId);
   // Cleanup (a held button, drag interception) must still go out while a
@@ -445,12 +694,30 @@ async function cdp(tabId, method, params = {}) {
   }
 }
 // Attach before measuring where to click: the first attach shows Chrome's
-// debugging bar, which shrinks the viewport under the coordinates.
+// debugging bar, which shrinks the viewport under the coordinates. Poll the
+// viewport across two consecutive matching samples (bounded) so layout settles.
+const VIEWPORT_SETTLE_MS = 500;
+const VIEWPORT_SAMPLE_GAP_MS = 60;
+async function settleViewportAfterAttach(tabId) {
+  const deadline = performance.now() + VIEWPORT_SETTLE_MS;
+  let prev = await cs(tabId, 'viewport').catch(() => null);
+  if (!prev || !(prev.w > 0 && prev.h > 0)) {
+    await sleep(150);
+    return;
+  }
+  while (performance.now() < deadline) {
+    await sleep(VIEWPORT_SAMPLE_GAP_MS);
+    const cur = await cs(tabId, 'viewport').catch(() => null);
+    if (!cur || !(cur.w > 0 && cur.h > 0)) return;
+    if (cur.w === prev.w && cur.h === prev.h) return;
+    prev = cur;
+  }
+}
 async function ready(tabId) {
   if (dbg.has(tabId)) { await ensureBackgroundFocus(tabId); return; }
   const first = !dbg.size;
   await attach(tabId);
-  if (first) await sleep(150);
+  if (first) await settleViewportAfterAttach(tabId);
 }
 async function detach(tabId) {
   const hadFocus = dbgFocus.delete(tabId);
@@ -509,14 +776,34 @@ if (!CAN_DEBUG) {
       const d = m.tuffDialog;
       if (d.type === 'alert') note(`The page showed an alert: “${clip(d.message.trim(), 300)}” — TuffAgent accepted it.`);
       else {
-        // Firefox can't hold a dialog open for later, so the page got "cancel".
-        fxDialogs.set(tabId, d);
+        // Firefox can't hold a dialog open for later, so the page got "cancel" and
+        // the dialog now waits for the model's decision. One that was accepted
+        // (dialog had allowed it) is answered and waits for nothing.
+        if (d.accepted) fxDialogs.delete(tabId); else fxDialogs.set(tabId, { ...d, at: performance.now() });
         note(`The page asked for a ${d.type}${d.message.trim() ? `: “${clip(d.message.trim(), 300)}”` : ''}. ${d.accepted ? 'TuffAgent accepted it, as dialog had allowed.' : 'TuffAgent answered cancel. To accept instead, call dialog with action "accept" (ask the user first if it confirms something irreversible), then repeat the action that opened it.'}`);
       }
     }
     else if (m?.tuffNet) return netQuiet(tabId, callAt.get(tabId) ?? 0);
   });
   chrome.tabs.onRemoved.addListener((id) => { guarded.delete(id); callAt.delete(id); inflight.delete(id); });
+}
+
+// Chrome reports a tab's XHR/fetch through the DevTools protocol, but not those
+// of a cross-origin frame (it lives in another process). Once a page's frame
+// has been read, webRequest reports frame requests too, so an action in a frame
+// is settled on its requests the same way. Registered on first use: a session
+// that never meets such a frame has no listener.
+let frameNet = false;
+function watchFrameNet() {
+  if (frameNet || !CAN_DEBUG || !chrome.webRequest?.onBeforeRequest) return;
+  frameNet = true;
+  const xhr = { urls: ['<all_urls>'], types: ['xmlhttprequest'] };
+  chrome.webRequest.onBeforeRequest.addListener((d) => {
+    if (d.frameId > 0) inflight.get(d.tabId)?.set(`w${d.requestId}`, { at: performance.now(), key: String(d.url).split(/[?#]/)[0] });
+  }, xhr);
+  const end = (d) => inflight.get(d.tabId)?.delete(`w${d.requestId}`);
+  chrome.webRequest.onCompleted.addListener(end, xhr);
+  chrome.webRequest.onErrorOccurred.addListener(end, xhr);
 }
 
 // After an action, wait for the XHR/fetch requests it started (search results,
@@ -528,6 +815,38 @@ const NET_CAP = 3000;
 // off settling for that endpoint for the rest of the session.
 const SLOW_URL_MS = 60000;
 const slowUrls = new Map();
+function slowKey(tabId, key) {
+  const skip = slowUrls.get(tabId) || new Map();
+  slowUrls.set(tabId, skip);
+  skip.set(key, performance.now() + SLOW_URL_MS);
+}
+// Is the page still waiting for this request? Not once its answer is there and
+// nothing is left to come: an event stream never ends, and a fetch() whose body
+// the page never reads to its end (a save or an analytics hit that only checks
+// the status) never reports that it finished, though its answer arrived long
+// ago. Either held every action that started one to the 3 s cap. (Chrome only:
+// Firefox's webRequest reports the end of the response itself.)
+// The page reads the body as it comes, so "finished" is reported when the page
+// has read it all. What can be seen from here: the bytes that arrived against
+// the length the server declared, and how long since the last of them. With no
+// declared length (a chunked answer) a longer silence is allowed for, since a
+// server may stream its answer in pieces with pauses.
+const BODY_IDLE_MS = 400;
+const STREAM_IDLE_MS = 1000;
+// What a response's headers say about its body (Network.responseReceived).
+export function answered(response = {}, now) {
+  const h = {};
+  for (const [k, v] of Object.entries(response.headers || {})) h[k.toLowerCase()] = String(v);
+  const len = /^\d+$/.test(h['content-length'] || '') ? +h['content-length'] : null;
+  return { resp: now, last: now, got: 0, sized: len != null, stream: /event-stream/i.test(response.mimeType || ''),
+    // Compressed, the declared length counts other bytes than the ones reported as they arrive.
+    len: len != null && !h['content-encoding'] ? len : null };
+}
+export function awaited(r, now) {
+  if (r.resp == null) return true;
+  if (r.stream || (r.len != null && r.got >= r.len)) return false;
+  return now - r.last < (r.sized ? BODY_IDLE_MS : STREAM_IDLE_MS);
+}
 async function netQuiet(tabId, since) {
   const reqs = inflight.get(tabId);
   if (!reqs?.size) return false;
@@ -536,33 +855,111 @@ async function netQuiet(tabId, since) {
   const now = performance.now();
   for (const [id, r] of reqs) if (now - r.at > 60000) reqs.delete(id);
   for (const [k, until] of skip) if (until <= now) skip.delete(k);
-  const pending = () => [...reqs.values()].filter((r) => r.at >= since && !skip.has(r.key));
+  const pending = () => { const t = performance.now(); return [...reqs.values()].filter((r) => r.at >= since && !skip.has(r.key) && awaited(r, t)); };
   if (!pending().length) return false;
   const end = now + NET_CAP;
   while (performance.now() < end) {
     await sleep(40);
     if (!pending().length) return true;
   }
+  if (tracing) tracing.push([`net cap (${[...new Set(pending().map((r) => r.key.replace(/^\w+:\/\/[^/]+/, '')))].join(', ')})`, 0]);
   for (const r of pending()) skip.set(r.key, performance.now() + SLOW_URL_MS);
   return true;
+}
+
+// wait stable:true. A reply being streamed (another site's chat answer, a log,
+// results that load in stages) is over when its text has stood still for
+// STABLE.quiet, the page shows no sign of still working, and no request started
+// since the last action there is open. The request matters twice: before the
+// first word, when the page is as still as a finished one, and in a pause
+// mid-answer. A page that stays busy without new text is given up on after
+// STABLE.stall, and the result says it may not be finished: nothing here ever
+// calls a reply complete on a guess.
+export const STABLE = { quiet: 1200, stall: 20000, timeout: 60000 };
+const openSince = (tabId, since) => { for (const r of inflight.get(tabId)?.values() || []) if (r.at >= since) return true; return false; };
+async function waitStable(id, a = {}) {
+  const cap = Math.max(STABLE.quiet, Math.min(+a.timeout_ms || STABLE.timeout, WAIT_MAX));
+  const t0 = performance.now();
+  let r, silent = 0, why = '', moved = false;
+  for (;;) {
+    const left = cap - (performance.now() - t0);
+    r = await cs(id, 'waitFor', { stable: true, quiet: STABLE.quiet, timeout: Math.round(Math.max(STABLE.quiet, left)) });
+    if (!r) throw new Error('Page is navigating; nothing was read. Wait again, or read the page.');
+    moved ||= r.moved;
+    if (!r.ok) break;
+    silent = r.moved ? r.quietMs : silent + r.ms;
+    // The page keeps its own clock: the last action's time, as this side counts it.
+    const acted = performance.now() - (Date.now() - r.actedAt);
+    why = r.busy || (openSince(id, acted - 100) ? 'a request started since your last action is still open' : '');
+    if (!why || silent >= STABLE.stall || cap - (performance.now() - t0) < STABLE.quiet) break;
+  }
+  const took = ((performance.now() - t0) / 1000).toFixed(1);
+  const news = await cs(id, 'arrived').catch(() => null);
+  const head = !r.ok ? `Timed out after ${took} s: text was still arriving.`
+    : why ? `No new text for ${Math.round(silent / 1000)} s, but the page still looks busy (${why}), so it may not be finished.`
+      : moved ? `Text stopped arriving (waited ${took} s).`
+        : `No text was arriving (watched for ${took} s).`;
+  return {
+    text: `${head}\n${news?.text || 'What arrived could not be read: use get_text.'}`,
+    label: !r.ok ? 'Timed out: text still arriving' : why ? 'Text paused, page still busy' : 'Text stopped arriving',
+    metrics: { wait_ms: Math.round(performance.now() - t0), wait_blocks: news?.blocks ?? 0, ...(why ? { wait_busy: why } : {}), ...(!r.ok ? { wait_timeout: true } : {}) },
+  };
+}
+
+// select_option on a custom dropdown (an ARIA combobox: React Select, MUI,
+// Radix, Headless UI) with real input: open it, type the value where the list
+// filters or loads as you type, click the option, read back what it shows.
+async function selectCustomTrusted(id, a, info, t0) {
+  const value = String(a.value ?? '');
+  const press = async (ref) => {
+    const p = await cs(id, 'point', { ref });
+    if (!p) throw new Error('Page is navigating; try again.');
+    // Wholly under something else: send the click to the element itself, as click does.
+    if (p.covered) await cs(id, 'click', { ref, defer: true });
+    else await cdpClick(id, p.x, p.y);
+  };
+  if (!info.open) { await press(info.ref); await cs(id, 'quiet', 60, 600); }
+  let opt = await cs(id, 'optionFind', { value }), typed = false;
+  if (!opt.ref && info.typable) {
+    const f = await cs(id, 'prepField', { ref: info.typable, keyboardClear: true });
+    if (f?.cleared) await cdpKeys(id, MAC ? 'Meta+a' : 'Control+a');
+    await cdpType(id, value);
+    // Lists filtered or fetched as you type: wait out the debounce and the request.
+    await settleAfter(id, t0, 200, 1500);
+    typed = true;
+    opt = await cs(id, 'optionFind', { value });
+  }
+  if (!opt.ref) {
+    const miss = await cs(id, 'comboMiss', { value, desc: info.desc, typed });
+    // Leave no list hanging open over the page.
+    if (miss.open) { await cdpKeys(id, 'Escape'); await cs(id, 'quiet', 60, 300); }
+    throw new Error(miss.text + (miss.open ? ' The list was closed again.' : ''));
+  }
+  await press(opt.ref);
+  const diff = await settleAfter(id, t0);
+  return `Selected "${opt.name}" in ${info.desc}${(await cs(id, 'comboDone', { ref: opt.ref, name: opt.name })) || ''}` + diff;
 }
 
 // What the page shows once it has reacted to an action: the DOM goes quiet,
 // then the requests the action started finish, then the DOM goes quiet again.
 // Returns the "New on screen" report.
-async function settleAfter(tabId, t0, quiet = 80, cap = 700) {
-  if (!inflight.has(tabId)) return (await cs(tabId, 'settle', quiet, cap)) || '';
-  await cs(tabId, 'quiet', quiet, cap);
-  if (await netQuiet(tabId, t0)) await cs(tabId, 'quiet', 60, cap);
-  return (await cs(tabId, 'changeReport')) || '';
+// at: the tab, or the frame the action ran in. A frame's report is followed by
+// what changed on the page around it.
+async function settleAfter(at, t0, quiet = 80, cap = 700) {
+  const tabId = tabOf(at);
+  if (!inflight.has(tabId)) return ((await after(cs(at, 'settle', quiet, cap))) || '') + await FR.aroundReport(tabId);
+  await after(cs(at, 'quiet', quiet, cap));
+  if (await netQuiet(tabId, t0)) await after(cs(at, 'quiet', 60, cap));
+  return ((await after(cs(at, 'changeReport'))) || '') + await FR.aroundReport(tabId);
 }
 export async function detachAll() {
   await Promise.all([...dbg].map(detach));
   if (CAN_DEBUG) return;
   const ids = [...guarded];
   guarded.clear(); callAt.clear(); inflight.clear();
+  // allFrames: the runtime also guarded the embedded frames it worked in.
   await Promise.all(ids.map((tabId) => chrome.scripting.executeScript({
-    target: { tabId }, func: () => window.__tuff?.unguard(),
+    target: { tabId, allFrames: true }, func: () => window.__tuff?.unguard(),
   }).catch(() => {})));
 }
 
@@ -805,25 +1202,28 @@ export function jsScope(id) {
 // run_js calls in flight, so a stop can cancel them in the page.
 const liveJs = new Map();
 let jsSeq = 0;
+const RUN_JS_TIMEOUT_MS = 30000;
 async function killJs() {
   const runs = [...liveJs.values()];
   liveJs.clear();
-  await Promise.all(runs.map(async ({ id, tabId, frameIds }) => {
-    const kill = () => chrome.scripting.executeScript({
-      target: frameIds ? { tabId, frameIds } : { tabId }, world: 'MAIN', args: [id],
-      func: (id) => { globalThis.__tuffJs?.get(id)?.(); },
-    });
-    if (await within(kill(), 300).then(() => true, (e) => !e.late)) return;
-    // The page didn't answer: the snippet is stuck in a synchronous loop. Interrupt it.
-    if (!CAN_DEBUG) return;
-    const had = dbg.has(tabId);
-    try {
-      if (!had) await chrome.debugger.attach({ tabId }, '1.3');
-      await chrome.debugger.sendCommand({ tabId }, 'Runtime.terminateExecution');
-    } catch {}
-    await within(kill(), 2000).catch(() => {});
-    if (!had) await chrome.debugger.detach({ tabId }).catch(() => {});
-  }));
+  await Promise.all(runs.map(stopJs));
+}
+async function stopJs({ id, tabId, frameIds } = {}) {
+  if (!id) return;
+  const kill = () => chrome.scripting.executeScript({
+    target: frameIds ? { tabId, frameIds } : { tabId }, world: 'MAIN', args: [id],
+    func: (id) => { globalThis.__tuffJs?.get(id)?.(); },
+  });
+  if (await within(kill(), 300).then(() => true, (e) => !e.late)) return;
+  // The page didn't answer: the snippet is stuck in a synchronous loop. Interrupt it.
+  if (!CAN_DEBUG) return;
+  const had = dbg.has(tabId);
+  try {
+    if (!had) await chrome.debugger.attach({ tabId }, '1.3');
+    await chrome.debugger.sendCommand({ tabId }, 'Runtime.terminateExecution');
+  } catch {}
+  await within(kill(), 2000).catch(() => {});
+  if (!had) await chrome.debugger.detach({ tabId }).catch(() => {});
 }
 
 // Run with the page believing it has focus, as it would for a user. Without it
@@ -837,16 +1237,27 @@ async function withFocus(tabId, fn) {
   finally { if (on && !dbgFocus.has(tabId)) cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {}); }
 }
 
+// The system clipboard can sit on a permission prompt or a focus check for a
+// long time before it refuses: a read in Docs 1.25.0 took 26.7 s to fail with
+// NotAllowedError. A working read or write answers in milliseconds.
+export const CLIPBOARD_TIMEOUT_MS = 5000;
+function clipboardWithin(p, what, tip = '') {
+  return within(p, CLIPBOARD_TIMEOUT_MS).catch((e) => {
+    if (!e.late) throw e;
+    throw new Error(`${what} got no answer from the browser in ${CLIPBOARD_TIMEOUT_MS / 1000} s: clipboard access is blocked (a permission prompt, or the page does not have focus).${tip ? ` ${tip}` : ''}`);
+  });
+}
+
 // Real clipboard + ⌘V/Ctrl+V: a trusted paste for pages that ignore synthetic
 // ones. Focus emulation lets the page write the clipboard while the panel has focus.
 async function clipboardPaste(tabId, html, text) {
   if (!CAN_DEBUG) return clipboardPasteFirefox(tabId, html, text);
   return withFocus(tabId, async () => {
     const items = { 'text/plain': text, ...(html ? { 'text/html': html } : {}) };
-    const out = await cdp(tabId, 'Runtime.evaluate', {
+    const out = await clipboardWithin(cdp(tabId, 'Runtime.evaluate', {
       expression: `navigator.clipboard.write([new ClipboardItem(Object.fromEntries(Object.entries(${JSON.stringify(items)}).map(([t, v]) => [t, new Blob([v], { type: t })])))]).then(() => 1)`,
       awaitPromise: true, returnByValue: true, userGesture: true,
-    });
+    }), 'Writing the clipboard for a paste', 'Use type instead.');
     if (out.exceptionDetails) throw new Error('Clipboard write failed: ' + (out.exceptionDetails.exception?.description || out.exceptionDetails.text));
     await cdpKeys(tabId, MAC ? 'Meta+v' : 'Control+v');
   });
@@ -859,36 +1270,91 @@ async function clipboardPasteFirefox(tabId, html, text) {
   if (!(await chrome.permissions.contains({ permissions: ['clipboardRead', 'clipboardWrite'] })))
     throw new Error('The page ignored the paste, and the clipboard fallback needs clipboard access. Ask the user to allow it (it is asked for when they send a message), or use type instead.');
   const items = { 'text/plain': new Blob([text], { type: 'text/plain' }), ...(html ? { 'text/html': new Blob([html], { type: 'text/html' }) } : {}) };
-  await navigator.clipboard.write([new ClipboardItem(items)]).catch((e) => { throw new Error('Clipboard write failed: ' + e.message); });
+  await clipboardWithin(navigator.clipboard.write([new ClipboardItem(items)]).catch((e) => { throw new Error('Clipboard write failed: ' + e.message); }), 'Writing the clipboard for a paste', 'Use type instead.');
   if (!(await cs(tabId, 'execPaste'))) throw new Error('The page refused the paste. Use type instead.');
 }
 
-// Paste text / markdown / HTML at the caret (or into a ref). Synthetic paste
+// system:true also writes the user's clipboard. The panel may not be allowed to (no
+// focus in Chrome, no clipboardWrite permission in Firefox): the result says which.
+async function systemClipboardWrite(text) {
+  if (!navigator?.clipboard?.writeText) return ' (the system clipboard is not available here and was not written)';
+  try { await clipboardWithin(navigator.clipboard.writeText(text), 'Writing the system clipboard'); return ' (and system clipboard)'; }
+  catch (e) { return ` (the system clipboard was NOT written: ${clip(String(e?.message || e), 120)}${CAN_DEBUG ? '' : '; in Firefox the user has to allow clipboard access, which is asked for when they send a message'})`; }
+}
+
+// ── Agent virtual clipboard (isolated from OS clipboard unless system:true) ──
+let agentClipboard = { kind: null, text: '', html: null, imageDataUrl: null, imageWidth: 0, imageHeight: 0, source: '', updatedAt: 0 };
+export function getClipboard() { return { ...agentClipboard }; }
+export function resetClipboard() { agentClipboard = { kind: null, text: '', html: null, imageDataUrl: null, imageWidth: 0, imageHeight: 0, source: '', updatedAt: 0 }; }
+
+async function clipboardPasteImage(tabId, dataUrl) {
+  const m = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
+  if (!m) throw new Error('Clipboard image is missing or invalid.');
+  const mime = m[1] === 'image/png' ? 'image/png' : 'image/png';
+  if (!CAN_DEBUG) {
+    if (!(await chrome.permissions.contains({ permissions: ['clipboardRead', 'clipboardWrite'] }))) {
+      throw new Error('The page ignored synthetic image paste, and the real clipboard fallback needs clipboard access.');
+    }
+    const blob = await (await fetch(dataUrl)).blob();
+    await clipboardWithin(navigator.clipboard.write([new ClipboardItem({ [mime]: blob })]).catch((e) => { throw new Error('Clipboard image write failed: ' + e.message); }), 'Writing the image to the clipboard');
+    if (!(await cs(tabId, 'execPaste'))) throw new Error('The page refused the image paste.');
+    return;
+  }
+  return withFocus(tabId, async () => {
+    const out = await clipboardWithin(cdp(tabId, 'Runtime.evaluate', {
+      expression: `(async () => { const r = await fetch(${JSON.stringify(dataUrl)}); const b = await r.blob(); await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]); return 1; })()`,
+      awaitPromise: true, returnByValue: true, userGesture: true,
+    }), 'Writing the image to the clipboard');
+    if (out.exceptionDetails) throw new Error('Clipboard image write failed: ' + (out.exceptionDetails.exception?.description || out.exceptionDetails.text));
+    await cdpKeys(tabId, MAC ? 'Meta+v' : 'Control+v');
+  });
+}
+
+// Paste text / markdown / HTML / image at the caret (or into a ref). Synthetic paste
 // first (keeps the user's clipboard), then the real clipboard if the page ignored it.
 async function pasteContent(id, a = {}) {
-  const html = a.html != null ? String(a.html) : a.markdown != null ? mdToHtml(a.markdown) : null;
-  const text = a.text != null ? String(a.text) : html ? htmlToText(html) : '';
-  if (!text && !html) throw new Error('paste needs text, markdown or html');
+  // Into the named field's document, or the one that holds the caret (which may be an embedded frame).
+  const at = a.ref != null || a.target != null ? await FR.place(id, a) : await FR.focused(id);
+  await FR.watch(at);
+  const useClip = a.from_clipboard === true || (!a.text && !a.html && !a.markdown && agentClipboard.kind === 'image');
+  if (useClip && agentClipboard.kind === 'image' && agentClipboard.imageDataUrl) {
+    if (!a.clipboard) {
+      const r = await cs(at, 'pasteImage', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, dataUrl: agentClipboard.imageDataUrl });
+      if (!r) throw new Error('Page is navigating; try again.');
+      if (!r.unhandled) return r.text;
+    }
+    await cs(at, 'keyPrep', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, editable: true });
+    await clipboardPasteImage(id, agentClipboard.imageDataUrl);
+    return `Pasted clipboard image (${agentClipboard.imageWidth || '?'}×${agentClipboard.imageHeight || '?'}) through the clipboard` + ((await cs(at, 'settle', 100, 900)) || '');
+  }
+  const html = a.html != null ? String(a.html)
+    : a.markdown != null ? mdToHtml(a.markdown)
+    : (useClip && agentClipboard.html) ? agentClipboard.html : null;
+  const text = a.text != null ? String(a.text)
+    : html ? htmlToText(html)
+    : (useClip && agentClipboard.kind === 'text') ? agentClipboard.text : '';
+  if (!text && !html) throw new Error(useClip ? 'The agent clipboard is empty. Copy or write something first.' : 'paste needs text, markdown, html, or from_clipboard:true');
   if (!a.clipboard) {
-    const r = await cs(id, 'paste', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, html, text });
+    const r = await cs(at, 'paste', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, html, text });
     if (!r) throw new Error('Page is navigating; try again.');
     if (!r.unhandled) return r.text;
   }
-  await cs(id, 'keyPrep', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, editable: true });
+  await cs(at, 'keyPrep', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, editable: true });
   await clipboardPaste(id, html, text);
-  return `Pasted ${html ? 'formatted ' : ''}text (${text.length} chars) through the clipboard` + ((await cs(id, 'settle', 80, 900)) || '');
+  return `Pasted ${html ? 'formatted ' : ''}text (${text.length} chars) through the clipboard` + ((await cs(at, 'settle', 80, 900)) || '');
 }
 
 // Text into a rich editor with trusted input only: make sure the caret is in
 // it, clear it with select-all and Backspace, insert each line with
 // Input.insertText, and break lines the way this editor expects (Shift+Enter in
 // a chat composer, where Enter sends; Enter in a document).
-async function typeRich(id, f, s, a) {
+async function typeRich(id, f, s, a, at = id) {
   if (!f.focused) {
     if (!f.own) throw new Error('The caret is not in an editor. Click into it first, or pass its ref. Nothing was typed.');
-    const p = await cs(id, 'point', { ref: f.ref });
-    if (p && !p.covered) await cdpClick(id, p.x, p.y);
-    if (!(await cs(id, 'editorFocused'))) throw new Error(`${f.desc} did not take focus, so nothing was typed. Click into it, then type without a ref.`);
+    let p = await cs(at, 'point', { ref: f.ref });
+    if (p && !p.covered) p = await FR.toTop(at, p);
+    if (p && !p.covered && await FR.lands(at, p)) await cdpClick(id, p.x, p.y);
+    if (!(await cs(at, 'editorFocused'))) throw new Error(`${f.desc} did not take focus, so nothing was typed. Click into it, then type without a ref.`);
   }
   if (f.replace && f.cleared) {
     await cdpKeys(id, MAC ? 'Meta+a' : 'Control+a');
@@ -906,7 +1372,7 @@ async function typeRich(id, f, s, a) {
   // Only for a named editor: typing at the caret may go to a hidden input box
   // (Google Docs) whose text never shows there.
   const last = f.own ? words(parts.filter(Boolean).at(-1) || '') : '';
-  const shown = last ? words((await cs(id, 'editorText')) || '') : '';
+  const shown = last ? words((await after(cs(at, 'editorText'))) || '') : '';
   const warn = last && !shown.includes(last) ? `\nWarning: the editor does not show the typed text afterwards (it shows “${clip(shown, 80)}”). Read it before going on.` : '';
   if (a.submit) await cdpKeys(id, 'Enter');
   return `Typed "${clip(s, 60)}" into ${f.desc}${parts.length > 1 ? ` (${parts.length} lines, ${newline} between them)` : ''}${a.submit ? ' and pressed Enter' : ''}${warn}`;
@@ -920,54 +1386,19 @@ async function page(tabId, func, args = [], world = 'ISOLATED', frameIds) {
   } catch (e) { const f = friendly(e); if (f) throw f; return null; }
 }
 
-// ── Checklist: requirement tracking for long, multi-part tasks ──
-let checklist = [];
-const MARK = { todo: '○', done: '✓', failed: '✗' };
-// "id: text", a bare string (numbered), or { id, text }.
-function item(x, i) {
-  if (typeof x !== 'string') return { id: String(x?.id ?? i + 1), text: String(x?.text ?? x?.id ?? '') };
-  const m = x.match(/^\s*([\w.-]{1,24})\s*:\s*(.+)$/);
-  return m ? { id: m[1], text: m[2] } : { id: String(i + 1), text: x };
-}
-function applyChecklist(a = {}) {
-  if (Array.isArray(a.set)) checklist = a.set.map(item).map((x) => ({ ...x, status: 'todo', note: '' }));
-  if (Array.isArray(a.add)) for (const x of a.add) checklist.push({ ...item(x, checklist.length), status: 'todo', note: '' });
-  // A note is evidence for one item; on a bulk update it would be copied onto every row.
-  const noteFor = (ids, status) => a.note && ((ids?.length === 1) || (status === 'failed' && !a.done?.length));
-  const mark = (ids, status) => {
-    const miss = [];
-    // An id, the item's own text, or "id: text" all name an item.
-    const find = (k) => {
-      const s = String(k).trim(), low = s.toLowerCase();
-      return checklist.find((x) => x.id === s)
-        || checklist.find((x) => x.text.toLowerCase() === low)
-        || checklist.find((x) => x.id === s.match(/^([\w.-]{1,24})\s*:/)?.[1]);
-    };
-    for (const id of ids || []) {
-      const it = find(id);
-      if (it) { it.status = status; if (noteFor(ids, status)) it.note = a.note; } else miss.push(id);
-    }
-    return miss;
-  };
-  return [...mark(a.done, 'done'), ...mark(a.failed, 'failed'), ...mark(a.todo, 'todo')];
-}
-function checklistText(miss = []) {
-  const n = (st) => checklist.filter((x) => x.status === st).length;
-  const head = `Checklist: ${n('done')}/${checklist.length} done${n('failed') ? `, ${n('failed')} failed` : ''}${n('todo') ? `, ${n('todo')} to do` : ''}`;
-  const rows = checklist.map((x) => `${MARK[x.status]} ${x.id}: ${x.text}${x.note ? ` — ${x.note}` : ''}`);
-  return [head, ...rows, ...(miss.length ? [`Unknown ids: ${miss.join(', ')}`] : [])].join('\n');
-}
+// ── Checklist / Plan: requirement tracking with revisions & reminder budgets ──
+export const plan = new PlanStore();
+export { PLAN_LIMITS };
 // Rebuild from a saved chat's checklist calls.
 export function restoreChecklist(messages = []) {
-  checklist = [];
+  plan.reset();
   for (const m of messages) for (const tc of m.tool_calls || []) {
     if (tc.function?.name !== 'checklist') continue;
-    try { applyChecklist(JSON.parse(tc.function.arguments || '{}')); } catch {}
+    try { plan.apply(JSON.parse(tc.function.arguments || '{}'), { replay: true }); } catch {}
   }
 }
-
-// Items not yet done or failed: the run isn't finished while there are any.
-export const openChecklist = () => checklist.filter((x) => x.status === 'todo');
+// Items not yet done, failed, or blocked: the run isn't finished while there are any.
+export const openChecklist = () => plan.openItems();
 
 // ── Tool arguments as models really send them ──
 // Weaker models emit near-JSON: a code fence, a double-encoded string, raw
@@ -1007,6 +1438,8 @@ const ALIAS = {
   page_snapshot: 'read_page', execute_js: 'run_js', evaluate: 'run_js', javascript: 'run_js', take_screenshot: 'screenshot',
   select_dropdown_option: 'select_option', scroll_page: 'scroll', go_back: 'navigate', scroll_down: 'scroll', scroll_up: 'scroll',
   create_file: 'output_file', write_file: 'output_file', save_file: 'output_file', export_file: 'output_file',
+  upload_file: 'upload', browser_upload: 'upload', download_file: 'download', browser_download: 'download',
+  browser_clipboard: 'clipboard', browser_table: 'table', browser_plan: 'checklist', agent_request_help: 'request_help',
 };
 // "12", 12, "[e12]", "ref=e12" → "e12".
 const normRef = (v) => {
@@ -1022,12 +1455,16 @@ const blank = (v) => v == null || (typeof v === 'string' && !v.trim());
 const zero = (v) => v == null || v === '' || (Number.isFinite(+v) && +v === 0);
 const COORD_KEYS = ['x', 'y', 'start_x', 'start_y', 'from_x', 'from_y', 'to_x', 'to_y', 'dx', 'dy', 'to_dx', 'to_dy', 'points', 'paths', 'region'];
 function stripPlaceholders(name, a) {
-  for (const k of ['ref', 'target', 'near', 'selector', 'to_ref', 'to_target', 'to_near', 'element', 'element_ref', 'ref_id', 'space', 'view', 'modifiers', 'where', 'to_position', 'save_as', 'description', 'mime_type']) {
+  for (const k of ['ref', 'target', 'near', 'selector', 'to_ref', 'to_target', 'to_near', 'element', 'element_ref', 'ref_id', 'space', 'view', 'modifiers', 'where', 'to_position', 'save_as', 'description', 'mime_type', 'scope', 'query', 'filename', 'path', 'reason', 'needed_from_user', 'user_file', 'output_file']) {
     if (k in a && blank(a[k])) delete a[k];
   }
-  for (const k of ['view_id', 'nth']) if (k in a && zero(a[k])) delete a[k];
+  for (const k of ['view_id', 'nth', 'delay_ms', 'offset', 'occurrence', 'download_id']) if (k in a && zero(a[k])) delete a[k];
   if ('region' in a && (blank(a.region) || (Array.isArray(a.region) && a.region.every(zero)))) delete a.region;
-  for (const k of ['points', 'paths']) if (k in a && (a[k] == null || (Array.isArray(a[k]) && !a[k].length))) delete a[k];
+  for (const k of ['points', 'paths', 'regions']) if (k in a && (a[k] == null || (Array.isArray(a[k]) && !a[k].length))) delete a[k];
+  if ('expect' in a) {
+    const cleaned = cleanExpect(a.expect);
+    if (cleaned === undefined) delete a.expect; else a.expect = cleaned;
+  }
   const dropPair = (x, y, when) => {
     if (!(x in a) && !(y in a)) return;
     if ((a[x] == null && a[y] == null) || (when && zero(a[x]) && zero(a[y]))) { delete a[x]; delete a[y]; }
@@ -1051,10 +1488,13 @@ export function normalize(name, a) {
   if (name === 'scroll_down' || name === 'scroll_up') a.direction ??= name.slice(7);
   name = ALIAS[name] || name;
   stripPlaceholders(name, a);
-  if (name !== 'bookmarks' && name !== 'checklist' && name !== 'output_file') {
+  if (name !== 'bookmarks' && name !== 'checklist' && name !== 'output_file' && name !== 'upload' && name !== 'table') {
     a.ref ??= a.element ?? a.element_ref ?? a.ref_id ?? a.index;
     if (a.ref != null) a.ref = normRef(a.ref);
     if (a.to_ref != null) a.to_ref = normRef(a.to_ref);
+  } else if (name === 'upload') {
+    a.ref ??= a.element ?? a.element_ref ?? a.ref_id;
+    if (a.ref != null) a.ref = normRef(a.ref);
   }
   if (name === 'drag' || name === 'drag_paths') {
     if (a.hold == null && a.hold_ms != null) a.hold = a.hold_ms;
@@ -1083,7 +1523,7 @@ export function normalize(name, a) {
     for (const k of ['ref', 'target', 'selector']) {
       if (typeof a[k] === 'string' && !a[k].trim()) delete a[k];
     }
-    if (a.ref == null && typeof a.target === 'string' && /^e\d+$/.test(a.target.trim())) {
+    if (a.ref == null && typeof a.target === 'string' && /^(?:f\d+)?e\d+$/.test(a.target.trim())) {
       a.ref = a.target.trim();
       delete a.target;
     }
@@ -1095,6 +1535,12 @@ export function normalize(name, a) {
   }
   if (name === 'type') a.text ??= a.value ?? a.content ?? a.input;
   if (name === 'navigate' || name === 'tab_open') a.url ??= a.href ?? a.link;
+  if (name === 'get_text') {
+    // url or urls: pages to read in the background. Fillers ("", []) mean the tab.
+    const list = wantedUrls(a);
+    delete a.url;
+    if (list.length) a.urls = list; else delete a.urls;
+  }
   if (name === 'key') a.keys ??= a.key ?? a.combo;
   if (name === 'tab_close' && a.tab_ids == null && a.tab_id != null) a.tab_ids = [a.tab_id];
   if (name === 'tab_close' && !Array.isArray(a.tab_ids) && a.tab_ids != null) a.tab_ids = [a.tab_ids];
@@ -1106,6 +1552,11 @@ export function normalize(name, a) {
 // (only tab_switch and tab_open do). Switching here sent the next untargeted
 // paste and Enter to the wrong tab.
 async function resolveTab(a = {}) {
+  const id = await pickTab(a);
+  await siteGate(id, a);
+  return id;
+}
+async function pickTab(a = {}) {
   if (agent.lockedTabId != null) {
     const id = agent.lockedTabId;
     if (a.tab_id != null && +a.tab_id !== id) {
@@ -1139,16 +1590,95 @@ function toUrl(s) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
   if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(s)) return 'http://' + s;
   if (/^[^\s/]+\.[a-z]{2,}(:\d+)?([/?#]|$)/i.test(s)) return 'https://' + s;
-  return 'https://www.google.com/search?q=' + encodeURIComponent(s);
+  return searchUrl(agent.search, s);
+}
+
+// ── Consent banners (obstacles.js) ──
+// A cookie banner is cleared before the model's first look at a page: at the
+// start of a run and after every navigation. The page finds it (content.js
+// opening / consentNext); the clicks go through run('click'), the path a
+// model's click takes: a real press where trusted input is on, with its
+// fallbacks, and the synthetic click in Firefox. What was done, or why a
+// banner was left, is one line above the page context; nothing is said when
+// there was no banner.
+// Origins where a wait for a late banner found none: not waited for again this session.
+const consentWaited = new Set();
+let consentBusy = false;
+const quoted = (list) => list.map((l) => `“${l}”`).join(', then ');
+async function clearConsent(id, c, policy) {
+  const what = c.name ? ` (${c.name})` : '';
+  if (c.frame) {
+    // HOOK(frames): the banner is a cross-origin iframe (Sourcepoint, TrustArc's
+    // settings). Its reject button is reachable once content scripts run per
+    // frame: scan that frame with consentScan and click the ref it returns
+    // through the frame-qualified click, then drop this note.
+    return `A cookie banner${what} is open in a frame from another site (${c.frame}) and was left as it is: the engine cannot reach its buttons. If it blocks the task, take a screenshot and click its ${policy === 'accept' ? 'accept' : 'reject'} button by x/y.`;
+  }
+  if (c.left) {
+    const offers = (c.offers || []).map((o) => `[${o.ref}] “${o.label}”`).join(', ');
+    if (c.pay) return `A cookie banner${what} is open and was left as it is: refusing on it costs money or a subscription (a consent-or-pay wall), which is the user's choice to make. Ask them if it blocks the task.`;
+    return policy === 'accept'
+      ? `A cookie banner${what} is open and was left as it is: no accept button was recognised${offers ? ` (it has ${offers})` : ''}.`
+      : `A cookie banner${what} is open and was left as it is: it has no reject option${offers ? ` (it has ${offers})` : ''}, and the user's setting is to reject cookies, never to accept them on their behalf. Leave it unless it blocks the task.`;
+  }
+  const clicked = [];
+  let step = c, done = false, why = '', backedOut = false;
+  // Whatever the banner's click prints is not shown to the model, so it must not
+  // become a base for later snapshot deltas either.
+  const keep = [batchSuppressMajor, batchSawMajor];
+  consentBusy = true; batchSuppressMajor = true;
+  try {
+    for (let i = 0; i < 4 && step?.ref; i++) {
+      await run('click', { ref: step.ref, tab_id: id, view: 'compact' }, { _internal: true });
+      clicked.push(step.label);
+      // The settings had no way to refuse everything at once: closed again, banner left.
+      if (step.pick === 'close2') { backedOut = true; break; }
+      // null: the page navigated (a consent page moved on to the site).
+      const n = await cs(id, 'consentNext', { id: c.id, after: step.pick });
+      if (!n || n.gone) { done = true; break; }
+      step = n.stuck ? null : n;
+    }
+  } catch (e) {
+    if (e?.name === 'AbortError' || e?.code === 'DIALOG_OPEN') throw e;
+    why = ` (${firstLine(e.message)})`;
+  } finally { consentBusy = false; [batchSuppressMajor, batchSawMajor] = keep; }
+  if (done) return `Cookie banner${what} dismissed: clicked ${quoted(clicked)}.`;
+  if (backedOut) return `A cookie banner${what} is open and was left as it is: neither it nor its settings offer a one-click reject, and the user's setting is to reject cookies, never to accept them on their behalf. Leave it unless it blocks the task.`;
+  return clicked.length
+    ? `A cookie banner${what} is still open: clicking ${quoted(clicked)} did not close it${why}.`
+    : `A cookie banner${what} is open and could not be dismissed${why}.`;
+}
+// A page's first view with its consent banner seen to: { s: snapshot or null, note, ms }.
+// view:false skips the snapshot (a canvas app gets a capture instead).
+async function openingView(id, maxChars, { view = true, wait = true } = {}) {
+  const policy = agent.consent || 'off';
+  const plain = async () => ({ s: view ? await cs(id, 'snapshot', { mode: 'all', maxChars, wait: true }) : null, note: '' });
+  if (policy === 'off' || consentBusy) return plain();
+  let origin = '';
+  try { origin = new URL((await chrome.tabs.get(id)).url).origin; } catch {}
+  const first = await cs(id, 'opening', { policy, maxChars, view, wait, watch: !consentWaited.has(origin) });
+  // An older page runtime (a tab from before an update) has no opening().
+  if (!first || typeof first !== 'object') return plain();
+  if (first.watched && !first.consent && origin) { consentWaited.add(origin); if (consentWaited.size > 300) consentWaited.delete(consentWaited.values().next().value); }
+  // opening() returns its snapshot inside an object, which cs() does not pass to
+  // FR.expand: write cross-origin frames in here, as the plain snapshot call does.
+  const framed = async (snap) => (typeof snap === 'string' && snap ? FR.expand(id, 'snapshot', [{ mode: 'all', maxChars }], snap) : snap);
+  if (!first.consent) return { s: await framed(first.snapshot), note: '', ms: first.consentMs };
+  const note = await clearConsent(id, first.consent, policy);
+  return { s: first.snapshot != null ? await framed(first.snapshot) : (await plain()).s, note, ms: first.consentMs, consent: `${first.consent.id}:${first.consent.pick || (first.consent.frame ? 'frame' : 'left')}` };
 }
 
 // A new page's content and controls, once it has rendered (apps often draw
 // after DOMContentLoaded), so the model can read and act without a read_page.
 async function quickSnapshot(tabId, maxChars = 10000) {
+  // The banner's own click navigated (a consent page): its caller takes the view.
+  if (consentBusy) return '';
   try {
-    const s = await cs(tabId, 'snapshot', { mode: 'all', maxChars, wait: true });
+    const pdf = await pdfTabOf(tabId);
+    if (pdf) return `\n\nPage now:\n${await pdfView(pdf, { maxChars }, runSignal)}`;
+    const { s, note } = await openingView(tabId, maxChars);
     // A new page: always printed in full, and the base later views compare to.
-    return s ? `\n\nPage now:\n${await deltaSnapshot(tabId, 'page:all', s, { full: true })}` : '';
+    return s ? `\n\n${note ? `${note}\n\n` : ''}Page now:\n${await deltaSnapshot(tabId, 'page:all', s, { full: true })}` : note ? `\n\n${note}` : '';
   } catch (e) { return `\n\n(${e.message})`; }
 }
 
@@ -1214,8 +1744,12 @@ async function afterAction(tabId, t0, text, state = null) {
   if (!navStartedSince(tabId, t0)) {
     const spa = nav.get(tabId)?.spa;
     if (spa && spa.at >= t0 && state) state.navigated = true;
-    return spa && spa.at >= t0 ? `${text}\nURL changed → ${spa.url}` : text;
+    // The page stayed: what an action in a frame changed around the frame, and
+    // any frame the action sent to a new document (with that document's view).
+    const frames = await FR.aroundReport(tabId) + await FR.navigated(tabId, t0);
+    return (spa && spa.at >= t0 ? `${text}\nURL changed → ${spa.url}` : text) + frames;
   }
+  FR.dropAround(tabId);
   if (state) { state.navigated = true; state.tabId = tabId; }
   await waitNav(tabId);
   const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -1258,6 +1792,7 @@ const lastClicks = new Map(); // tabId → { url, scroll, points: [{x, y}] }
 function forgetTab(id) {
   for (const m of [slowUrls, lastClicks, dialogs, fxDialogs]) m.delete(id);
   dialogWaiters.delete(id);
+  FR.forget(id);
 }
 const cleanOf = new Map(); // model image → the clean one the user sees
 export function noteClick(tabId, url, scroll, points) { lastClicks.set(tabId, { url, scroll, points: points.slice(0, 20) }); }
@@ -1297,6 +1832,7 @@ function drawAids(ctx, { w, h, scale, origin, grid, points }) {
   ctx.restore();
 }
 
+const FULL_PAGE_UNSUPPORTED = 'This browser cannot capture beyond the viewport (no DevTools protocol, and its tab capture takes no page rectangle). Scroll and take viewport screenshots instead.';
 async function bitmap(url) {
   return createImageBitmap(await (await fetch(url)).blob());
 }
@@ -1306,19 +1842,112 @@ export async function captureView(tabId, a = {}) {
   const detail = DETAIL[a.detail] ? a.detail : 'normal';
   const spec = DETAIL[detail];
   const saveSpec = a.save_as ? normalizeImageFilename(a.save_as) : null;
+  const fullPage = a.scope === 'full_page';
+  const toClipboard = a.to_clipboard === true;
+  if (a.delay_ms != null) {
+    const delay = +a.delay_ms;
+    if (!Number.isInteger(delay) || delay < 0 || delay > 5000) {
+      throw visualError('INVALID_ARGUMENT', 'delay_ms must be an integer from 0 to 5000.');
+    }
+    if (delay > 0) await sleep(delay);
+  }
   const tab = await chrome.tabs.get(id);
-  if (!tab.active && CAN_DEBUG) await ready(id);
-  const prep = await cs(id, 'capturePrep', { labels: a.labels !== false });
+  if ((!tab.active || fullPage) && CAN_DEBUG) await ready(id);
+  const prep = await cs(id, 'capturePrep', { labels: a.labels !== false && !fullPage });
   if (!prep) throw new Error('Page is navigating; no viewport capture was taken.');
   const vp = prep.vp;
+
+  if (fullPage) {
+    const sz = await cs(id, 'fullPageSize');
+    const dim = checkedFullPageSize(sz?.width, sz?.height);
+    const rawFormat = saveSpec || toClipboard ? (saveSpec?.format === 'jpeg' ? 'jpeg' : 'png') : 'jpeg';
+    const rawQuality = saveSpec ? 95 : spec.quality;
+    const cdpOpts = {
+      format: rawFormat,
+      ...(rawFormat === 'jpeg' ? { quality: rawQuality } : {}),
+      fromSurface: true,
+      captureBeyondViewport: true,
+      clip: { x: 0, y: 0, width: dim.width, height: dim.height, scale: 1 },
+    };
+    const c0 = performance.now();
+    let raw;
+    try {
+      if (CAN_DEBUG) {
+        const shot = await cdp(id, 'Page.captureScreenshot', cdpOpts);
+        raw = `data:image/${rawFormat};base64,${shot.data}`;
+      } else {
+        // Firefox captures any rectangle of the document itself (`rect`, in CSS pixels
+        // of the page), and any tab with captureTab.
+        const opts = { ...(rawFormat === 'png' ? { format: 'png' } : { format: 'jpeg', quality: rawQuality }), rect: { x: 0, y: 0, width: dim.width, height: dim.height }, scale: 1 };
+        if (typeof chrome.tabs.captureTab === 'function') raw = await chrome.tabs.captureTab(id, opts);
+        else if (tab.active) raw = await chrome.tabs.captureVisibleTab(tab.windowId, opts);
+        else throw new Error(FULL_PAGE_UNSUPPORTED);
+      }
+    } finally { await cs(id, 'captureDone').catch(() => {}); }
+    const captureMs = performance.now() - c0;
+    const e0 = performance.now();
+    const bmp = await bitmap(raw);
+    // A browser that ignored `rect` handed back the viewport: say so, not "full page".
+    if (!CAN_DEBUG && bmp.height < dim.height - 2 && dim.height > vp.h + 2) { bmp.close(); throw new Error(FULL_PAGE_UNSUPPORTED); }
+    let outputFile = null;
+    if (saveSpec) {
+      let ow = bmp.width, oh = bmp.height;
+      if (Math.max(ow, oh) > 8192) {
+        const k = 8192 / Math.max(ow, oh);
+        ow = Math.max(1, Math.round(ow * k)); oh = Math.max(1, Math.round(oh * k));
+      }
+      const oc = new OffscreenCanvas(ow, oh);
+      oc.getContext('2d').drawImage(bmp, 0, 0, ow, oh);
+      const outBlob = await oc.convertToBlob({ type: saveSpec.mime, ...(saveSpec.format === 'png' ? {} : { quality: 0.92 }) });
+      outputFile = {
+        kind: 'image', name: saveSpec.name, mime: outBlob.type || saveSpec.mime,
+        dataUrl: await blobToDataURL(outBlob), bytes: outBlob.size, width: ow, height: oh,
+        ...(a.description ? { description: String(a.description).trim().slice(0, 200) } : {}),
+      };
+    }
+    if (toClipboard) {
+      const cc = new OffscreenCanvas(bmp.width, bmp.height);
+      cc.getContext('2d').drawImage(bmp, 0, 0);
+      const cUrl = await blobToDataURL(await cc.convertToBlob({ type: 'image/png' }));
+      agentClipboard = { kind: 'image', text: '', html: null, imageDataUrl: cUrl, imageWidth: bmp.width, imageHeight: bmp.height, source: `full-page screenshot of ${tab.title || tab.url}`, updatedAt: Date.now() };
+    }
+    const maxEdge = detail === 'high' ? 2048 : detail === 'fast' ? 800 : 1440;
+    const scaleK = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * scaleK)), h = Math.max(1, Math.round(bmp.height * scaleK));
+    const canvas = new OffscreenCanvas(w, h);
+    canvas.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    bmp.close();
+    const image = await blobToDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: spec.encode }));
+    const encodeMs = performance.now() - e0;
+    const head = `Full-page screenshot of ${tab.title} — ${dim.width}×${dim.height} CSS px (encoded ${w}×${h}).${toClipboard ? ' Clean PNG copied to agent clipboard.' : ''}`;
+    const savedLead = outputFile ? `Saved screenshot "${outputFile.name}" (${outputFile.width}×${outputFile.height}, ${formatBytes(outputFile.bytes)}) — it will be presented to the user with a download button at the end of your reply.\n` : '';
+    return {
+      text: `${savedLead}${head}`,
+      image, imageText: head,
+      metrics: { view_mode: detail, scope: 'full_page', capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) },
+      label: outputFile ? `Saved ${outputFile.name} (full page)` : `Captured full page (${dim.width}×${dim.height})`,
+      ...(outputFile ? { outputFile, preview: outputFile.dataUrl } : {}),
+    };
+  }
+
+  let crops = null;
+  if (Array.isArray(a.crops) && a.crops.length) {
+    crops = a.crops.map((c, idx) => {
+      const x = Math.max(0, +c.x || 0), y = Math.max(0, +c.y || 0);
+      const w = Math.min(+c.w || 0, vp.w - x), h = Math.min(+c.h || 0, vp.h - y);
+      if (!(w > 0 && h > 0)) throw visualError('OFF_SCREEN', `regions[${idx}] is outside the capturable ${vp.w}×${vp.h} viewport.`);
+      return { x, y, w, h };
+    });
+  }
+
   let crop = null;
-  if (a.crop) {
+  if (!crops && a.crop) {
     const x = Math.max(0, +a.crop.x || 0), y = Math.max(0, +a.crop.y || 0);
     const w = Math.min(+a.crop.w || 0, vp.w - x), h = Math.min(+a.crop.h || 0, vp.h - y);
     if (!(w > 0 && h > 0)) throw new Error('The requested surface is outside the capturable viewport.');
     crop = { x, y, w, h };
   }
-  const rawFormat = saveSpec ? (saveSpec.format === 'jpeg' ? 'jpeg' : 'png') : 'jpeg';
+  const rawFormat = saveSpec || toClipboard ? (saveSpec?.format === 'jpeg' ? 'jpeg' : 'png') : 'jpeg';
   const rawQuality = saveSpec ? 95 : spec.quality;
   const capOpts = rawFormat === 'png' ? { format: 'png' } : { format: 'jpeg', quality: rawQuality };
   const cdpOpts = rawFormat === 'png' ? { format: 'png', fromSurface: true } : { format: 'jpeg', quality: rawQuality, fromSurface: true };
@@ -1343,6 +1972,49 @@ export async function captureView(tabId, a = {}) {
     }
   } finally { await cs(id, 'captureDone').catch(() => {}); }
   const captureMs = performance.now() - c0;
+
+  // Multi-region capture: revalidate viewport geometry around capture, then crop
+  // every requested region from the single bitmap.
+  if (crops) {
+    const afterMeta = await cs(id, 'viewMeta').catch(() => null);
+    if (afterMeta && (Math.abs(afterMeta.viewport.w - vp.w) > 1 || Math.abs(afterMeta.viewport.h - vp.h) > 1
+      || Math.abs(afterMeta.scroll.x - prep.scroll.x) > 1 || Math.abs(afterMeta.scroll.y - prep.scroll.y) > 1)) {
+      throw visualError('STALE_VIEW', 'Viewport or scroll changed during multi-region capture. Retake the screenshot.');
+    }
+    const e0 = performance.now();
+    const bmp = await bitmap(raw);
+    const url = prep.url || tab.url || '';
+    const outImages = [];
+    const lines = [`Captured ${crops.length} regions from one frame of ${tab.title} (${vp.w}×${vp.h} CSS viewport, scroll ${Math.round(prep.scroll.x)},${Math.round(prep.scroll.y)}):`];
+    for (let i = 0; i < crops.length; i++) {
+      const c = crops[i];
+      const rx = c.x * bmp.width / vp.w, ry = c.y * bmp.height / vp.h;
+      const rw = c.w * bmp.width / vp.w, rh = c.h * bmp.height / vp.h;
+      const { w, h } = captureOutputSize(rw, rh, { originW: c.w, specWidth: spec.width, detail, cropped: true });
+      const canvas = new OffscreenCanvas(w, h);
+      const ctx = canvas.getContext('2d');
+      if (w > rw * 1.5 && ctx) ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(bmp, rx, ry, rw, rh, 0, 0, w, h);
+      const imgUrl = await blobToDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: spec.encode }));
+      const scale = { x: c.w / w, y: c.h / h };
+      const entry = views.add({ tabId: id, url, documentId: prep.documentId, layout: prep.layout, viewport: vp, scroll: prep.scroll, width: w, height: h, scale, origin: { x: c.x, y: c.y } }, imgUrl);
+      const cap = `Region ${i + 1}/${crops.length} — view_id ${entry.view_id}; ${w}×${h} image, origin (${c.x}, ${c.y}), ${c.w}×${c.h} CSS px. Pass space:"image", view_id:${entry.view_id} to aim on this crop.`;
+      outImages.push({ url: imgUrl, text: cap, view_id: entry.view_id });
+      lines.push(`  ${cap}`);
+    }
+    bmp.close();
+    const encodeMs = performance.now() - e0;
+    return {
+      text: lines.join('\n'),
+      image: outImages[0].url,
+      imageText: outImages[0].text,
+      images: outImages,
+      view_id: outImages[0].view_id,
+      metrics: { view_mode: detail, regions: crops.length, view_id: outImages[0].view_id, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) },
+      label: `Captured ${crops.length} regions`,
+    };
+  }
+
   const e0 = performance.now();
   const bmp = await bitmap(raw);
   const origin = crop || { x: 0, y: 0, w: vp.w || bmp.width, h: vp.h || bmp.height };
@@ -1368,6 +2040,13 @@ export async function captureView(tabId, a = {}) {
       dataUrl: outDataUrl, bytes: outBlob.size, width: ow, height: oh,
       ...(desc ? { description: desc } : {}),
     };
+  }
+  if (toClipboard) {
+    const cw = Math.max(1, Math.round(rw)), ch = Math.max(1, Math.round(rh));
+    const cc = new OffscreenCanvas(cw, ch);
+    cc.getContext('2d').drawImage(bmp, rx, ry, rw, rh, 0, 0, cw, ch);
+    const cUrl = await blobToDataURL(await cc.convertToBlob({ type: 'image/png' }));
+    agentClipboard = { kind: 'image', text: '', html: null, imageDataUrl: cUrl, imageWidth: cw, imageHeight: ch, source: `screenshot of ${tab.title || tab.url}`, updatedAt: Date.now() };
   }
   const { w, h } = captureOutputSize(rw, rh, { originW: origin.w, specWidth: spec.width, detail, cropped: !!crop });
   const canvas = new OffscreenCanvas(w, h);
@@ -1397,11 +2076,12 @@ export async function captureView(tabId, a = {}) {
   const encodeMs = performance.now() - e0;
   const info = { tabId: id, url, documentId: prep.documentId, layout: prep.layout,
     viewport: vp, scroll: prep.scroll, width: w, height: h, scale, origin: crop ? { x: origin.x, y: origin.y } : null };
-  if (!register) return { image, view: info, metrics: { view_mode: detail, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) }, ...(outputFile ? { outputFile } : {}) };
+  if (!register) return { image, view: info, metrics: { view_mode: detail, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) }, ...(outputFile ? { outputFile } : {}), ...(toClipboard ? { clipboardImage: agentClipboard.imageDataUrl } : {}) };
   const entry = views.add(info, clean);
   const cropText = crop ? ` Crop origin (${crop.x}, ${crop.y}), ${crop.w}×${crop.h} CSS pixels.` : '';
   const savedLead = outputFile ? `Saved screenshot "${outputFile.name}" (${outputFile.width}×${outputFile.height}, ${formatBytes(outputFile.bytes)}) — it will be presented to the user with a download button at the end of your reply.\n` : '';
-  const head = `${a.initial ? 'Initial visual page context' : crop ? 'Area screenshot' : 'Screenshot'} of ${tab.title} — view_id ${entry.view_id}; ${w}×${h} image, ${vp.w}×${vp.h} CSS viewport, DPR ${vp.dpr}; scroll (${Math.round(prep.scroll.x)}, ${Math.round(prep.scroll.y)}).${cropText} ` +
+  const clipNote = toClipboard ? ' Clean PNG copied to agent clipboard.' : '';
+  const head = `${a.initial ? 'Initial visual page context' : crop ? 'Area screenshot' : 'Screenshot'} of ${tab.title} — view_id ${entry.view_id}; ${w}×${h} image, ${vp.w}×${vp.h} CSS viewport, DPR ${vp.dpr}; scroll (${Math.round(prep.scroll.x)}, ${Math.round(prep.scroll.y)}).${cropText}${clipNote} ` +
     `Pass space:"image", view_id:${entry.view_id} to aim by pixel x/y directly on this image (no manual scaling).`;
   // Ring positions in this image's pixels, the unit the model aims in.
   const imgPt = (p) => `(${Math.round((p.x - origin.x) / scale.x)}, ${Math.round((p.y - origin.y) / scale.y)})`;
@@ -1419,25 +2099,40 @@ export async function captureView(tabId, a = {}) {
 
 export async function initialView({ tabId, vision = true } = {}) {
   const id = tabId ?? await resolveTab();
+  // A site the user blocked is not read, not even for the opening view.
+  if (agent.siteRules?.length) {
+    const rule = siteRuleFor(agent.siteRules, (await chrome.tabs.get(id).catch(() => null))?.url);
+    if (rule?.rule === 'blocked') return { visual: false, text: `Initial page context withheld: ${blockedText(rule.host)}` };
+  }
+  // A PDF opens with its text, read from the file (the viewer has no DOM to snapshot).
+  const pdf = await pdfTabOf(id);
+  if (pdf) {
+    try { return { visual: false, text: `Initial page context (text of the PDF in this tab):\n${await pdfView(pdf, {}, runSignal)}` }; }
+    catch (e) { return { visual: false, text: `Initial page context: this tab is a PDF whose text could not be read: ${e.message}` }; }
+  }
   let detected = null;
   try { detected = await cs(id, 'autoView'); } catch {}
   if (vision && detected?.visual) {
     try {
+      // A consent banner goes first, so the capture shows the app and not the banner.
+      const { note } = await openingView(id, 0, { view: false, wait: false }).catch(() => ({ note: '' }));
       // Before any tool result (ordinal 0), not wherever the last run's final tool call left off.
       const shot = await captureView(id, { detail: 'normal', labels: true, initial: true, ordinal: 0 });
-      return { ...shot, visual: true, text: `${shot.text}\nCanvas detection: ${detected.reason}. Use this supplied view instead of a discovery screenshot.` };
+      return { ...shot, visual: true, text: `${note ? `${note}\n` : ''}${shot.text}\nCanvas detection: ${detected.reason}. Use this supplied view instead of a discovery screenshot.` };
     } catch {}
   }
   try {
-    const s = await cs(id, 'snapshot', { mode: 'all', maxChars: 10000, wait: true });
+    const { s, note, ms, consent } = await openingView(id, 10000);
     // It sits in the user's message, which is never trimmed during the run.
     const shown = s ? await deltaSnapshot(id, 'page:all', s, { full: true, ordinal: Infinity }) : 'Page is still navigating.';
-    return { visual: !!detected?.visual, text: `Initial page context (rendered text and controls):\n${shown}` };
+    return { visual: !!detected?.visual, text: `${note ? `${note}\n\n` : ''}Initial page context (rendered text and controls):\n${shown}`,
+      ...(ms != null ? { metrics: { consent_ms: ms, ...(consent ? { consent } : {}) } } : {}) };
   } catch (e) { return { visual: !!detected?.visual, text: `Initial page context unavailable: ${e.message}` }; }
 }
 
-async function pixelEvidence(before, after, regions) {
-  if (!before?.image || !after?.image || !sameView(before, after) || before.width !== after.width || before.height !== after.height) return null;
+// anyLayout: compare across a layout-fingerprint change (staleButUnchanged).
+async function pixelEvidence(before, after, regions, { anyLayout = false } = {}) {
+  if (!before?.image || !after?.image || !(anyLayout ? sameViewExceptLayout : sameView)(before, after) || before.width !== after.width || before.height !== after.height) return null;
   try {
     const [a, b] = await Promise.all([bitmap(before.image), bitmap(after.image)]);
     const w = Math.max(1, Math.min(after.width, 480));
@@ -1504,14 +2199,40 @@ async function prepareCoordinates(id, a) {
   const hasPoint = a.x != null || a.y != null;
   if (options.space === 'image' && !hasPoint) throw visualError('INVALID_ARGUMENT', 'space:"image" requires coordinate input.');
   if (!hasPoint && options.view_id == null) return { a, options, baseline: views.latest(id, null, { full: true }), view: null };
-  try {
-    const meta = await cs(id, 'viewMeta');
-    const view = coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta });
+  const build = (view, meta) => {
     const mapped = hasPoint ? { ...a, ...mapPoint(a, view, options.space, meta) } : { ...a };
     // Measured on a screenshot: click exactly there, never snapped to a nearby control.
     if (hasPoint && options.space === 'image') mapped.exact = true;
     return { a: mapped, options, meta, view, baseline: view && !view.origin ? view : views.latest(id, meta, { full: true }) };
-  } catch (e) { return refuseWithView(id, e); }
+  };
+  let meta;
+  try {
+    meta = await cs(id, 'viewMeta');
+    return build(coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta }), meta);
+  } catch (e) {
+    const kept = hasPoint ? await keepStaleView(id, e, meta, [() => mapPoint(a, e.view, options.space, meta)]) : null;
+    if (!kept) return refuseWithView(id, e);
+    return { ...build(e.view, kept.meta), baseline: kept.baseline, kept: kept.note };
+  }
+}
+
+// A view refused only because the layout fingerprint moved goes ahead when a
+// fresh capture shows the area around every target unchanged
+// (staleButUnchanged, visual.js). Any doubt, or any error here, refuses.
+// points: functions giving each target in CSS pixels.
+async function keepStaleView(id, e, meta, points) {
+  if (e?.code !== 'STALE_VIEW' || !e.layoutOnly || !e.view?.image || e.view.origin || !meta || !points.length) return null;
+  try {
+    const css = points.map((p) => p());
+    const shot = await captureView(id, { detail: 'normal', labels: true, register: false });
+    const fresh = { ...shot.view, image: shot.image };
+    const pixel = await pixelEvidence(e.view, fresh, css, { anyLayout: true });
+    if (!staleButUnchanged(e, fresh, pixel)) return null;
+    const now = await cs(id, 'viewMeta');
+    if (!now || !sameViewExceptLayout(e.view, { ...now, tabId: id })) return null;
+    return { meta: now, baseline: fresh,
+      note: `\nView ${e.view.view_id} was out of date only in page layout; the area around the target looked the same in a fresh capture (mean delta ${pixel.mean_delta}), so the input went ahead on it.` };
+  } catch { return null; }
 }
 
 async function prepareDrag(id, a) {
@@ -1526,9 +2247,9 @@ async function prepareDrag(id, a) {
     const meta = await cs(id, 'viewMeta');
     const view = coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta });
     const mapped = { ...a };
-    if (from) Object.assign(mapped, mapPoint(a, view, options.space, meta));
+    if (from) Object.assign(mapped, mapPoint(a, view, options.space, meta, ['start_x', 'start_y']));
     if (to) {
-      const p = mapPoint({ x: a.to_x, y: a.to_y }, view, options.space, meta);
+      const p = mapPoint({ x: a.to_x, y: a.to_y }, view, options.space, meta, ['to_x', 'to_y']);
       mapped.to_x = p.x; mapped.to_y = p.y;
     }
     if (options.space === 'image' && (a.dx != null || a.dy != null)) {
@@ -1542,7 +2263,7 @@ async function prepareDrag(id, a) {
 
 function inputBasis(prepared) {
   const v = prepared.view;
-  return v ? `\nInput view_id ${v.view_id}; image-to-CSS scale (${v.scale.x.toFixed(4)}, ${v.scale.y.toFixed(4)}).` : '';
+  return (v ? `\nInput view_id ${v.view_id}; image-to-CSS scale (${v.scale.x.toFixed(4)}, ${v.scale.y.toFixed(4)}).` : '') + (prepared.kept || '');
 }
 
 async function clickBurst(id, a, burst, t0) {
@@ -1557,6 +2278,8 @@ async function clickBurst(id, a, burst, t0) {
   } catch (e) { return refuseWithView(id, e); }
   const checked = await cs(id, 'burstPoints', { points });
   if (!checked) throw new Error('Page is navigating; no burst input was sent.');
+  // Every point checked: with asking set to 'all', the burst waits for the user (once per site).
+  await approveCanvas(id);
   const baseline = view && !view.origin ? view : views.latest(id, meta, { full: true });
   const clicks = Math.max(1, Math.min(3, +a.clicks || 1));
   let settleMs;
@@ -1581,28 +2304,32 @@ async function clickBurst(id, a, burst, t0) {
   return { text: text + out.text, image: out.image, imageText: out.imageText, metrics: { ...out.metrics, input_view_id: view?.view_id ?? null, input_scale: view?.scale || null }, label: `Clicked ${checked.length} canvas points` };
 }
 
-async function repeatedClick(id, a, repeat, prepared, t0) {
+async function repeatedClick(id, a, repeat, prepared, t0, at = id) {
   let text, settleMs = 0;
   if (agent.trusted) {
-    const p = await cs(id, 'point', a);
+    const p = await cs(at, 'point', a);
     if (!p) throw new Error('Page is navigating; no repeated click was sent.');
     if (p.surface) throw new Error('repeat is only for ordinary DOM controls; use measured surface actions instead.');
     if (p.popup || p.covered) throw new Error('repeat needs one uncovered control with no open popup; use a single click first.');
     for (let i = 0; i < repeat; i++) {
       if (i) await sleep(35);
       try {
-        const q = i ? await cs(id, 'point', a) : p;
+        let q = i ? await cs(at, 'point', a) : p;
+        // In a frame: the same point in the window (the first one also starts the watch around the frame).
+        if (q && !q.covered) q = await FR.toTop(at, q, i > 0);
+        if (q && !q.covered && !(await FR.lands(at, q))) q.covered = true;
         if (!q || q.surface || q.popup || q.covered) throw new Error('The control moved, became covered, or is no longer an ordinary DOM target.');
         await cdpClick(id, q.x, q.y, 1, mouseMods(a.modifiers));
       } catch (e) { throw new Error(`Repeated click stopped after ${i} of ${repeat} completed; the current click may have received input and was not retried. ${e.message}`); }
       if (navStartedSince(id, t0)) throw new Error(`Repeated click stopped after ${i + 1} of ${repeat} because navigation started; no completed click was retried.`);
     }
     const q0 = performance.now();
-    const diff = await settleAfter(id, t0);
+    const diff = await settleAfter(at, t0);
     settleMs = Math.round(performance.now() - q0);
     text = `Clicked ${p.desc} ${repeat} times` + diff;
   } else {
-    const r = await cs(id, 'clickRepeat', { ...a, repeat });
+    await FR.watch(at);
+    const r = await cs(at, 'clickRepeat', { ...a, repeat });
     text = r.text; settleMs = r.settleMs;
   }
   const state = { tabId: id };
@@ -1681,14 +2408,35 @@ const ago = (ms) => {
 // strict sorted property order never drop or mangle later fields.
 const BATCH_STEP = {
   action: { type: 'string', enum: BATCH_TOOLS },
-  ref: { type: 'string' }, target: { type: 'string' }, near: { type: 'string' }, nth: { type: 'integer' }, selector: { type: 'string' },
-  value: { type: 'string', description: 'select_option' }, text: { type: 'string', description: 'type; wait; scroll to text' },
-  clear: { type: 'boolean' }, submit: { type: 'boolean' }, keys: { type: 'string', description: 'key' },
-  to_ref: { type: 'string' }, to_target: { type: 'string' }, to_near: { type: 'string' },
-  where: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'] }, to_dx: { type: 'number' }, to_dy: { type: 'number' },
-  direction: { type: 'string', enum: ['down', 'up', 'top', 'bottom', 'left', 'right'] }, amount: { type: 'integer' },
-  repeat: { type: 'integer' }, clicks: { type: 'integer' }, modifiers: { type: 'string' },
-  ms: { type: 'integer' }, timeout_ms: { type: 'integer' }, gone: { type: 'boolean' }, reason: { type: 'string' },
+  amount: { type: 'integer' },
+  clear: { type: 'boolean' },
+  clicks: { type: 'integer' },
+  direction: { type: 'string', enum: ['down', 'up', 'top', 'bottom', 'left', 'right'] },
+  expect: expectBatchStepSchema(),
+  gone: { type: 'boolean' },
+  idle: { type: 'boolean' },
+  keys: { type: 'string', description: 'key' },
+  modifiers: { type: 'string' },
+  ms: { type: 'integer' },
+  near: { type: 'string' },
+  nth: { type: 'integer' },
+  reason: { type: 'string' },
+  ref: { type: 'string' },
+  repeat: { type: 'integer' },
+  selector: { type: 'string' },
+  stable: { type: 'boolean' },
+  submit: { type: 'boolean' },
+  target: { type: 'string' },
+  text: { type: 'string', description: 'type; wait; scroll to text' },
+  timeout_ms: { type: 'integer' },
+  to_dx: { type: 'number' },
+  to_dy: { type: 'number' },
+  to_near: { type: 'string' },
+  to_ref: { type: 'string' },
+  to_target: { type: 'string' },
+  url: { type: 'string', description: 'wait for URL substring' },
+  value: { type: 'string', description: 'select_option' },
+  where: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'] },
 };
 const ref = { type: 'string', description: 'Ref e.g. "e12"' };
 const tabId = { type: 'integer', description: 'Other tab id (omit for current)' };
@@ -1713,7 +2461,7 @@ export const TOOLS = [
     url: { type: 'string', description: 'URL or search terms' },
     active: { type: 'boolean', description: 'Focus it and make it the current tab (default true)' },
   }, ['url']),
-  fn('tab_switch', 'Focus a tab and make it the current tab.', { tab_id: tabId }, ['tab_id']),
+  fn('tab_switch', 'Focus a tab and make it the current tab, by tab_id or a title/URL query substring.', { query: { type: 'string', description: 'Title or URL substring (fails closed if 0 or multiple tabs match)' }, tab_id: tabId }),
   fn('tab_close', 'Close tabs.', { tab_ids: { type: 'array', items: { type: 'integer' } } }, ['tab_ids']),
   fn('tab_group', 'Group tabs (or ungroup with ungroup=true).', {
     tab_ids: { type: 'array', items: { type: 'integer' } },
@@ -1731,20 +2479,31 @@ export const TOOLS = [
     viewport_only: { type: 'boolean' },
     tab_id: tabId,
   }),
-  fn('get_text', 'Plain text of the page (reading/summarizing). With query: only the lines that mention it, with context — fastest way to find a fact on a long page.', {
-    query: { type: 'string', description: 'Words to look for; all terms must match one line by default' },
+  fn('get_text', 'Plain text of the page (reading/summarizing), or of other pages without opening them (urls). With query: only the lines that mention it, with context — fastest way to find a fact on a long page. Supports offset and max_chars pagination.', {
     any: { type: 'boolean', description: 'Explicitly allow partial-term matches when no line contains every term' },
-    selector: { type: 'string', description: 'Limit to an element' },
     max_chars: { type: 'integer' },
+    offset: { type: 'integer', minimum: 0, description: 'Start character offset for pagination' },
+    query: { type: 'string', description: 'Words to look for; all terms must match one line by default' },
+    selector: { type: 'string', description: 'Limit to an element' },
     tab_id: tabId,
+    urls: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: READ.MAX_URLS, description: 'Read these pages in the background instead, all at once: URLs, or link refs ("e12") from the page. No JavaScript runs, so app-like pages still need a tab' },
   }),
-  fn('find', 'Find elements by visible text/label. Returns refs. Query with the label words themselves ("Playfair Display"), not a description.', { query: { type: 'string' }, tab_id: tabId }, ['query']),
-  fn('click', 'Click by ref, visible label (target plus near/nth), selector, or viewport x/y. image-space coordinates require view_id. Canvas clicks return a fresh view; pass view:"full" on DOM buttons that update a canvas (e.g. zoom). For 1–20 independent canvas points, use click_points.', {
+  fn('find', 'Find elements by visible text/label. Returns refs. Query with the label words themselves ("Playfair Display"), not a description. Pass occurrence (1-based) and/or reveal:true to scroll a match into view.', {
+    occurrence: { type: 'integer', minimum: 1, description: 'Return only the 1-based Nth match' },
+    query: { type: 'string' },
+    reveal: { type: 'boolean', description: 'Scroll the matched element into view' },
+    tab_id: tabId,
+  }, ['query']),
+  fn('click', 'Click by ref, visible label (target plus near/nth), selector, or viewport x/y. image-space coordinates require view_id. Canvas clicks return a fresh view; pass view:"full" on DOM buttons that update a canvas (e.g. zoom). Optional expect checks postconditions after dispatch. For 1–20 independent canvas points, use click_points.', {
     ...aimBy, selector: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' },
     ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400, description: 'Optional canvas delay; omit for fast two-frame paint settle' },
     repeat: { type: 'integer', minimum: 2, maximum: 20, description: 'Repeat one uncovered ordinary DOM control with one shared settle (e.g. zoom out); not for coordinates/canvas' },
     clicks: { type: 'integer', description: '2 = double-click, 3 = triple-click (selects a paragraph)' },
-    modifiers: { type: 'string', description: 'Held keys, e.g. "shift" to extend a selection, "meta" to open a link in a background tab' }, tab_id: tabId,
+    modifiers: { type: 'string', description: 'Held keys, e.g. "shift" to extend a selection, "meta" to open a link in a background tab' },
+    button: { type: 'string', enum: ['left', 'right'], description: 'right = context menu' },
+    force: { type: 'boolean', description: 'Click the element itself although a dialog or overlay covers it' },
+    hold: { type: 'integer', minimum: 0, maximum: 3000, description: 'ms to hold the press (press-and-hold)' },
+    expect: expectSchemaFor('click'), tab_id: tabId,
   }),
   fn('batch', `Run 2–${BATCH_MAX} actions in order in ONE call, with one result at the end. Use it whenever the next steps aim at controls already in the latest view: fill fields + Submit, pick a start and end date + guests + Submit, toggle settings + Save, move several list items. Each action is {action, ...that tool's usual args}; actions: ${BATCH_TOOLS.join(', ')} (DOM refs/labels only — never canvas/SVG coordinate drags or clicks). Every ref is checked before anything runs. Stops at the first failure and says how many ran (those stay done); also stops if the page navigates or a dialog opens. Leave out anything whose target only appears after an earlier step (a menu item, a dialog's buttons, the next page).`, {
     actions: { type: 'array', minItems: 1, maxItems: BATCH_MAX, description: 'e.g. [{"action":"select_option","ref":"e80","value":"Daily"},{"action":"click","ref":"e81"},{"action":"click","target":"Save changes"}]',
@@ -1759,19 +2518,31 @@ export const TOOLS = [
   }, ['points']),
   fn('type', 'Type text in one go. Into a field (ref or target), replacing its text unless clear=false; without one, at the current caret/focus without clearing (rich editors like Google Docs — click into them first). Date/time inputs take their value format (2025-03-14, 13:30); a <select> picks the matching option.', {
     ...aimBy, selector: { type: 'string' }, text: { type: 'string' },
-    clear: { type: 'boolean' }, submit: { type: 'boolean', description: 'Press Enter after' }, tab_id: tabId,
+    clear: { type: 'boolean' }, expect: expectSchemaFor('type'), submit: { type: 'boolean', description: 'Press Enter after' }, tab_id: tabId,
   }, ['text']),
   fn('key', 'Press keys on the focused element (or ref/target first). Space-separated combos; "*N" repeats, e.g. "Enter", "Meta+a Backspace", "Shift+ArrowRight*5", "ArrowDown*3 Enter". Use type for text.', {
-    keys: { type: 'string' }, ...aimBy, tab_id: tabId,
+    expect: expectSchemaFor('key'), keys: { type: 'string' }, ...aimBy, tab_id: tabId,
   }, ['keys']),
-  fn('paste', 'Paste text, markdown or HTML at the caret (or into ref/target) in one step, keeping formatting: headings, lists, links, bold, tables (markdown "||" merges a cell into the previous one), images by URL. Best way to put long or formatted text into rich editors.', {
-    markdown: { type: 'string' }, html: { type: 'string' }, text: { type: 'string', description: 'Plain text' }, ...aimBy,
-    clipboard: { type: 'boolean', description: 'Force the real clipboard + paste shortcut' }, tab_id: tabId,
+  fn('paste', 'Paste text, markdown, HTML, or an image from the agent clipboard (from_clipboard:true) at the caret (or into ref/target) in one step, keeping formatting: headings, lists, links, bold, tables (markdown "||" merges a cell into the previous one), images by URL. Best way to put long or formatted text into rich editors.', {
+    clipboard: { type: 'boolean', description: 'Force the real clipboard + paste shortcut' },
+    from_clipboard: { type: 'boolean', description: 'Paste text or image currently stored in the agent clipboard' },
+    html: { type: 'string' }, markdown: { type: 'string' }, text: { type: 'string', description: 'Plain text' }, ...aimBy,
+    tab_id: tabId,
   }),
+  fn('clipboard', 'Copy text or an image (selection, element, canvas, or img) into the agent clipboard, read or write it, or paste text/images. Agent clipboard is isolated from the OS clipboard unless system:true.', {
+    action: { type: 'string', enum: ['copy', 'read', 'write', 'paste', 'clear'] },
+    html: { type: 'string' },
+    kind: { type: 'string', enum: ['text', 'image'], description: 'Optional: force text or image copy' },
+    markdown: { type: 'string' },
+    ...aimBy, selector: { type: 'string' },
+    system: { type: 'boolean', description: 'Opt in to read/write the OS system clipboard too' },
+    tab_id: tabId,
+    text: { type: 'string' },
+  }, ['action']),
   fn('menu', 'Click through a menu path by visible labels in one call, e.g. ["Format","Paragraph styles","Title"]. Opens menus and submenus in order; returns what is on screen after the last click.', {
     path: { type: 'array', items: { type: 'string' } }, tab_id: tabId,
   }, ['path']),
-  fn('drag', 'Drag from a required start (ref/target, or start_x/start_y) to a destination (to_ref/to_target, to_x/to_y, or to_dx/to_dy for sliders, resizing, panning). Coordinate drags cannot go in batch — call drag directly (pass view:"none" on intermediate drags when all endpoints are known). Sortable results include the full order.', {
+  fn('drag', 'Drag from a required start (ref/target, or start_x/start_y) to a destination (to_ref/to_target, to_x/to_y, or to_dx/to_dy for sliders, resizing, panning). Drags by ref/label go in batch (several list moves, several connections); coordinate drags cannot — call drag directly (pass view:"none" on intermediate drags when all endpoints are known). Sortable results include the full order; a drag in an SVG drawing says when a new line joins the two ends.', {
     ...aimBy, start_x: { type: 'number', description: 'Start x coordinate' }, start_y: { type: 'number', description: 'Start y coordinate' },
     to_ref: { type: 'string' }, to_target: { type: 'string', description: 'Destination\'s visible label (a column title, list item, drop zone)' },
     to_near: { type: 'string', description: 'With to_target: the match nearest this text' },
@@ -1798,16 +2569,44 @@ export const TOOLS = [
   }),
   fn('hover', 'Hover an element (menus, tooltips).', { ...aimBy, x: { type: 'number' }, y: { type: 'number' }, tab_id: tabId }),
   fn('select_option', 'Choose an option in a native <select> (ref/target is the select or its label).', { ...aimBy, value: { type: 'string', description: 'Option value or label' }, tab_id: tabId }, ['value']),
-  fn('screenshot', 'Capture the viewport or a zoomed-in area screenshot (without modifying the page). Pass region:[x,y,w,h] (CSS viewport box, or image pixels with view_id) or ref/target/selector to crop cleanly into a region, chart, or element. Pass save_as:"name.png" to save a clean full-resolution screenshot (no ref labels) and present it to the user with a download button at the end of your reply. detail fast = 640px/JPEG-50 for checks, normal = 1440px for aiming (default), high = up to 2048px for tiny details. Do not repeat after an action that returned a full view.', {
+  fn('screenshot', 'Capture the viewport, full page (scope:"full_page"), one cropped area (region:[x,y,w,h] or ref/target/selector), or 1–6 zoomed crops from one frame (regions:[[x,y,w,h],…]). Pass save_as:"name.png" to save a clean file for the user, to_clipboard:true to copy a clean PNG to the agent clipboard, and delay_ms (0–5000) to wait before capture. detail fast = 640px/JPEG-50 for checks, normal = 1440px for aiming (default), high = up to 2048px for tiny details.', {
+    delay_ms: { type: 'integer', minimum: 0, maximum: 5000, description: 'Optional bounded wait before capture (0–5000 ms)' },
     description: { type: 'string', description: 'With save_as: optional short caption shown on the screenshot card' },
     detail: { type: 'string', enum: ['fast', 'normal', 'high'] },
-    labels: { type: 'boolean', description: 'Ref tags (default true for full viewport, false for cropped area or save_as)' },
+    labels: { type: 'boolean', description: 'Ref tags (default true for full viewport, false for cropped area, full_page or save_as)' },
     region: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4, description: 'Optional [x, y, w, h] viewport box (CSS px, or image px with view_id) to crop' },
+    regions: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4 }, description: '1–6 [x, y, w, h] boxes cropped from one captured frame' },
     save_as: { type: 'string', description: 'Filename (e.g. "chart.png") to save a clean screenshot for the user with a download button' },
-    space: { type: 'string', enum: ['css', 'image'], description: 'With region: css or image (default image when view_id is set)' },
-    view_id: { type: 'integer', description: 'With region: measured screenshot view_id' },
+    scope: { type: 'string', enum: ['viewport', 'full_page', 'region'], description: 'Capture scope (default viewport, or region when region/regions/element is given)' },
+    space: { type: 'string', enum: ['css', 'image'], description: 'With region/regions: css or image (default image when view_id is set)' },
+    to_clipboard: { type: 'boolean', description: 'Copy the clean PNG to the agent clipboard for clipboard paste' },
+    view_id: { type: 'integer', description: 'With region/regions: measured screenshot view_id' },
     ...aimBy, selector: { type: 'string' }, tab_id: tabId,
   }),
+  fn('upload', 'Attach a file to an <input type="file"> (including hidden inputs, shadow roots, and same-origin iframes) without opening the native picker. Pass download_id (from download/downloads), output_file (a file you made), user_file (a file the user attached), or content + filename for synthetic text upload. Any other disk path waits for the user\'s approval. Attachment to the input is verified by readback; server upload is not.', {
+    content: { type: 'string', description: 'Text content for synthetic file upload (works in Firefox too)' },
+    download_id: { type: 'integer', description: 'Id from download/downloads to attach that downloaded file' },
+    filename: { type: 'string', description: 'Filename when uploading synthetic content' },
+    index: { type: 'integer', minimum: 1, description: '1-based file input index returned on ambiguity' },
+    mime_type: { type: 'string', description: 'MIME type when uploading synthetic content' },
+    output_file: { type: 'string', description: 'Name of a file output_file made' },
+    path: { type: 'string', description: 'Full local file path on disk (Chrome only; the user must approve it)' },
+    user_file: { type: 'string', description: 'Name of a file the user attached' },
+    ...aimBy, selector: { type: 'string' }, tab_id: tabId,
+  }),
+  fn('download', 'Download an http(s) URL, a direct link, or click a Download control, wait for completion, and verify the saved file size and path. Fails closed if zero or multiple downloads start.', {
+    filename: { type: 'string', description: 'Optional relative filename under Downloads' },
+    ...aimBy, selector: { type: 'string' }, tab_id: tabId,
+    timeout_ms: { type: 'integer', minimum: 1000, maximum: 120000, description: 'Wait budget in ms (default 30000)' },
+    url: { type: 'string', description: 'Direct http(s) URL to download' },
+  }),
+  fn('table', 'Read or write HTML tables and ARIA grids by cell address. read returns 1-based table indexes, headers, row labels, values and read-only state. write takes 1–100 edits [{column, row, value}] addressed by 1-based index or exact header/row-label name, verifies every edit by readback, and stops on first failure.', {
+    action: { type: 'string', enum: ['read', 'write'] },
+    edits: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['column', 'row', 'value'], properties: { column: { description: '1-based column index or exact header name' }, row: { description: '1-based row index or exact row label' }, value: { type: 'string' } } } },
+    max_rows: { type: 'integer', minimum: 1, maximum: 200 },
+    tab_id: tabId,
+    table: { type: 'integer', minimum: 1, description: '1-based table index' },
+  }, ['action']),
   fn('output_file', 'Create a downloadable text or data file (.md, .txt, .json, .csv, .html, .svg, etc.) to present to the user with a preview and download button at the end of your reply. Reusing a filename replaces the earlier file in this turn. For screenshots to download, use screenshot with save_as.', {
     content: { type: 'string', description: 'Full text contents of the file' },
     description: { type: 'string', description: 'Optional short caption shown on the file card' },
@@ -1839,14 +2638,34 @@ export const TOOLS = [
     query: { type: 'string', description: 'Empty for recent' }, days: { type: 'integer', description: 'Look back (default 30)' },
     max_results: { type: 'integer' },
   }),
-  fn('checklist', 'Track a multi-part task\'s requirements. set once at the start, then mark ids done/failed as you verify them (note = evidence). Base the final report on it.', {
+  fn('checklist', 'Track a multi-part task\'s plan with revisions. set once at the start, then mark ids in_progress/done/failed/blocked (blocked requires reason). Pass expected_revision to prevent stale overwrites, acknowledge_open_removal:true + reason to drop open items, or user_input_needed:true to pause honestly for the user.', {
+    acknowledge_open_removal: { type: 'boolean', description: 'Required with reason when set drops open items while expected_revision is set' },
+    blocked: { type: 'array', items: { type: 'string' }, description: 'Ids blocked after genuine attempts (requires reason)' },
+    done: { type: 'array', items: { type: 'string' } },
+    expected_revision: { type: 'integer', minimum: 0, description: 'Current revision; refuses stale updates on mismatch' },
+    failed: { type: 'array', items: { type: 'string' } },
+    in_progress: { type: 'array', items: { type: 'string' } },
+    note: { type: 'string' },
+    reason: { type: 'string', description: 'Why items are blocked, why open items are removed, or what user input is needed' },
     set: { type: 'array', items: { type: 'string' }, description: 'One "id: requirement" per item' },
-    done: { type: 'array', items: { type: 'string' } }, failed: { type: 'array', items: { type: 'string' } }, note: { type: 'string' },
+    todo: { type: 'array', items: { type: 'string' } },
+    user_input_needed: { type: 'boolean', description: 'Pause honestly for user input without marking open items done' },
   }),
-  fn('wait', 'Wait for text/selector to appear (or disappear with gone=true, e.g. a spinner or "Loading"), or a fixed time.', {
-    text: { type: 'string' }, selector: { type: 'string' }, gone: { type: 'boolean' }, ms: { type: 'integer', description: 'Fixed wait in ms, max 300000 (5 min)' },
-    timeout_ms: { type: 'integer', description: 'How long to wait for text/selector, default 5000, max 300000. Use a long one for things like a video that must finish before the next question appears.' },
-    reason: { type: 'string', description: 'Required for a fixed ms over 8000: the duration the page shows, e.g. "video at 1:10, next question at 2:34"' }, tab_id: tabId,
+  fn('request_help', 'Signal that you are genuinely blocked and the user must act (sign-in, 2FA, CAPTCHA, missing info, or a decision). Puts the chat into a waiting-for-user state and ends the run cleanly.', {
+    needed_from_user: { type: 'string', description: 'Exactly what you need the user to do or provide' },
+    reason: { type: 'string', description: 'Why the agent cannot proceed on its own' },
+  }, ['needed_from_user', 'reason']),
+  fn('wait', 'Wait for text/selector to appear (or disappear with gone=true), streamed text to finish arriving (stable:true), URL to contain a string (url), page DOM/network to become idle (idle:true), or a fixed time (ms).', {
+    gone: { type: 'boolean' },
+    idle: { type: 'boolean', description: 'Wait until DOM mutations and in-flight requests settle' },
+    ms: { type: 'integer', description: 'Fixed wait in ms, max 300000 (5 min)' },
+    reason: { type: 'string', description: 'Required for a fixed ms over 8000: the duration the page shows, e.g. "video at 1:10, next question at 2:34"' },
+    selector: { type: 'string' },
+    stable: { type: 'boolean', description: 'Wait until text stops arriving (a chat reply being streamed, results loading) and return what arrived since your last action there' },
+    tab_id: tabId,
+    text: { type: 'string' },
+    timeout_ms: { type: 'integer', description: 'How long to wait for text/selector/url/idle, default 5000 (stable: 60000), max 300000.' },
+    url: { type: 'string', description: 'Wait until the tab URL contains this substring' },
   }),
   fn('dialog', 'Answer the confirm, prompt or leave-page dialog the page has open (a result says when one opened).', {
     action: { type: 'string', enum: ['accept', 'dismiss'] }, text: { type: 'string', description: 'Answer for a prompt dialog' }, tab_id: tabId,
@@ -1886,8 +2705,9 @@ export const contextTool = (names) => fn('read_context', 'Read a file the user a
 }, ['name']);
 
 // Core tools, plus site packs (e.g. Google Docs) only when active.
-export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [] } = {}) => {
-  const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name));
+// runJs:false (Settings › Agent › Run JavaScript off) leaves run_js out.
+export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true } = {}) => {
+  const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name) && (runJs || t.function.name !== 'run_js'));
   const core = vision ? enabled : enabled.filter((t) => t.function.name !== 'screenshot');
   const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => p.tools), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : [])];
   if (!singleTab) return all;
@@ -1902,12 +2722,12 @@ export function preLabel(name, a = {}) {
   switch (name) {
     case 'tabs_list': return 'Checking tabs';
     case 'tab_open': return `Opening ${hostOf(toUrl(a.url))}`;
-    case 'tab_switch': return 'Switching tab';
+    case 'tab_switch': return a.query ? `Switching to ${q(a.query)}` : 'Switching tab';
     case 'tab_close': return `Closing ${a.tab_ids?.length || ''} tab${a.tab_ids?.length === 1 ? '' : 's'}`;
     case 'tab_group': return a.ungroup ? 'Ungrouping tabs' : `Grouping tabs${a.title ? ' ' + q(a.title) : ''}`;
     case 'navigate': return /^(back|forward|reload)$/i.test(a.url) ? `Going ${a.url}` : `Going to ${hostOf(toUrl(a.url))}`;
     case 'read_page': return 'Reading page';
-    case 'get_text': return 'Reading text';
+    case 'get_text': return !a.urls ? 'Reading text' : a.urls.length > 1 ? `Reading ${a.urls.length} pages` : /^(?:f\d+)?e\d+$/.test(a.urls[0]) ? 'Reading linked page' : `Reading ${hostOf(toUrl(a.urls[0]))}`;
     case 'find': return `Finding ${q(a.query)}`;
     case 'click': return `Clicking${at}`;
     case 'click_points': return `Clicking ${a.points?.length || ''} canvas points`;
@@ -1920,14 +2740,19 @@ export function preLabel(name, a = {}) {
     case 'scroll': return a.find ? `Scrolling to ${q(a.find)}` : (a.ref || a.target) && !a.direction ? 'Scrolling into view' : `Scrolling ${a.direction || 'down'}`;
     case 'hover': return `Hovering${at}`;
     case 'select_option': return `Selecting ${q(a.value)}`;
-    case 'screenshot': return a.save_as ? `Capturing ${clip(String(a.save_as), 40)}` : a.region || a.ref || a.target || a.selector ? 'Capturing area screenshot' : 'Taking screenshot';
+    case 'screenshot': return a.save_as ? `Capturing ${clip(String(a.save_as), 40)}` : a.scope === 'full_page' ? 'Capturing full page' : Array.isArray(a.regions) ? `Capturing ${a.regions.length} regions` : a.region || a.ref || a.target || a.selector ? 'Capturing area screenshot' : 'Taking screenshot';
     case 'output_file': return a.filename ? `Creating ${clip(String(a.filename), 40)}` : 'Creating file';
+    case 'upload': return `Uploading file${at}`;
+    case 'download': return a.url ? `Downloading ${hostOf(toUrl(a.url))}` : `Downloading${at}`;
+    case 'clipboard': return { copy: `Copying${at}`, read: 'Reading clipboard', write: 'Writing clipboard', paste: `Pasting${at}`, clear: 'Clearing clipboard' }[a.action] || 'Clipboard';
+    case 'table': return a.action === 'write' ? `Editing table${a.table ? ` ${a.table}` : ''}` : `Reading table${a.table ? ` ${a.table}` : ''}`;
+    case 'request_help': return 'Waiting for user';
     case 'surface_inspect': return `Inspecting ${a.operation || 'surface'}`;
     case 'run_js': return 'Running JavaScript';
     case 'bookmarks': return { search: `Searching bookmarks ${q(a.query)}`, recent: 'Recent bookmarks', tree: 'Reading bookmarks', create: `Bookmarking ${q(a.title)}`, remove: 'Removing bookmark' }[a.action] || 'Bookmarks';
     case 'history_search': return a.query ? `Searching history ${q(a.query)}` : 'Recent history';
     case 'downloads': return 'Checking downloads';
-    case 'wait': return a.text || a.selector ? `Waiting for ${q(a.text || a.selector)}` : `Waiting ${a.ms || 500}ms`;
+    case 'wait': return a.stable ? 'Waiting for text to stop arriving' : a.url ? `Waiting for URL ${q(a.url)}` : a.idle ? 'Waiting for page idle' : a.text || a.selector ? `Waiting for ${q(a.text || a.selector)}` : `Waiting ${a.ms || 500}ms`;
     case 'paste': return 'Pasting';
     case 'menu': return `Menu ${q((a.path || []).join(' › '))}`;
     case 'checklist': return 'Updating checklist';
@@ -1943,21 +2768,67 @@ export async function exec(name, a = {}, hooks = {}) {
   [name, a] = normalize(name, a);
   if (halted()) throw stoppedError();
   viewCtx = hooks.view || null;
-  const since = performance.now();
+  const guarded = !hooks._internal;
+  if (guarded) callGuard.beginCall(name, a);
+  const since = performance.now(), tabBefore = agent.tabId;
   // A stop ends the call at once; whatever it was waiting on is abandoned.
   // The user sees captures without the model's coordinate aids.
   const clean = (o) => { if (o?.image && cleanOf.has(o.image)) { o.preview = cleanOf.get(o.image); cleanOf.delete(o.image); } return o; };
   let r;
+  const tr = agent.trace && guarded ? (tracing = []) : null;
   try {
     r = await Promise.race([run(name, a, hooks), whenStopped(runSignal)]);
     // An explicit view:"none"/"compact" asked for no image.
     if (AUTO_SHOT_TOOLS.has(name) && a.view !== 'none' && a.view !== 'compact') await surfaceShot(r);
     r = clean(r);
-  } catch (e) { throw clean(e); }
+    if (guarded) callGuard.endCall(name, a, true);
+    if (tr) r.metrics = { ...(r.metrics || {}), trace: traceText(tr, performance.now() - since) };
+  } catch (e) {
+    if (guarded) callGuard.endCall(name, a, e?.code === 'DIALOG_OPEN');
+    if (guarded) await screenAfterMiss(e, a);
+    if (tr && e && typeof e === 'object') e.metrics = { ...(e.metrics || {}), trace: traceText(tr, performance.now() - since) };
+    throw clean(e);
+  } finally { if (tr && tracing === tr) tracing = null; }
   // Dialogs the page raised along the way, and downloads it started.
   const said = takeNotes() + downloadsStartedSince(since);
   if (said) r.text = (r.text || '') + said;
+  if (guarded) {
+    r = await withheldIfBlocked(name, a, r, tabBefore);
+    // Page text that addresses AI agents gets one line saying it isn't the user.
+    const warn = injectionNote(name, r?.text);
+    if (warn) r.text += warn;
+  }
   return r;
+}
+
+// An action that ended on a blocked site (a link, a redirect, a new tab) shows
+// nothing of it. Tools that touch no page are left as they are.
+const NO_PAGE = new Set(['checklist', 'output_file', 'read_context', 'request_help', 'tabs_list', 'downloads', 'history_search', 'bookmarks', 'consult', 'tab_close', 'tab_group']);
+async function withheldIfBlocked(name, a, r, tabBefore) {
+  if (NO_PAGE.has(name) || !r || !agent.siteRules?.some((x) => x.rule === 'blocked')) return r;
+  const id = agent.tabId !== tabBefore ? agent.tabId : a.tab_id != null ? +a.tab_id : agent.tabId;
+  if (id == null) return r;
+  const rule = siteRuleFor(agent.siteRules, (await chrome.tabs.get(id).catch(() => null))?.url);
+  if (rule?.rule !== 'blocked') return r;
+  return { text: `${firstLine(r.label || 'Done')}\nThe tab is now on ${rule.host}: its content is withheld. ${blockedText(rule.host)}`, label: `Withheld ${rule.host}` };
+}
+
+// A call that aimed at something the page no longer has (a stale ref, a label
+// nothing carries, a batch that stopped part-way) used to end by telling the
+// model to read the page: one more round before it could act, and often two,
+// because it tried the label first and that failed the same way. The error now
+// carries what is on screen, as a scroll result does, and drops that advice.
+const MISSED_TARGET = /is stale or unknown|Read the page for the exact label|is no longer shown on the page|not on the page right now|^Batch stopped at step \d/;
+const READ_ADVICE = / Use target \(its label\) or read_page again\.| Read the page for the exact label\.| read_page again, or aim with target \(the field's label\)\.|\nRead the page before redoing anything\./g;
+async function screenAfterMiss(e, a) {
+  if (!e || typeof e.message !== 'string' || !MISSED_TARGET.test(e.message) || e.image || halted()) return;
+  try {
+    const id = agent.lockedTabId ?? (a?.tab_id != null ? +a.tab_id : agent.tabId);
+    if (id == null || dialogs.has(id)) return;
+    const snap = await cs(id, 'snapshot', { mode: 'all', viewportOnly: true, maxChars: 5000 });
+    if (!snap) return;
+    e.message = `${e.message.replace(READ_ADVICE, '')}\n\nOn screen now:\n${await deltaSnapshot(id, 'viewport', snap)}`;
+  } catch {}
 }
 
 // An action that brought a canvas or large SVG into view (a visual task
@@ -1966,6 +2837,8 @@ export async function exec(name, a = {}, hooks = {}) {
 // never when the result already has an image or the model can't see.
 const AUTO_SHOT_TOOLS = new Set(['click', 'type', 'key', 'batch', 'navigate', 'tab_switch', 'select_option']);
 const SURFACE_LINE = /\] (?:canvas|svg)\b/;
+// Share of the viewport under which the surface is shown alone, at its own size.
+const SURFACE_CROP_BELOW = 0.5;
 const autoShots = new Set();
 async function surfaceShot(r) {
   if (!agent.vision || !r || r.image || !SURFACE_LINE.test(r.text || '') || halted()) return;
@@ -1976,14 +2849,188 @@ async function surfaceShot(r) {
     if (!s || autoShots.has(`${id} ${s.key}`)) return;
     autoShots.add(`${id} ${s.key}`);
     if (autoShots.size > 50) autoShots.delete(autoShots.values().next().value);
-    const shot = await captureView(id, { detail: 'normal', labels: true });
+    // A surface that is a small part of the viewport is captured on its own. Shown
+    // the whole viewport with the canvas somewhere in it, every logged model's next
+    // call was a crop of the canvas (one more round per visual task); the controls
+    // around it are in the snapshot above with their refs.
+    const part = s.rect && s.viewport && s.rect.w * s.rect.h < SURFACE_CROP_BELOW * s.viewport.w * s.viewport.h;
+    const shot = await captureView(id, part ? { detail: 'normal', labels: false, crop: s.rect } : { detail: 'normal', labels: true });
     r.text = `${r.text || ''}\n\nA drawing surface came into view (${s.desc}); a capture of it is attached:\n${shot.text}`;
     r.image = shot.image; r.imageText = shot.imageText;
     r.metrics = { ...(r.metrics || {}), view_id: r.metrics?.view_id ?? shot.view_id, auto_view_id: shot.view_id, capture_ms: shot.metrics?.capture_ms, encode_ms: shot.metrics?.encode_ms };
   } catch {}
 }
 
+// ── Reading across a page's cross-origin frames ──
+// The page's text for expect.text_landed, with the text of its frames.
+async function expectText(tabId) {
+  const top = await cs(tabId, 'expectText');
+  if (top == null || !FR.any(tabId)) return top;
+  const parts = await Promise.all(FR.live(tabId).map((f) => cs(f, 'expectText').catch(() => '')));
+  return [top, ...parts.filter((t) => typeof t === 'string' && t)].join('\n');
+}
+const NO_FIND = /^No (?:matches|exact match) for |^Occurrence \d+ out of range/;
+// find, with the matches inside frames after the page's own (their refs name the frame).
+async function findWithFrames(tabId, top, q) {
+  const hit = (s) => typeof s === 'string' && s && !NO_FIND.test(s);
+  if (q.occurrence != null || q.reveal) {
+    // One match was asked for: the page's, else the first frame's that has one.
+    if (hit(top)) return top;
+    for (const f of FR.live(tabId)) {
+      const s = await cs(f, 'find', q).catch(() => null);
+      if (!hit(s)) continue;
+      // Scrolled into view inside the frame: bring that part of the frame into the window too.
+      if (q.reveal) await FR.rectToTop(f, { x: f.w / 2 - 1, y: f.h / 2 - 1, w: 2, h: 2 }).catch(() => {});
+      return s;
+    }
+    return top;
+  }
+  const frames = FR.live(tabId);
+  const got = await Promise.all(frames.map((f) => cs(f, 'find', q).catch(() => null)));
+  const exact = got.filter(hit);
+  if (exact.length) return [hit(top) ? top : null, ...exact].filter(Boolean).join('\n');
+  // Nothing exact anywhere: the page's closest, or a frame's when the page has none.
+  if (/^No matches for /.test(top || '')) return got.find((s) => typeof s === 'string' && /^No exact match for /.test(s)) || top;
+  return top;
+}
+// get_text: a query's hits inside frames, or (when the page's own text ended in
+// this slice) the frames' text after it, as far as the size allows.
+async function textWithFrames(tabId, top, o) {
+  const frames = FR.live(tabId);
+  const body = (s) => (typeof s === 'string' && s.includes('\n\n') ? s.slice(s.indexOf('\n\n') + 2) : '');
+  const name = (f) => `frame ${f.prefix} (${clip(f.title || '(untitled)', 60)} — ${clip(f.url || '', 100)})`;
+  if (o.query) {
+    const got = await Promise.all(frames.map((f) => cs(f, 'text', { ...o, offset: 0, maxChars: Math.min(o.maxChars, 4000) }).catch(() => null)));
+    const parts = frames.map((f, i) => [f, body(got[i])]).filter(([, b]) => /^\d+ matching line/.test(b)).map(([f, b]) => `In ${name(f)}:\n${b}`);
+    if (!parts.length) return top;
+    const none = /^No line(?:s mention| contains every query term)/.test(body(top));
+    return `${none ? firstLine(top) : top}\n\n${parts.join('\n\n')}`;
+  }
+  if (/\n… \(\d+ more chars; pass offset:\d+|^\(offset \d+ is past end/m.test(top)) return top;
+  let left = o.maxChars - body(top).length;
+  const out = [top];
+  for (const f of frames) {
+    if (left < 400) { out.push(`(more embedded frames not shown for length; get_text with query searches them too)`); break; }
+    const b = body(await cs(f, 'text', { maxChars: left }).catch(() => null)).trim();
+    if (!b) continue;
+    out.push(`--- ${name(f)} ---\n${b.replace(/\n… \((\d+) more chars; pass offset:[^)]*\)$/, '\n… ($1 more chars in this frame; get_text with query searches it)')}`);
+    left -= b.length;
+  }
+  return out.join('\n\n');
+}
+// wait for text: present when the page or any frame shows it, gone when none does.
+async function waitWithFrames(tabId, q, again = true) {
+  const t0 = performance.now();
+  const frames = FR.live(tabId);
+  let died = false;
+  const calls = [cs(tabId, 'waitFor', q), ...frames.map((f) => cs(f, 'waitFor', q).then((s) => { if (s == null) died = true; return s; }, () => { died = true; return null; }))];
+  if (q.gone) {
+    const res = await Promise.all(calls);
+    return res.find((s) => /^Timed out/.test(s || '')) || res.find((s) => / is gone$/.test(s || '')) || res[0];
+  }
+  const found = await new Promise((resolve) => {
+    let left = calls.length;
+    for (const c of calls) c.then((s) => { if (/^Found /.test(s || '')) resolve(s); else if (!--left) resolve(null); }, () => { if (!--left) resolve(null); });
+  });
+  if (found) return found;
+  // A frame went to a new document meanwhile: look once more, in what is there now.
+  const rest = (+q.timeout || 5000) - (performance.now() - t0);
+  if (again && died && rest > 200) {
+    await cs(tabId, 'snapshot', { viewportOnly: true, maxChars: 2000 }).catch(() => {});
+    return waitWithFrames(tabId, { ...q, timeout: rest }, false);
+  }
+  return calls[0];
+}
+
+async function prepareExpect(id, name, a, hooks) {
+  if (a.expect == null) return null;
+  const spec = validateExpect(a.expect, name, { batch: !!hooks._inBatch });
+  const beforeText = spec.text_landed != null ? await expectText(id).catch(() => null) : null;
+  const beforeDialog = !!pendingDialog(id);
+  return { spec, beforeText, beforeDialog, at: performance.now() };
+}
+
+async function finishExpect(id, prep, pixelChanged = null) {
+  if (!prep) return '';
+  const afterText = prep.spec.text_landed != null ? await expectText(id).catch(() => null) : null;
+  const afterDialog = dialogSince(id, prep.at);
+  const ev = evaluateExpect(prep.spec, {
+    beforeText: prep.beforeText, afterText,
+    beforeDialog: prep.beforeDialog, afterDialog,
+    pixelChanged,
+  });
+  return formatExpectReport(ev);
+}
+
+async function waitForDownload(downloadId, timeoutMs = 30000) {
+  const deadline = performance.now() + Math.max(1000, Math.min(+timeoutMs || 30000, 120000));
+  while (performance.now() < deadline) {
+    if (halted()) throw stoppedError();
+    const [d] = await chrome.downloads.search({ id: downloadId });
+    if (d && d.state !== 'in_progress') return d;
+    await sleep(200);
+  }
+  const [d] = await chrome.downloads.search({ id: downloadId });
+  return d || null;
+}
+
+function validateDownloadFilename(raw) {
+  if (raw == null || raw === '') return undefined;
+  const s = String(raw).trim().replace(/\\/g, '/');
+  if (!s) return undefined;
+  if (s.startsWith('/') || /^[A-Za-z]:/.test(s) || s.split('/').some((seg) => seg === '..' || seg === '.')) {
+    throw new Error('download filename must be a safe relative path without leading "/" or "..". Nothing was downloaded.');
+  }
+  return s;
+}
+
+// get_text urls: the panel reads the pages itself (reader.js), so no tab is
+// opened, focused or changed. Single-tab mode allows it for the reason it
+// allows navigate to any URL: the agent may read the web, just not the user's
+// other tabs. The open page only says where its link refs and relative links
+// lead, and is read through its tab when it is itself one of the URLs.
+async function readBackground(a) {
+  const id = agent.lockedTabId ?? (a.tab_id != null ? +a.tab_id : agent.tabId);
+  let tab = id != null ? await chrome.tabs.get(id).catch(() => null) : null;
+  // A blocked open page lends nothing: not its links, not its text.
+  if (siteRuleFor(agent.siteRules, tab?.url)?.rule === 'blocked') tab = null;
+  // Cookies go only to sites open in this window or opened by this run; a page
+  // read for the first time is read signed out.
+  const known = new Set(runSites);
+  for (const t of (await chrome.tabs.query(agent.windowId != null ? { windowId: agent.windowId } : {}).catch(() => null)) || []) {
+    try { known.add(siteOf(new URL(t.url).hostname)); } catch {}
+  }
+  return readUrls(a, {
+    signal: runSignal, base: tab?.url, single: agent.lockedTabId != null,
+    credentials: (url) => credentialsFor(url, known),
+    allow: (url) => { const r = siteRuleFor(agent.siteRules, url); return r?.rule === 'blocked' ? blockedText(r.host) : null; },
+    // A frame's link refs (f2e7) are asked of that frame.
+    refs: async (list) => {
+      if (!tab) return null;
+      const out = list.map(() => null), by = new Map();
+      list.forEach((r, i) => { const pre = refPrefix(r) || ''; by.set(pre, [...(by.get(pre) || []), i]); });
+      await Promise.all([...by].map(async ([pre, idx]) => {
+        let at = id;
+        if (pre) { try { at = FR.handle(id, pre); } catch { return; } }
+        const got = await cs(at, 'hrefs', idx.map((i) => list[i])).catch((e) => { if (!pre) throw e; return null; });
+        idx.forEach((i, k) => { out[i] = got?.[k] ?? null; });
+      }));
+      return out;
+    },
+    // A PDF tab is read from its file, as get_text on the tab does (its viewer has no text).
+    tab: /^https?:/i.test(tab?.url || '') ? { url: tab.url, read: async () => {
+      const opts = { maxChars: a.max_chars || 15000, offset: a.offset || 0, selector: a.selector, query: a.query, any: !!a.any };
+      const pdf = await pdfTabOf(id);
+      return pdf ? pdfGetText(pdf, opts, runSignal) : cs(id, 'text', opts);
+    } } : null,
+    // Firefox grants site access per site; without it the request just fails.
+    denied: async (url) => FIREFOX && !(await chrome.permissions.contains({ origins: [`${new URL(url).origin}/*`] })),
+  });
+}
+
 let opens = 0;
+// A tab just created for `url` that still shows the blank page it was born with.
+export const unstarted = (tab, url) => /^about:blank\b/.test(tab?.url || '') && !/^about:blank\b/.test(url || '');
 async function run(name, a, hooks = {}) {
   const t0 = performance.now();
   if (DISABLED_TOOLS.has(name)) {
@@ -1992,6 +3039,11 @@ async function run(name, a, hooks = {}) {
   if (agent.lockedTabId != null && BROWSER_ONLY_TOOLS.has(name)) {
     throw new Error(`"${name}" is unavailable in single-tab mode. Work only within the locked tab.`);
   }
+  if (name === 'run_js' && agent.runJs === false) {
+    throw new Error('run_js is turned off in Settings › Agent. Use the other tools (get_text, find, table, click, type).');
+  }
+  // resolveTab reads it to apply the user's Site rules (a read or an action?).
+  if (a && typeof a === 'object') a[TOOL] = name;
   switch (name) {
     case 'tabs_list': {
       const tabs = await chrome.tabs.query({});
@@ -2007,16 +3059,24 @@ async function run(name, a, hooks = {}) {
 
     case 'tab_open': {
       const url = toUrl(a.url);
+      urlGate(url);
+      if (askMode() === 'all' && checkoutUrl(url)) await askUser(url, `Open the checkout page ${clip(url, 80)}`, 'The user denied opening that checkout page, so no tab was opened.');
+      noteSite(url);
       // Opens can run at the same time; the one started last becomes current.
       const seq = ++opens;
       const tab = await chrome.tabs.create({ url, active: a.active !== false, windowId: agent.windowId ?? undefined });
       const wait = loaded(tab.id);
       const fresh = await chrome.tabs.get(tab.id);
-      if (fresh.status === 'complete') wait.cancel();
+      // Firefox hands back a new tab as "complete" at about:blank before its page has
+      // begun to load: that is not the page, and it cannot be read.
+      if (fresh.status === 'complete' && !unstarted(fresh, url)) wait.cancel();
       await wait;
+      // A URL that downloads a file (an export link) turns into a download and its tab
+      // closes: say so, rather than "Invalid call to tabs.get(). Tab not found" (twice in one run).
+      const t = await chrome.tabs.get(tab.id).catch(() => null);
+      if (!t) throw new Error(`${clip(url, 100)} closed its tab as it opened: it is most likely a file download, not a page. Use the download tool for files; nothing is left open.`);
       const active = a.active !== false && seq === opens;
       if (active) { agent.tabId = tab.id; agent.shown = tab.id; }
-      const t = await chrome.tabs.get(tab.id);
       return {
         text: `Opened tab [${tab.id}] ${t.title || ''} — ${t.url || url}${active ? ' (now current)' : ''}` + (active ? await quickSnapshot(tab.id) : ''),
         label: `Opened ${hostOf(t.url || url)}`,
@@ -2024,7 +3084,22 @@ async function run(name, a, hooks = {}) {
     }
 
     case 'tab_switch': {
-      const id = +a.tab_id;
+      let id = a.tab_id != null ? +a.tab_id : null;
+      if (id == null) {
+        const q = String(a.query || '').trim().toLowerCase();
+        if (!q) throw new Error('tab_switch needs tab_id or query (a title or URL substring).');
+        const tabs = await chrome.tabs.query({});
+        const matches = tabs.filter((t) => (t.title || '').toLowerCase().includes(q) || (t.url || '').toLowerCase().includes(q));
+        if (!matches.length) throw new Error(`No open tab matched "${a.query}". Call tabs_list to see open tabs.`);
+        if (matches.length > 1) {
+          throw new Error(`Multiple open tabs matched "${a.query}":\n${matches.slice(0, 10).map((t) => '  ' + fmtTab(t, agent.tabId)).join('\n')}\nSpecify tab_id or a more specific query.`);
+        }
+        id = matches[0].id;
+      }
+      if (agent.siteRules?.length) {
+        const r = siteRuleFor(agent.siteRules, (await chrome.tabs.get(id).catch(() => null))?.url);
+        if (r?.rule === 'blocked') throw new Error(blockedText(r.host));
+      }
       const t = await chrome.tabs.update(id, { active: true });
       await chrome.windows.update(t.windowId, { focused: true }).catch(() => {});
       agent.tabId = id;
@@ -2060,6 +3135,12 @@ async function run(name, a, hooks = {}) {
       const id = await resolveTab(a);
       const word = String(a.url).toLowerCase().trim();
       const special = word === 'back' || word === 'forward' || word === 'reload';
+      if (!special) {
+        const url = toUrl(a.url);
+        urlGate(url);
+        if (askMode() === 'all' && checkoutUrl(url)) await askUser(url, `Go to the checkout page ${clip(url, 80)}`, 'The user denied going to that checkout page, so the tab stayed where it was.');
+        noteSite(url);
+      }
       const wait = loaded(id, special && word !== 'reload' ? 2500 : 8000);
       if (word === 'back') await chrome.tabs.goBack(id).catch((e) => { wait.cancel(); throw e; });
       else if (word === 'forward') await chrome.tabs.goForward(id).catch((e) => { wait.cancel(); throw e; });
@@ -2067,6 +3148,7 @@ async function run(name, a, hooks = {}) {
       else await chrome.tabs.update(id, { url: toUrl(a.url) });
       await wait;
       const t = await chrome.tabs.get(id);
+      noteSite(t.url);
       return {
         text: `Now at ${t.title || ''} — ${t.url}` + (await quickSnapshot(id)),
         label: special ? `Went ${word}` : `Went to ${hostOf(t.url)}`,
@@ -2075,6 +3157,8 @@ async function run(name, a, hooks = {}) {
 
     case 'read_page': {
       const id = await resolveTab(a);
+      const pdf = await pdfTabOf(id);
+      if (pdf) return { text: await pdfView(pdf, { maxChars: a.max_chars || 10000 }, runSignal), label: `Read PDF ${hostOf(pdf.url)}` };
       const s = await cs(id, 'snapshot', { mode: a.mode || 'all', viewportOnly: !!a.viewport_only, maxChars: a.max_chars, wait: true });
       const tab = await chrome.tabs.get(id);
       const kind = a.viewport_only ? 'viewport' : `page:${a.mode === 'interactive' ? 'interactive' : 'all'}`;
@@ -2083,73 +3167,116 @@ async function run(name, a, hooks = {}) {
     }
 
     case 'get_text': {
+      if (a.urls) return readBackground(a);
       const id = await resolveTab(a);
-      const s = await cs(id, 'text', { maxChars: a.max_chars || 15000, selector: a.selector, query: a.query, any: !!a.any });
+      const pdf = await pdfTabOf(id);
+      if (pdf) return { text: await pdfGetText(pdf, { maxChars: a.max_chars || 15000, offset: a.offset || 0, selector: a.selector, query: a.query, any: !!a.any }, runSignal), label: `Read PDF ${hostOf(pdf.url)}` };
+      const opts = { maxChars: a.max_chars || 15000, offset: a.offset || 0, selector: a.selector, query: a.query, any: !!a.any };
+      let s = await cs(id, 'text', opts);
+      // The text of embedded cross-origin frames is part of the page a person reads.
+      if (s != null && !a.selector && FR.any(id)) s = await textWithFrames(id, s, opts);
       const tab = await chrome.tabs.get(id);
       return { text: s ?? 'Page is navigating; try again.', label: `Read text of ${hostOf(tab.url)}` };
     }
 
     case 'find': {
       const id = await resolveTab(a);
-      const s = await cs(id, 'find', { query: a.query });
+      const pdf = await pdfTabOf(id);
+      if (pdf) {
+        const lines = await pdfGetText(pdf, { query: a.query, maxChars: 6000 }, runSignal);
+        return { text: `This tab is a PDF: it has no elements or refs to find. Lines of its text that mention "${a.query}":\n${lines.slice(lines.indexOf('\n\n') + 2)}\n(get_text reads the text; screenshot shows the page — click by x/y on it to use the viewer.)`, label: `Searched PDF for “${clip(a.query, 30)}”` };
+      }
+      const q = { query: a.query, occurrence: a.occurrence, reveal: !!a.reveal };
+      let s = await cs(id, 'find', q);
+      if (FR.any(id)) s = await findWithFrames(id, s, q);
       const n = /^No matches/.test(s) ? 0 : s.split('\n').length;
       return { text: s, label: `Found ${n} match${n === 1 ? '' : 'es'} for “${clip(a.query, 30)}”` };
     }
 
     case 'click': {
       const burst = validateBurstArgs(a), repeat = validateRepeatArgs(a);
+      // A click with a view and no point: one run sent {space, view_id} alone five times,
+      // getting "needs ref, target…" back each time without seeing that x and y were missing.
+      if (!burst.points && a.x == null && a.y == null && !['ref', 'target', 'selector'].some((k) => a[k] != null && a[k] !== '')) {
+        const given = ['space', 'view_id', 'modifiers', 'clicks'].filter((k) => a[k] != null).map((k) => `${k}:${JSON.stringify(a[k])}`);
+        throw visualError('INVALID_ARGUMENT', `click has nothing to aim at${given.length ? ` (got only ${given.join(', ')})` : ''}: add x and y${a.view_id != null ? ` (pixels on view ${a.view_id})` : ''}, or a ref or target label. Nothing was clicked.`);
+      }
       const id = await resolveTab(a);
       if (burst.points) return clickBurst(id, a, burst, t0);
+      const exp = await prepareExpect(id, 'click', a, hooks);
       if (agent.trusted) await ready(id);
       const prepared = await prepareCoordinates(id, a);
       a = prepared.a;
-      await approveRisk(id, a);
-      if (repeat > 1) return repeatedClick(id, a, repeat, prepared, t0);
-      let text, surface = false, settleMs = 0, clickedCoord = null;
+      // The page itself, or the cross-origin frame the ref or label is in.
+      const at = await FR.place(id, a);
+      await approveRisk(at, a);
+      if (repeat > 1) return repeatedClick(id, a, repeat, prepared, t0, at);
+      let text, surface = false, settleMs = 0, clickedCoord = null, missed = false;
       const singleTab = agent.lockedTabId != null;
       if (agent.trusted) {
-        let p = await cs(id, 'point', { ...a, singleTab });
+        // arm: the page notes where the press lands, and the report says so if it is not here.
+        const aim = () => cs(at, 'point', { ...a, singleTab, arm: true });
+        let p = await aim();
         if (!p) throw new Error('Page is navigating; try again.');
         if (p.popup) {
           // An open list or menu sits on the target: close it rather than click through it.
           await cdpKeys(id, 'Escape');
-          await cs(id, 'quiet', 60, 400);
-          p = await cs(id, 'point', { ...a, singleTab });
+          await cs(at, 'quiet', 60, 400);
+          p = await aim();
           if (!p) throw new Error('Page is navigating; try again.');
-          if (p.popup) throw new Error(`${p.desc}: an open list or menu (${p.popup}) covers it and Escape did not close it. Pick an option in it or close it first.`);
+          if (p.popup) throw new Error(`${p.desc}: an open list or menu (${p.popup}) covers it and Escape did not close it. ${p.way ? `Nothing was clicked.${p.way}` : 'Pick an option in it or close it first.'}`);
           p.desc += ' (closed an open list that covered it)';
+        }
+        // Under a dialog or an overlay a real click cannot get through: one that is
+        // closing gets a moment to go; one that stays is named with its way out,
+        // and nothing is clicked through it (force:true says to do so anyway).
+        if (p.block) {
+          if (await cs(at, 'uncover', { ...a, singleTab })) p = await aim();
+          if (!p) throw new Error('Page is navigating; try again.');
+          if (p.block) throw new Error(p.block);
         }
         surface = p.surface;
         if (p.coordinate) clickedCoord = { x: p.x, y: p.y };
-        if (p.covered) {
+        // In a frame, trusted input still goes to the window: the point there, and
+        // the mouse seen to arrive at it before anything is pressed.
+        if (!p.covered) p = await FR.toTop(at, p);
+        if (!p.covered && !(await FR.lands(at, p))) Object.assign(p, { covered: true, cover: 'the browser\'s mouse did not reach that point of the frame' });
+        // A right-click or a press-and-hold is made in the page: a real right-click
+        // the page does not handle opens the browser's menu, out of reach and in the way.
+        if (p.covered || a.button === 'right' || a.hold) {
           // Every spot of the element is under something else (a banner, an overlay):
           // a real click would land on that, so send the click to the element itself.
-          const r = await cs(id, 'click', { ...a, singleTab, report: true, settle_ms: prepared.options.settle_ms });
-          text = typeof r === 'object' ? r.text : r ?? 'Clicked (page navigated)';
-          if (typeof r === 'object') { settleMs = r.settleMs; if (r.coordinate) clickedCoord = { x: r.x, y: r.y }; }
+          const r = await cs(at, 'click', { ...a, singleTab, report: true, settle_ms: prepared.options.settle_ms });
+          text = r && typeof r === 'object' ? r.text : r ?? 'Clicked (page navigated)';
+          if (p.cover) text = text.replace(/^[^\n]*/, (l) => `${l} — ${p.cover}, so the click was sent to the element itself (untrusted)`);
+          if (r && typeof r === 'object') { settleMs = r.settleMs; if (r.coordinate) clickedCoord = { x: r.x, y: r.y }; }
         } else {
           await cdpClick(id, p.x, p.y, Math.max(1, Math.min(3, +a.clicks || (a.double ? 2 : 1))), mouseMods(a.modifiers));
-          if (surface) settleMs = await cs(id, 'paintSettle', prepared.options.settle_ms);
+          if (surface) settleMs = await after(cs(at, 'paintSettle', prepared.options.settle_ms)) || 0;
           const q0 = performance.now();
-          const diff = surface ? '' : await settleAfter(id, t0);
+          const diff = surface ? '' : await settleAfter(at, t0);
           if (!surface) settleMs = Math.round(performance.now() - q0);
-          text = `Clicked ${p.desc}` + diff;
+          // The press went to another element (the page shifted, or something came up under the mouse).
+          missed = diff.startsWith(MISSED);
+          text = (missed ? `Click missed: aimed at ${p.desc}` : `Clicked ${p.desc}`) + diff;
         }
       } else {
-        const r = await cs(id, 'click', { ...a, singleTab, report: true, settle_ms: prepared.options.settle_ms });
-        text = typeof r === 'object' ? r.text : r ?? 'Clicked (page navigated)';
-        if (typeof r === 'object') { surface = r.surface; settleMs = r.settleMs; if (r.coordinate) clickedCoord = { x: r.x, y: r.y }; }
+        await FR.watch(at);
+        const r = await cs(at, 'click', { ...a, singleTab, report: true, settle_ms: prepared.options.settle_ms });
+        text = r && typeof r === 'object' ? r.text : r ?? 'Clicked (page navigated)';
+        if (r && typeof r === 'object') { surface = r.surface; settleMs = r.settleMs; if (r.coordinate) clickedCoord = { x: r.x, y: r.y }; }
       }
       // A Submit/Next that hasn't shown the next step's heading yet: watch a little longer.
-      if (!surface && !clickedCoord && SUBMITS.test(firstLine(text)) && !text.includes(MAJOR) && !navStartedSince(id, t0)) {
-        text += (await cs(id, 'headingWait').catch(() => '')) || '';
-      }
+      if (!surface && !clickedCoord && !missed && SUBMITS.test(firstLine(text))) text += await nextStep(at, t0, text, stepWatch(firstLine(text)));
       if (clickedCoord && prepared.meta) noteClick(id, prepared.meta.url, prepared.meta.scroll, [clickedCoord]);
       const state = { tabId: id };
       text = await afterAction(id, t0, text, state);
+      // A failure, so a batch stops here; what the stray click did is in the message.
+      if (missed) throw new Error(`${text}\nSee what that did before clicking again.`);
       const finalId = state.tabId || id;
       const out = await finishView(finalId, a, { spatial: prepared.options.space === 'image' || !!clickedCoord || surface, surface, baseline: prepared.baseline, regions: clickedCoord ? [clickedCoord] : null, settleMs });
-      return { text: text + inputBasis(prepared) + out.text + await selectionNote(finalId), image: out.image, imageText: out.imageText,
+      const expNote = await finishExpect(finalId, exp, out.pixel?.changed ?? null);
+      return { text: text + inputBasis(prepared) + out.text + expNote + await selectionNote(finalId), image: out.image, imageText: out.imageText,
         metrics: { ...out.metrics, input_view_id: prepared.view?.view_id ?? null, input_scale: prepared.view?.scale || null },
         label: firstLine(text).replace(/ \((warning|\d+ matches|no exact match|closed an open).*$/, '') };
     }
@@ -2161,7 +3288,7 @@ async function run(name, a, hooks = {}) {
       // earlier step will reveal: refuse before anything runs.
       const refs = batchRefs(plan);
       if (refs.length) {
-        const gone = await cs(id, 'refsGone', refs);
+        const gone = await FR.refsGone(id, refs);
         if (gone == null) throw new Error('Page is navigating; no actions ran.');
         if (gone.length) throw new Error(`No actions ran: ${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} not on the page right now. A batch can only aim at what the latest view shows; act on anything an earlier step reveals in a separate call.`);
       }
@@ -2176,7 +3303,8 @@ async function run(name, a, hooks = {}) {
         // Only the last step may return a view or major-update snapshot; earlier
         // steps report compact deltas so intermediate pages/lists don't bloat context.
         batchSuppressMajor = !end;
-        try { r = await run(name, { ...step, tab_id: a.tab_id, view: end ? undefined : 'compact' }, hooks); }
+        const stepAt = performance.now();
+        try { r = await run(name, { ...step, tab_id: a.tab_id, view: end ? undefined : 'compact' }, { ...hooks, _inBatch: true }); }
         catch (e) {
           if (e?.name === 'AbortError') throw e;
           const before = lines.length ? `\nDone before it (not undone):\n${lines.join('\n')}` : '';
@@ -2193,7 +3321,7 @@ async function run(name, a, hooks = {}) {
         labels.push(r.label || preLabel(name, step));
         if (end) break;
         // The rest of the plan was written for the page as it was.
-        const why = BATCH_BREAK.test(r.text || '') ? 'the page navigated or opened a tab' : pendingDialog(id) ? 'a dialog opened' : '';
+        const why = BATCH_BREAK.test(r.text || '') ? 'the page navigated or opened a tab' : dialogSince(id, stepAt) ? 'a dialog opened' : '';
         if (why) {
           lines.push(`Stopped after step ${k + 1} of ${plan.length}: ${why}. Steps ${k + 2}–${plan.length} did not run; check the new state and send what is still needed.`);
           break;
@@ -2243,27 +3371,34 @@ async function run(name, a, hooks = {}) {
       if (agent.trusted) await ready(id);
       const prepared = await prepareDrag(id, a);
       a = prepared.a;
+      const at = await FR.placeBoth(id, a);
       let text, surface = false, settleMs = 0;
       if (agent.trusted) {
-        const p = await cs(id, 'dragPoints', a);
+        const p = await cs(at, 'dragPoints', a);
         if (!p) throw new Error('Page is navigating; try again.');
         surface = p.surface;
-        const how = await cdpDrag(id, p, mouseMods(a.modifiers), a.hold);
+        // p stays in the frame's own coordinates for the page calls after the drag.
+        const how = await cdpDrag(id, await FR.dragToTop(at, p), mouseMods(a.modifiers), a.hold);
         const note = how === 'dropped' ? ' (drag-and-drop: dropped)' : how === 'refused' ? ' (drag-and-drop: target did not accept the drop)' : '';
         if (surface) {
-          settleMs = await cs(id, 'paintSettle', prepared.options.settle_ms);
-          const vecNote = !DISABLED_TOOLS.has('drag_paths') ? (await cs(id, 'surfaceDone', p.vectorBefore, p.x1, p.y1) || '') : '';
-          text = `Dragged ${p.desc}${note}${vecNote}`;
+          settleMs = await after(cs(at, 'paintSettle', prepared.options.settle_ms)) || 0;
+          // In an SVG drawing: what the drag drew, once the app has committed it
+          // ("a new line now joins the two"). Without it a batch of connections
+          // comes back as seven bare "Dragged" lines and a picture of crossing lines.
+          const drew = p.drawing ? (await after(cs(at, 'drawn'))) || '' : '';
+          const vecNote = !DISABLED_TOOLS.has('drag_paths') ? (await after(cs(at, 'surfaceDone', p.vectorBefore, p.x1, p.y1)) || '') : '';
+          text = `Dragged ${p.desc}${note}${vecNote || drew}`;
         } else {
           const q0 = performance.now();
-          const diff = await settleAfter(id, t0, a._reorder ? 50 : 100, a._reorder ? 400 : 900);
+          const diff = await settleAfter(at, t0, a._reorder ? 50 : 100, a._reorder ? 400 : 900);
           settleMs = Math.round(performance.now() - q0);
-          text = `Dragged ${p.desc}${note}${(await cs(id, 'dragDone', p.desc, diff)) || ''}` + diff;
+          text = `Dragged ${p.desc}${note}${(await after(cs(at, 'dragDone', p.desc, diff))) || ''}` + diff;
         }
       } else {
-        const r = await cs(id, 'drag', { ...a, report: true, settle_ms: prepared.options.settle_ms, vectorEvidence: !DISABLED_TOOLS.has('drag_paths') });
-        text = typeof r === 'object' ? r.text : r ?? 'Dragged (page navigated)';
-        if (typeof r === 'object') { surface = r.surface; settleMs = r.settleMs; }
+        await FR.watch(at);
+        const r = await cs(at, 'drag', { ...a, report: true, settle_ms: prepared.options.settle_ms, vectorEvidence: !DISABLED_TOOLS.has('drag_paths') });
+        text = r && typeof r === 'object' ? r.text : r ?? 'Dragged (page navigated)';
+        if (r && typeof r === 'object') { surface = r.surface; settleMs = r.settleMs; }
       }
       const state = { tabId: id };
       text = await afterAction(id, t0, text, state);
@@ -2294,25 +3429,49 @@ async function run(name, a, hooks = {}) {
 
     case 'type': {
       const id = await resolveTab(a);
-      let text;
+      const exp = await prepareExpect(id, 'type', a, hooks);
+      // The named field's document, or the one holding the caret (either may be a cross-origin frame).
+      const at = a.ref != null || a.target != null ? await FR.place(id, a) : await FR.focused(id);
+      // A password, card or code field, or Enter that submits: the user may need to approve first.
+      await approveField(at, a);
+      let text, step = false;
       // Rich editors (Slate, Lexical, ProseMirror, Draft, Quill) only follow
       // trusted input, so in Chrome they get it even with trusted input off.
       // Firefox has no DevTools protocol and keeps the execCommand path.
-      const trusted = agent.trusted || (CAN_DEBUG && await cs(id, 'fieldKind', a) === 'rich');
+      let trusted = agent.trusted || (CAN_DEBUG && await cs(at, 'fieldKind', a) === 'rich');
+      let f = null, untaken = '';
       if (trusted) {
         await ready(id);
-        const f = await cs(id, 'prepField', { ...a, keyboardClear: true });
+        const prep = () => cs(at, 'prepField', { ...a, keyboardClear: true });
+        try { f = await prep(); }
+        catch (e) {
+          // A dialog that is closing over the field gets a moment to go; one that stays is the error.
+          if (!COVERED.test(e.message) || !await cs(at, 'uncover', a)) throw e;
+          f = await prep();
+        }
         if (!f) throw new Error('Page is navigating; try again.');
+        // Trusted keys go to whatever holds the tab's focus. A frame that did not
+        // take it gets the text through the page runtime instead, never the keys.
+        if (typeof at === 'object' && (f.kind === 'plain' || f.kind === 'rich') && await FR.focused(id) !== at) {
+          trusted = false;
+          untaken = ' (the frame did not take keyboard focus, so the text was set with untrusted input)';
+          a = { ...a, ref: f.own ? f.ref : a.ref, target: f.own ? undefined : a.target };
+        }
+      }
+      if (trusted) {
+        await FR.watch(at);
         const s = String(a.text ?? '');
         if (f.kind === 'select') return run('select_option', { ...a, ref: f.ref, target: undefined, value: s });
         let check = '';
-        if (f.kind === 'value') text = await cs(id, 'setValue', { value: s });
-        else if (f.kind === 'rich') text = await typeRich(id, f, s, a);
+        if (f.kind === 'value') text = await cs(at, 'setValue', { value: s });
+        // An ARIA slider thumb moves by keys; the page script measures each press.
+        else if (f.kind === 'slider') text = await cs(at, 'setSlider', { value: s });
+        else if (f.kind === 'rich') text = await typeRich(id, f, s, a, at);
         else {
           // The page's focus handlers may have reformatted the value and dropped the
           // selection: select it all again with the keyboard right before typing.
           // (An empty field has nothing to select; the read-back below still checks the result.)
-          if (f.plain && f.replace && f.cleared) { await cs(id, 'reselect'); await cdpKeys(id, MAC ? 'Meta+a' : 'Control+a'); }
+          if (f.plain && f.replace && f.cleared) { await cs(at, 'reselect'); await cdpKeys(id, MAC ? 'Meta+a' : 'Control+a'); }
           if (f.plain && s && s.length <= 80 && !s.includes('\n')) {
             // Short text in a plain field goes in key by key, so autocompletes and
             // masks that listen for key events react as they would to a person.
@@ -2329,38 +3488,69 @@ async function run(name, a, hooks = {}) {
           if (!s && f.cleared) await cdpKeys(id, 'Backspace');
           // Read the value back before Enter (which may submit and clear it).
           if (f.plain) {
-            let st = await cs(id, 'fieldState', s, f.replace);
+            let st = await after(cs(at, 'fieldState', s, f.replace));
             if (st && !st.ok && f.replace) {
               // Comboboxes and masked fields can re-select or reformat under key-by-key
               // typing: select all and put the whole value in at once, then check again.
               await cdpKeys(id, MAC ? 'Meta+a' : 'Control+a');
               await cdp(id, 'Input.insertText', { text: s });
-              st = await cs(id, 'fieldState', s, true);
+              st = await after(cs(at, 'fieldState', s, true));
               if (st?.ok) check = ' (typed again in one piece: the first try left something else)';
             }
-            if (st && !st.ok) throw new Error(`Typed "${clip(s, 60)}" into ${f.desc}, but the field shows "${st.shown}". The page changed or rejected the input. Read the field, then type the whole value again (or use the app's own control for it).`);
+            if (st && !st.ok) throw new Error(`Typed "${clip(s, 60)}" into ${f.desc}, but the field shows "${st.shown}". ${st.limit ? `It takes at most ${st.limit} characters. ` : ''}The page changed or rejected the input. Read the field, then type the whole value again (or use the app's own control for it).`);
+            // Spread over a row of boxes, partly taken as chips, or in but marked invalid.
+            check += st?.note || '';
           }
           if (a.submit) await cdpKeys(id, 'Enter');
           text = `Typed "${clip(s, 60)}" into ${f.desc}${a.submit ? ' and pressed Enter' : ''}${check}`;
         }
         // Suggestion lists (search boxes, address and city pickers) take a moment to show.
-        text += await settleAfter(id, t0, f.suggest ? 200 : 80, f.suggest ? 1500 : 700);
+        text += await settleAfter(at, t0, f.suggest ? 200 : 80, f.suggest ? 1500 : 700);
+        step = !!a.submit && !!f.step;
       } else {
-        text = (await cs(id, 'type', a)) ?? 'Typed (page navigated)';
+        await FR.watch(at);
+        text = (await cs(at, 'type', a)) ?? 'Typed (page navigated)';
+        if (untaken) text = text.replace(/^[^\n]*/, (l) => l + untaken);
+        step = !!a.submit && !!(await cs(at, 'entersStep').catch(() => false));
       }
-      return { text: await afterAction(id, t0, text), label: firstLine(text) };
+      // Enter in a form with a Submit button is that Submit: the next step's
+      // heading is waited for the same way, instead of a read_page round.
+      if (step) text += await nextStep(at, t0, text);
+      const state = { tabId: id };
+      text = await afterAction(id, t0, text, state);
+      const expNote = await finishExpect(state.tabId || id, exp, null);
+      return { text: text + expNote, label: firstLine(text) };
     }
 
     case 'key': {
       const id = await resolveTab(a);
-      let text;
-      if (agent.trusted) {
+      const exp = await prepareExpect(id, 'key', a, hooks);
+      // Keys go to the named element's document, or to the one that has focus:
+      // inside a cross-origin frame, that frame reports what they changed.
+      const named = a.ref != null || a.target != null;
+      const at = named ? await FR.place(id, a) : await FR.focused(id);
+      await approveEnter(at, a);
+      let text, trusted = agent.trusted;
+      if (trusted) {
         await ready(id);
-        await cs(id, 'keyPrep', { ref: a.ref, target: a.target, near: a.near, nth: a.nth });
+        await cs(at, 'keyPrep', { ref: a.ref, target: a.target, near: a.near, nth: a.nth });
+        // A frame that did not take focus would let trusted keys land elsewhere in the tab.
+        if (named && typeof at === 'object' && await FR.focused(id) !== at) trusted = false;
+      }
+      if (trusted) {
+        await FR.watch(at);
+        const step = /^enter$/i.test(String(a.keys).trim()) && !!(await cs(at, 'entersStep', { focused: true }).catch(() => false));
         await cdpKeys(id, String(a.keys));
-        text = `Pressed ${String(a.keys).trim()}` + await settleAfter(id, t0);
-      } else text = (await cs(id, 'key', a)) ?? `Pressed ${a.keys}`;
-      return { text: await afterAction(id, t0, text), label: clip(firstLine(text), 80) };
+        text = `Pressed ${String(a.keys).trim()}` + await settleAfter(at, t0);
+        if (step) text += await nextStep(at, t0, text);
+      } else {
+        await FR.watch(at);
+        text = (await cs(at, 'key', a)) ?? `Pressed ${a.keys}`;
+      }
+      const state = { tabId: id };
+      text = await afterAction(id, t0, text, state);
+      const expNote = await finishExpect(state.tabId || id, exp, null);
+      return { text: text + expNote, label: clip(firstLine(text), 80) };
     }
 
     case 'scroll': {
@@ -2369,10 +3559,25 @@ async function run(name, a, hooks = {}) {
       if (agent.trusted && (a.x != null || a.y != null || a.view_id != null)) await ready(id);
       const prepared = await prepareCoordinates(id, a);
       a = prepared.a;
-      let s = await cs(id, 'scroll', { ...a, wheelProbe: true, wheelFallback: !agent.trusted, deferSurface: agent.trusted, settle_ms: prepared.options.settle_ms });
+      let at = await FR.place(id, a);
+      // A trusted wheel is aimed in window coordinates, so a frame scrolls itself.
+      const wheel = (w) => (typeof w === 'object' ? { wheelFallback: true, deferSurface: false } : { wheelFallback: !agent.trusted, deferSurface: agent.trusted });
+      let s = await cs(at, 'scroll', { ...a, wheelProbe: true, ...wheel(at), settle_ms: prepared.options.settle_ms });
       if (s == null) throw new Error('Page is navigating; try again.');
+      // Text the page itself doesn't have may be in one of its frames.
+      if (at === id && a.find != null && s.moved === false && /did not find/.test(s.text || '') && FR.any(id)) {
+        for (const f of FR.live(id)) {
+          const t = await cs(f, 'scroll', { ...a, wheelProbe: true, ...wheel(f), settle_ms: prepared.options.settle_ms }).catch(() => null);
+          if (t?.moved) { s = t; at = f; break; }
+        }
+      }
+      // Scrolled to inside a frame: bring that part of the frame into the window as well.
+      if (typeof at === 'object' && !a.direction && s.moved !== false) {
+        const r = a.find != null ? { x: at.w / 2 - 1, y: at.h / 2 - 1, w: 2, h: 2 } : await cs(at, 'elementRect', a).catch(() => null);
+        if (r) await FR.rectToTop(at, r).catch(() => {});
+      }
       let settleMs = s.settleMs || 0;
-      if (agent.trusted && s.surface) {
+      if (agent.trusted && s.surface && typeof at !== 'object') {
         if (!s.moved) {
           await ready(id);
           const dir = a.direction || 'down';
@@ -2394,52 +3599,353 @@ async function run(name, a, hooks = {}) {
     case 'hover': {
       const id = await resolveTab(a);
       let s;
+      const at = await FR.place(id, a);
       if (agent.trusted) {
         await ready(id);
-        const p = await cs(id, 'point', { ...a, hover: true });
+        let p = await cs(at, 'point', { ...a, hover: true });
         if (!p) throw new Error('Page is navigating; try again.');
-        await mouseEv(id, 'mouseMoved', p.x, p.y, {});
-        const diff = await settleAfter(id, t0);
+        p = await FR.toTop(at, p);
+        // In a frame the move is sent until the frame sees it at that point.
+        if (typeof at !== 'object') await mouseEv(id, 'mouseMoved', p.x, p.y, {});
+        else if (p.covered || !(await FR.lands(at, p))) throw new Error(`Hovering ${p.desc} needs the mouse over it, and ${p.cover || 'the browser\'s mouse did not reach that point of the frame'}. Nothing was hovered.`);
+        let diff = await settleAfter(at, t0);
+        // Tooltips come up after a delay (Radix 700 ms): wait for one before saying nothing changed.
+        if (!diff) diff = (await cs(at, 'lateChanges')) || '';
         const hint = p.menuTrigger && !/\n\n(New on screen|Changed):/.test(diff)
           ? '\n(No submenu appeared on hover — if it opens on click, try click or menu.)'
           : '';
-        s = `Hovered ${p.desc}` + diff + hint;
-      } else s = await cs(id, 'hover', a);
+        s = `Hovered ${p.desc}` + diff + (p.title || '') + hint;
+      } else {
+        await FR.watch(at);
+        s = await cs(at, 'hover', a) + await FR.aroundReport(id);
+      }
       return { text: s, label: firstLine(s) };
     }
 
     case 'select_option': {
       const id = await resolveTab(a);
-      const s = await cs(id, 'selectOption', a);
+      const at = await FR.place(id, a);
+      await FR.watch(at);
+      let s = null;
+      // Custom dropdowns get real input on the page itself; in a frame the page runtime picks.
+      if (agent.trusted && typeof at !== 'object') {
+        await ready(id);
+        const info = await cs(id, 'comboInfo', a);
+        if (!info) throw new Error('Page is navigating; try again.');
+        if (!info.native) s = await selectCustomTrusted(id, a, info, t0);
+      }
+      s ??= await cs(at, 'selectOption', a);
       return { text: await afterAction(id, t0, s), label: firstLine(s) };
     }
 
     case 'screenshot': {
+      const scope = a.scope || (a.region != null || a.regions != null || ['ref', 'target', 'selector'].some((k) => a[k] != null) ? 'region' : 'viewport');
+      if (!['viewport', 'full_page', 'region'].includes(scope)) throw visualError('INVALID_ARGUMENT', 'scope must be viewport, full_page, or region.');
       const reg = validateRegion(a.region);
+      const regs = validateRegions(a.regions);
       const hasEl = ['ref', 'target', 'selector'].some((k) => a[k] != null);
-      if (reg && hasEl) throw visualError('INVALID_ARGUMENT', 'screenshot cannot combine region with ref/target/selector.');
+      if (reg && regs) throw visualError('INVALID_ARGUMENT', 'screenshot cannot combine region with regions.');
+      if ((reg || regs) && hasEl) throw visualError('INVALID_ARGUMENT', 'screenshot cannot combine region/regions with ref/target/selector.');
+      if (scope === 'full_page' && (reg || regs || hasEl)) throw visualError('INVALID_ARGUMENT', 'scope:"full_page" cannot be combined with region, regions, or an element target.');
       const id = await resolveTab(a);
-      let crop = reg;
-      if (crop && (a.view_id != null || a.space === 'image')) {
+      let crop = reg, crops = regs;
+      // CSS regions are viewport coordinates whatever the view: a view_id beside them only
+      // refused a read-only crop as stale. Image-space regions still need their view.
+      if ((crop || crops) && a.space === 'image') {
         const options = validateViewArgs(a);
         try {
           const meta = await cs(id, 'viewMeta');
           const view = coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta });
-          crop = mapRegion(crop, view, options.space, meta);
+          if (crop) crop = mapRegion(crop, view, options.space, meta);
+          if (crops) crops = crops.map((r) => mapRegion(r, view, options.space, meta));
         } catch (e) { return refuseWithView(id, e); }
       }
-      if (!crop && hasEl) {
-        crop = await cs(id, 'elementRect', a);
+      if (!crop && !crops && hasEl) {
+        const at = await FR.place(id, a);
+        crop = await FR.rectToTop(at, await cs(at, 'elementRect', a));
         if (!crop) throw new Error('Page is navigating; no area screenshot was taken.');
       }
-      const labels = a.labels != null ? a.labels !== false : !(crop || a.save_as);
-      return captureView(id, { ...a, crop, labels });
+      const labels = a.labels != null ? a.labels !== false : !(crop || crops || a.save_as || scope === 'full_page' || a.to_clipboard);
+      return captureView(id, { ...a, scope, crop, crops, labels });
+    }
+
+    case 'upload': {
+      const id = await resolveTab(a);
+      // A file the agent made, or one the user attached, goes in as its contents
+      // (no disk path, so Firefox takes it too).
+      let synth = a.content != null ? { name: String(a.filename || 'upload.txt').trim() || 'upload.txt', content: String(a.content), mimeType: a.mime_type || 'text/plain' } : null;
+      if (!synth && a.output_file != null) {
+        const f = madeFiles.get(String(a.output_file).trim());
+        if (!f) throw new Error(`No output_file named "${clip(String(a.output_file), 60)}" this chat${madeFiles.size ? ` (made: ${[...madeFiles.keys()].slice(-8).join(', ')})` : ''}. Nothing was uploaded.`);
+        synth = { name: f.name, content: f.content, mimeType: f.mime || 'text/plain' };
+      }
+      if (!synth && a.user_file != null) {
+        const want = String(a.user_file).trim();
+        const all = [...userFiles, ...(agent.contextFiles || []).map((f) => ({ name: f.name, type: 'text/plain', text: f.content }))];
+        const f = all.find((x) => x.name === want) || all.find((x) => x.name.toLowerCase() === want.toLowerCase());
+        if (!f) throw new Error(`The user attached no file named "${clip(want, 60)}"${all.length ? ` (attached: ${all.slice(0, 8).map((x) => x.name).join(', ')})` : ''}. Nothing was uploaded.`);
+        synth = f.text != null ? { name: f.name, content: String(f.text), mimeType: f.type } : { name: f.name, base64: f.data, mimeType: f.type || 'application/octet-stream' };
+      }
+      let filePath = !synth && a.path != null ? String(a.path).trim() : '';
+      let dlInfo = null, askPath = false;
+      if (filePath) {
+        // A disk path the model wrote could be any private file (a key, a tax
+        // return): unless it is a file this browser downloaded, the user approves it.
+        const [d] = (await chrome.downloads.search({ filename: filePath }).catch(() => null)) || [];
+        if (d?.state === 'complete' && d.filename === filePath) dlInfo = d;
+        else askPath = true;
+      }
+      if (!filePath && !synth && a.download_id != null) {
+        const dlId = +a.download_id;
+        if (!Number.isInteger(dlId) || dlId <= 0) throw new Error('upload download_id must be a positive integer.');
+        const found = await chrome.downloads.search({ id: dlId });
+        const d = found?.[0];
+        if (!d || !d.filename) throw new Error(`Download [${dlId}] was not found or has no local file path.`);
+        if (d.state !== 'complete') throw new Error(`Download [${dlId}] is not complete (state: ${d.state}).`);
+        filePath = d.filename;
+        dlInfo = d;
+      }
+      const hasSynthetic = !!synth;
+      if (!filePath && !hasSynthetic) {
+        throw new Error('upload needs download_id (from download/downloads), output_file, user_file, or content + filename for synthetic text upload (or a local path, which the user must approve).');
+      }
+      const targetInfo = await cs(id, 'findFileInput', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, index: a.index });
+      if (!targetInfo) throw new Error('Page is navigating; no file was uploaded.');
+      const release = () => cs(id, 'verifyFileInput', { token: targetInfo.token }).catch(() => {});
+      if (!hasSynthetic && CAN_DEBUG && askPath) {
+        if (!agent.approve) { await release(); throw new Error(`Uploading a file from a disk path needs the user's approval, and there is no one to ask. Nothing was uploaded: use download_id, output_file, user_file or content.`); }
+        try { await askUser(id, `Upload the file ${clip(filePath, 90)}`, `The user denied uploading ${clip(filePath, 90)}, so nothing was uploaded.`); }
+        catch (e) { await release(); throw e; }
+      } else if (askMode() === 'all') {
+        const what = hasSynthetic ? synth.name : filePath.split(/[\\/]/).pop();
+        try { await askUser(id, `Upload “${clip(what, 60)}” to “${clip(targetInfo.label || 'file input', 40)}”`, `The user denied uploading “${clip(what, 60)}”, so nothing was uploaded.`); }
+        catch (e) { await release(); throw e; }
+      }
+      if (hasSynthetic || !CAN_DEBUG) {
+        if (!hasSynthetic) {
+          await release();
+          throw new Error('Firefox has no DevTools protocol to read local disk paths directly. Pass content and filename for synthetic DataTransfer attachment, or use Chrome for local files.');
+        }
+        const name = synth.name;
+        const res = await cs(id, 'assignFileInputSynthetic', { token: targetInfo.token, ...synth });
+        const f = res?.files?.[0];
+        const diff = await settleAfter(id, t0, 80, 700);
+        const note = res?.replaced
+          ? `The page accepted and replaced/cleared the file input "${targetInfo.label}" after attaching "${name}".`
+          : f ? `Attached "${f.name}" (${bytes(f.size)}) to file input "${targetInfo.label}".`
+          : `Dispatched "${name}" to file input "${targetInfo.label}", but the input is now empty (the page may have consumed and cleared it).`;
+        return {
+          text: await afterAction(id, t0, `${note} Note: attached via synthetic DataTransfer (not trusted CDP input). Attachment to the input is verified; server upload is not verified until the page confirms it.${diff}`),
+          label: `Attached ${clip(name, 36)}`,
+        };
+      }
+      await ready(id);
+      await cdp(id, 'DOM.getDocument', { depth: 0 });
+      const evalExpr = `(() => {
+        const tok = ${JSON.stringify(targetInfo.token)};
+        const search = (root) => {
+          if (!root) return null;
+          if (root.querySelector) {
+            const hit = root.querySelector('input[type="file"][data-tuff-upload="' + tok + '"]');
+            if (hit) return hit;
+          }
+          for (const el of root.querySelectorAll ? root.querySelectorAll('*') : []) {
+            if (el.shadowRoot) { const r = search(el.shadowRoot); if (r) return r; }
+            if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+              try { if (el.contentDocument) { const r = search(el.contentDocument); if (r) return r; } } catch {}
+            }
+          }
+          return null;
+        };
+        return search(document);
+      })()`;
+      const evaluated = await cdp(id, 'Runtime.evaluate', { expression: evalExpr, returnByValue: false });
+      const objectId = evaluated?.result?.objectId;
+      if (!objectId) {
+        await cs(id, 'verifyFileInput', { token: targetInfo.token }).catch(() => {});
+        throw new Error(`File input "${targetInfo.label}" could not be resolved through DevTools (it may have been removed or is in a cross-origin iframe).`);
+      }
+      const { nodeId } = await cdp(id, 'DOM.requestNode', { objectId });
+      if (!nodeId) throw new Error(`Could not obtain DOM nodeId for file input "${targetInfo.label}".`);
+      await cdp(id, 'DOM.setFileInputFiles', { nodeId, files: [filePath] });
+      const ver = await cs(id, 'verifyFileInput', { token: targetInfo.token, dispatch: true });
+      const diff = await settleAfter(id, t0, 100, 900);
+      const expectedName = filePath.split(/[\\/]/).pop() || filePath;
+      let status;
+      if (ver?.replaced) {
+        status = `Set "${expectedName}" on file input "${targetInfo.label}", and the page then replaced or removed the input (typical when an upload widget immediately consumes the file).`;
+      } else if (ver?.files?.length) {
+        const f = ver.files[0];
+        status = `Attached "${f.name}" (${bytes(f.size)}) to file input "${targetInfo.label}" (verified by readback).`;
+      } else {
+        status = `Set "${expectedName}" on file input "${targetInfo.label}", and the input's files list is now empty (the page may have consumed and cleared it, or rejected the file type).`;
+      }
+      const extra = dlInfo ? ` Source: download [${dlInfo.id}].` : '';
+      return {
+        text: await afterAction(id, t0, `${status}${extra} File attachment to the input is verified; server upload is not verified until the page/form confirms it.${diff}`),
+        label: `Attached ${clip(expectedName, 36)}`,
+      };
+    }
+
+    case 'download': {
+      const id = await resolveTab(a);
+      const filename = validateDownloadFilename(a.filename);
+      const timeoutMs = Math.max(1000, Math.min(+a.timeout_ms || 30000, 120000));
+      let directUrl = a.url ? toUrl(a.url) : null;
+      if (directUrl && !/^https?:/i.test(directUrl)) {
+        throw new Error('download url must be an http:// or https:// URL.');
+      }
+      const hasTarget = ['ref', 'target', 'selector'].some((k) => a[k] != null);
+      if (!directUrl && !hasTarget) {
+        throw new Error('download needs url, or ref/target/selector of a download link or button.');
+      }
+      if (askMode() === 'all') await askUser(id, `Download ${directUrl ? clip(directUrl, 80) : `from “${clip(String(a.target ?? a.ref ?? a.selector), 50)}”`}`, 'The user denied the download, so nothing was downloaded.');
+      let dlId = null;
+      if (!directUrl && hasTarget) {
+        const info = await cs(await FR.place(id, a), 'resolveDownloadLink', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector });
+        if (info?.url) directUrl = info.url;
+      }
+      if (directUrl) {
+        dlId = await chrome.downloads.download({ url: directUrl, ...(filename ? { filename } : {}) });
+      } else {
+        const clickStart = performance.now();
+        await run('click', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, tab_id: id, view: 'compact' }, { ...hooks, _internal: true });
+        // Wait briefly for Chrome to register the download from the click.
+        const waitStart = performance.now();
+        let started = [];
+        while (performance.now() - waitStart < Math.min(4000, timeoutMs)) {
+          started = downloadNotes.filter((x) => x.at >= clickStart);
+          if (started.length) {
+            await sleep(250); // brief check for ambiguous multiple downloads
+            started = downloadNotes.filter((x) => x.at >= clickStart);
+            break;
+          }
+          await sleep(120);
+        }
+        if (!started.length) {
+          throw new Error('Clicked the control, but no browser download started. Verify the element is a download trigger or pass a direct url.');
+        }
+        if (started.length > 1) {
+          throw new Error(`Ambiguous download: ${started.length} downloads started from one click (${started.map((x) => `[${x.d.id}]`).join(', ')}). Call downloads to inspect them.`);
+        }
+        dlId = started[0].d.id;
+      }
+      const done = await waitForDownload(dlId, timeoutMs);
+      if (!done) throw new Error(`Download [${dlId}] could not be queried after starting.`);
+      if (done.state === 'in_progress') {
+        throw new Error(`Download [${dlId}] did not finish within ${Math.round(timeoutMs / 1000)}s (${fmtDownload(done)}). Call downloads later to check completion.`);
+      }
+      if (done.state !== 'complete') {
+        throw new Error(`Download [${dlId}] failed (state: ${done.state}${done.error ? `, error: ${done.error}` : ''}).`);
+      }
+      const fileSize = done.fileSize > 0 ? done.fileSize : done.totalBytes;
+      const base = String(done.filename || '').split(/[\\/]/).pop() || '(unnamed)';
+      return {
+        text: `Downloaded [${done.id}] "${base}" (${done.mime || 'unknown type'}, ${bytes(fileSize)}, state: complete).\nLocal path: ${done.filename}\nPass download_id:${done.id} to upload to attach this file to a form.`,
+        label: `Downloaded ${clip(base, 36)} (${bytes(fileSize)})`,
+      };
+    }
+
+    case 'clipboard': {
+      const action = String(a.action || '').toLowerCase();
+      if (!['copy', 'read', 'write', 'paste', 'clear'].includes(action)) {
+        throw new Error('clipboard action must be copy, read, write, paste, or clear.');
+      }
+      if (action === 'clear') {
+        resetClipboard();
+        return { text: 'Cleared agent clipboard.', label: 'Cleared clipboard' };
+      }
+      if (action === 'read') {
+        if (a.system) {
+          let txt = '';
+          if (CAN_DEBUG) {
+            const id = await resolveTab(a);
+            await ready(id);
+            txt = await withFocus(id, async () => {
+              const out = await clipboardWithin(cdp(id, 'Runtime.evaluate', { expression: 'navigator.clipboard.readText()', awaitPromise: true, returnByValue: true, userGesture: true }),
+                'Reading the system clipboard', 'Use the agent clipboard (clipboard read without system), or read the text from the page.');
+              if (out.exceptionDetails) throw new Error('System clipboard read failed: ' + (out.exceptionDetails.exception?.description || out.exceptionDetails.text));
+              return String(out.result?.value ?? '');
+            });
+          } else {
+            if (!(await chrome.permissions.contains({ permissions: ['clipboardRead'] }))) {
+              throw new Error('Reading the system clipboard needs clipboard access, which the user has not allowed. It is asked for when they send a message (or about:addons › TuffAgent › Permissions). The agent clipboard (clipboard read without system) works without it.');
+            }
+            txt = await clipboardWithin(navigator.clipboard.readText(), 'Reading the system clipboard', 'Use the agent clipboard (clipboard read without system), or read the text from the page.');
+          }
+          return { text: `System clipboard text (${txt.length} chars):\n${clip(txt, 8000)}`, label: `Read system clipboard (${txt.length} chars)` };
+        }
+        if (!agentClipboard.kind) return { text: 'Agent clipboard is empty.', label: 'Clipboard empty' };
+        if (agentClipboard.kind === 'image') {
+          return { text: `Agent clipboard holds an image (${agentClipboard.imageWidth}×${agentClipboard.imageHeight} PNG, source: ${agentClipboard.source}).`, label: `Clipboard image (${agentClipboard.imageWidth}×${agentClipboard.imageHeight})` };
+        }
+        return { text: `Agent clipboard text (${agentClipboard.text.length} chars, source: ${agentClipboard.source}):\n${clip(agentClipboard.text, 8000)}`, label: `Read clipboard (${agentClipboard.text.length} chars)` };
+      }
+      if (action === 'write') {
+        const html = a.html != null ? String(a.html) : a.markdown != null ? mdToHtml(a.markdown) : null;
+        const text = a.text != null ? String(a.text) : html ? htmlToText(html) : '';
+        if (!text && !html) throw new Error('clipboard write needs text, markdown, or html.');
+        agentClipboard = { kind: 'text', text, html, imageDataUrl: null, imageWidth: 0, imageHeight: 0, source: 'write', updatedAt: Date.now() };
+        return { text: `Wrote ${html ? 'formatted ' : ''}text (${text.length} chars) to agent clipboard${a.system ? await systemClipboardWrite(text) : ''}.`, label: `Wrote clipboard (${text.length} chars)` };
+      }
+      if (action === 'copy') {
+        const id = await resolveTab(a);
+        const at = await FR.place(id, a);
+        const res = await cs(at, 'clipboardCopy', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, kind: a.kind });
+        if (!res) throw new Error('Page is navigating; nothing was copied.');
+        if (res.rect) res.rect = await FR.rectToTop(at, res.rect);
+        if (res.kind === 'text') {
+          agentClipboard = { kind: 'text', text: res.text, html: null, imageDataUrl: null, imageWidth: 0, imageHeight: 0, source: res.source || 'page', updatedAt: Date.now() };
+          return { text: `Copied text (${res.text.length} chars) from ${res.source} into agent clipboard${a.system ? await systemClipboardWrite(res.text) : ''}:\n${clip(res.text, 1000)}`, label: `Copied ${res.text.length} chars` };
+        }
+        if (res.kind === 'image') {
+          agentClipboard = { kind: 'image', text: '', html: null, imageDataUrl: res.dataUrl, imageWidth: res.width || 0, imageHeight: res.height || 0, source: res.source || 'canvas', updatedAt: Date.now() };
+          return { text: `Copied image (${res.width}×${res.height} PNG) from ${res.source} into agent clipboard.`, label: `Copied image (${res.width}×${res.height})` };
+        }
+        // Crop clean PNG of an <img> or tainted <canvas>
+        const shot = await captureView(id, { detail: 'high', labels: false, crop: res.rect, register: false, to_clipboard: true });
+        return { text: `Copied image (${agentClipboard.imageWidth}×${agentClipboard.imageHeight} PNG) from ${res.source} into agent clipboard.`, label: `Copied image (${agentClipboard.imageWidth}×${agentClipboard.imageHeight})`, metrics: shot.metrics };
+      }
+      // action === 'paste'
+      const id = await resolveTab(a);
+      const text = await pasteContent(id, { ...a, from_clipboard: !a.text && !a.html && !a.markdown ? true : undefined, clipboard: a.system ? true : undefined });
+      return { text: await afterAction(id, t0, text), label: firstLine(text) };
+    }
+
+    case 'table': {
+      const id = await resolveTab(a);
+      const action = String(a.action || '').toLowerCase();
+      if (action === 'read') {
+        const s = await cs(id, 'tableRead', { table: a.table, maxRows: a.max_rows || 100 });
+        return { text: s ?? 'Page is navigating; try again.', label: `Read table${a.table ? ` ${a.table}` : 's'}` };
+      }
+      if (action === 'write') {
+        const s = await cs(id, 'tableWrite', { table: a.table, edits: a.edits });
+        if (s == null) throw new Error('Page is navigating; try again.');
+        return { text: await afterAction(id, t0, s), label: firstLine(s) };
+      }
+      throw new Error('table action must be "read" or "write".');
+    }
+
+    case 'request_help': {
+      const reason = String(a.reason || '').trim();
+      const needed = String(a.needed_from_user || '').trim();
+      if (!reason || !needed) throw new Error('request_help needs both reason and needed_from_user.');
+      return {
+        text: `Waiting for user input.\nReason: ${reason}\nNeeded from user: ${needed}`,
+        label: 'Waiting for user',
+        requestHelp: { reason, needed_from_user: needed },
+      };
     }
 
     case 'output_file': {
       const r = validateTextOutput(a);
       if (r.error) throw new Error(r.error);
       const f = r.file;
+      // upload output_file attaches it by name.
+      madeFiles.delete(f.name);
+      madeFiles.set(f.name, f);
+      if (madeFiles.size > MADE_MAX) madeFiles.delete(madeFiles.keys().next().value);
       return {
         text: `Created output file "${f.name}" (${f.mime}, ${formatBytes(f.bytes)}, ${f.lines} line${f.lines === 1 ? '' : 's'}). It will be presented to the user with a preview and download button at the end of your reply.`,
         label: `Created ${f.name} (${formatBytes(f.bytes)})`,
@@ -2452,12 +3958,13 @@ async function run(name, a, hooks = {}) {
       if (!cfg) throw new Error('consult is turned off. Turn it on in Settings, or work this out yourself.');
       // Attachments are captured here, in the page's own tab, and go only to the expert.
       const capture = async (spec) => {
-        const id = await resolveTab({});
+        const id = await resolveTab({ [TOOL]: 'consult' });
         const [, s] = normalize('screenshot', spec);
         let crop = validateRegion(s.region);
         const hasEl = ['ref', 'target', 'selector'].some((k) => s[k] != null);
         if (!crop && hasEl) {
-          crop = await cs(id, 'elementRect', s);
+          const at = await FR.place(id, s);
+          crop = await FR.rectToTop(at, await cs(at, 'elementRect', s));
           if (!crop) throw new Error('Page is navigating; no screenshot was taken.');
         }
         const shot = await captureView(id, { detail: s.detail || (crop ? 'high' : 'normal'), labels: false, crop, register: false });
@@ -2465,13 +3972,21 @@ async function run(name, a, hooks = {}) {
           : s.ref ? `element ${s.ref}${crop ? ` (${crop.w}×${crop.h} CSS px at origin (${crop.x}, ${crop.y}))` : ''}`
           : s.target ? `element “${clip(s.target, 40)}”` : s.selector ? `element ${clip(s.selector, 40)}` : 'the visible viewport';
         const dim = shot.view ? ` (${shot.view.width}×${shot.view.height} image)` : '';
-        return { url: shot.image, caption: `${crop ? 'area screenshot of' : 'screenshot of'} ${what}${dim}` };
+        // The expert answers "where" in this image's pixels, and the agent never
+        // sees the image: as a view of its own, those pixels can be aimed at as
+        // they are (space:"image"), with the usual stale-view refusal. Without it
+        // the agent converted twelve route points to CSS by hand, from a scale it
+        // had guessed. Only the registry gains an entry: no click rings are drawn
+        // on the expert's copy and no snapshot delta leans on it.
+        const view_id = shot.view ? views.add(shot.view, shot.image).view_id : undefined;
+        return { url: shot.image, caption: `${crop ? 'area screenshot of' : 'screenshot of'} ${what}${dim}`, view_id };
       };
       const pageText = async ({ selector, maxChars, meta } = {}) => {
-        const id = await resolveTab({});
+        const id = await resolveTab({ [TOOL]: 'consult' });
         const tab = await chrome.tabs.get(id);
         if (meta) return { text: '', title: tab.title || '', url: tab.url || '' };
-        const t = await cs(id, 'text', { maxChars, selector });
+        const pdf = await pdfTabOf(id);
+        const t = pdf ? await pdfGetText(pdf, { maxChars }, runSignal) : await cs(id, 'text', { maxChars, selector });
         return { text: t ?? '', title: tab.title || '', url: tab.url || '' };
       };
       return runConsult(a, { cfg, capture, pageText, signal: runSignal, onProgress: hooks.onProgress });
@@ -2500,6 +4015,9 @@ async function run(name, a, hooks = {}) {
     case 'run_js': {
       const id = await resolveTab(a);
       const code = String(a.code || '');
+      // Best effort: code that submits, sends or clicks past the click approval asks too.
+      const does = askMode() ? jsAsks(code, askMode()) : '';
+      if (does) await askUser(id, `Run JavaScript that ${does}`, `The user denied running JavaScript that ${does}, so it did not run.`);
       let frameIds;
       if (a.frame) {
         const want = String(a.frame).toLowerCase();
@@ -2510,7 +4028,12 @@ async function run(name, a, hooks = {}) {
       }
       const jsId = `${Date.now().toString(36)}.${++jsSeq}`;
       liveJs.set(jsId, { id: jsId, tabId: id, frameIds });
+      // A snippet that waits on the user (a clipboard read opens a browser "Paste"
+      // prompt) held one run for 155 s. Past RUN_JS_TIMEOUT_MS it is stopped in the page.
+      let jsTimer;
+      const timedOut = new Promise((_, reject) => { jsTimer = setTimeout(() => reject(Object.assign(new Error(`run_js was still waiting after ${RUN_JS_TIMEOUT_MS / 1000} s, so it was stopped. Code that waits on the user (navigator.clipboard.readText, a permission prompt, a dialog) never returns here: do that another way.`), { jsTimeout: true })), RUN_JS_TIMEOUT_MS); });
       try {
+        return await Promise.race([timedOut, (async () => {
         // Trusted mode already holds the debugger: evaluate there first (no CSP/Trusted Types).
         let r = null, cdpErr = null;
         if (agent.trusted && !frameIds) r = await jsCdp(id, code, jsId).catch((e) => { cdpErr = e; return null; });
@@ -2556,7 +4079,11 @@ async function run(name, a, hooks = {}) {
         }
         if (r?.err) throw new Error(r.err);
         return { text: await afterAction(id, t0, clip(r?.ok ?? 'undefined', 12000)), label: 'Ran JavaScript' };
-      } finally { liveJs.delete(jsId); }
+        })()]);
+      } catch (e) {
+        if (e?.jsTimeout) await stopJs(liveJs.get(jsId)).catch(() => {});
+        throw e;
+      } finally { clearTimeout(jsTimer); liveJs.delete(jsId); }
     }
 
     case 'bookmarks': {
@@ -2663,9 +4190,16 @@ async function run(name, a, hooks = {}) {
       const action = String(a.action || '').toLowerCase();
       if (action !== 'accept' && action !== 'dismiss') throw new Error('dialog needs action "accept" or "dismiss". Nothing was changed.');
       const accept = action === 'accept';
+      // Accepting "Delete this? It can't be undone" is the delete itself.
+      const approveDialog = async (d) => {
+        if (accept && askMode() && dialogAsks(d, askMode())) {
+          await askUser(id, `Accept the ${KIND[d.type] || d.type} dialog “${clip(String(d.message || '').trim(), 80)}”`, 'The user denied accepting the dialog, so it is still open: dismiss it or leave it.');
+        }
+      };
       if (!CAN_DEBUG) {
         const d = fxDialogs.get(id);
         if (!d) throw new Error('No page dialog is waiting for an answer in this tab. Nothing was changed.');
+        await approveDialog(d);
         fxDialogs.delete(id);
         if (!accept) return { text: `Left the ${d.type} answered with cancel.`, label: 'Dismissed dialog' };
         await cs(id, 'allowDialog', { type: d.type, message: d.message, text: a.text });
@@ -2673,6 +4207,7 @@ async function run(name, a, hooks = {}) {
       }
       const d = dialogs.get(id);
       if (!d) throw new Error('No page dialog is open in this tab (it may have been answered already). Nothing was changed.');
+      await approveDialog(d);
       const kind = KIND[d.type] || d.type;
       const answer = accept && d.type === 'prompt' ? String(a.text ?? d.defaultPrompt ?? '') : undefined;
       await chrome.debugger.sendCommand({ tabId: id }, 'Page.handleJavaScriptDialog', { accept, ...(answer != null ? { promptText: answer } : {}) });
@@ -2693,22 +4228,48 @@ async function run(name, a, hooks = {}) {
     }
 
     case 'checklist': {
-      const miss = applyChecklist(a);
-      const text = checklistText(miss);
-      return { text, label: firstLine(text) };
+      const res = plan.apply(a);
+      const text = plan.format(res.miss);
+      return { text, label: firstLine(text), ...(res.userInputNeeded ? { userInputNeeded: true } : {}) };
     }
 
     case 'wait': {
+      if (a.stable) return waitStable(await resolveTab(a), a);
+      if (a.url) {
+        const id = await resolveTab(a);
+        const want = String(a.url);
+        const cap = Math.min(+a.timeout_ms || 5000, WAIT_MAX);
+        const deadline = performance.now() + cap;
+        const cur = (await chrome.tabs.get(id).catch(() => null))?.url || '';
+        if (cur.includes(want)) return { text: `URL already contains "${want}" (${cur})`, label: `URL matches “${clip(want, 30)}”` };
+        while (performance.now() < deadline) {
+          if (halted()) throw stoppedError();
+          await sleep(150);
+          const u = (await chrome.tabs.get(id).catch(() => null))?.url || '';
+          if (u.includes(want)) return { text: `URL now contains "${want}" (${u})`, label: `URL matched “${clip(want, 30)}”` };
+        }
+        const finalUrl = (await chrome.tabs.get(id).catch(() => null))?.url || '';
+        return { text: `Timed out waiting for URL to contain "${want}" (still at ${finalUrl})`, label: `Timed out waiting for URL` };
+      }
+      if (a.idle) {
+        const id = await resolveTab(a);
+        const cap = Math.min(+a.timeout_ms || 5000, WAIT_MAX);
+        await netQuiet(id, t0, Math.min(cap, 3000));
+        const s = await cs(id, 'waitFor', { idle: true, timeout: cap });
+        return { text: s || 'Page is idle', label: 'Page idle' };
+      }
       if (a.text || a.selector) {
         const id = await resolveTab(a);
-        const s = await cs(id, 'waitFor', { text: a.text, selector: a.selector, gone: !!a.gone, timeout: a.timeout_ms || 5000 });
+        const q = { text: a.text, selector: a.selector, gone: !!a.gone, timeout: a.timeout_ms || 5000 };
+        // Text counts as on the page when a cross-origin frame of it shows it.
+        const s = a.text && !a.selector && FR.any(id) ? await waitWithFrames(id, q) : await cs(id, 'waitFor', q);
         return { text: s, label: s };
       }
       const ms = Math.min(+a.ms || 500, WAIT_MAX);
       // Long "just in case" waits (after a share, a save, a failed read) cost
       // a run 10–25s each. A known duration (a video's next stop) is fine.
       if (ms > FIXED_WAIT_FREE && !String(a.reason ?? '').trim()) {
-        throw new Error(`No wait happened: fixed waits over ${FIXED_WAIT_FREE / 1000}s need reason, naming the duration the page shows (e.g. "video at 1:10, next question at 2:34" → ms 84000). To wait for something to appear or finish, use wait with text or selector (gone:true for a spinner) and timeout_ms; it returns as soon as that happens.`);
+        throw new Error(`No wait happened: fixed waits over ${FIXED_WAIT_FREE / 1000}s need reason, naming the duration the page shows (e.g. "video at 1:10, next question at 2:34" → ms 84000). To wait for something to appear or finish, use wait with text, selector, url, idle or stable and timeout_ms; it returns as soon as that happens.`);
       }
       await sleep(ms);
       return { text: `Waited ${ms}ms`, label: `Waited ${ms}ms` };
@@ -2721,7 +4282,9 @@ async function run(name, a, hooks = {}) {
 
 // What site packs get to work with.
 const API = {
-  agent, MAC, sleep, clip, resolveTab, cs, cdp, page, afterAction, exec, downloadsSince, fmtDownload,
+  agent, MAC, sleep, clip, resolveTab, cs, cdp, page, afterAction,
+  exec: (n, args, hooks = {}) => exec(n, args, { ...hooks, _internal: true }),
+  downloadsSince, fmtDownload,
   sameValue: (shown, typed, replace) => globalThis.TuffKeys.sameValue(shown, typed, replace),
   keys: cdpKeys, click: cdpClick, mouseEv, paste: pasteContent, mdToHtml, htmlToText,
   insertText: (tabId, text) => cdp(tabId, 'Input.insertText', { text }),
