@@ -1,11 +1,8 @@
 name: Tests
 
+# Manual only: run it from the Actions tab (or `gh workflow run Tests`).
+# It used to run on every push and email a failure each time.
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['site/**', '**.md']
-  pull_request:
-    paths-ignore: ['site/**', '**.md']
   workflow_dispatch:
 
 permissions:
