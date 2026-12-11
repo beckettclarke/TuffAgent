@@ -6,7 +6,7 @@
 // occurrence), a horizontal line split the intro, and the table comment landed on the bullet.
 // The page functions are stubbed (there is no Docs here); the find bar is a counter.
 globalThis.chrome = { tabs: { get: async () => ({ id: 1, url: 'https://docs.google.com/document/d/abc123/edit' }) } };
-const { default: gdocs, matchPlaces, summarize, MATCH_KINDS, docOutline, cellLooks, planFormatEdits, autoDisambiguate } = await import('../sites/gdocs.js');
+const { default: gdocs, matchPlaces, matchPlacesDetailed, summarize, MATCH_KINDS, docOutline, cellLooks, planFormatEdits, autoDisambiguate, verifyDocClaims, findDuplicateParagraphs, emptyStyledParagraphs } = await import('../sites/gdocs.js');
 
 const toc = (id, name, page) => `<p class="c2"><span class="c4"><a class="c7" href="#${id}">${name}</a></span><span class="c4"><a class="c7" href="#${id}">&nbsp;&nbsp;&nbsp;${page}</a></span></p>`;
 const EXPORT = ({ bookmark = 'intro', header = 'Feature Test Document' } = {}) => `<html><head><style type="text/css">.c1{font-weight:700}.c8{color:#1155cc;text-decoration:underline}</style></head>
@@ -371,6 +371,93 @@ window.runGdocsForensicsChecks = async () => {
       'Comments in the export (1, unresolved only):',
       'Comment/suggestion cards on screen (2):',
       'Add: "extra note"',
+    );
+  });
+  await check('gdocs_format: refuses paragraph style/list on substring match unless confirm_paragraph:true', async () => {
+    const html = `<html><body><p><span>Google Docs has become the workspace where you can jump to Section Two to skip ahead.</span></p></body></html>`;
+    const h = harness({ html, total: 1 });
+    const refused = await fails(gdocs.exec('gdocs_format', { text: 'Section Two', style: 'heading1' }, h.api));
+    const plan = planFormatEdits(html, [{ text: 'Section Two', style: 'heading1' }, { text: 'Section Two', style: 'heading1', confirm_paragraph: true }]);
+    const h2 = harness({ html, total: 1 });
+    const allowed = await gdocs.exec('gdocs_format', { text: 'Section Two', style: 'heading1', confirm_paragraph: true }, h2.api);
+    return both(
+      has(refused.err || '', 'Refused paragraph-level formatting (style="heading1")', 'substring inside ¶1 Normal', 'confirm_paragraph:true', 'Nothing was changed'),
+      !h.keys.some((k) => /Alt\+1/.test(k)) || { detail: 'applied heading shortcut despite refusal' },
+      !plan.items[0].ok && plan.items[1].ok || { detail: JSON.stringify(plan.items) },
+      has(allowed.text, 'Done:', 'style heading1'),
+    );
+  });
+  await check('gdocs_select: in:"heading" narrows cleanly even when text also appears in the Header', async () => {
+    // EXPORT() has "Feature Test Document" in both the Header div and ¶1 Title.
+    const d = matchPlacesDetailed(EXPORT(), 'Feature Test Document');
+    const hBodyOnly = harness({ html: EXPORT(), total: 1 });
+    const r1 = await gdocs.exec('gdocs_select', { text: 'Feature Test Document', in: 'heading' }, hBodyOnly.api);
+    // When Docs' find bar includes the header (total=2) and match 1 has Normal text style, step to match 2 (Title).
+    let curMatch = 1;
+    const hWithHeader = harness({ html: EXPORT(), total: 2 });
+    const origPage = hWithHeader.api.page;
+    hWithHeader.api.page = async (id, fn, args) => {
+      if (fn.name === 'pageToolbar' && args[0] === 'Styles') return curMatch === 1 ? 'Normal text' : 'Title';
+      const v = await origPage(id, fn, args);
+      if (fn.name === 'pageFindCount' && v?.cur) curMatch = v.cur;
+      return v;
+    };
+    const r2 = await gdocs.exec('gdocs_select', { text: 'Feature Test Document', in: 'heading' }, hWithHeader.api);
+    return both(
+      d.headerHits === 1 && d.places.length === 1 && d.places[0].kind === 'heading' || { detail: JSON.stringify(d) },
+      has(r1.text, 'match 1 of 1', '¶1 Title'),
+      has(r2.text, 'match 2 of 2', '¶1 Title'),
+    );
+  });
+  await check('summarize & verifyDocClaims: inherits CSS fonts/sizes, separates multi-para cells, flags duplicates/empty styled, and verifies claims', async () => {
+    const html = `<html><head><style>
+      body{font-family:"Roboto";font-size:11pt}
+      .title{font-family:"Playfair Display";font-size:36pt}
+      .b{font-weight:700} .blue{color:#1155cc}
+    </style></head><body>
+      <p><span>Feature Test Document</span></p>
+      <p class="title"><span>Feature Test Document</span></p>
+      <p class="subtitle"><span></span></p>
+      ${toc('h.1', 'Section One', 1)}
+      ${toc('h.2', 'Section Two', 2)}
+      <h1 id="h.1"><span>Section One</span></h1>
+      <p><span class="b">Bold</span> and <span class="blue">Blue</span> text.</p>
+      <h1 id="h.2"><span>Section Two</span></h1>
+      <table><tr><td colspan="2"><p><span>Total units</span></p><p><span>59</span></p></td></tr></table>
+    </body></html>`;
+    const s = summarize(html, { title: 'Feature Test Document', threads: ['Add: "a"', 'Delete: "b"', 'Replace: "c" with "d"'] });
+    const v = verifyDocClaims(html, [
+      'Bold: bold',
+      'Blue:#1155cc',
+      { text: 'Feature Test Document', in: 'heading', font: 'Playfair Display', size: 36 },
+      { text: 'Bold', font: 'Roboto', size: 11 },
+      'Merged:r1c1-c2',
+      'TOClinks:2',
+      'Suggestions:3',
+    ], { title: 'Feature Test Document', threads: ['Add: "a"', 'Delete: "b"', 'Replace: "c" with "d"'] });
+    return both(
+      has(s, '36pt; Playfair Display', '11pt; Roboto', 'Total units ⏎ 59', 'duplicate consecutive paragraphs', '1 empty paragraph still carry heading/title style (1 Subtitle)'),
+      v.passed === 7 && v.failed === 0 || { detail: v.text },
+      has(v.text, 'PASS  1.', 'PASS  5. Merged r1c1-r1c2 (Table 1)', 'Total units ⏎ 59', 'Health warnings:', 'duplicate consecutive paragraphs', 'empty styled paragraph'),
+      findDuplicateParagraphs(html).length === 1 || { detail: 'expected 1 dup' },
+      emptyStyledParagraphs(html).length === 1 || { detail: 'expected 1 empty styled' },
+    );
+  });
+  await check('gdocs_table merge: idempotent when already merged and supports atomic cells/text rewrite', async () => {
+    let cellText = '<p><span>Total units</span></p><p><span>59</span></p>';
+    const htmlFn = () => `<html><body><table><tr><td><p><span>Item</span></p></td><td><p><span>Qty</span></p></td></tr><tr><td colspan="2">${cellText}</td></tr></table></body></html>`;
+    const h = harness({ total: 1 });
+    const origPage = h.api.page;
+    h.api.page = async (id, fn, args) => (fn.name === 'pageExport' ? { body: htmlFn() } : origPage(id, fn, args));
+    const origInsert = h.api.insertText;
+    h.api.insertText = async (id, t) => {
+      await origInsert(id, t);
+      if (t === 'Total units: 59') cellText = '<p><span>Total units: 59</span></p>';
+    };
+    const r = await gdocs.exec('gdocs_table', { table: 1, action: 'merge', row: 2, col: 1, end_row: 2, end_col: 2, text: 'Total units: 59' }, h.api);
+    return both(
+      has(r.text, 'already merged (colspan 2, rowspan 1)', 'and set r2c1', 'Cell r2c1 text: "Total units: 59"'),
+      !h.texts.includes('Merge cells') || { detail: 'should not have re-run Merge cells when already merged' },
     );
   });
   return out.sort((a, b) => a.pass - b.pass);

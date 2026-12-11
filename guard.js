@@ -53,6 +53,7 @@ export function isIndependentAfterFailure(failed, nextName, nextArgs = {}) {
   if (isReadOnlyCall(nextName, nextArgs)) return true;
   if (failed.tabId != null && nextArgs?.tab_id != null && Number(nextArgs.tab_id) !== Number(failed.tabId)) return true;
   if (nextName === 'gdocs_page_setup' && failed.name !== 'gdocs_page_setup') return true;
+  if (nextName === 'gdocs_share' && failed.name !== 'gdocs_share') return true;
   if (failed.noSideEffects) {
     if (nextName === 'gdocs_header') return true;
     if (nextName === 'gdocs_image' && nextArgs?.before) return true;

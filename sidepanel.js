@@ -1855,7 +1855,8 @@ async function run({ resume = false } = {}) {
         if (Array.isArray(multiImages) && multiImages.length) {
           for (const im of multiImages) images.push({ url: im.url, text: im.text || `${name} returned a cropped image.`, view_id: im.view_id ?? metrics?.view_id });
         } else if (image) images.push({ url: image, text: imageText || `${name} returned a viewport image.`, view_id: metrics?.view_id });
-        results[k] = { role: 'tool', tool_call_id: tc.id, content: said, _label: label, _ok: ok, _ms: Math.round(ms), ...(ctxName ? { _ctx: ctxName } : {}), ...(metrics?.consult_model ? { _model: metrics.consult_model } : {}) };
+        const keepCap = ok && name === 'gdocs_read' && !['text', 'html'].includes(String(args?.format || '').toLowerCase()) ? 8000 : 0;
+        results[k] = { role: 'tool', tool_call_id: tc.id, content: said, _label: label, _ok: ok, _ms: Math.round(ms), ...(ctxName ? { _ctx: ctxName } : {}), ...(keepCap ? { _keepCap: keepCap } : {}), ...(metrics?.consult_model ? { _model: metrics.consult_model } : {}) };
         steps++;
       };
 

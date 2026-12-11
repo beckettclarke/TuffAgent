@@ -481,8 +481,12 @@ export function buildHistory(messages, { squeeze = 0, imgFloor = 0, marks = fals
   // before it stay in full.
   const lastUser = messages.findLastIndex((m) => typedTurn(m) && !m._steer);
   const toolOrd = new Map(), imgOrd = new Map();
+  let lastPriorKeep = -1;
   messages.forEach((m, i) => {
-    if (m.role === 'tool') toolOrd.set(i, toolOrd.size);
+    if (m.role === 'tool') {
+      toolOrd.set(i, toolOrd.size);
+      if (m._keepCap > 0 && i < lastUser) lastPriorKeep = i;
+    }
     if (m._img) imgOrd.set(i, imgOrd.size);
   });
   const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, imgFloor);
@@ -511,7 +515,13 @@ export function buildHistory(messages, { squeeze = 0, imgFloor = 0, marks = fals
       if (i < lastUser) c.content = readStub(m._ctx);
     } else if (m.role === 'tool' && typeof c.content === 'string') {
       const n = toolOrd.get(i);
-      const cap = i < lastUser || n < briefFrom ? 300 : n < fullFrom ? midCap : Infinity;
+      const baseCap = i < lastUser || n < briefFrom ? 300 : n < fullFrom ? midCap : Infinity;
+      // Structured document reads (e.g. gdocs_read outline/audit/verify) keep at least _keepCap
+      // characters while squeeze is 0 so per-paragraph run formatting isn't lost mid-run.
+      const keepFloor = m._keepCap > 0 && (i >= lastUser || i === lastPriorKeep)
+        ? (squeeze === 0 ? m._keepCap : squeeze === 1 ? Math.round(m._keepCap / 2) : 0)
+        : 0;
+      const cap = Math.max(baseCap, keepFloor);
       if (c.content.length > cap) c.content = c.content.slice(0, cap) + TRIMMED;
     }
     // Images the user attached stay for the run they came with; after it they go as screenshots do.

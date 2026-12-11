@@ -2950,6 +2950,7 @@ await test('guard: refuses 4th identical mutation, allows 30 observations & 10 n
   // Independent sibling calls after a failure: page setup, read-only, different tab, and zero-side-effect orthogonal Docs calls.
   const preCheckFail = { dialog: false, name: 'gdocs_format', tabId: 7, noSideEffects: true };
   assert.equal(isIndependentAfterFailure(preCheckFail, 'gdocs_page_setup', { paper_size: 'Letter' }), true);
+  assert.equal(isIndependentAfterFailure(preCheckFail, 'gdocs_share', { access: 'anyone', role: 'commenter' }), true);
   assert.equal(isIndependentAfterFailure(preCheckFail, 'gdocs_header', { header: 'Title' }), true);
   assert.equal(isIndependentAfterFailure(preCheckFail, 'gdocs_read', {}), true);
   assert.equal(isIndependentAfterFailure(preCheckFail, 'gdocs_rename', { title: 'Doc' }), true);
@@ -2963,6 +2964,34 @@ await test('guard: refuses 4th identical mutation, allows 30 observations & 10 n
   // A JS dialog freezes the tab: nothing runs.
   assert.equal(isIndependentAfterFailure({ dialog: true, name: 'click', tabId: 7, noSideEffects: false }, 'gdocs_page_setup', {}), false);
   assert.equal(isIndependentAfterFailure({ dialog: true, name: 'click', tabId: 7, noSideEffects: false }, 'gdocs_read', {}), false);
+});
+
+await test('buildHistory: _keepCap preserves structured gdocs_read results up to 8000 chars across trim batches and follow-up turns', async () => {
+  const { buildHistory } = await import('../visual.js');
+  const bigRead = 'A'.repeat(6500);
+  const msgs = [{ role: 'user', content: 'Check the doc' }];
+  // 33 tool results so results 0..19 fall behind fullFrom (20) at squeeze=0.
+  for (let i = 0; i < 33; i++) {
+    msgs.push({ role: 'assistant', content: null, tool_calls: [{ id: `c${i}`, type: 'function', function: { name: i === 0 ? 'gdocs_read' : 'click', arguments: '{}' } }] });
+    msgs.push({
+      role: 'tool', tool_call_id: `c${i}`,
+      content: i === 0 ? bigRead : 'X'.repeat(2000),
+      ...(i === 0 ? { _keepCap: 8000 } : {}),
+    });
+  }
+  const b0 = buildHistory(msgs, { squeeze: 0 });
+  const r0 = b0.out.find((m) => m.tool_call_id === 'c0');
+  const r1 = b0.out.find((m) => m.tool_call_id === 'c1');
+  assert.equal(r0.content.length, 6500, 'gdocs_read with _keepCap:8000 is not trimmed at squeeze=0');
+  assert.ok(r1.content.endsWith('…[trimmed]') && r1.content.length < 1300, 'ordinary old tool results still trim at midCap');
+  // Follow-up user turn still keeps the latest prior _keepCap read at squeeze=0, but trims under squeeze=1/2.
+  const msgs2 = [...msgs, { role: 'user', content: 'Post-mortem?' }];
+  const bTurn2 = buildHistory(msgs2, { squeeze: 0 });
+  assert.equal(bTurn2.out.find((m) => m.tool_call_id === 'c0').content.length, 6500, 'latest prior gdocs_read stays intact on follow-up turn');
+  const bSqueeze1 = buildHistory(msgs2, { squeeze: 1 });
+  assert.ok(bSqueeze1.out.find((m) => m.tool_call_id === 'c0').content.length <= 4020, 'squeeze=1 halves _keepCap to 4000');
+  const bSqueeze2 = buildHistory(msgs2, { squeeze: 2 });
+  assert.ok(bSqueeze2.out.find((m) => m.tool_call_id === 'c0').content.length <= 320, 'squeeze=2 drops _keepCap floor');
 });
 
 await test('expect: validates strictly and requires absent-to-present transitions', async () => {

@@ -10,7 +10,7 @@ import { pagesPdf } from './pdf/make.mjs';
 import { openPdf } from '../pdftext.js';
 
 globalThis.chrome = { tabs: { get: async () => ({ id: 7, url: 'https://docs.google.com/document/d/abc123/edit?tab=t.0#heading=h.x' }) } };
-const { default: gdocs, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck } = await import('../sites/gdocs.js');
+const { default: gdocs, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck, parseClaimString, parseShareSnapshot } = await import('../sites/gdocs.js');
 
 // Lines of one PDF page, top down.
 const page = (...lines) => lines.map((l, i) => `BT /F1 12 Tf 72 ${740 - i * 20} Td (${l}) Tj ET`).join('\n');
@@ -525,13 +525,128 @@ test('gdocs_rename version_name: opens Name current version dialog, reports rena
   assert.ok(h.texts.includes('v1 — complete'));
 });
 
-test('schema and prompt: pages, audit, dry_run, version_name, alt; the scroll area is named', () => {
+test('parseClaimString: parses shorthand formatting, merge, TOC, comment, and suggestion claims', () => {
+  assert.deepEqual(parseClaimString('Bold: bold'), { text: 'Bold', bold: true, _raw: 'Bold: bold' });
+  assert.deepEqual(parseClaimString('Blue:#1155cc'), { text: 'Blue', color: '#1155cc', _raw: 'Blue:#1155cc' });
+  assert.deepEqual(parseClaimString('Feature Test Document: Playfair Display 36'), { text: 'Feature Test Document', font: 'Playfair Display', size: 36, _raw: 'Feature Test Document: Playfair Display 36' });
+  assert.deepEqual(parseClaimString('Merged:r4c1-c2'), { merged: 'r4c1-c2', _raw: 'Merged:r4c1-c2' });
+  assert.deepEqual(parseClaimString('TOClinks:3'), { toc_links: 3, _raw: 'TOClinks:3' });
+  assert.deepEqual(parseClaimString('Suggestions:3'), { suggestions: 3, _raw: 'Suggestions:3' });
+  const cm = parseClaimString('Comments:2 (1 resolved, 1 open+reply)');
+  assert.equal(cm.comments, 1);
+  assert.equal(cm.replies, 1);
+  assert.equal(cm.note_resolved, true);
+});
+
+test('gdocs_share: updates Restricted → Anyone with the link + Commenter, verifies dialog role, and supports read-only check', async () => {
+  let curAccess = 'restricted';
+  let curRole = 'viewer';
+  const clicks = [];
+  const snap = () => [
+    'Share "Feature Test Document"',
+    'General access',
+    curAccess === 'anyone'
+      ? '[f1e10] button "Anyone with the link change general access"'
+      : '[f1e10] button "Restricted change general access"',
+    ...(curAccess === 'anyone' ? [`[f1e12] button "${curRole[0].toUpperCase()}${curRole.slice(1)} change role"`] : []),
+    '[f1e20] button "Done"',
+  ].join('\n');
+  const parsed = parseShareSnapshot(snap());
+  assert.equal(parsed.open, true);
+  assert.equal(parsed.access, 'restricted');
+  assert.equal(parsed.accessRef, 'f1e10');
+  assert.equal(parsed.doneRef, 'f1e20');
+
+  const h = harness({
+    handlers: { pageShareButton: () => ({ x: 900, y: 20, label: 'Share. Private to only me.' }) },
+  });
+  h.api.exec = async (n, a) => {
+    if (n === 'read_page') return { text: snap() };
+    if (n === 'click') {
+      clicks.push(a.ref || a.target);
+      if (a.target === 'Anyone with the link') curAccess = 'anyone';
+      if (a.target === 'Commenter') curRole = 'commenter';
+    }
+    return { text: '' };
+  };
+  const r = await gdocs.exec('gdocs_share', { access: 'anyone', role: 'commenter' }, h.api);
+  assert.match(r.text, /Updated Share settings \(verified in Share dialog\): General access = anyone, role = commenter/);
+  assert.ok(clicks.includes('f1e10') && clicks.includes('Anyone with the link') && clicks.includes('f1e12') && clicks.includes('Commenter') && clicks.includes('f1e20'));
+
+  // Read-only check reports actual dialog role without changing anything.
+  const chk = await gdocs.exec('gdocs_share', {}, h.api);
+  assert.match(chk.text, /Share settings \(verified in Share dialog\): General access = anyone, role = commenter/);
+
+  // Invalid restricted + role combo refuses with zero mutations.
+  const bad = await err(gdocs.exec('gdocs_share', { access: 'restricted', role: 'commenter' }, h.api));
+  assert.match(bad, /role only applies when access is "anyone".*Nothing was changed/);
+});
+
+test('gdocs_command: atomic Find and replace reports exact replacement count and closes dialog', async () => {
+  let open = false, total = 3;
+  const h = harness({
+    handlers: {
+      pageFindReplaceDialog: () => (open ? {
+        open: true,
+        find: { x: 10, y: 10, value: '' },
+        replace: { x: 10, y: 20, value: '' },
+        matchCase: { x: 10, y: 30, checked: false },
+        replaceAll: { x: 40, y: 40, disabled: total === 0 },
+        replaceOne: { x: 30, y: 40, disabled: total === 0 },
+        close: { x: 90, y: 10 },
+        count: { cur: total ? 1 : 0, total },
+      } : { open: false }),
+    },
+  });
+  const origKeys = h.api.keys;
+  h.api.keys = async (id, k) => {
+    await origKeys(id, k);
+    if (/Shift\+h|Control\+h/i.test(k)) open = true;
+  };
+  const origClick = h.api.click;
+  h.api.click = async (id, x, y) => {
+    await origClick(id, x, y);
+    if (x === 40 && y === 40) total = 0;
+    if (x === 90 && y === 10) open = false;
+  };
+  const r = await gdocs.exec('gdocs_command', { find: 'Sample', replace_with: 'Example' }, h.api);
+  assert.match(r.text, /Find and replace: replaced 3 occurrences of “Sample” with “Example” \(dialog closed\)/);
+  assert.equal(open, false);
+
+  // Zero matches closes dialog cleanly without replacing.
+  total = 0;
+  const r0 = await gdocs.exec('gdocs_command', { find: 'Nonexistent', replace_with: 'X' }, h.api);
+  assert.match(r0.text, /0 occurrences of “Nonexistent” found; nothing was replaced \(dialog closed\)/);
+  assert.equal(open, false);
+});
+
+test('gdocs_command: Merge cells falls back to Format › Table › Merge cells when menu search misses', async () => {
+  let menuPath = null;
+  const h = harness({
+    cs: { menuFind: () => { throw new Error('No visible menu item matched "Merge cells". Open menu has: Table'); } },
+  });
+  h.api.exec = async (n, a) => { if (n === 'menu') menuPath = a.path; return { text: '' }; };
+  const r = await gdocs.exec('gdocs_command', { query: 'Merge cells', pick: 'Merge cells', quiet: true }, h.api);
+  assert.deepEqual(menuPath, ['Format', 'Table', 'Merge cells']);
+  assert.match(r.text, /Format › Table › Merge cells/);
+});
+
+test('schema and prompt: pages, audit, verify, share, dry_run, confirm_paragraph, version_name, alt; the scroll area is named', () => {
   const props = (name) => gdocs.tools.find((t) => t.function.name === name).function.parameters.properties;
   assert.ok(props('gdocs_read').format.enum.includes('pages'));
   assert.ok(props('gdocs_read').format.enum.includes('audit'));
-  assert.ok(props('gdocs_format').dry_run && props('gdocs_format').whole_document);
+  assert.ok(props('gdocs_read').format.enum.includes('verify'));
+  assert.ok(props('gdocs_read').claims);
+  assert.ok(props('gdocs_format').dry_run && props('gdocs_format').whole_document && props('gdocs_format').confirm_paragraph);
+  assert.ok(props('gdocs_format').edits.items.properties.confirm_paragraph);
+  assert.ok(props('gdocs_table').text);
+  assert.ok(props('gdocs_command').find && props('gdocs_command').replace_with);
+  assert.ok(props('gdocs_share').access && props('gdocs_share').role);
   assert.ok(props('gdocs_rename').version_name);
   assert.ok(props('gdocs_read').page && props('gdocs_select').page && props('gdocs_image').alt);
   assert.match(gdocs.prompt, /gdocs_read format "pages", not screenshots/);
   assert.match(gdocs.prompt, /The "Document pages" scroll area is the document/);
+  assert.match(gdocs.prompt, /no top-level Table menu/);
+  assert.match(gdocs.prompt, /canvas scroll, coordinate drag, and shift-click are blocked/);
+  assert.match(gdocs.prompt, /put @mentions in a comment you intend to keep open/);
 });

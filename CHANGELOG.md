@@ -2,6 +2,24 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.31.0 (2026-12-11)
+
+Fixes and harness upgrades from the fifth Google Docs run postmortem (1.30.0). No live model runs were made.
+
+### Agent behaviour
+- **Paragraph-level formatting guard (`sites/gdocs.js`):** `gdocs_format` (single-call, `dry_run`, and multi-edit `planFormatEdits`) now refuses `style` or `list` when the matched text is only a substring inside a longer paragraph (`!exact`), echoing the full paragraph text and other matches with zero mutations unless `confirm_paragraph: true` is passed; `autoDisambiguate` also prefers standalone exact-paragraph matches for `normal` style.
+- **Header/footer-resilient `in:` narrowing (`sites/gdocs.js`):** `matchPlacesDetailed` tracks header/footer/footnote hits separately from body matches so `gdocs_select`/`gdocs_format` with `in:"heading"|"body"|"contents"` narrows against body candidates instead of failing with `"Could not work out where …"` whenever the same text also appears in a header or footer (verifying heading selection via `Styles` when a header match shares Docs' find count); ambiguity among multiple paragraphs of the same `in` kind now refuses cleanly instead of silently picking the first.
+- **Duplicate-paragraph & empty-styled-paragraph detection (`sites/gdocs.js`):** `gdocs_write` reports pasted block counts and runs a best-effort duplicate check after multi-block HTML pastes; `gdocs_read` (`summarize`) flags duplicate consecutive paragraphs and empty paragraphs carrying `Title`/`Subtitle`/`Heading` styles under `Worth checking:`, and `gdocs_command` normalizes newly created empty styled paragraphs (`toc`/`hr`/`break` inserts at a heading/subtitle end) back to Normal text (`Meta/Ctrl+Alt+0`).
+- **One-call verification & full per-run formatting (`sites/gdocs.js`, `visual.js`, `sidepanel.js`):**
+  - Added `gdocs_read format:"verify"` (`claims:[...]`, supporting both structured objects and shorthands like `"Bold: bold"`, `"Blue:#1155cc"`, `"Merged:r4c1-c2"`, `"TOClinks:3"`, `"Suggestions:3"`, `"Comments:2 (1 resolved, 1 open+reply)"`) returning pass/fail per claim plus health warnings.
+  - `summarize` and `verifyDocClaims` now resolve inherited CSS properties from tag/class rules (`body`, `p`, `h1`–`h6`, `.title`, `.subtitle`), print explicit point sizes alongside non-Arial fonts (`11pt; Roboto`, `36pt; Playfair Display`), and separate multi-paragraph table cells with ` ⏎ ` instead of gluing text (`Total units ⏎ 59`).
+  - `sidepanel.js` tags structured `gdocs_read` (`outline`, `audit`, `pages`, `verify`) results with `_keepCap: 8000` so `buildHistory` (`visual.js`) keeps them intact up to 8,000 chars across trim batches and follow-up turns at `squeeze === 0` (halving at `squeeze === 1`).
+- **Atomic `gdocs_table merge`, `gdocs_command` Find & Replace, and `gdocs_share` (`sites/gdocs.js`, `guard.js`):**
+  - `gdocs_table action:"merge"` is now idempotent (skips re-merging an already-merged range), retries post-merge export once on transient failure, returns the resulting cell text (flagging combined multi-paragraph cells), and accepts `text` or `cells:[{row,col,text}]` in the same call to rewrite merged multi-paragraph cells atomically; `set` also uses visual-column `vcol` lookup.
+  - `gdocs_command` adds atomic Find & Replace (`find`, `replace_with`, optional `match_case`/`replace_all`) reporting exact replacement count and closing the dialog, and falls back directly to `Format › Table › <label>` when menu search omits table commands like `"Merge cells"`.
+  - Added `gdocs_share` (`access:"restricted"|"anyone"`, `role:"viewer"|"commenter"|"editor"`) to inspect or update General access and link role directly inside the Share dialog, verifying the actual dialog role before clicking Done (also marked independent in `guard.js`).
+- **Docs pack guidance (`sites/gdocs.js`):** `gdocs.prompt` states up front that there is no top-level Table menu, canvas scroll/drag/shift-click are blocked, suggestions/comments/formatting should be verified via `gdocs_read` (`verify`/`audit`) rather than screenshots, and `@mentions` belong in a comment kept open (total system prompt 18,320 / 18,500 chars).
+
 ## 1.30.2 (2026-12-11)
 
 ### Added / Changed / Fixed

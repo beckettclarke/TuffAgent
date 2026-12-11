@@ -490,6 +490,52 @@ function pageMenuSearchActive() {
   const el = ref && document.getElementById(ref);
   return el ? (el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim() : null;
 }
+// Open "Find and replace" dialog (⌘⇧H / Ctrl+H): reads Find/Replace inputs, match count, Match case, Replace all, Close.
+function pageFindReplaceDialog() {
+  const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none'; };
+  const at = (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const dlg = [...document.querySelectorAll('.docs-findandreplacedialog-container, [role=dialog], .modal-dialog, .goog-modalpopup')]
+    .find((d) => vis(d) && /find and replace|replace with/i.test(d.innerText || d.getAttribute('aria-label') || ''));
+  if (!dlg) return { open: false };
+  const named = (e) => [e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('title'),
+    ...[...(e.labels || [])].map((l) => l.innerText),
+    (e.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((x) => document.getElementById(x)?.innerText || '').join(' ')].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  const inputs = [...dlg.querySelectorAll('input[type="text"], input:not([type]), textarea')].filter((i) => vis(i) && i.type !== 'checkbox' && i.type !== 'radio');
+  const findEl = inputs.find((i) => /^find\b/i.test(named(i))) || inputs[0] || null;
+  const replaceEl = inputs.find((i) => /replace with/i.test(named(i))) || (inputs.length > 1 ? inputs[1] : null);
+  const mc = [...dlg.querySelectorAll('input[type="checkbox"], [role="checkbox"]')].find((c) => vis(c) && /match case/i.test(named(c) || c.closest('label')?.innerText || c.parentElement?.innerText || ''));
+  const btns = [...dlg.querySelectorAll('button, [role=button]')].filter(vis);
+  const btn = (re) => btns.find((b) => re.test((b.getAttribute('aria-label') || b.innerText || b.getAttribute('title') || '').replace(/\s+/g, ' ').trim()));
+  const replaceAll = btn(/^replace all$/i);
+  const replaceOne = btn(/^replace$/i);
+  const close = btn(/^close$/i) || dlg.querySelector('.modal-dialog-title-close, [aria-label="Close"]');
+  let count = null;
+  for (const e of dlg.querySelectorAll('*')) {
+    if (e.children.length || !vis(e)) continue;
+    const m = (e.textContent || '').trim().match(/^(\d+)\s*(?:of|\/)\s*(\d+)$/i);
+    if (m) { count = { cur: +m[1], total: +m[2] }; break; }
+  }
+  const disabled = (b) => !!(b && (b.disabled || b.getAttribute('aria-disabled') === 'true'));
+  return {
+    open: true,
+    find: findEl ? { ...at(findEl), value: findEl.value || '' } : null,
+    replace: replaceEl ? { ...at(replaceEl), value: replaceEl.value || '' } : null,
+    matchCase: mc ? { ...at(mc), checked: !!(mc.checked || mc.getAttribute('aria-checked') === 'true') } : null,
+    replaceAll: replaceAll ? { ...at(replaceAll), disabled: disabled(replaceAll) } : null,
+    replaceOne: replaceOne ? { ...at(replaceOne), disabled: disabled(replaceOne) } : null,
+    close: close && vis(close) ? at(close) : null,
+    count,
+  };
+}
+// The top-right Share button in Google Docs' titlebar.
+function pageShareButton() {
+  const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none'; };
+  const el = document.getElementById('docs-titlebar-share-client-button')
+    || [...document.querySelectorAll('[role=button], button')].find((b) => vis(b) && /^share\b/i.test((b.getAttribute('aria-label') || b.innerText || '').trim()) && b.getBoundingClientRect().top < 120);
+  if (!el || !vis(el)) return null;
+  const r = el.getBoundingClientRect();
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2, label: (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim() };
+}
 // The alt text box: the Alt text dialog's Description, or the Image options side sheet's field.
 function pageAltBox() {
   const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
@@ -551,8 +597,8 @@ const isContents = (el) => {
 const kindOf = (el) => (/^H[1-6]$/.test(el.tagName) ? 'Heading ' + el.tagName[1]
   : el.classList.contains('title') ? 'Title' : el.classList.contains('subtitle') ? 'Subtitle' : isContents(el) ? 'Contents entry' : 'Normal');
 const isPageBreak = (hr) => /page-break/.test(hr.getAttribute('style') || '');
-export function summarize(html, st = {}, { full = false, max = 16000, checks = null } = {}) {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+// Parse <style> blocks and provide inherited CSS property lookup for Docs HTML exports.
+function parseDocCss(doc) {
   const css = new Map();
   const listMarker = new Map();
   for (const s of doc.querySelectorAll('style')) {
@@ -568,6 +614,45 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
       }
     }
   }
+  const styleOf = (el) => {
+    if (!el || el.nodeType !== 1) return '';
+    const tag = el.tagName.toLowerCase();
+    const byTag = css.get(tag) || '';
+    const byClass = [...(el.classList || [])].map((c) => (css.get('.' + c) || '') + ';' + (css.get(`${tag}.${c}`) || '')).join(';');
+    return `${byTag};${byClass};${el.getAttribute('style') || ''}`;
+  };
+  const prop = (el, p) => {
+    const all = [...styleOf(el).matchAll(new RegExp(`(?:^|;)\\s*${p}\\s*:\\s*([^;]+)`, 'g'))];
+    return all.length ? all[all.length - 1][1].trim() : '';
+  };
+  const inheritedProp = (el, p, stopAt = doc.body) => {
+    for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      const v = prop(cur, p);
+      if (v && !/^inherit$/i.test(v)) return v;
+      if (cur === stopAt) break;
+    }
+    return '';
+  };
+  return { css, listMarker, styleOf, prop, inheritedProp };
+}
+// Normalize CSS color strings (#rgb, #rrggbb, rgb(r,g,b)) to lowercase #rrggbb where possible.
+function normCssColor(v) {
+  const s = String(v || '').trim().toLowerCase();
+  if (!s) return '';
+  if (/^#[0-9a-f]{6}$/.test(s)) return s;
+  if (/^#[0-9a-f]{3}$/.test(s)) return '#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3];
+  const rgb = s.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/);
+  if (rgb) return '#' + [rgb[1], rgb[2], rgb[3]].map((x) => Math.max(0, Math.min(255, +x)).toString(16).padStart(2, '0')).join('');
+  return s;
+}
+const cellDisplayText = (td) => {
+  const ps = [...td.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li')].filter((p) => p.closest('td,th') === td);
+  if (ps.length > 1) return ps.map(textOf).filter(Boolean).join(' ⏎ ');
+  return textOf(td);
+};
+export function summarize(html, st = {}, { full = false, max = 16000, checks = null } = {}) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const { listMarker, styleOf, prop, inheritedProp } = parseDocCss(doc);
   // Docs exports a checklist as a plain <ul> whose levels all use the same literal marker ("●  "),
   // while a bulleted list cycles ● ○ ■ written as CSS escapes ("\0025cf  ", "\0025cb  ", …).
   const checklistIds = new Set();
@@ -582,11 +667,6 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
       if (m.length >= 2 && !/\\|counter\(/.test(m.join('')) && m.every((x) => x === m[0])) checklistIds.add(base);
     }
   }
-  const styleOf = (el) => [...el.classList].map((c) => css.get('.' + c) || '').join(';') + ';' + (el.getAttribute('style') || '');
-  const prop = (el, p) => {
-    const all = [...styleOf(el).matchAll(new RegExp(`(?:^|;)\\s*${p}\\s*:\\s*([^;]+)`, 'g'))];
-    return all.length ? all[all.length - 1][1].trim() : '';
-  };
   const pt = (v) => parseFloat(v) || 0;
   const inch = (v) => +(pt(v) / 72).toFixed(2);
   const realUrl = (h) => {
@@ -669,15 +749,16 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
       if (sp.querySelector('span')) continue;
       const t = textOf(sp);
       if (!t) continue;
-      const fw = prop(sp, 'font-weight'), deco = prop(sp, 'text-decoration');
-      const flags = { bold: fw === 'bold' || +fw >= 600, italic: prop(sp, 'font-style') === 'italic', underline: /underline/.test(deco), strike: /line-through/.test(deco) };
+      const fw = inheritedProp(sp, 'font-weight', el), deco = inheritedProp(sp, 'text-decoration', el);
+      const flags = { bold: fw === 'bold' || +fw >= 600, italic: inheritedProp(sp, 'font-style', el) === 'italic', underline: /underline/.test(deco), strike: /line-through/.test(deco) };
       for (const k in flags) if (flags[k]) { runs[k].push(t); len[k] += t.length; }
-      const c = color(prop(sp, 'color'));
+      const c = color(inheritedProp(sp, 'color', el));
       if (c) runs.color.push(`${c} "${clip(t, 30)}"`);
-      const bg = color(prop(sp, 'background-color'));
+      const bgRaw = inheritedProp(sp, 'background-color', el);
+      const bg = bgRaw && !/^(#ffffff|#fff|white)$/i.test(bgRaw) ? color(bgRaw) : '';
       if (bg) runs.highlight.push(`${bg} "${clip(t, 30)}"`);
-      const fs = prop(sp, 'font-size'); if (fs) { sizes.set(fs, (sizes.get(fs) || 0) + t.length); add(sizeRuns, fs, t); }
-      const ff = prop(sp, 'font-family').replace(/["']/g, '').split(',')[0].trim(); if (ff) { fonts.set(ff, (fonts.get(ff) || 0) + t.length); add(fontRuns, ff, t); }
+      const fs = inheritedProp(sp, 'font-size', doc.body); if (fs) { sizes.set(fs, (sizes.get(fs) || 0) + t.length); add(sizeRuns, fs, t); }
+      const ff = inheritedProp(sp, 'font-family', doc.body).replace(/["']/g, '').split(',')[0].trim(); if (ff) { fonts.set(ff, (fonts.get(ff) || 0) + t.length); add(fontRuns, ff, t); }
       const segFont = ff || '__default__';
       const prevSeg = fontSegs[fontSegs.length - 1];
       if (prevSeg && prevSeg.font === segFont) prevSeg.text += ' ' + t;
@@ -710,7 +791,7 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
       }
     }
     // The main size/font, then every other run: a phrase in another font must show up.
-    if (size && pt(size) !== 11) out.push(size);
+    if (size && (pt(size) !== 11 || (font && font !== 'Arial'))) out.push(size);
     for (const [s, ts] of sizeRuns) if (s !== size) out.push(`${s}: ${quoted(ts)}`);
     if (font && font !== 'Arial') out.push(font);
     for (const [f, ts] of fontRuns) if (f !== font) out.push(`${f}: ${quoted(ts)}`);
@@ -740,6 +821,8 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
   const anchors = new Map();
   const replyOf = new Map();
   let pn = 0, empties = 0, words = 0, tables = 0, images = 0, noDimImages = 0, seenContent = false;
+  const emptyStyled = [];
+  let prevPara = null;
   for (const img of doc.querySelectorAll('img')) {
     const box = img.closest?.('span') || img;
     const w = Math.round(pt(prop(img, 'width') || prop(box, 'width') || img.getAttribute('width') || ''));
@@ -783,12 +866,17 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
   function paragraph(el, kind) {
     for (const hr of el.querySelectorAll('hr')) if (/page-break/.test(hr.getAttribute('style') || '')) lines.push('— page break —');
     const t = textOf(el);
-    if (!t && !el.querySelector('img')) { empties++; return; }
+    if (!t && !el.querySelector('img')) {
+      empties++;
+      if (kind !== 'Normal' && kind !== 'Contents entry') emptyStyled.push(kind);
+      return;
+    }
     seenContent = true;
     pn++;
     words += t.split(/\s+/).filter(Boolean).length;
     collectAnchors(el, `¶${pn}`);
     if (kind === 'Contents entry') {
+      prevPara = null;
       // One short line instead of two links' worth of formatting; "2" at the end is the page it lists.
       const id = (el.querySelector('a[href^="#h."]').getAttribute('href') || '').slice(1);
       // The page number is set off from the heading's text by a tab or a run of spaces; "Chapter 2" alone has none.
@@ -799,6 +887,10 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
       if (stale && !flags.some((f) => f.startsWith('the contents'))) flags.push('the contents list a page number that the page breaks rule out (see "stale" below)');
       return;
     }
+    if (t && prevPara && prevPara.text.toLowerCase() === t.toLowerCase()) {
+      flags.push(`duplicate consecutive paragraphs: ¶${prevPara.pn} (${prevPara.kind}) and ¶${pn} (${kind}) both read "${clip(t, 50)}"`);
+    }
+    prevPara = t ? { pn, kind, text: t } : null;
     const al = ALIGN[prop(el, 'text-align')];
     const extra = inlineInfo(el, t.length, `¶${pn} ${kind}`);
     lines.push(`¶${pn} ${kind}${al ? ', ' + al : ''}${el.id ? ` #${el.id}` : ''}: ${clip(t.replace(/\n/g, ' ⏎ '), cap)}${extra.length ? `  [${extra.join('; ')}]` : ''}`);
@@ -841,7 +933,7 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
       const bgs = tds.map((td) => color(prop(td, 'background-color')));
       const sameBg = bgs.every((b) => b && b === bgs[0]);
       const cells = tds.map((td, k) => {
-        const t = textOf(td);
+        const t = cellDisplayText(td);
         words += t.split(/\s+/).filter(Boolean).length;
         collectAnchors(td, `Table ${tables} r${i + 1}`);
         const cs = +td.getAttribute('colspan') || 1, rs = +td.getAttribute('rowspan') || 1;
@@ -856,9 +948,9 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
   for (const el of doc.body.children) {
     const t = el.tagName;
     if (t === 'P' || /^H[1-6]$/.test(t)) paragraph(el, kindOf(el));
-    else if (t === 'UL' || t === 'OL') list(el);
-    else if (t === 'TABLE') table(el);
-    else if (t === 'HR') lines.push(/page-break/.test(el.getAttribute('style') || '') ? '— page break —' : '— horizontal line —');
+    else if (t === 'UL' || t === 'OL') { prevPara = null; list(el); }
+    else if (t === 'TABLE') { prevPara = null; table(el); }
+    else if (t === 'HR') { prevPara = null; lines.push(/page-break/.test(el.getAttribute('style') || '') ? '— page break —' : '— horizontal line —'); }
     else if (t === 'DIV') {
       if (el.querySelector('a[id^="cmnt"]:not([id^="cmnt_ref"])')) {
         const ps = [...el.querySelectorAll('p')].map(textOf).filter(Boolean);
@@ -965,6 +1057,12 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
   if (suggCount) activityParts.push(`${suggCount} pending suggestion card${suggCount === 1 ? '' : 's'} visible on screen`);
   else if (cardCount && !grouped.length) activityParts.push(`${cardCount} comment/suggestion card${cardCount === 1 ? '' : 's'} visible on screen`);
   if (activityParts.length) head.push(`Comments & suggestions: ${activityParts.join('; ')}`);
+  if (emptyStyled.length) {
+    const counts = new Map();
+    for (const k of emptyStyled) counts.set(k, (counts.get(k) || 0) + 1);
+    const desc = [...counts].map(([k, n]) => `${n} ${k}`).join(', ');
+    flags.push(`${emptyStyled.length} empty paragraph${emptyStyled.length === 1 ? '' : 's'} still carry heading/title style (${desc}) — normalize to Normal text or delete`);
+  }
   if (flags.length) head.push('Worth checking:', ...flags.map((f) => '  ! ' + f));
   const headText = head.join('\n');
   const midText = lines.join('\n');
@@ -978,6 +1076,357 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
       : out.slice(0, max) + '\n… (truncated)';
   }
   return out;
+}
+
+// Parse shorthand verification claim strings (e.g. "Bold: bold", "Blue:#1155cc",
+// "Merged:r4c1-c2", "TOClinks:3", "Suggestions:3", "Comments:2 (1 resolved, 1 open+reply)")
+// into structured claim objects for verifyDocClaims.
+export function parseClaimString(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  const idx = s.indexOf(':');
+  if (idx < 0) return { text: s, present: true, _raw: s };
+  const key = s.slice(0, idx).trim();
+  const val = s.slice(idx + 1).trim();
+  const kl = key.toLowerCase().replace(/[\s_-]+/g, '');
+  if (kl === 'merged' || kl === 'merge') return { merged: val, _raw: s };
+  if (kl === 'toclinks' || kl === 'toc') return { toc_links: Math.max(0, parseInt(val, 10) || 0), _raw: s };
+  if (kl === 'suggestions' || kl === 'suggestion') return { suggestions: Math.max(0, parseInt(val, 10) || 0), _raw: s };
+  if (kl === 'comments' || kl === 'comment') {
+    const out = { _raw: s };
+    const openM = val.match(/(\d+)\s*open/i);
+    const totalM = val.match(/^(\d+)/);
+    out.comments = openM ? +openM[1] : (totalM ? +totalM[1] : 1);
+    if (/\brepl(?:y|ies)\b/i.test(val)) out.replies = +(val.match(/(\d+)\s*repl/i)?.[1] || 1);
+    if (/\bresolved\b/i.test(val)) out.note_resolved = true;
+    return out;
+  }
+  if (kl === 'header') return { header: val, _raw: s };
+  if (kl === 'footer') return { footer: val, _raw: s };
+  if (kl === 'pagenumbers' || kl === 'pagenumber') return { page_numbers: !/^(?:false|none|no|0)$/i.test(val), _raw: s };
+  if (kl === 'images' || kl === 'image') return { images: Math.max(0, parseInt(val, 10) || 0), _raw: s };
+  if (kl === 'bookmarks' || kl === 'bookmark') return { bookmarks: Math.max(0, parseInt(val, 10) || 0), _raw: s };
+  if (kl === 'pagebreaks' || kl === 'pagebreak') return { page_breaks: Math.max(0, parseInt(val, 10) || 0), _raw: s };
+  // Text formatting claim: "<text>: <attributes>"
+  const c = { text: key, _raw: s };
+  let rest = val;
+  const take = (re, fn) => { rest = rest.replace(re, (...m) => { fn(...m); return ' '; }); };
+  take(/\bnot\s+bold\b/i, () => { c.bold = false; });
+  take(/\bbold\b/i, () => { c.bold = true; });
+  take(/\bnot\s+italic\b/i, () => { c.italic = false; });
+  take(/\bitalic\b/i, () => { c.italic = true; });
+  take(/\bnot\s+underline\b/i, () => { c.underline = false; });
+  take(/\bunderline\b/i, () => { c.underline = true; });
+  take(/\bstrike(?:through)?\b/i, () => { c.strikethrough = true; });
+  take(/\bunchecked\b/i, () => { c.checked = false; });
+  take(/\bchecked\b/i, () => { c.checked = true; });
+  take(/\babsent\b/i, () => { c.absent = true; });
+  take(/\bpresent\b/i, () => { c.present = true; });
+  take(/\b(?:highlight|bg)\s+(#[0-9a-f]{3,6}|[a-z]+)\b/i, (_, h) => { c.highlight = h; });
+  take(/\blink(?:\s+(\S+))?/i, (_, u) => { c.link = u || true; });
+  take(/\b(title|subtitle|normal(?:\s+text)?|heading\s*[1-6]|h[1-6])\b/i, (_, st) => { c.style = st; });
+  take(/\b(left|center|right|justif(?:y|ied))\b/i, (_, al) => { c.align = al; });
+  take(/(#[0-9a-f]{6}|#[0-9a-f]{3})\b/i, (_, hex) => { c.color = hex; });
+  take(/\b(\d+(?:\.\d+)?)\s*pt\b/i, (_, n) => { c.size = +n; });
+  take(/(?:^|\s)(\d{1,3}(?:\.\d+)?)(?=\s|$)/, (_, n) => { if (c.size == null) c.size = +n; });
+  const font = rest.replace(/[,;]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (font) c.font = font;
+  return c;
+}
+
+// Verify a list of claims against the document's HTML export (+ optional Markdown checks,
+// screen comment/suggestion cards, and PDF page report). Returns { passed, failed, text, results }.
+export function verifyDocClaims(html, rawClaims, st = {}, { checks = null, pdfReport = '' } = {}) {
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  const { prop, inheritedProp } = parseDocCss(doc);
+  const pt = (v) => parseFloat(v) || 0;
+  const realUrl = (h) => {
+    try { const u = new URL(h); if (u.hostname.endsWith('google.com') && u.pathname === '/url') return u.searchParams.get('q') || h; } catch {}
+    return h;
+  };
+  const normStyle = (s) => {
+    const x = String(s || '').toLowerCase().replace(/[\s_-]+/g, '');
+    const h = x.match(/^(?:heading|h)([1-6])$/);
+    if (h) return 'heading' + h[1];
+    if (x === 'normaltext') return 'normal';
+    return x;
+  };
+  const { tables } = docBlocks(html);
+  const outline = docOutline(html);
+
+  // Collect structured blocks and leaf spans with resolved inherited styles.
+  const paraBlocks = [];
+  const headerTexts = [], footerTexts = [];
+  let seenContent = false, imgCount = 0, bmCount = 0, breakCount = 0, hrCount = 0;
+  const commentDivs = [], replyOf = new Map();
+  for (const img of doc.querySelectorAll('img')) {
+    const box = img.closest?.('span') || img;
+    const w = Math.round(pt(prop(img, 'width') || prop(box, 'width') || img.getAttribute('width') || ''));
+    const h = Math.round(pt(prop(img, 'height') || prop(box, 'height') || img.getAttribute('height') || ''));
+    if (w || h) imgCount++;
+  }
+  bmCount = doc.querySelectorAll('a[id^="id."]').length;
+  const collectRuns = (el) => {
+    const spans = [...el.querySelectorAll('span')].filter((sp) => !sp.querySelector('span') && textOf(sp));
+    const nodes = spans.length ? spans : [el];
+    return nodes.map((sp) => {
+      const t = textOf(sp);
+      const fw = inheritedProp(sp, 'font-weight', el);
+      const deco = inheritedProp(sp, 'text-decoration', el);
+      const colRaw = inheritedProp(sp, 'color', el);
+      const bgRaw = inheritedProp(sp, 'background-color', el);
+      const aEl = sp.closest('a[href]');
+      const href = aEl && !isRef(aEl) ? aEl.getAttribute('href') : '';
+      return {
+        text: t,
+        bold: fw === 'bold' || +fw >= 600,
+        italic: inheritedProp(sp, 'font-style', el) === 'italic',
+        underline: /underline/.test(deco),
+        strikethrough: /line-through/.test(deco),
+        color: normCssColor(colRaw),
+        highlight: bgRaw && !/^(transparent|inherit|initial|#ffffff|#fff|white)$/i.test(bgRaw) ? normCssColor(bgRaw) : '',
+        font: inheritedProp(sp, 'font-family', doc.body).replace(/["']/g, '').split(',')[0].trim() || 'Arial',
+        size: pt(inheritedProp(sp, 'font-size', doc.body)) || 11,
+        link: href ? (href.startsWith('#') ? href : realUrl(href)) : '',
+      };
+    });
+  };
+  const trackReplies = (el) => {
+    let prevSup = null, prevId = null;
+    for (const a of el.querySelectorAll('a[id^="cmnt_ref"]')) {
+      const sup = a.closest('sup') || a;
+      const id = (a.getAttribute('href') || '').slice(1);
+      if (!id) continue;
+      let adj = false;
+      if (prevSup) {
+        let n = prevSup.nextSibling;
+        while (n && n.nodeType === 3 && !n.nodeValue.trim()) n = n.nextSibling;
+        if (n === sup) adj = true;
+      }
+      if (adj && prevId) replyOf.set(id, replyOf.get(prevId) || prevId);
+      prevSup = sup;
+      prevId = id;
+    }
+  };
+  let pn = 0;
+  for (const el of doc.body.children) {
+    const tag = el.tagName;
+    if (tag === 'P' || /^H[1-6]$/.test(tag)) {
+      for (const hr of el.querySelectorAll('hr')) { if (isPageBreak(hr)) breakCount++; else hrCount++; }
+      const t = textOf(el);
+      if (!t && !el.querySelector('img')) continue;
+      seenContent = true;
+      pn++;
+      trackReplies(el);
+      const kind = kindOf(el);
+      const matchKind = kind === 'Normal' ? 'body' : kind === 'Contents entry' ? 'contents' : 'heading';
+      paraBlocks.push({ label: `¶${pn} ${kind}`, kind, matchKind, text: t, align: (prop(el, 'text-align') || 'left').toLowerCase(), runs: collectRuns(el) });
+    } else if (tag === 'UL' || tag === 'OL') {
+      seenContent = true;
+      for (const li of el.children) {
+        if (li.tagName !== 'LI') continue;
+        const t = textOf(li);
+        trackReplies(li);
+        paraBlocks.push({ label: 'list item', kind: 'List', matchKind: 'list', text: t, align: (prop(li, 'text-align') || 'left').toLowerCase(), runs: collectRuns(li) });
+      }
+    } else if (tag === 'TABLE') {
+      seenContent = true;
+      let ri = 0;
+      for (const tr of [...el.querySelectorAll('tr')].filter((r) => r.closest('table') === el)) {
+        ri++;
+        let ci = 0;
+        for (const td of tr.children) {
+          ci++;
+          trackReplies(td);
+          paraBlocks.push({ label: `Table r${ri}c${ci}`, kind: 'Table cell', matchKind: 'table', text: cellDisplayText(td), align: (prop(td, 'text-align') || 'left').toLowerCase(), runs: collectRuns(td) });
+        }
+      }
+    } else if (tag === 'HR') {
+      if (isPageBreak(el)) breakCount++; else hrCount++;
+    } else if (tag === 'DIV') {
+      if (el.querySelector('a[id^="cmnt"]:not([id^="cmnt_ref"])')) {
+        const id = el.querySelector('a[id^="cmnt"]').id;
+        const ps = [...el.querySelectorAll('p')].map(textOf).filter(Boolean);
+        commentDivs.push({ id, text: ps });
+      } else if (!el.querySelector('a[id^="ftnt"]')) {
+        const txt = [...el.querySelectorAll('p')].map(textOf).filter(Boolean).join(' / ');
+        if (txt) (seenContent ? footerTexts : headerTexts).push(txt);
+      }
+    }
+  }
+  const unresolvedThreads = [];
+  const threadById = new Map();
+  for (const c of commentDivs) {
+    const pid = replyOf.get(c.id);
+    const parent = pid && threadById.get(pid);
+    if (parent) { parent.replies++; parent.text.push(...c.text); }
+    else { const item = { id: c.id, replies: 0, text: [...c.text] }; unresolvedThreads.push(item); threadById.set(c.id, item); }
+  }
+  const suggCount = (st.threads || []).filter((t) => /\b(?:Add|Delete|Replace|Format):/.test(t)).length;
+
+  const evalClaim = (raw) => {
+    const c = typeof raw === 'string' ? parseClaimString(raw) : (raw && typeof raw === 'object' ? raw : null);
+    if (!c) return { ok: false, title: String(raw), detail: 'empty or invalid claim' };
+    const title = c._raw || (c.text != null ? `"${clip(c.text, 40)}"` : JSON.stringify(c));
+
+    if (c.merged != null) {
+      const m = String(c.merged).match(/(?:t(\d+)\s*)?r(\d+)c(\d+)\s*(?:-|\.\.)\s*(?:r(\d+))?c(\d+)/i);
+      if (!m) return { ok: false, title, detail: `could not parse merge range "${c.merged}" (use e.g. r4c1-c2)` };
+      const tIdx = c.table ? +c.table : (m[1] ? +m[1] : 1);
+      const r1 = +m[2], c1 = +m[3], r2 = m[4] ? +m[4] : r1, c2 = +m[5];
+      const grid = tables[tIdx - 1];
+      if (!grid) return { ok: false, title, detail: `Table ${tIdx} does not exist (document has ${tables.length})` };
+      const row = grid[r1 - 1] || [];
+      const cell = row.find((x) => x.vcol === c1) || (row.every((x) => x.vcol == null) ? row[c1 - 1] : null);
+      const wantC = c2 - c1 + 1, wantR = r2 - r1 + 1;
+      const cellTxt = (cell?.paras || []).filter(Boolean).join(' ⏎ ');
+      const ok = !!(cell && cell.colspan === wantC && cell.rowspan === wantR);
+      return {
+        ok,
+        title: `Merged r${r1}c${c1}-r${r2}c${c2} (Table ${tIdx})`,
+        detail: ok
+          ? `colspan=${cell.colspan}, rowspan=${cell.rowspan}, text="${clip(cellTxt, 60)}"${(cell.paras || []).filter(Boolean).length > 1 ? ' (WARNING: multiple paragraphs inside merged cell)' : ''}`
+          : cell ? `actual colspan=${cell.colspan}, rowspan=${cell.rowspan} (expected ${wantC}×${wantR}), text="${clip(cellTxt, 60)}"` : `no cell at r${r1}c${c1} (row has ${row.length} cell${row.length === 1 ? '' : 's'})`,
+      };
+    }
+    if (c.table != null && c.row != null && c.col != null) {
+      const grid = tables[+c.table - 1];
+      const looks = cellLooks(html, +c.table);
+      const row = grid?.[+c.row - 1] || [];
+      const ci = row.findIndex((x) => x.vcol === +c.col);
+      const idx = ci >= 0 ? ci : (row.every((x) => x.vcol == null) ? +c.col - 1 : -1);
+      const cell = idx >= 0 ? row[idx] : null;
+      const look = idx >= 0 ? looks?.[+c.row - 1]?.[idx] : null;
+      if (!cell) return { ok: false, title: `Table ${c.table} r${c.row}c${c.col}`, detail: 'cell does not exist' };
+      const actualTxt = (cell.paras || []).filter(Boolean).join(' ⏎ ');
+      const errs = [];
+      if (c.text != null && !actualTxt.toLowerCase().includes(norm(c.text).toLowerCase())) errs.push(`text="${actualTxt}" (expected "${c.text}")`);
+      if (c.bold != null && look && look.bold !== !!c.bold) errs.push(`bold=${look.bold}`);
+      if (c.italic != null && look && look.italic !== !!c.italic) errs.push(`italic=${look.italic}`);
+      if (c.background != null && look && normCssColor(look.bg) !== normCssColor(c.background)) errs.push(`bg=${look.bg || 'none'} (expected ${c.background})`);
+      return { ok: errs.length === 0, title: `Table ${c.table} r${c.row}c${c.col}`, detail: errs.length ? errs.join('; ') : `text="${clip(actualTxt, 60)}"${look?.bg ? `, bg=${look.bg}` : ''}${look?.bold ? ', bold' : ''}` };
+    }
+    if (c.toc_links != null) {
+      const headIds = new Set(outline.heads.map((h) => h.id).filter(Boolean));
+      const valid = outline.contents.filter((e) => e.id && headIds.has(e.id)).length;
+      const ok = outline.contents.length === +c.toc_links && valid === outline.contents.length;
+      return { ok, title: `TOC links (${c.toc_links})`, detail: `${outline.contents.length} contents entr${outline.contents.length === 1 ? 'y' : 'ies'} (${valid} linked to valid headings)` };
+    }
+    if (c.suggestions != null) {
+      const ok = suggCount === +c.suggestions;
+      return { ok, title: `Suggestions (${c.suggestions})`, detail: `${suggCount} pending suggestion card${suggCount === 1 ? '' : 's'} visible on screen` };
+    }
+    if (c.comments != null) {
+      const totalReplies = unresolvedThreads.reduce((n, t) => n + t.replies, 0);
+      const countOk = c.note_resolved ? unresolvedThreads.length >= 1 : unresolvedThreads.length === +c.comments;
+      const replyOk = c.replies == null || totalReplies >= +c.replies;
+      const ok = countOk && replyOk;
+      const note = c.note_resolved ? ' (resolved comments are omitted by Google Docs HTML export; only open threads are verifiable here)' : '';
+      return { ok, title: `Comments`, detail: `${unresolvedThreads.length} open thread${unresolvedThreads.length === 1 ? '' : 's'} in export, ${totalReplies} repl${totalReplies === 1 ? 'y' : 'ies'}${note}` };
+    }
+    if (c.header != null) {
+      const joined = headerTexts.join(' | ');
+      const ok = joined.toLowerCase().includes(String(c.header).toLowerCase());
+      return { ok, title: `Header "${clip(c.header, 30)}"`, detail: joined ? `actual header: "${clip(joined, 80)}"` : 'no header in export' };
+    }
+    if (c.footer != null) {
+      const joined = footerTexts.join(' | ');
+      const ok = joined.toLowerCase().includes(String(c.footer).toLowerCase());
+      return { ok, title: `Footer "${clip(c.footer, 30)}"`, detail: joined ? `actual footer: "${clip(joined, 80)}"` : 'no footer in export' };
+    }
+    if (c.page_numbers != null) {
+      const hasNum = /Page numbers: on (?:every page|pages )/.test(pdfReport);
+      const ok = pdfReport ? hasNum === !!c.page_numbers : footerTexts.length > 0;
+      return { ok, title: 'Page numbers', detail: pdfReport ? (pdfReport.match(/Page numbers: [^.]+/)?.[0] || 'checked in PDF') : 'PDF unavailable; footer presence checked only' };
+    }
+    if (c.images != null) return { ok: imgCount === +c.images, title: `Images (${c.images})`, detail: `${imgCount} dimensioned image${imgCount === 1 ? '' : 's'} in export` };
+    if (c.bookmarks != null) return { ok: bmCount === +c.bookmarks, title: `Bookmarks (${c.bookmarks})`, detail: `${bmCount} bookmark${bmCount === 1 ? '' : 's'} in export` };
+    if (c.page_breaks != null) return { ok: breakCount === +c.page_breaks, title: `Page breaks (${c.page_breaks})`, detail: `${breakCount} page break${breakCount === 1 ? '' : 's'} in export` };
+    if (c.text != null) {
+      const needle = norm(c.text).toLowerCase();
+      const wantWhere = c.in ? normWhere(c.in) : null;
+      const candidates = paraBlocks.filter((b) => {
+        if (!b.text.toLowerCase().includes(needle)) return false;
+        if (wantWhere) return b.matchKind === wantWhere;
+        return b.matchKind !== 'contents';
+      });
+      if (c.absent) {
+        return { ok: candidates.length === 0, title, detail: candidates.length ? `still present in ${candidates.map((b) => b.label).join(', ')}` : 'absent from document' };
+      }
+      if (!candidates.length) {
+        return { ok: false, title, detail: `text "${clip(c.text, 40)}" not found${wantWhere ? ` in ${wantWhere}` : ''}` };
+      }
+      // Evaluate each matching block and pick a passing one if any (preferring exact paragraph match).
+      const sorted = [...candidates].sort((a, b) => Number(norm(b.text).toLowerCase() === needle) - Number(norm(a.text).toLowerCase() === needle));
+      let bestFail = null;
+      for (const blk of sorted) {
+        const matchRuns = blk.runs.filter((r) => r.text.toLowerCase().includes(needle));
+        const runs = matchRuns.length ? matchRuns : blk.runs;
+        const errs = [];
+        const allRun = (fn) => runs.length > 0 && runs.every(fn);
+        const anyRun = (fn) => runs.some(fn);
+        if (c.style != null && normStyle(blk.kind) !== normStyle(c.style)) errs.push(`style=${blk.kind} (expected ${c.style})`);
+        if (c.bold != null && allRun((r) => r.bold) !== !!c.bold) errs.push(`bold=${allRun((r) => r.bold)}`);
+        if (c.italic != null && allRun((r) => r.italic) !== !!c.italic) errs.push(`italic=${allRun((r) => r.italic)}`);
+        if (c.underline != null && allRun((r) => r.underline) !== !!c.underline) errs.push(`underline=${allRun((r) => r.underline)}`);
+        if (c.strikethrough != null && allRun((r) => r.strikethrough) !== !!c.strikethrough) errs.push(`strikethrough=${allRun((r) => r.strikethrough)}`);
+        if (c.font != null && !anyRun((r) => r.font.toLowerCase() === String(c.font).trim().toLowerCase())) errs.push(`font=${[...new Set(runs.map((r) => r.font))].join('/')} (expected ${c.font})`);
+        if (c.size != null && !anyRun((r) => Math.abs(r.size - +c.size) < 0.5)) errs.push(`size=${[...new Set(runs.map((r) => r.size + 'pt'))].join('/')} (expected ${c.size}pt)`);
+        if (c.color != null) {
+          const wantHex = normCssColor(c.color);
+          if (!anyRun((r) => r.color === wantHex)) errs.push(`color=${[...new Set(runs.map((r) => r.color || '#000000'))].join('/')} (expected ${wantHex})`);
+        }
+        if (c.highlight != null) {
+          const wantBg = /^(none|clear|transparent|off)$/i.test(String(c.highlight)) ? '' : normCssColor(c.highlight);
+          if (!anyRun((r) => r.highlight === wantBg)) errs.push(`highlight=${[...new Set(runs.map((r) => r.highlight || 'none'))].join('/')} (expected ${wantBg || 'none'})`);
+        }
+        if (c.link != null) {
+          const links = runs.map((r) => r.link).filter(Boolean);
+          const okLink = c.link === true ? links.length > 0 : links.some((u) => u.toLowerCase().includes(String(c.link).toLowerCase()));
+          if (!okLink) errs.push(`link=${links.join(', ') || 'none'} (expected ${c.link})`);
+        }
+        if (c.align != null) {
+          const wantAl = String(c.align).toLowerCase().replace(/^justified$/, 'justify');
+          if (blk.align.replace(/^justified$/, 'justify') !== wantAl) errs.push(`align=${blk.align} (expected ${wantAl})`);
+        }
+        if (c.checked != null) {
+          const md = checks?.get(listKey(blk.text));
+          if (md == null) errs.push('checked=unknown (Markdown export unavailable or not a checklist item)');
+          else if (md !== !!c.checked) errs.push(`checked=${md} (expected ${!!c.checked})`);
+        }
+        const actual = [
+          blk.label,
+          [...new Set(runs.map((r) => `${r.font} ${r.size}pt`))].join('/'),
+          allRun((r) => r.bold) ? 'bold' : '',
+          allRun((r) => r.italic) ? 'italic' : '',
+          allRun((r) => r.underline) ? 'underline' : '',
+          allRun((r) => r.strikethrough) ? 'strike' : '',
+          runs.some((r) => r.color && r.color !== '#000000') ? `color ${[...new Set(runs.map((r) => r.color).filter((x) => x && x !== '#000000'))].join('/')}` : '',
+          runs.some((r) => r.highlight) ? `highlight ${[...new Set(runs.map((r) => r.highlight).filter(Boolean))].join('/')}` : '',
+          runs.some((r) => r.link) ? `link ${runs.find((r) => r.link).link}` : '',
+        ].filter(Boolean).join(', ');
+        if (!errs.length) return { ok: true, title, detail: actual };
+        if (!bestFail || errs.length < bestFail.errs.length) bestFail = { errs, actual };
+      }
+      return { ok: false, title, detail: `${bestFail.errs.join('; ')} — actual: ${bestFail.actual}` };
+    }
+    return { ok: false, title, detail: 'unsupported claim shape' };
+  };
+
+  const list = Array.isArray(rawClaims) ? rawClaims : [];
+  const results = list.map(evalClaim);
+  const passed = results.filter((r) => r.ok).length;
+  const failed = results.length - passed;
+  const lines = [`Verify “${st.title || doc.title || 'Untitled'}”: ${passed}/${results.length} passed${failed ? `, ${failed} failed` : ''}`];
+  results.forEach((r, i) => lines.push(`  ${r.ok ? 'PASS' : 'FAIL'}  ${i + 1}. ${r.title} — ${r.detail}`));
+  const health = [];
+  for (const d of findDuplicateParagraphs(html)) {
+    health.push(`duplicate consecutive paragraphs: ¶${d.first.pn} (${d.first.kind}) and ¶${d.second.pn} (${d.second.kind}) both read "${clip(d.first.text, 50)}"`);
+  }
+  const es = emptyStyledParagraphs(html);
+  if (es.length) health.push(`${es.length} empty styled paragraph${es.length === 1 ? '' : 's'} (${es.join(', ')})`);
+  lines.push(health.length ? `Health warnings:\n${health.map((h) => '  ! ' + h).join('\n')}` : 'Health: no duplicate paragraphs or empty styled headings.');
+  return { passed, failed, results, text: lines.join('\n') };
 }
 
 // ── Tool helpers ──
@@ -1042,19 +1491,19 @@ export function occurrenceOf(blocks, q, i) {
 // one was hit. null when the export can't stand in for the find bar: the text also
 // matches in a header, footer or footnote, whose place in the find order is not known.
 export const MATCH_KINDS = ['heading', 'body', 'list', 'table', 'contents'];
-export function matchPlaces(html, q) {
+export function matchPlacesDetailed(html, q) {
   const needle = norm(q).toLowerCase();
   if (!needle) return null;
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const out = [];
-  let pn = 0, tb = 0, unsure = false;
+  let pn = 0, tb = 0, seenContent = false, headerHits = 0, footerHits = 0, footnoteHits = 0;
   const hits = (text) => { const hay = text.toLowerCase(), at = []; for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + needle.length)) at.push(i); return at; };
   const add = (text, kind, label) => {
     for (const i of hits(text)) {
       // Words around the match, when the block is more than the match itself.
       const a = Math.max(0, i - 18), b = Math.min(text.length, i + needle.length + 18);
       const ctx = text.length > needle.length + 6 ? `${a ? '…' : ''}${text.slice(a, b)}${b < text.length ? '…' : ''}` : '';
-      out.push({ n: out.length + 1, kind, label, ctx, exact: text.length === needle.length });
+      out.push({ n: out.length + 1, kind, label, ctx, fullText: text, exact: text.length === needle.length });
     }
   };
   for (const el of doc.body.children) {
@@ -1062,23 +1511,77 @@ export function matchPlaces(html, q) {
     if (tag === 'P' || /^H[1-6]$/.test(tag)) {
       const t = norm(textOf(el));
       if (!t && !el.querySelector('img')) continue;
+      seenContent = true;
       const k = kindOf(el);
       add(t, k === 'Normal' ? 'body' : k === 'Contents entry' ? 'contents' : 'heading', `¶${++pn} ${k === 'Contents entry' ? 'contents entry' : k}`);
     } else if (tag === 'UL' || tag === 'OL') {
+      seenContent = true;
       for (const li of el.children) if (li.tagName === 'LI') add(norm(textOf(li)), 'list', 'list item');
     } else if (tag === 'TABLE') {
+      seenContent = true;
       tb++;
       [...el.querySelectorAll('tr')].filter((tr) => tr.closest('table') === el).forEach((tr, r) => [...tr.children].forEach((td, c) => {
         const ps = [...td.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li')];
         for (const t of ps.length ? ps.map((x) => norm(textOf(x))) : [norm(textOf(td))]) add(t, 'table', `Table ${tb} r${r + 1}c${c + 1}`);
       }));
     } else if (tag === 'DIV') {
-      // Comments are not searched; a header, footer or footnote is, somewhere in the order.
+      // Comments are not searched; headers, footers and footnotes are tracked separately.
       if (el.querySelector('a[id^="cmnt"]:not([id^="cmnt_ref"])')) continue;
-      if (hits(norm(textOf(el))).length) unsure = true;
+      const count = hits(norm(textOf(el))).length;
+      if (!count) continue;
+      if (el.querySelector('a[id^="ftnt"]')) footnoteHits += count;
+      else if (!seenContent) headerHits += count;
+      else footerHits += count;
     }
   }
-  return unsure ? null : out;
+  return { places: out, headerHits, footerHits, footnoteHits };
+}
+export function matchPlaces(html, q) {
+  const d = matchPlacesDetailed(html, q);
+  if (!d) return null;
+  return (d.headerHits || d.footerHits || d.footnoteHits) ? null : d.places;
+}
+// Consecutive non-empty paragraphs with identical text (excluding TOC entries),
+// e.g. a duplicate title left behind by an initial paste.
+export function findDuplicateParagraphs(html) {
+  if (typeof DOMParser === 'undefined' || !html) return [];
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const dups = [];
+  let pn = 0, prev = null;
+  for (const el of doc.body.children) {
+    const tag = el.tagName;
+    if (tag === 'P' || /^H[1-6]$/.test(tag)) {
+      const t = norm(textOf(el));
+      if (!t && !el.querySelector('img')) continue;
+      pn++;
+      const kind = kindOf(el);
+      if (kind === 'Contents entry') { prev = null; continue; }
+      if (t && prev && prev.text.toLowerCase() === t.toLowerCase()) {
+        dups.push({ first: prev, second: { pn, kind, text: t } });
+      }
+      prev = t ? { pn, kind, text: t } : null;
+    } else if (tag === 'TABLE' || tag === 'UL' || tag === 'OL' || tag === 'HR') {
+      prev = null;
+    }
+  }
+  return dups;
+}
+// Empty paragraphs that still carry Title, Subtitle, or Heading 1–6 style.
+export function emptyStyledParagraphs(html) {
+  if (typeof DOMParser === 'undefined' || !html) return [];
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const out = [];
+  for (const el of doc.body.children) {
+    const tag = el.tagName;
+    if (tag === 'P' || /^H[1-6]$/.test(tag)) {
+      const t = norm(textOf(el));
+      if (!t && !el.querySelector('img')) {
+        const kind = kindOf(el);
+        if (kind !== 'Normal' && kind !== 'Contents entry') out.push(kind);
+      }
+    }
+  }
+  return out;
 }
 const placeText = (p) => `${p.label}${p.ctx ? ` “${p.ctx}”` : ''}`;
 const placeList = (places) => places.slice(0, 8).map((p) => `${p.n} ${placeText(p)}`).join(' · ') + (places.length > 8 ? ` · +${places.length - 8} more` : '');
@@ -1113,6 +1616,9 @@ export function autoDisambiguate(places, edit = {}) {
     if (heads.length === 1) return { place: heads[0], reason: 'preferred heading match' };
     const exacts = pool.filter((p) => p.exact);
     if (exacts.length === 1) return { place: exacts[0], reason: 'preferred standalone paragraph match' };
+  } else if (edit?.style != null) {
+    const exacts = pool.filter((p) => p.exact);
+    if (exacts.length === 1) return { place: exacts[0], reason: 'preferred standalone paragraph match' };
   }
   if (edit?.checked != null) {
     const lists = pool.filter((p) => p.kind === 'list');
@@ -1143,29 +1649,53 @@ export function planFormatEdits(html, edits) {
       recordErr(`invalid in "${e.in}" (use ${MATCH_KINDS.join(', ')})`);
       continue;
     }
-    const places = matchPlaces(html, text);
-    if (places === null) {
-      items.push({ index: i, text, ok: true, status: 'UNCHECKED (also matches header/footer/footnote; will resolve in find bar)' });
+    const detailed = matchPlacesDetailed(html, text);
+    const hasEdgeHits = !!(detailed && (detailed.headerHits || detailed.footerHits || detailed.footnoteHits));
+    const places = detailed ? detailed.places : null;
+    if (!places) {
+      items.push({ index: i, text, ok: true, status: 'UNCHECKED (will resolve in find bar)' });
       continue;
     }
-    if (!places.length) {
+    if (!places.length && !hasEdgeHits) {
       recordErr('not found in the saved document', { missing: true });
+      continue;
+    }
+    if (!places.length && hasEdgeHits) {
+      items.push({ index: i, text, ok: true, status: 'UNCHECKED (only matches header/footer/footnote; will resolve in find bar)' });
       continue;
     }
     const named = e.occurrence != null && e.occurrence !== '';
     const last = /^(last|-1)$/i.test(String(e.occurrence ?? '').trim());
+    const paraOps = [e.style && `style="${e.style}"`, e.list && `list="${e.list}"`].filter(Boolean);
+    const checkPara = (chosen, auto) => {
+      if (paraOps.length && !e.confirm_paragraph && chosen && !chosen.exact) {
+        const others = places.filter((p) => p.n !== chosen.n);
+        recordErr(`refused paragraph-level ${paraOps.join(', ')}: "${clip(text, 34)}" is only part of ${chosen.label} (“${clip(chosen.fullText || chosen.ctx, 100)}”), which would restyle the whole paragraph.${others.length ? ` Other matches: ${placeList(others)}.` : ''} Target the full paragraph/heading text, pass in:"heading", or pass confirm_paragraph:true`);
+        return;
+      }
+      if (hasEdgeHits && detailed.headerHits > 0) {
+        // Header match order depends on Docs' find bar: keep in/auto info without hardcoding occurrence.
+        items.push({ index: i, text, ok: true, place: chosen, total: places.length, edgeHits: true, ...(auto ? { auto } : {}), status: `READY (also in header; will verify against find bar)` });
+      } else {
+        items.push({ index: i, text, ok: true, place: chosen, total: places.length, ...(auto ? { auto } : {}) });
+      }
+    };
     if (where) {
       const of = places.filter((p) => p.kind === where);
       const n = last ? of.length : Math.max(1, +e.occurrence || 1);
       if (!of.length || n > of.length) {
         recordErr(`${of.length ? `only ${of.length} match${of.length === 1 ? '' : 'es'}` : 'no match'} in a ${where} paragraph; matches: ${placeList(places)}`);
+      } else if (of.length > 1 && !named) {
+        const exacts = of.filter((p) => p.exact);
+        if (exacts.length === 1) checkPara(exacts[0], `preferred exact ${where} match`);
+        else recordErr(`matches ${of.length} ${where} paragraphs (${placeList(of)}) — specify occurrence (1–${of.length})`);
       } else {
-        items.push({ index: i, text, ok: true, place: of[n - 1], total: places.length });
+        checkPara(of[n - 1], null);
       }
     } else if (places.length > 1 && !named) {
       const auto = autoDisambiguate(places, e);
       if (auto) {
-        items.push({ index: i, text, ok: true, place: auto.place, total: places.length, auto: auto.reason });
+        checkPara(auto.place, auto.reason);
       } else {
         const kinds = [...new Set(places.map((p) => p.kind))].join('", "');
         recordErr(`matches in ${places.length} places (${placeList(places)}) — specify occurrence (1–${places.length}) or in ("${kinds}")`);
@@ -1175,7 +1705,7 @@ export function planFormatEdits(html, edits) {
       if (n > places.length) {
         recordErr(`only ${places.length} match${places.length === 1 ? '' : 'es'} (requested occurrence ${n}): ${placeList(places)}`);
       } else {
-        items.push({ index: i, text, ok: true, place: places[n - 1], total: places.length });
+        checkPara(places[n - 1], null);
       }
     }
   }
@@ -1514,6 +2044,36 @@ export function cellSteps(grid, r1, c1, c2) {
   const firstLen = (cell?.paras || []).join('\n').length;
   return firstLen + (c2 - c1);
 }
+// Parse Google Docs' Share dialog (including inside its cross-origin Drive iframe) from a read_page snapshot.
+export function parseShareSnapshot(snapshotText) {
+  const s = String(snapshotText || '');
+  const lines = s.split('\n');
+  let access = '', accessRef = null, role = '', roleRef = null, doneRef = null, sawGeneral = false;
+  const updating = /\bupdating\b|\bsaving\b/i.test(s);
+  const open = /general access|share\s+[“"']|anyone with the link|restricted change general access|copy link/i.test(s);
+  for (const line of lines) {
+    if (/general access/i.test(line)) sawGeneral = true;
+    const m = line.match(/^\s*\[((?:f\d+)?e\d+)\]\s+(\S+)\s+(.*)$/);
+    if (!m) continue;
+    const [, ref, kind, rest] = m;
+    const rl = rest.toLowerCase();
+    const isCtrl = /^(?:button|combobox|listbox|menuitem|menuitemradio|option|select)$/.test(kind);
+    if (!isCtrl) continue;
+    if (!accessRef && (/change general access/.test(rl) || (sawGeneral && /"(?:restricted|anyone with the link)\b/.test(rl)))) {
+      accessRef = ref;
+      if (/anyone with the link/.test(rl)) access = 'anyone';
+      else if (/restricted/.test(rl)) access = 'restricted';
+    }
+    if (!roleRef && (/change role|viewer role|commenter role|editor role|role\b/.test(rl) || (access === 'anyone' && /"(?:viewer|commenter|editor)(?:\s+change role)?"/i.test(rl)))) {
+      if (/"commenter\b|value="commenter"/.test(rl)) { role = 'commenter'; roleRef = ref; }
+      else if (/"editor\b|value="editor"/.test(rl)) { role = 'editor'; roleRef = ref; }
+      else if (/"viewer\b|value="viewer"/.test(rl)) { role = 'viewer'; roleRef = ref; }
+    }
+    if (!doneRef && kind === 'button' && /"(?:done|save)"/i.test(rl)) doneRef = ref;
+  }
+  return { open: open || !!(accessRef || doneRef), access, accessRef, role, roleRef, doneRef, updating };
+}
+
 const TABLE_COMMANDS = {
   insert_row_above: 'Insert row above', insert_row_below: 'Insert row below',
   insert_column_left: 'Insert column left', insert_column_right: 'Insert column right',
@@ -1616,16 +2176,21 @@ async function saved(api, id, polls = 40) {
   if (sawSaving) invalidateExportCache(api);
   return st;
 }
-// Where the find bar's matches for text are (matchPlaces), from one export try: a 429
-// or a panel without a DOM just means no map, and the caller goes on without it.
-async function placesOf(api, id, text) {
+// Where the find bar's matches for text are (matchPlacesDetailed), from one export try:
+// a 429 or a panel without a DOM just means no map, and the caller goes on without it.
+async function placesDetailsOf(api, id, text) {
   if (typeof DOMParser === 'undefined') return null;
   try {
     await saved(api, id, 25);
     // Two tries: a 429 right after other exports cost a run "Use occurrence instead of in".
     const r = await exportDoc(api, id, 'html', 2);
-    return r?.body ? matchPlaces(r.body, text) : null;
+    return r?.body ? matchPlacesDetailed(r.body, text) : null;
   } catch { return null; }
+}
+async function placesOf(api, id, text) {
+  const d = await placesDetailsOf(api, id, text);
+  if (!d) return null;
+  return (d.headerHits || d.footerHits || d.footnoteHits) ? null : d.places;
 }
 // Docs' PDF export, read page by page (pdftext.js): [{ text, state, images }], and the page count.
 const PAGES_MAX = 60;
@@ -1728,25 +2293,44 @@ async function select(api, id, text, n, cursor = 'select', opt = {}) {
   finding = true;
   try { return await selectMatch(api, id, text, n, cursor, opt); } finally { finding = false; }
 }
-async function selectMatch(api, id, text, n, cursor, { where = null, strict = false, map = true, disambiguate = null } = {}) {
+async function selectMatch(api, id, text, n, cursor, { where = null, strict = false, map = true, disambiguate = null, paragraphOp = '', confirmParagraph = false } = {}) {
   const named = n != null && n !== '';
   // "last" (or -1): the last match, once the find bar says how many there are.
-  const last = /^(last|-1)$/i.test(String(n ?? '').trim());
+  let last = /^(last|-1)$/i.test(String(n ?? '').trim());
   n = last ? 1 : Math.max(1, +n || 1);
   const q = `"${clip(text, 60)}"`;
-  let places = null, unmapped = false, autoNote = '';
+  let detailed = null, places = null, unmapped = false, autoNote = '', deferredWhere = null;
+  const pickFromKind = (list, kind) => {
+    const of = list.filter((p) => p.kind === kind);
+    if (!of.length || (!last && n > of.length)) {
+      throw new Error(`${q} has ${of.length ? `only ${of.length} match${of.length === 1 ? '' : 'es'}` : 'no match'} in a ${kind} paragraph${list.length ? `. It matches: ${placeList(list)}` : ' (it is not in the saved document at all)'}.`);
+    }
+    if (of.length > 1 && strict && !named) {
+      const exacts = of.filter((p) => p.exact);
+      if (exacts.length === 1) { autoNote = `preferred exact ${kind} match`; return exacts[0]; }
+      throw new Error(`${q} matches ${of.length} ${kind} paragraphs: ${placeList(of)}. Pass occurrence (1–${of.length}) to choose among them.`);
+    }
+    return last ? of[of.length - 1] : of[n - 1];
+  };
   if (where) {
     // Asked for by kind ("the heading"): work out which match that is before touching the find bar.
     where = normWhere(where);
     if (!MATCH_KINDS.includes(where)) throw new Error(`in: ${MATCH_KINDS.join(', ')}`);
-    places = await placesOf(api, id, text);
-    // No map: still count the matches with the find bar, so the refusal can say which occurrences exist.
-    if (!places) unmapped = true;
-  }
-  if (where && places) {
-    const of = places.filter((p) => p.kind === where);
-    if (of.length < n) throw new Error(`${q} has ${of.length ? `only ${of.length} match${of.length === 1 ? '' : 'es'}` : 'no match'} in a ${where} paragraph${places.length ? `. It matches: ${placeList(places)}` : ' (it is not in the saved document at all)'}.`);
-    n = of[n - 1].n;
+    detailed = await placesDetailsOf(api, id, text);
+    if (!detailed) {
+      unmapped = true;
+    } else if (!(detailed.headerHits || detailed.footerHits || detailed.footnoteHits)) {
+      places = detailed.places;
+      const chosen = pickFromKind(places, where);
+      n = chosen.n;
+      last = false;
+    } else {
+      // Text also appears in a header/footer/footnote: validate that a matching body/heading
+      // candidate exists before opening the find bar, then reconcile with c.total below.
+      const chosen = pickFromKind(detailed.places, where);
+      deferredWhere = { chosen, detailed };
+      last = false;
+    }
   }
   if (api.agent?.gdocsSelectAllTab === id) api.agent.gdocsSelectAllTab = null;
   await closeMenus(api, id);
@@ -1801,14 +2385,32 @@ async function selectMatch(api, id, text, n, cursor, { where = null, strict = fa
     await api.keys(id, 'Escape');
     throw new Error(unmapped ? `${unplaced}.` : `Docs' find bar showed no match count for ${q}, so in can't be checked. Use occurrence instead.`);
   }
+  let headingShiftCheck = null;
   if (c?.total > 0 && last) n = c.total;
   if (c?.total > 0) {
+    if (deferredWhere) {
+      const { chosen, detailed: d } = deferredWhere;
+      const bodyN = d.places.length;
+      const tailN = d.footerHits + d.footnoteHits;
+      if (c.total === bodyN || (d.headerHits === 0 && c.total === bodyN + tailN)) {
+        places = d.places;
+        n = chosen.n;
+      } else if (where === 'heading' && d.headerHits > 0 && (c.total === bodyN + d.headerHits || c.total === bodyN + d.headerHits + tailN)) {
+        // Header matches can appear before or after body in Docs' find order: test candidate A
+        // and verify via the Styles toolbar whether the selection is a heading; retry candidate B if not.
+        places = d.places;
+        n = chosen.n;
+        headingShiftCheck = { candA: chosen.n, candB: chosen.n + d.headerHits, chosen };
+      } else {
+        unmapped = true;
+      }
+    }
     if (unmapped) {
       // The model then asked for occurrence 3 of 2 (1.25.0): say how many there are.
       await api.keys(id, 'Escape');
       throw new Error(`${unplaced}: Docs finds it ${c.total} time${c.total === 1 ? '' : 's'}, so occurrence ${c.total === 1 ? '1' : `1–${c.total}`}, counted from the top of the document (a contents entry comes before the heading it lists).`);
     }
-    if (where && c.total !== places.length) {
+    if (where && places && !deferredWhere && c.total !== places.length) {
       await api.keys(id, 'Escape');
       throw new Error(`Docs finds ${q} ${c.total} time${c.total === 1 ? '' : 's'} but the saved document has it ${places.length} (a pending suggestion, or an edit not saved yet). Use occurrence instead of in.`);
     }
@@ -1818,10 +2420,15 @@ async function selectMatch(api, id, text, n, cursor, { where = null, strict = fa
       const list = at && at.length === c.total ? `: ${placeList(at)}` : '';
       throw new Error(`Only ${c.total} match${c.total === 1 ? '' : 'es'} for ${q} (requested occurrence ${n}); occurrence counts from the top, ${c.total === 1 ? '1' : `1–${c.total}`}${list}.`);
     }
-    if (c.total > 1 && map && !places) {
-      places = await placesOf(api, id, text);
-      // The export must agree with the find bar, or its order says nothing about the bar's.
-      if (places && places.length !== c.total) places = null;
+    if (map && !places && (c.total > 1 || (paragraphOp && !confirmParagraph))) {
+      detailed ||= await placesDetailsOf(api, id, text);
+      if (detailed) {
+        const bodyN = detailed.places.length;
+        const tailN = detailed.footerHits + detailed.footnoteHits;
+        if (bodyN === c.total || (detailed.headerHits === 0 && bodyN + tailN === c.total)) {
+          places = detailed.places;
+        }
+      }
     }
     if (c.total > 1 && strict && !named && !where && places) {
       const auto = disambiguate ? disambiguate(places) : null;
@@ -1833,18 +2440,30 @@ async function selectMatch(api, id, text, n, cursor, { where = null, strict = fa
         throw new Error(`${q} matches in ${c.total} places: ${placeList(places)}. Say which: occurrence (the number), or in ("${[...new Set(places.map((p) => p.kind))].join('", "')}").`);
       }
     }
+    // Guard paragraph-level formatting (style/list) against silently restyling a whole paragraph
+    // when the matched text is only a substring inside a longer paragraph.
+    if (paragraphOp && !confirmParagraph && places) {
+      const chosenPlace = deferredWhere ? deferredWhere.chosen : places[n - 1];
+      if (chosenPlace && !chosenPlace.exact) {
+        await api.keys(id, 'Escape');
+        const others = places.filter((p) => p.n !== chosenPlace.n);
+        throw new Error(`Refused paragraph-level formatting (${paragraphOp}): ${q} is only a substring inside ${chosenPlace.label} (“${clip(chosenPlace.fullText || chosenPlace.ctx, 140)}”), which would restyle the entire paragraph.${others.length ? ` Other matches: ${placeList(others)}.` : ''} Target the full paragraph/heading text, pass in:"heading", or pass confirm_paragraph:true to restyle that whole paragraph.`);
+      }
+    }
     // Docs starts searching from the current cursor position, not the top of the doc,
     // so step modularly from c.cur to the exact requested occurrence n.
-    for (let tries = 0; tries < 3 && c?.cur > 0 && c.cur !== n; tries++) {
-      const steps = (n - c.cur + c.total) % c.total;
-      await api.keys(id, steps === 1 ? 'Enter' : `Enter*${steps}`);
-      c = (await until(api, id, pageFindCount, (v) => v && v.cur === n, 600)) || (await api.page(id, pageFindCount));
-    }
-    // Still on another match: say so instead of editing that one.
-    if (c?.cur > 0 && c.cur !== n) {
-      await api.keys(id, 'Escape');
-      throw new Error(`Docs' find stayed on match ${c.cur} of ${c.total} for ${q} instead of ${n}.`);
-    }
+    const stepTo = async (wantN) => {
+      for (let tries = 0; tries < 3 && c?.cur > 0 && c.cur !== wantN; tries++) {
+        const steps = (wantN - c.cur + c.total) % c.total;
+        await api.keys(id, steps === 1 ? 'Enter' : `Enter*${steps}`);
+        c = (await until(api, id, pageFindCount, (v) => v && v.cur === wantN, 600)) || (await api.page(id, pageFindCount));
+      }
+      if (c?.cur > 0 && c.cur !== wantN) {
+        await api.keys(id, 'Escape');
+        throw new Error(`Docs' find stayed on match ${c.cur} of ${c.total} for ${q} instead of ${wantN}.`);
+      }
+    };
+    await stepTo(n);
   } else if (n > 1) {
     await api.keys(id, `Enter*${n - 1}`);
     await sleep(60);
@@ -1856,12 +2475,32 @@ async function selectMatch(api, id, text, n, cursor, { where = null, strict = fa
     await api.keys(id, 'Escape');
     await until(api, id, pageFocus, (v) => v !== 'field', 300);
   }
+  if (headingShiftCheck && headingShiftCheck.candB <= c.total) {
+    const shownStyle = await api.page(id, pageToolbar, ['Styles']).catch(() => null);
+    const isHead = shownStyle && /^(?:title|subtitle|heading\s*[1-6])$/i.test(shownStyle);
+    if (!isHead) {
+      // Candidate A landed on the header/normal text instead of the heading: switch to candidate B.
+      await focusDoc(api, id);
+      await api.keys(id, `${M}+f`);
+      const reopened = await findBarReady(api, id, 800);
+      if (reopened.ok) {
+        c = await api.page(id, pageFindCount);
+        for (let tries = 0; tries < 3 && c?.cur > 0 && c.cur !== headingShiftCheck.candB; tries++) {
+          const steps = (headingShiftCheck.candB - c.cur + c.total) % c.total;
+          await api.keys(id, steps === 1 ? 'Enter' : `Enter*${steps}`);
+          c = (await until(api, id, pageFindCount, (v) => v && v.cur === headingShiftCheck.candB, 600)) || (await api.page(id, pageFindCount));
+        }
+        await api.keys(id, 'Escape');
+        await until(api, id, pageFocus, (v) => v !== 'field', 300);
+      }
+    }
+  }
   if (cursor === 'start') await api.keys(id, 'ArrowLeft');
   else if (cursor === 'end') await api.keys(id, 'ArrowRight');
   if (!(c?.total > 0)) return 'match';
-  const at = places?.[c.cur - 1];
-  const rest = places ? places.filter((p) => p.n !== c.cur) : [];
-  return `match ${c.cur} of ${c.total}${autoNote ? ` (auto: ${autoNote})` : ''}${at ? ` — ${placeText(at)}; the other${rest.length === 1 ? '' : 's'}: ${placeList(rest)}` : ''}`;
+  const at = headingShiftCheck ? headingShiftCheck.chosen : places?.[c.cur - 1];
+  const rest = places ? places.filter((p) => p !== at && p.n !== c.cur) : [];
+  return `match ${c.cur} of ${c.total}${autoNote ? ` (auto: ${autoNote})` : ''}${at ? ` — ${placeText(at)}${rest.length ? `; the other${rest.length === 1 ? '' : 's'}: ${placeList(rest)}` : ''}` : ''}`;
 }
 async function clickFound(api, id, p) {
   await api.mouseEv(id, 'mouseMoved', p.x, p.y, {});
@@ -2206,8 +2845,32 @@ async function run(name, a, api) {
   };
   switch (name) {
     case 'gdocs_read': {
-      const fmt = String(a.format || (a.page != null ? 'pages' : 'outline')).toLowerCase();
-      if (!['outline', 'text', 'html', 'pages', 'audit'].includes(fmt)) throw new Error('gdocs_read format must be outline, text, html, pages, or audit.');
+      const fmt = String(a.format || (a.claims ? 'verify' : a.page != null ? 'pages' : 'outline')).toLowerCase();
+      if (!['outline', 'text', 'html', 'pages', 'audit', 'verify'].includes(fmt)) throw new Error('gdocs_read format must be outline, text, html, pages, audit, or verify.');
+      if (fmt === 'verify') {
+        if (!Array.isArray(a.claims) || !a.claims.length) {
+          throw new Error('gdocs_read format:"verify" requires a non-empty claims array (e.g. [{text:"Bold", bold:true}, "Blue:#1155cc", "Merged:r4c1-c2", "TOClinks:3", "Suggestions:3"]).');
+        }
+        const st = await saved(api, id);
+        const h = await exportDoc(api, id, 'html');
+        if (!h?.body || typeof DOMParser === 'undefined') throw new Error(`Could not export the document for verification (${h?.err || 'unavailable'}).`);
+        const needsCheck = a.claims.some((c) => (typeof c === 'object' && c?.checked != null) || (typeof c === 'string' && /\b(?:un)?checked\b/i.test(c)));
+        let checks = null;
+        if (needsCheck && /<ul[\s>]/i.test(h.body)) {
+          const m = await exportDoc(api, id, 'md').catch(() => null);
+          if (m?.body && !/^\s*</.test(m.body)) checks = markdownChecks(m.body);
+        }
+        const needsPdf = a.claims.some((c) => (typeof c === 'object' && c?.page_numbers != null) || (typeof c === 'string' && /^page\s*numbers?:/i.test(c.trim())));
+        let pdfReport = '';
+        if (needsPdf) {
+          try {
+            const { pages, total } = await readPdfPages(api, id);
+            pdfReport = pageReport(pages, docOutline(h.body), { page: 0, total, max: 4000 });
+          } catch {}
+        }
+        const res = verifyDocClaims(h.body, a.claims, st || {}, { checks, pdfReport });
+        return { text: res.text, label: `Verified ${res.passed}/${res.results.length} claims` };
+      }
       if (fmt === 'audit') {
         const maxC = a.max_chars != null ? Math.max(200, Math.min(+a.max_chars, 100000)) : 28000;
         const off = Math.max(0, Math.floor(+a.offset || 0));
@@ -2677,6 +3340,7 @@ async function run(name, a, api) {
       markEdited(api);
       const count = (re) => (html?.match(re) || []).length;
       const imgCount = count(/<img\s/gi);
+      const blockCount = html != null ? count(/<(?:p|h[1-6]|li|tr|hr|blockquote|pre)\b/gi) : 0;
       let warn = dropped.length ? ` Left out ${dropped.length} image${dropped.length === 1 ? '' : 's'} whose URL did not load (${lost}): nothing was pasted in ${dropped.length === 1 ? 'its' : 'their'} place. Add ${dropped.length === 1 ? 'it' : 'them'} with another gdocs_write (before/after a text match) and a working public image URL.` : '';
       if (imgCount) {
         await sleep(450);
@@ -2708,13 +3372,29 @@ async function run(name, a, api) {
           } catch {}
         }
       }
+      // On multi-block HTML pastes, do a quick best-effort duplicate check so a split empty
+      // paragraph or repeated title (e.g. duplicate ¶1/¶2) is flagged immediately.
+      if (html != null && blockCount >= 2 && typeof DOMParser !== 'undefined') {
+        try {
+          await saved(api, id, 15);
+          const ex = await exportDoc(api, id, 'html', 1);
+          if (ex?.body) {
+            const dups = findDuplicateParagraphs(ex.body);
+            if (dups.length) {
+              const desc = dups.slice(0, 3).map((d) => `¶${d.first.pn} (${d.first.kind}) and ¶${d.second.pn} (${d.second.kind}) both read "${clip(d.first.text, 50)}"`).join('; ');
+              warn += ` Warning: duplicate consecutive paragraph detected after paste (${desc}) — remove the extra copy before formatting.`;
+            }
+          }
+        } catch {}
+      }
       const parts = [count(/<h[1-6][\s>]/gi) && `${count(/<h[1-6][\s>]/gi)} headings`, count(/<table[\s>]/gi) && `${count(/<table[\s>]/gi)} tables`,
         imgCount && `${imgCount} images`, chunks.length > 1 && `${chunks.length - 1} page breaks`].filter(Boolean);
       const via = /clipboard/.test(last) ? ' via clipboard' : '';
       const verb = html != null ? 'Pasted' : 'Typed';
       const caretFont = html != null ? await api.page(id, pageToolbar, ['Font']).catch(() => null) : null;
       const fontNote = caretFont ? ` (font at caret: ${caretFont})` : '';
-      return attachExpect({ text: `${verb} ${where}${parts.length ? ': ' + parts.join(', ') : ''}${via}${fontNote}.${warn}`, label: `Wrote ${where}` });
+      const blockNote = html != null && blockCount >= 2 && !dropped.length ? ` (${blockCount} blocks)` : '';
+      return attachExpect({ text: `${verb} ${where}${parts.length ? ': ' + parts.join(', ') : ''}${via}${fontNote}.${warn}${blockNote}`, label: `Wrote ${where}` });
     }
 
     case 'gdocs_select': {
@@ -2800,7 +3480,7 @@ async function run(name, a, api) {
         for (let i = 0; i < a.edits.length; i++) {
           if (skipSet.has(i)) continue;
           const planned = plan?.items?.[i];
-          const editArgs = planned?.auto && planned?.place
+          const editArgs = planned?.auto && planned?.place && !planned?.edgeHits
             ? { ...a.edits[i], occurrence: planned.place.n, tab_id: id }
             : { ...a.edits[i], tab_id: id };
           try {
@@ -2829,7 +3509,8 @@ async function run(name, a, api) {
         throw new Error('Refused whole-document gdocs_format: the whole document is selected (from Meta+a/Control+a), which would overwrite mixed fonts, sizes, and styles across every paragraph. Target specific matches with gdocs_format(text:"…") or edits:[...], use clear_formatting:true on a match, or pass whole_document:true if you genuinely want to overwrite every run in the entire document. Nothing was changed.');
       }
       const done = [];
-      if (a.text) done.push(`selected “${clip(a.text, 30)}” (${await select(api, id, a.text, a.occurrence, 'select', { strict: true, where: a.in, disambiguate: (places) => autoDisambiguate(places, a) })})`);
+      const paraOps = [a.style && `style="${a.style}"`, a.list && `list="${a.list}"`].filter(Boolean);
+      if (a.text) done.push(`selected “${clip(a.text, 30)}” (${await select(api, id, a.text, a.occurrence, 'select', { strict: true, where: a.in, disambiguate: (places) => autoDisambiguate(places, a), paragraphOp: paraOps.join(', '), confirmParagraph: !!a.confirm_paragraph })})`);
       else {
         if (api.agent?.gdocsSelectAllTab === id) api.agent.gdocsSelectAllTab = null;
         await focusDoc(api, id);
@@ -3154,6 +3835,13 @@ async function run(name, a, api) {
       const action = a.action || (a.cells ? 'set' : '');
       const cells = Array.isArray(a.cells) ? a.cells : [];
       let lastHtml = '';
+      const cellAt = (grid, r, c) => {
+        const rr = grid?.[r - 1] || [];
+        const vIdx = rr.findIndex((x) => x.vcol === c);
+        if (vIdx >= 0) return { cell: rr[vIdx], idx: vIdx };
+        if (rr.every((x) => x.vcol == null) && rr[c - 1]) return { cell: rr[c - 1], idx: c - 1 };
+        return { cell: null, idx: -1 };
+      };
       const exported = async () => {
         const r = await exportDoc(api, id, 'html');
         if (!r?.body) throw new Error(`Could not export the document (${r?.err || 'no response'}).`);
@@ -3167,38 +3855,74 @@ async function run(name, a, api) {
         if (route.tabs) await api.keys(id, `${route.tabs > 0 ? 'Tab' : 'Shift+Tab'}${Math.abs(route.tabs) > 1 ? `*${Math.abs(route.tabs)}` : ''}`);
         return route;
       };
-      const wait = 400 - (Date.now() - lastEdit);
-      if (wait > 0) await sleep(wait);
-      let model = await exported();
-      if (action === 'set') {
-        if (!cells.length || cells.length > 100) throw new Error('set needs cells: 1–100 [{col, row, text}] entries. Nothing was changed.');
-        // Check every address before typing anything.
-        for (const c of cells) cellRoute(model, t, +c.row, +c.col);
+      // Rewrite 1..N cells on the given table model, including multi-paragraph cells
+      // (such as a newly merged cell combining two cells' paragraphs).
+      const setCellsOnModel = async (curModel, targetCells) => {
+        const canMulti = (m, r, c) => {
+          const { cell } = cellAt(m.tables[t - 1], r, c);
+          if (!cell || cell.nested) return false;
+          const nonEmpty = (cell.paras || []).filter(Boolean);
+          return nonEmpty.length > 1 && nonEmpty.every((p) => p.length <= 120);
+        };
+        for (const c of targetCells) {
+          if (!canMulti(curModel, +c.row, +c.col)) cellRoute(curModel, t, +c.row, +c.col);
+        }
         const done = [];
-        for (const c of cells) {
-          const route = await goTo(model, +c.row, +c.col);
+        for (const c of targetCells) {
+          const r = +c.row, colN = +c.col;
+          const { cell, idx: colIdx } = cellAt(curModel.tables[t - 1], r, colN);
           const lines = String(c.text ?? '').split('\n');
-          if (!lines.join('') && route.select) await api.keys(id, 'Backspace');
+          if (cell && (cell.paras || []).length > 1) {
+            // Delete trailing paragraphs bottom-up inside the cell, then replace paragraph 0.
+            const cellBlocks = curModel.blocks.map((b, i) => ({ ...b, i })).filter((b) => b.table === t && b.r === r - 1 && b.c === colIdx);
+            for (let pi = cellBlocks.length - 1; pi >= 1; pi--) {
+              const b = cellBlocks[pi];
+              if (b.text) {
+                await select(api, id, b.text, occurrenceOf(curModel.blocks, b.text, b.i), 'select', { map: false });
+                await api.keys(id, 'Backspace Backspace');
+              }
+            }
+            const first = cellBlocks.find((b) => b.text);
+            if (first) {
+              await select(api, id, first.text, occurrenceOf(curModel.blocks, first.text, first.i), 'select', { map: false });
+              if (!lines.join('')) await api.keys(id, 'Backspace');
+            }
+          } else {
+            const route = await goTo(curModel, r, colN);
+            if (!lines.join('') && route.select) await api.keys(id, 'Backspace');
+          }
           for (let k = 0; k < lines.length; k++) {
             if (k) await api.keys(id, 'Enter');
             if (lines[k]) await api.insertText(id, lines[k]);
           }
           markEdited(api);
-          // Later cells are found by text, so keep the model in step with the edit.
-          const cell = model.tables[t - 1][+c.row - 1][+c.col - 1];
-          cell.paras = lines.map(norm);
-          model = { tables: model.tables, blocks: model.blocks.filter((b) => !(b.table === t && b.r === +c.row - 1 && b.c === +c.col - 1)) };
-          const after = model.blocks.findIndex((b) => b.table === t && (b.r > +c.row - 1 || (b.r === +c.row - 1 && b.c > +c.col - 1)));
-          model.blocks.splice(after < 0 ? model.blocks.length : after, 0, ...cell.paras.map((text) => ({ text, table: t, r: +c.row - 1, c: +c.col - 1 })));
-          done.push(`r${c.row}c${c.col}`);
+          if (cell) {
+            cell.paras = lines.map(norm);
+            curModel = { tables: curModel.tables, blocks: curModel.blocks.filter((b) => !(b.table === t && b.r === r - 1 && b.c === colIdx)) };
+            const after = curModel.blocks.findIndex((b) => b.table === t && (b.r > r - 1 || (b.r === r - 1 && b.c > colIdx)));
+            curModel.blocks.splice(after < 0 ? curModel.blocks.length : after, 0, ...cell.paras.map((text) => ({ text, table: t, r: r - 1, c: colIdx })));
+          }
+          done.push(`r${r}c${colN}`);
         }
-        // Read it back from a fresh export.
         await sleep(400);
         const check = await exported();
         const grid = check.tables[t - 1] || [];
-        const wrong = cells.filter((c) => norm((grid[+c.row - 1]?.[+c.col - 1]?.paras || []).join(' ')) !== norm(String(c.text ?? '').replace(/\n/g, ' ')))
-          .map((c) => `r${c.row}c${c.col} shows “${clip((grid[+c.row - 1]?.[+c.col - 1]?.paras || []).join(' / '), 60)}”`);
+        const wrong = targetCells.filter((c) => {
+          const got = cellAt(grid, +c.row, +c.col).cell;
+          return norm((got?.paras || []).join(' ')) !== norm(String(c.text ?? '').replace(/\n/g, ' '));
+        }).map((c) => {
+          const got = cellAt(grid, +c.row, +c.col).cell;
+          return `r${c.row}c${c.col} shows “${clip((got?.paras || []).join(' / '), 60)}”`;
+        });
         if (wrong.length) throw new Error(`Typed into ${done.join(', ')} of table ${t}, but the export shows: ${wrong.join('; ')}.`);
+        return { done, check };
+      };
+      const wait = 400 - (Date.now() - lastEdit);
+      if (wait > 0) await sleep(wait);
+      let model = await exported();
+      if (action === 'set') {
+        if (!cells.length || cells.length > 100) throw new Error('set needs cells: 1–100 [{col, row, text}] entries. Nothing was changed.');
+        const { done } = await setCellsOnModel(model, cells);
         return attachExpect({ text: `Set ${cells.length} cell${cells.length === 1 ? '' : 's'} of table ${t} (${done.join(', ')}); checked against the export.`, label: `Edited table ${t}` });
       }
       const row = Math.max(1, Math.round(+a.row || 1)), col = Math.max(1, Math.round(+a.col || 1));
@@ -3241,6 +3965,26 @@ async function run(name, a, api) {
           }
         };
         if (action === 'merge') {
+          const postCells = cells.length ? cells : (a.text != null ? [{ row, col, text: String(a.text) }] : []);
+          const wantCols = c2 - col + 1, wantRows = r2 - row + 1, area = wantRows * wantCols;
+          const existing = cellAt(before, row, col).cell;
+          const alreadyMerged = existing && existing.span === area
+            && (existing.colspan == null || existing.colspan === wantCols)
+            && (existing.rowspan == null || existing.rowspan === wantRows);
+          if (alreadyMerged) {
+            let rewriteNote = '';
+            let finalCell = existing;
+            if (postCells.length) {
+              const { done, check } = await setCellsOnModel(model, postCells);
+              finalCell = cellAt(check.tables[t - 1], row, col).cell || existing;
+              rewriteNote = ` and set ${done.join(', ')}`;
+            }
+            const cellTxt = (finalCell?.paras || []).filter(Boolean).join(' ⏎ ');
+            return attachExpect({
+              text: `Table ${t} r${row}c${col}..r${r2}c${c2} is already merged (colspan ${wantCols}, rowspan ${wantRows})${rewriteNote}; checked in the export. Cell r${row}c${col} text: "${clip(cellTxt, 100)}".`,
+              label: `${cmd} (table ${t}, already merged)`,
+            });
+          }
           let route = await selectRange(row, col, r2, c2);
           let cmdErr = null;
           try { await runTableCmd(); }
@@ -3254,10 +3998,20 @@ async function run(name, a, api) {
           if (cmdErr) throw cmdErr;
           markEdited(api);
           await saved(api, id);
-          let now = (await exported().catch(() => null))?.tables?.[t - 1];
+          let exportErr = '';
+          const readAfter = async () => {
+            try { return await exported(); }
+            catch (e) {
+              exportErr = e.message;
+              await sleep(1000);
+              try { return await exported(); } catch (e2) { exportErr = e2.message; return null; }
+            }
+          };
+          let afterModel = await readAfter();
+          let now = afterModel?.tables?.[t - 1];
           if (now === undefined) {
             return {
-              text: `${cmd} on table ${t} (r${row}c${col}..r${r2}c${c2}); outcome not verified (export unavailable — left in place, gdocs_read to check).`,
+              text: `${cmd} on table ${t} (r${row}c${col}..r${r2}c${c2}); outcome not verified (export unavailable: ${exportErr || 'no response'} — left in place, gdocs_read to check).`,
               label: `${cmd} (table ${t})`,
             };
           }
@@ -3267,7 +4021,8 @@ async function run(name, a, api) {
             await runTableCmd();
             markEdited(api);
             await saved(api, id);
-            now = (await exported().catch(() => null))?.tables?.[t - 1];
+            afterModel = await readAfter();
+            now = afterModel?.tables?.[t - 1];
             bad = now !== undefined ? mergeCheck(before, now, row, col, r2, c2) : '';
           }
           if (bad) {
@@ -3275,10 +4030,23 @@ async function run(name, a, api) {
             if (changed) { await focusDoc(api, id); await api.keys(id, `${M}+z`); }
             throw new Error(`${cmd} on table ${t} r${row}c${col}..r${r2}c${c2} did not merge that range: ${bad}.${changed ? ` Undone (${M}+Z); gdocs_read to check.` : ''} If merge fails on this table again, delete and rewrite it via gdocs_table(action:"delete_table") + gdocs_write with HTML colspan/rowspan.`);
           }
-          return {
-            text: `${cmd} on table ${t} (r${row}c${col}..r${r2}c${c2}); checked in the export.`,
+          let rewriteNote = '';
+          let finalGrid = now;
+          if (postCells.length && afterModel) {
+            const { done, check } = await setCellsOnModel(afterModel, postCells);
+            finalGrid = check.tables[t - 1] || now;
+            rewriteNote = ` and set ${done.join(', ')}`;
+          }
+          const mergedCell = cellAt(finalGrid, row, col).cell;
+          const mergedParas = (mergedCell?.paras || []).filter(Boolean);
+          const mergedTxt = mergedParas.join(' ⏎ ');
+          const multiWarn = !postCells.length && mergedParas.length > 1
+            ? ` (contains ${mergedParas.length} combined paragraphs — pass cells:[{row:${row},col:${col},text:"…"}] or text:"…" to rewrite cleanly)`
+            : '';
+          return attachExpect({
+            text: `${cmd} on table ${t} (r${row}c${col}..r${r2}c${c2})${rewriteNote}; checked in the export. Cell r${row}c${col} text: "${clip(mergedTxt, 100)}"${multiWarn}.`,
             label: `${cmd} (table ${t})`,
-          };
+          });
         }
         cellRoute(model, t, row, col);
         await goTo(model, row, col);
@@ -3433,17 +4201,203 @@ async function run(name, a, api) {
       return { text: `${command}${count > 1 ? ` ×${count}` : ''} at r${row}c${col} of table ${t}: ${size(before)} → ${size(g)}.`, label: `${command} (table ${t})` };
     }
 
+    case 'gdocs_share': {
+      const wantAccess = a.access != null ? String(a.access).trim().toLowerCase() : null;
+      const wantRole = a.role != null ? String(a.role).trim().toLowerCase() : null;
+      if (wantAccess && !['restricted', 'anyone'].includes(wantAccess)) {
+        throw new Error('gdocs_share access must be "restricted" or "anyone". Nothing was changed.');
+      }
+      if (wantRole && !['viewer', 'commenter', 'editor'].includes(wantRole)) {
+        throw new Error('gdocs_share role must be "viewer", "commenter", or "editor". Nothing was changed.');
+      }
+      if (wantAccess === 'restricted' && wantRole) {
+        throw new Error('gdocs_share role only applies when access is "anyone" (not "restricted"). Nothing was changed.');
+      }
+      const targetAccess = wantAccess || (wantRole ? 'anyone' : null);
+      const readOnly = !targetAccess && !wantRole;
+      const readShare = async () => {
+        const snap = await api.exec('read_page', { mode: 'interactive', viewport_only: true, max_chars: 12000, tab_id: id });
+        return parseShareSnapshot(snap?.text || '');
+      };
+      const waitShare = async (pred, ms = 4000) => {
+        const end = performance.now() + ms;
+        let last = null;
+        for (;;) {
+          last = await readShare().catch(() => null);
+          if (last && pred(last)) return last;
+          if (performance.now() >= end) return last;
+          await sleep(180);
+        }
+      };
+      await closeMenus(api, id);
+      const shareBtn = await api.page(id, pageShareButton).catch(() => null);
+      if (shareBtn) {
+        await clickFound(api, id, shareBtn);
+      } else {
+        await api.exec('click', { target: 'Share', tab_id: id });
+      }
+      let st = await waitShare((s) => s.open && !s.updating && (s.accessRef || s.doneRef), 4500);
+      if (!st?.open) {
+        throw new Error('The Share dialog did not open. Click the Share button directly and retry.');
+      }
+      const closeDialog = async (cur) => {
+        if (cur?.doneRef) {
+          await api.exec('click', { ref: cur.doneRef, tab_id: id }).catch(() => {});
+        } else {
+          await api.keys(id, 'Escape').catch(() => {});
+        }
+        await sleep(250);
+        await focusDoc(api, id).catch(() => {});
+      };
+      try {
+        if (readOnly) {
+          await closeDialog(st);
+          return {
+            text: `Share settings (verified in Share dialog): General access = ${st.access || 'unknown'}${st.role ? `, role = ${st.role}` : ''}. (Note: the top toolbar Share tooltip can lag behind the dialog.)`,
+            label: `Checked sharing (${st.access || '?'}${st.role ? ', ' + st.role : ''})`,
+          };
+        }
+        const changed = [];
+        const ACCESS_LABEL = { restricted: 'Restricted', anyone: 'Anyone with the link' };
+        const ROLE_LABEL = { viewer: 'Viewer', commenter: 'Commenter', editor: 'Editor' };
+        if (targetAccess && st.access !== targetAccess) {
+          if (!st.accessRef) throw new Error('Could not find the General access control in the Share dialog.');
+          await api.exec('click', { ref: st.accessRef, tab_id: id });
+          await sleep(200);
+          await api.exec('click', { target: ACCESS_LABEL[targetAccess], tab_id: id });
+          st = await waitShare((s) => !s.updating && s.access === targetAccess, 4000);
+          if (!st || st.access !== targetAccess) {
+            throw new Error(`General access in the Share dialog still shows "${st?.access || 'unknown'}" instead of "${targetAccess}".`);
+          }
+          changed.push(`access=${targetAccess}`);
+        }
+        if (wantRole) {
+          if (!st.roleRef) st = await waitShare((s) => !s.updating && !!s.roleRef, 2500) || st;
+          if (st.role !== wantRole) {
+            if (!st.roleRef) throw new Error('Could not find the role dropdown (Viewer/Commenter/Editor) in the Share dialog.');
+            await api.exec('click', { ref: st.roleRef, tab_id: id });
+            await sleep(200);
+            await api.exec('click', { target: ROLE_LABEL[wantRole], tab_id: id });
+            st = await waitShare((s) => !s.updating && s.role === wantRole, 4000);
+            if (!st || st.role !== wantRole) {
+              throw new Error(`Link role in the Share dialog still shows "${st?.role || 'unknown'}" instead of "${wantRole}".`);
+            }
+            changed.push(`role=${wantRole}`);
+          }
+        }
+        // Final verification read inside the Share dialog before clicking Done.
+        const finalSt = await readShare().catch(() => st) || st;
+        if (targetAccess && finalSt.access && finalSt.access !== targetAccess) {
+          throw new Error(`Share dialog verification mismatch: General access is "${finalSt.access}" instead of "${targetAccess}".`);
+        }
+        if (wantRole && finalSt.role && finalSt.role !== wantRole) {
+          throw new Error(`Share dialog verification mismatch: link role is "${finalSt.role}" instead of "${wantRole}".`);
+        }
+        await closeDialog(finalSt);
+        const effAccess = finalSt.access || targetAccess;
+        const effRole = effAccess === 'anyone' ? (finalSt.role || wantRole || '') : '';
+        return {
+          text: `${changed.length ? 'Updated' : 'Already matched'} Share settings (verified in Share dialog): General access = ${effAccess}${effRole ? `, role = ${effRole}` : ''}. (Note: the top toolbar Share tooltip may lag behind the dialog.)`,
+          label: `Sharing: ${effAccess}${effRole ? ` (${effRole})` : ''}`,
+        };
+      } catch (e) {
+        await api.keys(id, 'Escape').catch(() => {});
+        await sleep(120);
+        await api.keys(id, 'Escape').catch(() => {});
+        throw e;
+      }
+    }
+
     case 'gdocs_command': {
+      // Atomic Find & Replace mode: open Find and replace, report exact replacement count, and close cleanly.
+      if (a.find != null && a.replace_with != null) {
+        const needle = String(a.find);
+        const repl = String(a.replace_with);
+        if (!needle) throw new Error('gdocs_command find must be non-empty. Nothing was changed.');
+        const replaceAll = a.replace_all !== false;
+        await closeMenus(api, id);
+        await focusDoc(api, id);
+        await api.keys(id, MAC ? 'Meta+Shift+h' : 'Control+h');
+        let dlg = await until(api, id, pageFindReplaceDialog, (d) => d?.open, 1200);
+        if (!dlg?.open) {
+          try {
+            await api.exec('menu', { path: ['Edit', 'Find and replace'], tab_id: id });
+            dlg = await until(api, id, pageFindReplaceDialog, (d) => d?.open, 1200);
+          } catch { await closeMenus(api, id).catch(() => {}); }
+        }
+        if (!dlg?.open || !dlg.find || !dlg.replace) {
+          throw new Error('Could not open the Find and replace dialog. Nothing was changed.');
+        }
+        const closeFR = async () => {
+          const cur = await api.page(id, pageFindReplaceDialog).catch(() => null);
+          if (cur?.open) {
+            if (cur.close) await clickFound(api, id, cur.close);
+            else await api.keys(id, 'Escape');
+            if (!(await until(api, id, pageFindReplaceDialog, (d) => !d?.open, 1200))) {
+              await api.keys(id, 'Escape');
+              await until(api, id, pageFindReplaceDialog, (d) => !d?.open, 800);
+            }
+          }
+          await focusDoc(api, id).catch(() => {});
+        };
+        try {
+          await clickFound(api, id, dlg.find);
+          await api.keys(id, `${M}+a Backspace`);
+          await api.insertText(id, needle);
+          if (a.match_case != null && dlg.matchCase && dlg.matchCase.checked !== !!a.match_case) {
+            await clickFound(api, id, dlg.matchCase);
+            await sleep(80);
+          }
+          // Wait briefly for the match counter ("1 of N") to populate.
+          let foundCount = null;
+          for (let t = 0; t < 20; t++) {
+            await sleep(50);
+            dlg = await api.page(id, pageFindReplaceDialog);
+            if (dlg?.count && (dlg.count.total > 0 || (dlg.count.total === 0 && t >= 5))) { foundCount = dlg.count.total; break; }
+          }
+          if (foundCount === 0) {
+            await closeFR();
+            return { text: `Find and replace: 0 occurrences of “${clip(needle, 40)}” found; nothing was replaced (dialog closed).`, label: 'Find & replace (0 matches)' };
+          }
+          await clickFound(api, id, dlg.replace);
+          await api.keys(id, `${M}+a Backspace`);
+          if (repl) await api.insertText(id, repl);
+          await sleep(100);
+          dlg = await api.page(id, pageFindReplaceDialog);
+          const actionBtn = replaceAll ? dlg?.replaceAll : dlg?.replaceOne;
+          if (!actionBtn || actionBtn.disabled) {
+            await closeFR();
+            return { text: `Find and replace: 0 replaceable occurrences of “${clip(needle, 40)}” (${replaceAll ? 'Replace all' : 'Replace'} was disabled; dialog closed).`, label: 'Find & replace (0 matches)' };
+          }
+          await clickFound(api, id, actionBtn);
+          markEdited(api);
+          await until(api, id, pageFindReplaceDialog, (d) => !d?.open || (d.count && d.count.total !== foundCount), 1200);
+          const afterDlg = await api.page(id, pageFindReplaceDialog).catch(() => null);
+          const remCount = afterDlg?.count?.total ?? 0;
+          const replaced = foundCount != null ? (replaceAll ? Math.max(0, foundCount - remCount) : (remCount < foundCount ? 1 : 0)) : (replaceAll ? 'all' : 1);
+          await closeFR();
+          return {
+            text: `Find and replace: replaced ${replaced} occurrence${replaced === 1 ? '' : 's'} of “${clip(needle, 40)}” with “${clip(repl, 40)}”${remCount > 0 ? ` (${remCount} remaining)` : ''} (dialog closed).`,
+            label: `Replaced ${replaced}× “${clip(needle, 24)}”`,
+          };
+        } catch (e) {
+          await closeFR().catch(() => {});
+          throw e;
+        }
+      }
       // Effect checks for the commands that leave something to check: "Ran option …" came back
       // for a table of contents and a bookmark that were never inserted (1.25.0: ~40 rounds).
       const label = String(a.pick || a.query || '');
       const kind = a.quiet ? '' : commandKind(label, typeof DOMParser !== 'undefined');
-      let before = null, bmBefore = null;
+      let before = null, bmBefore = null, emptyStyledBefore = [];
       if (kind) {
         if (kind === 'bookmark') bmBefore = await api.page(id, pageBookmarkState).catch(() => null);
         await saved(api, id, 25);
         const r = await exportDoc(api, id, 'html', 2).catch(() => null);
         before = r?.body ? commandMeasure(kind, r.body) : null;
+        if (r?.body && (kind === 'toc' || kind === 'hr' || kind === 'break')) {
+          emptyStyledBefore = emptyStyledParagraphs(r.body);
+        }
       }
       const dlgBefore = a.quiet || kind ? '' : await api.page(id, pageDialogText).catch(() => '');
       const ranText = await menuSearchRun(api, id, a);
@@ -3454,6 +4408,7 @@ async function run(name, a, api) {
         const note = dlg && dlg !== dlgBefore ? ` It opened: "${clip(dlg, 160)}".` : ' Not checked: the tool does not verify this command\'s effect, so look before relying on it.';
         return { text: ranText + note, label: `Ran “${clip(label, 40)}”` };
       }
+      let lastAfterHtml = '';
       const verify = async () => {
         if (kind === 'bookmark') {
           const st = await until(api, id, pageBookmarkState, (s) => s && ((s.id && s.id !== bmBefore?.id) || (s.card && !bmBefore?.card)), 2000);
@@ -3467,6 +4422,7 @@ async function run(name, a, api) {
         await saved(api, id, 25);
         const r = await exportDoc(api, id, 'html', 2).catch(() => null);
         if (!r?.body || before == null) return { ok: null };
+        lastAfterHtml = r.body;
         const after = commandMeasure(kind, r.body);
         return { ok: typeof after === 'number' ? after > before : after !== before, after };
       };
@@ -3497,9 +4453,27 @@ async function run(name, a, api) {
           label: 'Inserted bookmark',
         };
       }
+      // Inserting a TOC/HR/page break at the end of a Title/Subtitle/Heading splits the
+      // paragraph and leaves an empty styled paragraph at the caret; normalize it to Normal text.
+      let normNote = '';
+      if ((kind === 'toc' || kind === 'hr' || kind === 'break') && lastAfterHtml) {
+        const emptyAfter = emptyStyledParagraphs(lastAfterHtml);
+        if (emptyAfter.length > emptyStyledBefore.length) {
+          const shownStyle = await api.page(id, pageToolbar, ['Styles']).catch(() => null);
+          const newStyles = emptyAfter.slice(emptyStyledBefore.length);
+          if (shownStyle && !/^normal/i.test(shownStyle) && newStyles.some((ns) => normName(ns) === normName(shownStyle))) {
+            await focusDoc(api, id);
+            await api.keys(id, `${M}+Alt+0`);
+            markEdited(api);
+            normNote = ` (normalized leftover empty ${shownStyle} paragraph to Normal text)`;
+          } else {
+            normNote = ` (note: insert left an empty ${newStyles.join('/')} paragraph)`;
+          }
+        }
+      }
       const dupTocNote = kind === 'toc' && before > 0 ? ` Warning: the document already had ${before} contents entries before this insert — check for a duplicate table of contents.` : '';
       const what = { toc: `the document now has a table of contents (${v.after} entr${v.after === 1 ? 'y' : 'ies'})`, hr: 'one more horizontal line in the export', break: 'one more page break in the export', update: 'the contents changed', change: 'the document changed (what changed is not checked)' }[kind];
-      return { text: `Ran "${label}"${how}: ${what}.${dupTocNote}`, label: `Ran “${clip(label, 40)}”` };
+      return { text: `Ran "${label}"${how}: ${what}${normNote}.${dupTocNote}`, label: `Ran “${clip(label, 40)}”` };
     }
   }
   throw new Error(`Unknown tool ${name}`);
@@ -3549,6 +4523,8 @@ async function menuSearchEnter(api, id, label) {
   await api.keys(id, 'Escape');
   return false;
 }
+// Table commands that Docs' Alt+/ menu search sometimes omits; fall back to Format › Table › <label>.
+const FORMAT_TABLE_RE = /^(?:merge cells|unmerge cells|delete table|delete row|delete column|insert row above|insert row below|insert column left|insert column right|distribute rows|distribute columns|table options)$/i;
 // The menu search: type the query, click the result labelled pick (or query).
 async function menuSearchRun(api, id, a) {
   await closeMenus(api, id);
@@ -3557,17 +4533,27 @@ async function menuSearchRun(api, id, a) {
   await fieldOpened(api, id, 'The menu search');
   await api.insertText(id, String(a.query));
   await sleep(350);
+  const want = String(a.pick || a.query || '').trim();
   let text;
   try {
     // Exact label first: a loose match once ran "Move to previous bookmark" for "Bookmark".
-    const p = await api.cs(id, 'menuFind', { label: a.pick || a.query, roles: ['menuitem', 'menuitemcheckbox', 'menuitemradio', 'option'], strict: true });
+    const p = await api.cs(id, 'menuFind', { label: want, roles: ['menuitem', 'menuitemcheckbox', 'menuitemradio', 'option'], strict: true });
     await clickFound(api, id, p);
     text = `Ran ${p.desc}`;
   } catch (e) {
     // Nothing listed at all (results not rendered as menu items): Enter runs the top one.
     if (a.pick || !/^No visible menu item/.test(e.message) || / Open menu has:/.test(e.message)) {
       await api.keys(id, 'Escape');
-      throw new Error(`${e.message}${a.pick ? '' : ' Give pick = the exact result label.'}`);
+      if (FORMAT_TABLE_RE.test(want)) {
+        try {
+          await api.exec('menu', { path: ['Format', 'Table', want], tab_id: id });
+          return `Ran Format › Table › ${want}`;
+        } catch {}
+      }
+      const tableHint = /\b(?:table|merge|unmerge|row|column|cell)\b/i.test(want)
+        ? ' (Google Docs has no top-level Table menu — try Format › Table › … or gdocs_table.)'
+        : '';
+      throw new Error(`${e.message}${a.pick ? '' : ' Give pick = the exact result label.'}${tableHint}`);
     }
     await api.keys(id, 'Enter');
     text = `Ran the top menu-search result for "${a.query}" (no result was listed to check it against)`;
@@ -3580,14 +4566,14 @@ export default {
   id: 'gdocs',
   title: 'Google Docs',
   match: (url) => DOC_RE.test(url),
-  prompt: `Google Docs tools (gdocs_*) are on. Docs draws text on a canvas: never type it key by key, format it by clicking through menus and toolbars, search document text with find or scroll(find), or read it from screenshots.
-- Order of operations: (1) gdocs_rename + the whole body in ONE gdocs_write; (2) all gdocs_format fix-ups in ONE response; (3) gdocs_image, gdocs_header, comments, suggestions, table of contents, bookmark, equation and other inserts — batching independent calls per response; (4) one gdocs_read, fix only what is actually off; (5) the summary. Don't interleave reading with writing.
+  prompt: `Google Docs tools (gdocs_*) are on. Docs draws text on a canvas (canvas scroll, coordinate drag, and shift-click are blocked; there is no top-level Table menu — table commands live under Format › Table): never type key by key, search with find/scroll(find), or read formatting/counts from screenshots.
+- Order of operations: (1) gdocs_rename + the whole body in ONE gdocs_write; (2) all gdocs_format fix-ups in ONE response; (3) gdocs_image, gdocs_header, comments, suggestions, table of contents, bookmark, equation and other inserts — batching independent calls per response; (4) one gdocs_read (audit or verify), fix only what is off; (5) the summary. Don't interleave reading with writing.
 - Fastest path: put as much styling as possible into the ONE initial gdocs_write (HTML). Inline CSS carries over directly: font-family (any Google font, e.g. Roboto, Merriweather, 'Roboto Mono'), font-size in pt, color, background-color (highlight), <b> <i> <u> <s>, <a href>, <h1>–<h6>, <ul>/<ol>, <hr>, tables (default borders added automatically; use colspan/rowspan for merged cells, <td style="background-color:…"><b> header cells), <img src width height alt>, and <!--pagebreak-->.
-- Fix-ups: gdocs_format on a text match. One call sets style, font, size, color, highlight, bold/italic/underline, list (numbered/bulleted/checklist), checked (checks off a checklist item), align and link together. Title/Subtitle exist only as gdocs_format style; a style resets the paragraph's font, so give style and font in the same call.
+- Fix-ups: gdocs_format on a text match. One call sets style, font, size, color, highlight, bold/italic/underline, list (numbered/bulleted/checklist), checked (checks off a checklist item), align and link together. Title/Subtitle exist only as gdocs_format style; a style resets the paragraph's font, so give style and font in the same call. Paragraph styles/lists refuse substring matches unless confirm_paragraph:true.
 - Put independent fix-ups in ONE response (several gdocs_format calls); they run in order and each re-finds its text. Same for comments (multiple gdocs_comment calls, or comment + reply/resolve in one call) and suggestions (gdocs_mode suggesting + all gdocs_write after/before/replace calls + gdocs_mode editing in ONE response).
 - gdocs tools check their own work and return an error when something didn't take. A result without an error is done: don't screenshot, re-read or redo it.
-- gdocs_read lists page size/margins (check before opening Page setup — Letter, 1-inch, portrait is already the default), fonts/runs per paragraph (and flags heading/font drift), checklists (☐/☑), grouped comment threads, and header/footer. Which page holds what (headings, contents page numbers, page numbers): gdocs_read format "pages", not screenshots; format "audit" combines outline + font checks + pages in one call; gdocs_select page N shows one. The "Document pages" scroll area is the document.
-- Rename: gdocs_rename. Equation: gdocs_equation (e.g. "E=mc^2"). Comments: gdocs_comment posts, replies to (reply + thread) and resolves (resolve + thread) — no clicking on comment cards. To resolve or reply to the comment you are adding, do it in the SAME call (text + comment + resolve). For a later reply/resolve, also pass text = the passage it is on (cards are only drawn near the visible page). @mentions in comment text are picked from the people list automatically.
+- gdocs_read lists page size/margins (Letter, 1in, portrait is the default), fonts/sizes/runs per paragraph (and flags heading/font drift, duplicates, empty styled headings), checklists (☐/☑), grouped comments, suggestion cards, and header/footer. Verify suggestions, comments, fonts and formatting with gdocs_read (format "verify" with claims, or "audit"), not screenshots. Which page holds what: gdocs_read format "pages", not screenshots; gdocs_select page N shows one. The "Document pages" scroll area is the document.
+- Rename: gdocs_rename. Equation: gdocs_equation (e.g. "E=mc^2"). Comments: gdocs_comment posts, replies to (reply + thread) and resolves (resolve + thread) — no clicking on comment cards. To resolve or reply to the comment you add, do it in the SAME call (text + comment + resolve). For a later reply/resolve, also pass text = the passage it is on. @mentions are picked from the people list automatically — put @mentions in a comment you intend to keep open.
 - Inserts happen at the cursor: place it first with gdocs_select (cursor start/end). Text that is in the document more than once needs occurrence (1-based from the top) or in (the kind of paragraph, e.g. "heading"); without one the call is refused and lists the places. Fast exact commands (gdocs_command) and menus (batch predictable follow-up steps in one response):
   Header / footer / page numbers: ONE gdocs_header call (header:"…", footer:"…", page_numbers:"footer"), checked in the export; no menus or clicks.
   Table of contents: insert AFTER page breaks so page numbers are right (gdocs_select cursor end on subtitle/title, then gdocs_command query:"Table of contents" pick:"Insert table of contents with page numbers"). It repeats every heading: target the real one with in:"heading".
@@ -3595,12 +4581,12 @@ export default {
   Horizontal line: <hr> in the gdocs_write HTML. Later: gdocs_select cursor start on the paragraph or heading it goes above + gdocs_command "Insert horizontal line" (in a list it leaves an empty bullet).
   Named version: gdocs_rename(version_name:"…") (names the current version directly and checks that it saved).
   Page setup: gdocs_page_setup (orientation, paper_size, margins; skip if gdocs_read already matches). Batch edits: gdocs_write edits (1–200) and gdocs_format edits (1–50).
-  Image: put <img src width alt> in gdocs_write (width in px, 96px = 1in; height is worked out from the image) with a caption paragraph right after it. The result says whether the size took. For wrapping (or a size that didn't take): ONE gdocs_image call, before = the caption's first words, width (inches), wrap ("wrap"). It selects the image itself, no screenshots or clicks. The HTML alt carries over; to change it later, gdocs_image alt.
-  Sharing: Share button › "Restricted change general access" › "Anyone with the link", then role › "Commenter" + Done.
-  Suggestions: gdocs_read's paragraphs leave out pending ones; its suggestion cards show them.
-  Existing tables: gdocs_table (table number from gdocs_read; set up to 100 cells, format cell/row/column/table + background, insert/delete rows or columns with count, merge/unmerge cells), not select-and-type per cell.
-  Table narrower than the page (gdocs_read prints each table's width): Distribute columns does not widen it. Delete it (gdocs_table delete_table) and write it again with gdocs_write: pasted tables are full width with header styles kept. Comments on a deleted table are lost, so add them after.
-- Shortcuts: page break ${M}+Enter, check off checklist item ${M}+Alt+Enter (or gdocs_format checked:true), undo ${M}+z, find and replace ${M}+Shift+h (type Find + type Replace with + click "Replace all" + click Close in one response).`,
+  Image: put <img src width alt> in gdocs_write (width in px, 96px = 1in; height is worked out from the image) with a caption paragraph right after it. The result says whether the size took. For wrapping (or a size that didn't take): ONE gdocs_image call, before = the caption's first words, width (inches), wrap ("wrap"). The HTML alt carries over; to change it later, gdocs_image alt.
+  Sharing: gdocs_share(access:"anyone", role:"commenter") — sets General access + role and verifies the actual role in the Share dialog (ignore the lagging toolbar tooltip).
+  Find and replace: gdocs_command(find:"…", replace_with:"…") — replaces all, reports the replacement count, and closes the dialog.
+  Existing tables: gdocs_table (table number from gdocs_read; set up to 100 cells, format cell/row/column/table + background, insert/delete rows or columns with count, merge/unmerge cells with optional text/cells rewrite in the same call), not select-and-type per cell.
+  Table narrower than the page (gdocs_read prints each table's width): delete it (gdocs_table delete_table) and rewrite with gdocs_write (pasted tables are full width). Add comments after.
+- Shortcuts: page break ${M}+Enter, check off checklist item ${M}+Alt+Enter (or gdocs_format checked:true), undo ${M}+z.`,
   // Read automatically before the run ends, so the final answer is checked against the document.
   finalCheck: 'gdocs_read',
   icon(name, a) {
@@ -3631,11 +4617,16 @@ export default {
       case 'gdocs_image': return 'image';
       case 'gdocs_table': return 'table';
       case 'gdocs_page_setup': return 'sliders';
+      case 'gdocs_share': return 'globe';
     }
   },
   tools: [
-    fn('gdocs_read', 'Structured state of the open Google Doc (from its export): outline (default), audit (outline + font/heading checks + PDF pages/TOC/page numbers in one call), text, html, or pages (PDF export — headings per page, contents page numbers checked, header/footer and page numbers; with page, that page\'s text).', {
-      format: { type: 'string', enum: ['outline', 'text', 'html', 'pages', 'audit'], description: 'Default outline' },
+    fn('gdocs_read', 'Structured state of the open Google Doc (from its export): outline (default), audit (outline + font/heading checks + PDF pages/TOC/page numbers in one call), verify (check a claims list of formatting/table/TOC/comment/suggestion assertions and return pass/fail per claim — no screenshots needed), text, html, or pages (PDF export — headings per page, contents page numbers checked, header/footer and page numbers; with page, that page\'s text).', {
+      claims: {
+        type: 'array', minItems: 1, maxItems: 50,
+        description: 'For format:"verify": list of claims, either objects ({text, style, font, size, bold, italic, underline, strikethrough, color, highlight, link, align, checked, in, absent, merged, table, row, col, background, toc_links, suggestions, comments, header, footer, page_numbers, images, bookmarks, page_breaks}) or shorthands like "Bold: bold", "Blue:#1155cc", "Merged:r4c1-c2", "TOClinks:3", "Suggestions:3".',
+      },
+      format: { type: 'string', enum: ['outline', 'text', 'html', 'pages', 'audit', 'verify'], description: 'Default outline (or verify when claims is given)' },
       full: { type: 'boolean', description: 'Full paragraph text in outline (default clipped)' },
       max_chars: { type: 'integer', minimum: 200, maximum: 100000 },
       offset: { type: 'integer', minimum: 0 },
@@ -3656,7 +4647,7 @@ export default {
       expect: expectSchemaFor('gdocs_write'),
       html: { type: 'string' }, in: where, markdown: { type: 'string' }, occurrence, replace: { type: 'string' }, text: { type: 'string', description: 'Plain text' },
     }),
-    fn('gdocs_table', 'Edit an existing table, addressed by its number in gdocs_read ("Table 2") and 1-based row/col: set 1–100 cells (cells:[{col, row, text}]), format cell/row/column/table including background color, merge or unmerge cells (row/col to end_row/end_col), insert/delete rows or columns (with count 1–20), or delete the table.', {
+    fn('gdocs_table', 'Edit an existing table, addressed by its number in gdocs_read ("Table 2") and 1-based row/col: set 1–100 cells (cells:[{col, row, text}]), format cell/row/column/table including background color, merge or unmerge cells (row/col to end_row/end_col; merge is idempotent, returns resulting cell text, and accepts text or cells:[...] in the same call to rewrite the merged content), insert/delete rows or columns (with count 1–20), or delete the table.', {
       action: { type: 'string', enum: ['set', 'format', 'merge', 'unmerge', ...Object.keys(TABLE_COMMANDS)] },
       align: { type: 'string', enum: ['left', 'center', 'right', 'justify'] },
       background: { type: 'string', description: 'Cell background color: hex (#e8f0fe), CSS name, or "none"' },
@@ -3675,6 +4666,7 @@ export default {
       scope: { type: 'string', enum: ['cell', 'row', 'column', 'table'], description: 'Target region for format (default cell)' },
       size: { type: 'number' },
       table: { type: 'integer', description: 'Table number from gdocs_read' },
+      text: { type: 'string', description: 'Optional replacement text for the merged cell when action is "merge"' },
       underline: { type: 'boolean' },
     }, ['table']),
     fn('gdocs_select', 'Select a text match in the Doc (case-insensitive find), or put the cursor at its start/end; cursor "doc_start"/"doc_end" (no text) puts it at the start or end of the whole document. Later key/type/paste calls act there. page (no text): scroll the view to that page; the cursor stays.', {
@@ -3686,6 +4678,7 @@ export default {
       checked: { type: 'boolean', description: 'Check or uncheck a checklist item (toggles via shortcut)' },
       clear_formatting: { type: 'boolean' },
       color: { type: 'string', description: 'Text color: hex (#1155cc) or CSS name' },
+      confirm_paragraph: { type: 'boolean', description: 'Allow style/list formatting when text is only part of a longer paragraph' },
       dry_run: { type: 'boolean', description: 'Validate all match targets without modifying the document' },
       edits: {
         type: 'array', minItems: 1, maxItems: 50,
@@ -3695,7 +4688,7 @@ export default {
           properties: {
             align: { type: 'string', enum: ['left', 'center', 'right', 'justify'] },
             bold: { type: 'boolean' }, checked: { type: 'boolean' }, clear_formatting: { type: 'boolean' },
-            color: { type: 'string' }, font: { type: 'string' }, highlight: { type: 'string' },
+            color: { type: 'string' }, confirm_paragraph: { type: 'boolean' }, font: { type: 'string' }, highlight: { type: 'string' },
             in: where, italic: { type: 'boolean' }, link: { type: 'string' },
             list: { type: 'string', enum: ['numbered', 'bulleted', 'checklist'] },
             occurrence, size: { type: 'number' }, strikethrough: { type: 'boolean' },
@@ -3735,14 +4728,23 @@ export default {
     fn('gdocs_mode', 'Switch to editing, suggesting (edits become suggestions) or viewing mode.', {
       mode: { type: 'string', enum: ['editing', 'suggesting', 'viewing'] },
     }, ['mode']),
-    fn('gdocs_command', 'Run a Docs menu command by name through the menu search, e.g. "Page setup", "Page numbers", "Merge cells", or query:"Bookmark" pick:"Insert bookmark", query:"Table of contents" pick:"Insert table of contents with page numbers". The result labeled exactly like query (or pick) runs; if none is, the error lists the results — then give pick = the exact label. Inserts (bookmark, contents, lines, breaks) are checked; other commands say they are unchecked.', {
-      query: { type: 'string' }, pick: { type: 'string' },
-    }, ['query']),
+    fn('gdocs_share', 'Inspect or update Google Docs General access sharing (Restricted vs Anyone with the link) and link role (viewer, commenter, editor), verifying the actual role inside the Share dialog before clicking Done.', {
+      access: { type: 'string', enum: ['restricted', 'anyone'], description: 'General access: "restricted" or "anyone" (Anyone with the link). Omit both access and role to read current settings.' },
+      role: { type: 'string', enum: ['viewer', 'commenter', 'editor'], description: 'Role when access is "anyone" (implies access:"anyone" if access is omitted)' },
+    }),
+    fn('gdocs_command', 'Run a Docs menu command by name through the menu search (falling back to Format › Table for table commands like "Merge cells"), or run atomic Find and replace with find + replace_with (reports exact replacement count and closes the dialog). Inserts (bookmark, contents, lines, breaks) are checked and normalize leftover empty styled paragraphs.', {
+      find: { type: 'string', description: 'Find and replace mode: text to search for' },
+      match_case: { type: 'boolean', description: 'Find and replace mode: match case' },
+      pick: { type: 'string' },
+      query: { type: 'string', description: 'Menu command query (omit when using find + replace_with)' },
+      replace_all: { type: 'boolean', description: 'Find and replace mode: replace all matches (default true)' },
+      replace_with: { type: 'string', description: 'Find and replace mode: replacement text' },
+    }),
   ],
   preLabel(name, a = {}) {
     const q = (s) => `“${clip(String(s ?? ''), 36)}”`;
     switch (name) {
-      case 'gdocs_read': return a.format === 'audit' ? 'Auditing document' : a.format === 'pages' || a.page != null ? (a.page != null ? `Reading page ${a.page}` : 'Reading the pages') : 'Reading document';
+      case 'gdocs_read': return a.format === 'verify' || a.claims ? 'Verifying document claims' : a.format === 'audit' ? 'Auditing document' : a.format === 'pages' || a.page != null ? (a.page != null ? `Reading page ${a.page}` : 'Reading the pages') : 'Reading document';
       case 'gdocs_write': return a.replace ? `Replacing ${q(a.replace)}` : 'Writing to document';
       case 'gdocs_select': return a.text ? `Selecting ${q(a.text)}` : a.page != null ? `Going to page ${a.page}` : `Cursor to document ${a.cursor === 'doc_end' ? 'end' : 'start'}`;
       case 'gdocs_format': return a.text ? `Formatting ${q(a.text)}` : 'Formatting selection';
@@ -3750,11 +4752,12 @@ export default {
       case 'gdocs_rename': return a.version_name && !a.title ? `Naming version ${q(a.version_name)}` : `Renaming to ${q(a.title || a.version_name)}`;
       case 'gdocs_equation': return `Inserting equation ${q(a.equation)}`;
       case 'gdocs_mode': return `Switching to ${a.mode || ''} mode`;
-      case 'gdocs_command': return `Running ${q(a.pick || a.query)}`;
+      case 'gdocs_command': return a.find != null && a.replace_with != null ? `Find & replace ${q(a.find)}` : `Running ${q(a.pick || a.query)}`;
       case 'gdocs_header': return 'Setting header/footer';
       case 'gdocs_image': return 'Setting image options';
       case 'gdocs_table': return a.action && a.action !== 'set' ? `${TABLE_COMMANDS[a.action] || a.action} (table ${a.table || 1})` : `Editing table ${a.table || 1}`;
       case 'gdocs_page_setup': return 'Setting page setup';
+      case 'gdocs_share': return a.access || a.role ? `Sharing (${a.role || a.access})` : 'Checking sharing settings';
     }
     return name;
   },
