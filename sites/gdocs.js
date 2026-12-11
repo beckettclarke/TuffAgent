@@ -9,8 +9,9 @@ import { openPdf } from '../pdftext.js';
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);
 const M = MAC ? 'Meta' : 'Control';
 const DOC_RE = /^https:\/\/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/[\w-]+/;
-// Replaced by the panel's sleep on each call, which ends at once when the run is stopped.
+// The panel's sleep ends at once when a run stops; tests can supply a virtual clock.
 let sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let now = () => performance.now();
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
 const fn = (name, description, properties = {}, required = []) => ({
   type: 'function', function: { name, description, parameters: { type: 'object', properties, required } },
@@ -2113,11 +2114,11 @@ const anchorOf = (tab, thread) => {
 let edited = false;
 let finding = false;
 async function until(api, id, func, want, ms = 1500, args = []) {
-  const end = performance.now() + ms;
+  const end = now() + ms;
   for (;;) {
     const v = await api.page(id, func, args);
     if (want(v)) return v;
-    if (performance.now() > end) return null;
+    if (now() > end) return null;
     await sleep(40);
   }
 }
@@ -2265,7 +2266,7 @@ async function fieldOpened(api, id, what) {
     : `${what} did not open — press Escape to close any open popup/menu, or reload the tab (navigate url:"reload") if Docs' UI is wedged.`);
 }
 async function findBarReady(api, id, ms = 1200) {
-  const end = performance.now() + ms;
+  const end = now() + ms;
   let lastBar = null;
   for (;;) {
     const f = await api.page(id, pageFocus);
@@ -2274,7 +2275,7 @@ async function findBarReady(api, id, ms = 1200) {
       if (bar == null || bar.visible) return { ok: true, inDialog: !!bar?.inDialog, hiddenBar: false };
       lastBar = bar;
     }
-    if (performance.now() > end) {
+    if (now() > end) {
       const bar = lastBar || await api.page(id, pageFindBarState).catch(() => null);
       return { ok: false, inDialog: false, hiddenBar: !!bar?.hiddenBar };
     }
@@ -2508,11 +2509,11 @@ async function clickFound(api, id, p) {
 }
 // A visible control by label (menuFind scoring), polling while it renders. null if absent.
 async function findLabel(api, id, label, roles, { wait = 0, exact = false, offscreen = false } = {}) {
-  const end = performance.now() + wait;
+  const end = now() + wait;
   for (;;) {
     const p = await api.cs(id, 'menuFind', { label, roles, offscreen }).catch(() => null);
     if (p && (!exact || p.exact)) return p;
-    if (performance.now() >= end) return null;
+    if (now() >= end) return null;
     await sleep(60);
   }
 }
@@ -4220,12 +4221,12 @@ async function run(name, a, api) {
         return parseShareSnapshot(snap?.text || '');
       };
       const waitShare = async (pred, ms = 4000) => {
-        const end = performance.now() + ms;
+        const end = now() + ms;
         let last = null;
         for (;;) {
           last = await readShare().catch(() => null);
           if (last && pred(last)) return last;
-          if (performance.now() >= end) return last;
+          if (now() >= end) return last;
           await sleep(180);
         }
       };
@@ -4765,6 +4766,7 @@ export default {
   // Every failure says what it left: nothing changed, or possibly a partial edit.
   async exec(name, a, api) {
     if (api.sleep) sleep = api.sleep;
+    if (api.now) now = api.now;
     const prev = api.agent.trusted;
     api.agent.trusted = true;
     edited = false;

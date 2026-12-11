@@ -80,68 +80,87 @@ async function withPage(fn) {
   }
 }
 const clickWith = (during) => withPage((click) => click(during));
+const settleWithTimers = async (p, t) => {
+  let done = false;
+  p.then(() => { done = true; }, () => { done = true; });
+  for (let i = 0; i < 2000 && !done; i++) {
+    await new Promise(setImmediate);
+    t.mock.timers.tick(10);
+  }
+  if (!done) throw new Error('operation did not settle within 20s of virtual time');
+  return p;
+};
+const mockTime = (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 0 });
+  t.mock.method(performance, 'now', () => Date.now());
+};
 const send = (fire, id, url, type = 'Fetch') => fire('Network.requestWillBeSent', { requestId: id, type, request: { url } });
 
-test('click: a save whose answer the page never reads does not hold the click to the 3 s cap', async () => {
-  const { ms } = await clickWith((fire) => {
+test('click: a save whose answer the page never reads does not hold the click to the 3 s cap', async (t) => {
+  mockTime(t);
+  const { ms } = await settleWithTimers(clickWith((fire) => {
     send(fire, 'r1', 'https://app.test/api/save?id=7');
     setTimeout(() => {
       fire('Network.responseReceived', { requestId: 'r1', response: { mimeType: 'application/json', headers: { 'Content-Length': '11' } } });
       fire('Network.dataReceived', { requestId: 'r1', dataLength: 11 });
       // No Network.loadingFinished: the page only looked at the status.
     }, 60);
-  });
+  }), t);
   assert.ok(ms < 1500, `the click took ${Math.round(ms)} ms`);
 });
 
-test('click: a stream the click starts is waited for until it starts, not until it ends', async () => {
-  const { ms } = await clickWith((fire) => {
+test('click: a stream the click starts is waited for until it starts, not until it ends', async (t) => {
+  mockTime(t);
+  const { ms } = await settleWithTimers(clickWith((fire) => {
     send(fire, 'r2', 'https://app.test/api/chat');
     setTimeout(() => fire('Network.responseReceived', { requestId: 'r2', response: { mimeType: 'text/event-stream', headers: {} } }), 120);
     const tick = setInterval(() => fire('Network.dataReceived', { requestId: 'r2', dataLength: 20 }), 30);
     setTimeout(() => clearInterval(tick), 4000);
-  });
+  }), t);
   assert.ok(ms >= 100 && ms < 1500, `the click took ${Math.round(ms)} ms`);
 });
 
-test('click: a request that has not answered is still waited for, and one that keeps arriving until it ends', async () => {
-  const slow = await clickWith((fire) => {
+test('click: a request that has not answered is still waited for, and one that keeps arriving until it ends', async (t) => {
+  mockTime(t);
+  const slow = await settleWithTimers(clickWith((fire) => {
     send(fire, 'r3', 'https://app.test/api/search', 'XHR');
     setTimeout(() => {
       fire('Network.responseReceived', { requestId: 'r3', response: { mimeType: 'application/json', headers: { 'content-length': '900' } } });
       fire('Network.dataReceived', { requestId: 'r3', dataLength: 900 });
       fire('Network.loadingFinished', { requestId: 'r3' });
     }, 700);
-  });
+  }), t);
   assert.ok(slow.ms >= 690, `returned after ${Math.round(slow.ms)} ms, before the search answered`);
-  const body = await clickWith((fire) => {
+  const body = await settleWithTimers(clickWith((fire) => {
     send(fire, 'r4', 'https://app.test/api/report');
     setTimeout(() => fire('Network.responseReceived', { requestId: 'r4', response: { mimeType: 'application/json', headers: {} } }), 40);
     // A chunked body that keeps coming for 900 ms.
     let n = 0;
     const tick = setInterval(() => { fire('Network.dataReceived', { requestId: 'r4', dataLength: 500 }); if (++n === 9) { clearInterval(tick); fire('Network.loadingFinished', { requestId: 'r4' }); } }, 100);
-  });
+  }), t);
   assert.ok(body.ms >= 880, `returned after ${Math.round(body.ms)} ms, while the body was still arriving`);
 });
 
-test('click: an endpoint whose last answer outlived the cap (a long-poll) is not waited for when it is asked again', async () => {
+test('click: an endpoint whose last answer outlived the cap (a long-poll) is not waited for when it is asked again', async (t) => {
+  mockTime(t);
   const ms = await withPage(async (click) => {
-    await click(null);
+    await settleWithTimers(click(null), t);
     // A long-poll starts while nothing is acting, and answers 3.2 s later…
     send(fire, 'poll-1', 'https://app.test/api/poll?since=1');
-    await new Promise((r) => setTimeout(r, 3200));
+    await settleWithTimers(new Promise((r) => setTimeout(r, 3200)), t);
     // …as a click lands; the page asks again at once.
-    return (await click((f) => { f('Network.loadingFinished', { requestId: 'poll-1' }); send(f, 'poll-2', 'https://app.test/api/poll?since=2'); })).ms;
+    return (await settleWithTimers(click((f) => { f('Network.loadingFinished', { requestId: 'poll-1' }); send(f, 'poll-2', 'https://app.test/api/poll?since=2'); }), t)).ms;
   });
   assert.ok(ms < 1500, `the click waited ${Math.round(ms)} ms on the long-poll`);
 });
 
 // ── Trace ──
-test('trace: off by default, and when on it lists the page calls, DevTools commands and waits', async () => {
-  const plain = await clickWith(() => {});
+test('trace: off by default, and when on it lists the page calls, DevTools commands and waits', async (t) => {
+  mockTime(t);
+  const plain = await settleWithTimers(clickWith(() => {}), t);
   assert.equal(plain.r.metrics?.trace, undefined);
   agent.trace = true;
-  const traced = await clickWith(() => {});
+  const traced = await settleWithTimers(clickWith(() => {}), t);
   assert.match(traced.r.metrics.trace, /cs point \d+ · cdp mouseMoved \d+ · cdp mousePressed \d+ · cdp mouseReleased \d+ · cs quiet \d+ · cs changeReport \d+/);
   assert.match(traced.r.metrics.trace, /rest \d+$/);
 });

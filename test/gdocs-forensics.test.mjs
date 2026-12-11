@@ -3,6 +3,7 @@
 // are in test/gdocs-forensics.html; this file covers what runs without one.
 // Run with: node --test test/gdocs-forensics.test.mjs (test/unit.mjs runs it too).
 import './stub-chrome.mjs';
+import { virtualClock } from './virtual-clock.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -40,7 +41,7 @@ function harness({ total = 1, start = 1, stuck = false, findOpensOn = 1, handler
     paste: async (id, p) => { pastes.push(p); return 'Pasted'; },
     mdToHtml: (m) => m,
     exec: async () => ({ text: '' }),
-    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 3))),
+    ...virtualClock(),
   };
   return { api, keys, texts, pastes };
 }
@@ -133,7 +134,8 @@ test('gdocs_write: the body goes in without the dead image, and the result says 
   assert.equal(h.pastes.length, 1);
   assert.doesNotMatch(h.pastes[0].html, /<img/);
   assert.match(h.pastes[0].html, /<h1>Section Three<\/h1><p><\/p><p>Figure 1: caption<\/p>/);
-  assert.match(r.text, /Pasted at the cursor: 1 headings\. Left out 1 image whose URL did not load \(https:\/\/bad\.test\/a\.jpg → HTTP 400\): nothing was pasted in its place\. Add it with another gdocs_write/);
+  assert.match(r.text, /^Pasted at the cursor: .*1 headings\./);
+  assert.match(r.text, /Left out 1 image whose URL did not load \(https:\/\/bad\.test\/a\.jpg → HTTP 400\): nothing was pasted in its place\. Add it with another gdocs_write/);
   assert.doesNotMatch(r.text, /1 images|gdocs_image width/);
   // Only the image: nothing to paste, and the document is not touched.
   const only = harness();

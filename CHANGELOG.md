@@ -2,6 +2,12 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.31.1 (2026-12-11)
+
+### Added / Changed / Fixed
+- Unit tests use virtual clocks for Docs polling, browser timeouts, network settling, and consult retry backoff; standalone files run four at a time and slow cases print durations. Full suite: 87–97s → 9.2s, all passing.
+- The Docs dead-image regression test accepts the new pasted-block count while retaining its body, image-removal, and recovery-message checks. No change to agent behaviour.
+
 ## 1.31.0 (2026-12-11)
 
 Fixes and harness upgrades from the fifth Google Docs run postmortem (1.30.0). No live model runs were made.

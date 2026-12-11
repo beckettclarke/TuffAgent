@@ -4,6 +4,7 @@
 // The parts that need a DOMParser are in test/gdocs-forensics-checks.js.
 // Run with: node --test test/gdocs-gaps.test.mjs (test/unit.mjs runs it too).
 import './stub-chrome.mjs';
+import { virtualClock } from './virtual-clock.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pagesPdf } from './pdf/make.mjs';
@@ -135,7 +136,7 @@ function harness({ total = 1, handlers = {}, cs = {} } = {}) {
     mouseEv: async () => {},
     insertText: async (id, t) => { texts.push(t); if (focus === 'field') cur = total ? 1 : 0; },
     exec: async () => ({ text: '' }),
-    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 3))),
+    ...virtualClock(),
   };
   return { api, keys, texts, clicks, setFocus: (f) => { focus = f; } };
 }

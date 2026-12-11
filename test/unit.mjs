@@ -1,6 +1,7 @@
 // Unit tests for the panel-side modules that don't need a browser:
 // node test/unit.mjs
 import assert from 'node:assert/strict';
+import { virtualClock } from './virtual-clock.mjs';
 
 // Just enough of the extension APIs for tools.js to load.
 const listeners = {};
@@ -21,8 +22,15 @@ const { ViewRegistry, sameView, reasoningEffort, escalateReasoning, summarizeRun
 
 let failed = 0;
 const test = async (name, fn) => {
-  try { await fn(); console.log('ok  ', name); }
-  catch (e) { failed++; console.log('FAIL', name, '\n     ', e.message); }
+  const t0 = performance.now();
+  try {
+    await fn();
+    const ms = performance.now() - t0;
+    console.log('ok  ', name + (ms >= 50 ? ` (${Math.round(ms)}ms)` : ''));
+  } catch (e) {
+    failed++;
+    console.log('FAIL', `${name} (${Math.round(performance.now() - t0)}ms)`, '\n     ', e.message);
+  }
 };
 
 // ── Tool arguments ──
@@ -2126,7 +2134,7 @@ await test('providers: model lists read each protocol and skip non-chat models',
 const consultCfg = (over = {}) => ({
   name: 'Sonnet 5.5', model: 'claude-sonnet-5-5', backend: backendOf('anthropic', { keys: { anthropic: 'k' } }), vision: true, effort: 'medium', maxCalls: 2,
   price: { in: 2e-6, out: 1e-5 }, lastImage: () => 'data:image/jpeg;base64,TEFTVA==', stats: { calls: 0, cost: 0, tokens: 0, ms: 0 },
-  complete: async () => ({ msg: { role: 'assistant', content: '1. B\n2. 42' }, usage: { prompt_tokens: 1000, completion_tokens: 200, total_tokens: 1200 }, finish: 'stop' }), ...over,
+  complete: async () => ({ msg: { role: 'assistant', content: '1. B\n2. 42' }, usage: { prompt_tokens: 1000, completion_tokens: 200, total_tokens: 1200 }, finish: 'stop' }), pause: async () => {}, ...over,
 });
 await test('consult: the tool lists screenshots only when the expert can see, and names the expert', () => {
   const sighted = consultTool({ name: 'Sonnet 5.5', vision: true, max: 4 }).function;
@@ -2223,9 +2231,11 @@ await test('consult: Auto takes the agent\'s effort, a user setting is a floor, 
 });
 await test('consult: retriable provider errors are retried, a stop is not', async () => {
   let n = 0;
-  const flaky = consultCfg({ complete: async () => { if (n++ < 1) throw apiError('503 · busy', { status: 503 }); return { msg: { role: 'assistant', content: 'ok' }, usage: { prompt_tokens: 1, completion_tokens: 1 }, finish: 'stop' }; } });
+  const pauses = [];
+  const flaky = consultCfg({ pause: async (ms) => { pauses.push(ms); }, complete: async () => { if (n++ < 1) throw apiError('503 · busy', { status: 503 }); return { msg: { role: 'assistant', content: 'ok' }, usage: { prompt_tokens: 1, completion_tokens: 1 }, finish: 'stop' }; } });
   assert.match((await runConsult({ question: 'q' }, { cfg: flaky })).text, /ok/);
   assert.equal(n, 2);
+  assert.deepEqual(pauses, [1000]);
   const ctl = new AbortController(); ctl.abort();
   const stopped = consultCfg({ complete: async () => { throw new DOMException('Aborted', 'AbortError'); } });
   await assert.rejects(runConsult({ question: 'q' }, { cfg: stopped, signal: ctl.signal }), (e) => e.name === 'AbortError');
@@ -2272,6 +2282,7 @@ function gdocsHarness(handlers = {}) {
     paste: async (id, p) => { pastes.push(p); return 'Pasted'; },
     mdToHtml: (m) => m,
     exec: async () => ({ text: '' }),
+    ...virtualClock(),
   };
   return { api, keys, clicks, texts, pastes };
 }
@@ -3630,18 +3641,37 @@ await test('step waits: a Save gets a short watch a ticking clock can\'t hold op
   }
 });
 
-// Every test/*.test.mjs (node:test format) runs too, each in its own process:
-// reasoning.test.mjs was ported with the classifier, and a new area adds its own file.
-// test/stub-chrome.mjs gives such a file the same extension-API stand-in as above.
+// Every test/*.test.mjs (node:test format) runs too, four independent processes at a time.
+// test/stub-chrome.mjs gives each file the same extension-API stand-in as above.
 {
-  const { spawnSync } = await import('node:child_process');
+  const { spawn } = await import('node:child_process');
   const { readdirSync } = await import('node:fs');
   const dir = new URL('./', import.meta.url);
-  for (const file of readdirSync(dir).filter((f) => f.endsWith('.test.mjs')).sort()) {
-    const r = spawnSync(process.execPath, ['--test', new URL(file, dir).pathname], { encoding: 'utf8' });
+  const files = readdirSync(dir).filter((f) => f.endsWith('.test.mjs')).sort();
+  const run = (file) => new Promise((resolve) => {
+    const t0 = performance.now();
+    const child = spawn(process.execPath, ['--test', new URL(file, dir).pathname], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (s) => { stdout += s; });
+    child.stderr.on('data', (s) => { stderr += s; });
+    child.on('error', (e) => { stderr += `${e}\n`; });
+    child.on('close', (status) => resolve({ file, status, stdout, stderr, ms: performance.now() - t0 }));
+  });
+  const results = new Array(files.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, files.length) }, async () => {
+    while (next < files.length) {
+      const i = next++;
+      results[i] = await run(files[i]);
+    }
+  }));
+  for (const r of results) {
     const pass = r.stdout.match(/^ℹ pass (\d+)/m)?.[1], fail = r.stdout.match(/^ℹ fail (\d+)/m)?.[1];
-    if (r.status === 0) console.log('ok  ', `${file}: ${pass} tests`);
-    else { failed++; console.log('FAIL', `${file}: ${fail ?? '?'} failed\n`, (r.stdout + r.stderr).split('\n').filter((l) => /^✖|not ok|Error/.test(l)).slice(0, 30).join('\n')); }
+    const name = `${r.file}: ${pass} tests (${Math.round(r.ms)}ms)`;
+    if (r.status === 0) console.log('ok  ', name);
+    else { failed++; console.log('FAIL', `${r.file}: ${fail ?? '?'} failed (${Math.round(r.ms)}ms)\n`, (r.stdout + r.stderr).split('\n').filter((l) => /^✖|not ok|Error/.test(l)).slice(0, 30).join('\n')); }
   }
 }
 

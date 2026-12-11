@@ -11,6 +11,16 @@ const { ViewRegistry, coordinateView, staleButUnchanged, sameViewExceptLayout } 
 const { systemPrompt, searchUrl, searchEngine, SEARCH_ENGINES } = await import('../prompt.js');
 
 const meta = (over = {}) => ({ url: 'https://docs.test/d/1', documentId: 'doc', layout: 'L1', viewport: { w: 800, h: 600, dpr: 1 }, scroll: { x: 0, y: 0 }, ...over });
+const settleWithTimers = async (p, t) => {
+  let done = false;
+  p.then(() => { done = true; }, () => { done = true; });
+  for (let i = 0; i < 1000 && !done; i++) {
+    await new Promise(setImmediate);
+    t.mock.timers.tick(100);
+  }
+  if (!done) throw new Error('operation did not settle within 100s of virtual time');
+  return p;
+};
 
 test('F4: a STALE_VIEW refusal says whether only the layout fingerprint moved', () => {
   const reg = new ViewRegistry();
@@ -111,7 +121,8 @@ test('F4: a click on a view that is stale only by layout goes ahead when the tar
   }
 });
 
-test('F5: a page call on a tab the browser discarded fails in seconds and says so', async () => {
+test('F5: a page call on a tab the browser discarded fails in seconds and says so', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'], now: 0 });
   const back = restore();
   globalThis.chrome = {
     tabs: { get: async () => ({ id: 1, windowId: 1, active: false, discarded: true, title: 'Doc', url: 'https://docs.test/' }), query: async () => [] },
@@ -122,13 +133,15 @@ test('F5: a page call on a tab the browser discarded fails in seconds and says s
   resetCallGuard?.();
   const t0 = Date.now();
   try {
-    const e = await exec('find', { query: 'Save' }).catch((x) => x);
+    const pending = exec('find', { query: 'Save' }).catch((x) => x);
+    const e = await settleWithTimers(pending, t);
     assert.match(e.message, /the browser has discarded this tab to save memory\. Bring it back first: tab_switch to it, or navigate with url "reload"/);
     assert.ok(Date.now() - t0 < 8000, `took ${Date.now() - t0} ms`);
   } finally { back(); agent.tabId = null; }
 });
 
-test('F5: a system clipboard read the browser never answers fails after CLIPBOARD_TIMEOUT_MS with a way around it', async () => {
+test('F5: a system clipboard read the browser never answers fails after CLIPBOARD_TIMEOUT_MS with a way around it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'], now: 0 });
   const back = restore();
   globalThis.chrome = {
     tabs: { get: async () => ({ id: 1, windowId: 1, active: true, title: 'Doc', url: 'https://docs.test/' }), query: async () => [{ id: 1, active: true }] },
@@ -141,7 +154,8 @@ test('F5: a system clipboard read the browser never answers fails after CLIPBOAR
   resetCallGuard?.();
   const t0 = Date.now();
   try {
-    const e = await exec('clipboard', { action: 'read', system: true }).catch((x) => x);
+    const pending = exec('clipboard', { action: 'read', system: true }).catch((x) => x);
+    const e = await settleWithTimers(pending, t);
     assert.match(e.message, new RegExp(`Reading the system clipboard got no answer from the browser in ${CLIPBOARD_TIMEOUT_MS / 1000} s: clipboard access is blocked`));
     assert.match(e.message, /agent clipboard \(clipboard read without system\)/);
     assert.ok(Date.now() - t0 < CLIPBOARD_TIMEOUT_MS + 4000, `took ${Date.now() - t0} ms`);

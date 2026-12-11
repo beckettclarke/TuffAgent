@@ -190,7 +190,7 @@ async function ask(cfg, messages, effort, signal, onProgress, how = { attempts: 
           throw timedOut();
         }
         if (signal?.aborted || e?.name === 'AbortError' || !e?.retriable || attempt >= 2) throw e;
-        await pause(e.retryAfter > 0 ? Math.min(e.retryAfter * 1000, RETRY_AFTER_MAX) : 1000 * 2 ** attempt, limit.signal);
+        await (cfg.pause || pause)(e.retryAfter > 0 ? Math.min(e.retryAfter * 1000, RETRY_AFTER_MAX) : 1000 * 2 ** attempt, limit.signal);
         if (late && !signal?.aborted) throw timedOut();
         if (signal?.aborted) throw e;
       }
