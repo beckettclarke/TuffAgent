@@ -2612,6 +2612,25 @@ await test('gdocs: Shift+coordinate click on Google Docs canvas is refused befor
   } finally { globalThis.chrome = oldChrome; agent.tabId = oldTab; }
 });
 
+await test('gdocs: scroll on Google Docs canvas/find is refused and redirects to gdocs_select/gdocs_read', async () => {
+  const oldChrome = globalThis.chrome;
+  const oldTab = agent.tabId;
+  let sentMsg = false;
+  globalThis.chrome = {
+    tabs: {
+      get: async () => ({ id: 101, url: 'https://docs.google.com/document/d/abc123/edit' }),
+      sendMessage: async () => { sentMsg = true; return {}; },
+    },
+  };
+  agent.tabId = 101;
+  try {
+    await assert.rejects(exec('scroll', { direction: 'down' }), /UNSUPPORTED_DOCS_SCROLL|gdocs_select/);
+    await assert.rejects(exec('scroll', { find: 'Section Two' }), /UNSUPPORTED_DOCS_SCROLL|gdocs_select/);
+    await assert.rejects(exec('scroll', { target: 'Document pages', direction: 'down' }), /UNSUPPORTED_DOCS_SCROLL|gdocs_select/);
+    assert.equal(sentMsg, false, 'no scroll message dispatched to Docs tab');
+  } finally { globalThis.chrome = oldChrome; agent.tabId = oldTab; }
+});
+
 await test('gdocs_write: plain text is typed in, keeping its leading space and line breaks', async () => {
   const oldChrome = globalThis.chrome;
   globalThis.chrome = { tabs: { get: async () => ({ id: 101, url: 'https://docs.google.com/document/d/abc123/edit' }) } };

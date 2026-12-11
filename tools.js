@@ -3575,6 +3575,16 @@ async function run(name, a, hooks = {}) {
     case 'scroll': {
       validateViewArgs(a);
       const id = await resolveTab(a);
+      const scrollTab = await chrome.tabs.get(id).catch(() => null);
+      const isGdocs = packsForUrl(scrollTab?.url).some((p) => p.id === 'gdocs');
+      if (isGdocs) {
+        if (a.find != null) {
+          throw visualError('UNSUPPORTED_DOCS_SCROLL', 'Google Docs renders text on a canvas, so scroll(find) cannot search document text. Use gdocs_select(text:...) or gdocs_read instead; nothing was scrolled.');
+        }
+        if ((!a.ref && !a.target) || /\bdocument pages\b/i.test(String(a.target || ''))) {
+          throw visualError('UNSUPPORTED_DOCS_SCROLL', 'Do not use scroll on the Google Docs document canvas — use gdocs_select(page: N) (or page:"top"/"bottom") to navigate pages, or gdocs_read(format:"pages") to inspect what is on each page.');
+        }
+      }
       if (agent.trusted && (a.x != null || a.y != null || a.view_id != null)) await ready(id);
       const prepared = await prepareCoordinates(id, a);
       a = prepared.a;
@@ -3583,6 +3593,9 @@ async function run(name, a, hooks = {}) {
       const wheel = (w) => (typeof w === 'object' ? { wheelFallback: true, deferSurface: false } : { wheelFallback: !agent.trusted, deferSurface: agent.trusted });
       let s = await cs(at, 'scroll', { ...a, wheelProbe: true, ...wheel(at), settle_ms: prepared.options.settle_ms });
       if (s == null) throw new Error('Page is navigating; try again.');
+      if (isGdocs && /"Document pages"/i.test(s.text || '')) {
+        throw visualError('UNSUPPORTED_DOCS_SCROLL', 'Scrolling the Google Docs "Document pages" container directly is unreliable. Use gdocs_select(page: N) (or page:"top"/"bottom") to move between pages, or gdocs_read(format:"pages") to inspect pages.');
+      }
       // Text the page itself doesn't have may be in one of its frames.
       if (at === id && a.find != null && s.moved === false && /did not find/.test(s.text || '') && FR.any(id)) {
         for (const f of FR.live(id)) {

@@ -2,6 +2,24 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.27.2 (2026-12-11)
+
+Fixes from the second Google Docs run postmortem (1.27.1). No live model runs were made.
+
+### Agent behaviour
+- **Google Docs toolbar & custom color dialog (`sites/gdocs.js`):**
+  - `clickToolbar` falls back to direct Docs ID / exact `aria-label`/`data-tooltip` lookup (`pageToolbarButton` for `#textColorButton`, `#highlightColorButton`, `#docs-font-family`, `#fontSizeSelect`) and `setColor` includes `menuitem` roles, fixing `"Could not find 'Text color' on screen"` when the button is visible or in overflow.
+  - `setColor` checks `"Add a custom color"` / `"Add custom color"` / `pageCustomColorBtn` before `"Custom"`, removes `exact: true` on the `"Hex"` lookup, fixes `pageHexBox` so another visible `[role=dialog]` no longer hides the color-picker input (also matching sibling `"Hex"`/`#` labels, `.docs-material-hsv-color-picker` inputs, 3–6 char hex values, and `activeElement`), and omits `#` for `maxLength === 6` hex inputs.
+  - `gdocs_table format` uses `offscreen: true` when locating `"Color"` / `"Cell background color"` in Table options and applies `background` before text formatting per cell so a color-picker failure on cell 1 leaves nothing mutated.
+- **Transient Docs export retries (`exportDoc` / `readPdfPages`):** retries `"Load failed"`, `"Failed to fetch"`, `NetworkError`, and `HTTP 5xx` across 3 attempts with backoff (800 ms, 1600 ms) instead of failing on the first hiccup.
+- **Google Docs canvas scroll guard (`tools.js`):** refuses `scroll` on `docs.google.com/document/*` when `find` is set, when no `ref`/`target` is given, or when targeting `"Document pages"` (`UNSUPPORTED_DOCS_SCROLL`), steering to `gdocs_select(page: N)` / `gdocs_read(format:"pages")` while leaving dialog/side-sheet scrolling allowed.
+- **Clearer feedback on skipped calls, tables, multi-edits, images, and headers:**
+  - Skipped calls after an earlier error in a response now read `Skipped (<tool> did NOT run): … Re-issue this call if it is still needed.` ([`sidepanel.js`](sidepanel.js)).
+  - `gdocs_read` counts dimensioned images separately from dimensionless equation/unloaded `<img>` tags (`1 image (+ 1 equation/unloaded img)` instead of `2 images`).
+  - `gdocs_table delete_table` echoes the deleted table's row 1 and lists remaining tables' dimensions and row 1 headers.
+  - `gdocs_format` and `gdocs_write` multi-edit errors list remaining unapplied edit indices/targets.
+  - `gdocs_header` presses `Escape` again and focuses the document if the `"Different first page"` header bar remains open.
+
 ## 1.27.1 (2026-12-11)
 
 Fixes from a Google Docs run postmortem (1.27.0). No live model runs were made.

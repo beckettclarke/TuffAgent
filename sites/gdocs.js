@@ -112,31 +112,92 @@ function pageSwatch(name, hex) {
 function pageCustomColorBtn() {
   const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   const at = (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
-  const els = [...document.querySelectorAll('button, [role=button], [role=menuitem], [role=option], .docs-material-colorpalette-custom-button, .goog-menuitem')]
+  const els = [...document.querySelectorAll('button, [role=button], [role=menuitem], [role=option], [role=gridcell], [data-tooltip], [aria-label], .docs-material-colorpalette-custom-button, .goog-menuitem')]
     .filter((e) => vis(e) && !e.closest('[role=toolbar], #docs-toolbar') && e.getAttribute('aria-disabled') !== 'true');
   const labelOf = (e) => [e.getAttribute('aria-label'), e.getAttribute('data-tooltip'), e.getAttribute('title'), e.innerText].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
   const hit = els.find((e) => /\badd a? custom color\b/i.test(labelOf(e)))
-    || els.find((e) => /^custom(?:\s*color)?\.{0,3}$/i.test(labelOf(e)));
-  return hit ? at(hit) : null;
+    || els.find((e) => /\bcustom color\b/i.test(labelOf(e)) && !/^\s*custom\s*$/i.test(labelOf(e)))
+    || els.find((e) => /^custom\.{0,3}$/i.test(labelOf(e)) && e.matches('button, [role=button], [role=menuitem], [role=option]'));
+  return hit ? { ...at(hit), desc: labelOf(hit).slice(0, 60) } : null;
 }
 // The Hex color input inside Docs' Custom color dialog.
 function pageHexBox() {
-  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
-  const at = (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
-  const roots = [...document.querySelectorAll('[role=dialog], .modal-dialog, .docs-material-hsv-color-picker, .docs-material-colorpalette-dialog')].filter(vis);
-  const inputs = (roots.length ? roots : [document]).flatMap((r) => [...r.querySelectorAll('input')]).filter((i) => vis(i) && i.type !== 'hidden' && !i.closest('[role=toolbar], #docs-toolbar'));
-  const named = (i) => [i.getAttribute('aria-label'), i.getAttribute('placeholder'), i.getAttribute('title'),
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none'; };
+  const at = (e) => {
+    const r = e.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, maxLength: e.maxLength || 0, value: e.value || '' };
+  };
+  const named = (i) => [i.getAttribute('aria-label'), i.getAttribute('placeholder'), i.getAttribute('title'), i.name, i.id,
     ...[...(i.labels || [])].map((l) => l.innerText),
     (i.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((x) => document.getElementById(x)?.innerText || '').join(' ')].filter(Boolean).join(' ');
-  const box = inputs.find((i) => /\bhex\b/i.test(named(i)))
-    || inputs.find((i) => /^#?[0-9a-f]{6}$/i.test((i.value || '').trim()));
+  const pickFrom = (inputs) => {
+    const byName = inputs.find((i) => /\bhex\b|color code/i.test(named(i)));
+    if (byName) return byName;
+    const byClass = inputs.find((i) => /hsv-color-picker|hex/i.test(String(i.className || '')));
+    if (byClass) return byClass;
+    const byNear = inputs.find((i) => {
+      const t = (i.parentElement?.innerText || i.previousElementSibling?.innerText || '').replace(/\s+/g, ' ').trim();
+      return t.length < 80 && (/\bhex\b/i.test(t) || t === '#');
+    });
+    if (byNear) return byNear;
+    const byVal = inputs.find((i) => /^#?[0-9a-f]{3,6}$/i.test((i.value || '').trim()) && !/^\d{3,4}$/.test((i.value || '').trim()));
+    if (byVal) return byVal;
+    return null;
+  };
+  const okInput = (i) => vis(i) && i.type !== 'hidden' && i.type !== 'checkbox' && i.type !== 'radio' && !i.closest('[role=toolbar], #docs-toolbar, .docs-texteventtarget-iframe');
+  const roots = [...document.querySelectorAll('[role=dialog], .modal-dialog, .docs-material-hsv-color-picker, .docs-material-colorpalette-dialog, .goog-modalpopup')].filter(vis);
+  let box = null;
+  if (roots.length) {
+    const inRoots = roots.flatMap((r) => [...r.querySelectorAll('input')]).filter(okInput);
+    box = pickFrom(inRoots) || (inRoots.length === 1 ? inRoots[0] : null);
+  }
+  if (!box) {
+    const all = [...document.querySelectorAll('input')].filter(okInput);
+    box = pickFrom(all);
+  }
+  if (!box && document.activeElement?.tagName === 'INPUT' && okInput(document.activeElement)) {
+    const a = document.activeElement;
+    if (a.closest('[role=dialog], .modal-dialog, .docs-material-hsv-color-picker, .goog-modalpopup')) box = a;
+  }
   return box ? at(box) : null;
+}
+// Direct lookup of a Docs toolbar or side-sheet control by known ID or exact aria-label/tooltip.
+function pageToolbarButton(label) {
+  const ids = {
+    'Text color': ['textColorButton'],
+    'Highlight color': ['highlightColorButton'],
+    'Font': ['docs-font-family'],
+    'Font size': ['fontSizeSelect'],
+  };
+  const vis = (e) => {
+    if (!e || e.getAttribute('aria-disabled') === 'true') return false;
+    const r = e.getBoundingClientRect();
+    return r.width > 2 && r.height > 2 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none';
+  };
+  const at = (e) => {
+    const r = e.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const r2 = e.getBoundingClientRect();
+    return { x: r2.x + r2.width / 2, y: r2.y + r2.height / 2 };
+  };
+  for (const id of ids[label] || []) {
+    const el = document.getElementById(id);
+    if (vis(el)) return at(el);
+  }
+  const want = String(label || '').trim().toLowerCase();
+  if (!want) return null;
+  for (const el of document.querySelectorAll('[aria-label], [data-tooltip], [title]')) {
+    if (!vis(el)) continue;
+    const lbl = (el.getAttribute('aria-label') || el.getAttribute('data-tooltip') || el.getAttribute('title') || '').trim().toLowerCase();
+    if (lbl === want) return at(el);
+  }
+  return null;
 }
 // Docs collapses formatting buttons into a "More" overflow toolbar on narrow viewports (e.g. side panel).
 function pageMoreToolbar() {
   const el = document.getElementById('moreButton')
     || document.getElementById('docs-toolbar-more-button')
-    || [...document.querySelectorAll('.docs-toolbar-more-button, [role=toolbar] [role=button][aria-label="More"]')].find((e) => e.getClientRects().length);
+    || [...document.querySelectorAll('.docs-toolbar-more-button, [role=toolbar] [role=button][aria-label="More"], [role=toolbar] [role=button][data-tooltip="More"], [role=toolbar] [role=button][aria-label^="More "]')].find((e) => e.getClientRects().length);
   if (!el || !el.getClientRects().length || el.getAttribute('aria-disabled') === 'true') return null;
   const r = el.getBoundingClientRect();
   return {
@@ -604,7 +665,13 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
   const lines = [];
   const anchors = new Map();
   const replyOf = new Map();
-  let pn = 0, empties = 0, words = 0, tables = 0, images = doc.querySelectorAll('img').length, seenContent = false;
+  let pn = 0, empties = 0, words = 0, tables = 0, images = 0, noDimImages = 0, seenContent = false;
+  for (const img of doc.querySelectorAll('img')) {
+    const box = img.closest?.('span') || img;
+    const w = Math.round(pt(prop(img, 'width') || prop(box, 'width') || img.getAttribute('width') || ''));
+    const h = Math.round(pt(prop(img, 'height') || prop(box, 'height') || img.getAttribute('height') || ''));
+    if (w || h) images++; else noDimImages++;
+  }
   const header = [], footer = [], comments = [], notes = [];
   const listCount = [];
 
@@ -740,7 +807,7 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
   const head = [
     `"${st.title || doc.title || 'Untitled'}"${st.status ? ' — ' + st.status : ''}${st.mode ? ' · mode: ' + st.mode : ''}`,
     width ? `Page: ${width}in wide${paper ? ` (${paper})` : ''}, margins ${[mt, mr, mb, ml].map((x) => x ?? '?').join('/')}in (top/right/bottom/left)` : '',
-    `${pn} paragraphs, ${tables} tables, ${images} images, ~${words} words${empties ? `, ${empties} empty paragraphs` : ''}`,
+    `${pn} paragraphs, ${tables} tables, ${images} image${images === 1 ? '' : 's'}${noDimImages ? ` (+ ${noDimImages} equation/unloaded img)` : ''}, ~${words} words${empties ? `, ${empties} empty paragraphs` : ''}`,
     header.length ? `Header: ${header.map((h) => `"${clip(h, 120)}"`).join(' | ')}` : '',
     footer.length ? `Footer: ${footer.map((h) => `"${clip(h, 120)}"`).join(' | ')}` : '',
   ].filter(Boolean);
@@ -1211,8 +1278,9 @@ async function until(api, id, func, want, ms = 1500, args = []) {
     await sleep(40);
   }
 }
+const isTransientExportErr = (err) => /HTTP (?:429|5\d\d)|load failed|failed to fetch|networkerror|timeout|abort/i.test(String(err || ''));
 // Export the document, reusing a clean cached export when nothing changed and backing off
-// on HTTP 429 instead of immediately firing a second request from the sidepanel.
+// on HTTP 429 or transient network/server errors ("Load failed", 5xx).
 async function exportDoc(api, id, fmt, tries = 3) {
   const cache = getExportCache(api);
   const editSeq = api?.agent?.editSeq || 0;
@@ -1242,6 +1310,10 @@ async function exportDoc(api, id, fmt, tries = 3) {
           return res;
         }
       } catch {}
+    }
+    if (attempt < tries - 1 && isTransientExportErr(r?.err)) {
+      await sleep((attempt + 1) * 800);
+      continue;
     }
     return r;
   }
@@ -1294,6 +1366,7 @@ async function readPdfPages(api, id, { only = 0 } = {}) {
       if (r?.url) {
         try { const x = await fetch(r.url, { credentials: 'include' }); if (x.ok) { bytes = new Uint8Array(await x.arrayBuffer()); break; } } catch {}
       }
+      if (attempt < 2 && isTransientExportErr(r?.err)) { await sleep((attempt + 1) * 800); continue; }
       break;
     }
     if (!bytes) throw new Error(`Could not export the document as PDF (${r?.err || 'no response'}).`);
@@ -1483,15 +1556,24 @@ async function clickLabel(api, id, label, roles, opts) {
 // Like clickLabel, but expands Docs' "More" toolbar overflow first when a button is hidden on narrow viewports.
 async function openToolbarOverflow(api, id) {
   const more = await api.page(id, pageMoreToolbar);
-  if (!more || more.expanded) return false;
-  await clickFound(api, id, more);
+  if (more) {
+    if (more.expanded) return false;
+    await clickFound(api, id, more);
+    await api.cs(id, 'settle', 60, 450);
+    return true;
+  }
+  const btn = await findLabel(api, id, 'More', ['button'], { wait: 150, exact: true });
+  if (!btn || btn.checked) return false;
+  await clickFound(api, id, btn);
   await api.cs(id, 'settle', 60, 450);
   return true;
 }
 async function clickToolbar(api, id, label, roles, opts) {
-  let p = await findLabel(api, id, label, roles, { wait: 350, ...opts });
+  let p = (await findLabel(api, id, label, roles, { wait: 350, ...opts }))
+    || (await api.page(id, pageToolbarButton, [label]));
   if (!p && (await openToolbarOverflow(api, id))) {
-    p = await findLabel(api, id, label, roles, { wait: 600, ...opts });
+    p = (await findLabel(api, id, label, roles, { wait: 600, ...opts }))
+      || (await api.page(id, pageToolbarButton, [label]));
   }
   if (!p) throw new Error(`Could not find "${label}" on screen.`);
   await clickFound(api, id, p);
@@ -1606,7 +1688,7 @@ const SWATCH = {
 async function setColor(api, id, button, value) {
   const none = /^(none|clear|transparent|off)$/i.test(String(value).trim());
   const hex = none ? null : toHex(value);
-  await clickToolbar(api, id, button, ['button', 'listbox', 'combobox']);
+  await clickToolbar(api, id, button, ['button', 'listbox', 'combobox', 'menuitem']);
   if (none) {
     try {
       await clickLabel(api, id, 'None', ['button', 'menuitem', 'option'], { exact: true });
@@ -1625,25 +1707,27 @@ async function setColor(api, id, button, value) {
   }
   const customBtn = (await findLabel(api, id, 'Add a custom color', ['button', 'menuitem', 'option'], { wait: 350, exact: true }))
     || (await findLabel(api, id, 'Add custom color', ['button', 'menuitem', 'option'], { wait: 150, exact: true }))
-    || (await findLabel(api, id, 'Custom', ['button', 'menuitem', 'option'], { wait: 150, exact: true }))
-    || (await until(api, id, pageCustomColorBtn, Boolean, 250));
+    || (await until(api, id, pageCustomColorBtn, Boolean, 250))
+    || (await findLabel(api, id, 'Custom', ['button', 'menuitem', 'option'], { wait: 150, exact: true }));
   if (!customBtn) {
     await closeMenus(api, id).catch(() => {});
     throw new Error(`Could not find "Add a custom color" or "Custom" in the ${button} picker.`);
   }
   await clickFound(api, id, customBtn);
   await api.cs(id, 'settle', 60, 500);
-  const box = (await findLabel(api, id, 'Hex color', ['textbox'], { wait: 900 }))
-    || (await findLabel(api, id, 'Hex', ['textbox'], { wait: 250, exact: true }))
-    || (await until(api, id, pageHexBox, Boolean, 400));
+  const box = (await findLabel(api, id, 'Hex color', ['textbox'], { wait: 800 }))
+    || (await findLabel(api, id, 'Hex', ['textbox'], { wait: 250 }))
+    || (await until(api, id, pageHexBox, Boolean, 600));
   if (!box) {
     await api.keys(id, 'Escape').catch(() => {});
     await closeMenus(api, id).catch(() => {});
-    throw new Error('The custom color box did not open.');
+    throw new Error(`The custom color box did not open after clicking "${customBtn.desc || 'Custom'}".`);
   }
   await clickFound(api, id, box);
   await api.keys(id, `${M}+a`);
-  await api.insertText(id, hex);
+  // Some Docs hex inputs have an external "#" prefix and maxLength=6: omit "#" so it isn't truncated.
+  const typedHex = box.maxLength === 6 || (box.value && !box.value.startsWith('#') && /^[0-9a-f]{6}$/i.test(box.value.trim())) ? hex.slice(1) : hex;
+  await api.insertText(id, typedHex);
   const confirm = (await findLabel(api, id, 'OK', ['button'], { wait: 400, exact: true }))
     || (await findLabel(api, id, 'Save', ['button'], { wait: 300, exact: true }));
   if (!confirm) {
@@ -1951,6 +2035,10 @@ async function run(name, a, api) {
         await api.insertText(id, String(text));
         await sleep(120);
         await api.keys(id, 'Escape');
+        if (await findLabel(api, id, 'Different first page', ['checkbox', 'button'], { wait: 100 })) {
+          await api.keys(id, 'Escape');
+          await focusDoc(api, id).catch(() => {});
+        }
         markEdited(api);
         written.push([which, String(text)]);
       }
@@ -2153,7 +2241,9 @@ async function run(name, a, api) {
             markEdited(api);
             applied.push(`${i + 1}. "${clip(e.replace, 28)}" → "${clip(String(e.text), 28)}" (${m})`);
           } catch (err) {
-            throw new Error(`Multi-edit replace stopped at edit ${i + 1} of ${edits.length} ("${clip(e.replace, 32)}"): ${err.message} appliedCount=${applied.length}.`);
+            const rem = edits.slice(i + 1).map((x, k) => `${i + 2 + k}. "${clip(x.replace, 24)}"`).slice(0, 6);
+            const remNote = rem.length ? ` Unapplied after this: ${rem.join(', ')}${edits.length - (i + 1) > 6 ? ` (+${edits.length - (i + 1) - 6} more)` : ''}.` : '';
+            throw new Error(`Multi-edit replace stopped at edit ${i + 1} of ${edits.length} ("${clip(e.replace, 32)}"): ${err.message} appliedCount=${applied.length}.${remNote}`);
           }
         }
         const narrowNote = narrowed ? `\n${narrowed} of ${a.edits.length} passage${a.edits.length === 1 ? ' was' : 's were'} edited word by word: only the changed words were replaced, so the rest keeps its formatting.` : '';
@@ -2294,7 +2384,9 @@ async function run(name, a, api) {
             const r = await run('gdocs_format', { ...a.edits[i], tab_id: id }, api);
             applied.push(`${i + 1}. ${r.text}`);
           } catch (err) {
-            throw new Error(`Multi-edit format stopped at edit ${i + 1} of ${a.edits.length} ("${clip(a.edits[i].text, 30)}"): ${err.message} appliedCount=${applied.length}.`);
+            const rem = a.edits.slice(i + 1).map((x, k) => `${i + 2 + k}. "${clip(x.text, 24)}"`).slice(0, 6);
+            const remNote = rem.length ? ` Unapplied after this: ${rem.join(', ')}${a.edits.length - (i + 1) > 6 ? ` (+${a.edits.length - (i + 1) - 6} more)` : ''}.` : '';
+            throw new Error(`Multi-edit format stopped at edit ${i + 1} of ${a.edits.length} ("${clip(a.edits[i].text, 30)}"): ${err.message} appliedCount=${applied.length}.${remNote}`);
           }
         }
         return attachExpect({
@@ -2724,8 +2816,8 @@ async function run(name, a, api) {
             }
             sheet = true;
             await sleep(250);
-            if (!(await findLabel(api, id, 'Cell background color', ['button', 'listbox', 'combobox'], { wait: 200 }))) {
-              const colorSec = await findLabel(api, id, 'Color', ['button', 'tab', 'heading'], { wait: 600 });
+            if (!(await findLabel(api, id, 'Cell background color', ['button', 'listbox', 'combobox'], { wait: 200, offscreen: true }))) {
+              const colorSec = await findLabel(api, id, 'Color', ['button', 'tab', 'heading'], { wait: 600, offscreen: true });
               if (colorSec) { await clickFound(api, id, colorSec); await sleep(150); }
             }
           }
@@ -2735,18 +2827,17 @@ async function run(name, a, api) {
           for (const [r, c] of cells) {
             const bl = blocksOf(r, c);
             if (!bl.length) empty.push(`r${r}c${c}`);
+            // Apply background before textFmt so a color-picker failure on cell 1 leaves nothing mutated.
+            if (a.background) {
+              if (bl.length) await select(api, id, bl[0].text, occurrenceOf(model.blocks, bl[0].text, bl[0].i), 'select', { map: false });
+              else await goTo(model, r, c);
+              await background();
+            }
             if (textFmt) {
               for (const b of bl) {
                 await select(api, id, b.text, occurrenceOf(model.blocks, b.text, b.i), 'select', { map: false });
                 await run('gdocs_format', { ...fmtArgs, tab_id: id }, api);
               }
-            }
-            if (a.background) {
-              if (!textFmt || !bl.length) {
-                if (bl.length) await select(api, id, bl[0].text, occurrenceOf(model.blocks, bl[0].text, bl[0].i), 'select', { map: false });
-                else await goTo(model, r, c);
-              }
-              await background();
             }
             markEdited(api);
           }
@@ -2806,7 +2897,14 @@ async function run(name, a, api) {
       const ok = action === 'delete_table' ? now.length === model.tables.length - 1
         : g && g.length === before.length + want[0] && Math.max(...g.map((r) => r.length)) === Math.max(...before.map((r) => r.length)) + want[1];
       if (!ok) throw new Error(`${ran.text}, but table ${t} went from ${size(before)} to ${size(action === 'delete_table' ? now[t - 1] : g)} instead.`);
-      return { text: `${command}${count > 1 ? ` ×${count}` : ''} at r${row}c${col} of table ${t}: ${size(before)} → ${action === 'delete_table' ? 'deleted' : size(g)}.`, label: `${command} (table ${t})` };
+      if (action === 'delete_table') {
+        const rowPreview = (tb) => (tb?.[0] || []).map((c) => clip((c.paras || []).join(' '), 24) || '∅').join(' | ');
+        const left = now.length
+          ? ` Remaining tables: ${now.map((tb, idx) => `Table ${idx + 1} (${size(tb)}, row 1: "${rowPreview(tb)}")`).join('; ')}.`
+          : ' No tables remain in the document.';
+        return { text: `Deleted table ${t} (${size(before)}, row 1: "${rowPreview(before)}").${left}`, label: `Delete table (table ${t})` };
+      }
+      return { text: `${command}${count > 1 ? ` ×${count}` : ''} at r${row}c${col} of table ${t}: ${size(before)} → ${size(g)}.`, label: `${command} (table ${t})` };
     }
 
     case 'gdocs_command': {

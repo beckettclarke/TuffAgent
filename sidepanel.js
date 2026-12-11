@@ -1733,7 +1733,7 @@ async function run({ resume = false } = {}) {
           return;
         }
         if (failed) {
-          results[k] = { role: 'tool', tool_call_id: tc.id, content: `Skipped: ${failed}, so this call did not run.`, _label: 'Skipped', _ok: false };
+          results[k] = { role: 'tool', tool_call_id: tc.id, content: `Skipped (${name} did NOT run): ${failed}. Re-issue this call if it is still needed.`, _label: 'Skipped', _ok: false };
           sv.done(false, { label: 'Skipped' });
           return;
         }

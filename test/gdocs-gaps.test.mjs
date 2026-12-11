@@ -327,6 +327,54 @@ test('comment: reports unmatched @mentions as plain text instead of silently omi
   assert.match(r.text, /@nobody@example\.com stayed plain text \(no matching contact in people list\)/);
 });
 
+test('custom color: falls back to pageToolbarButton and pageHexBox (maxLength 6 strips #)', async () => {
+  const clicked = [];
+  const h = harness({
+    handlers: {
+      pageToolbarButton: (label) => (label === 'Text color' ? { x: 11, y: 11 } : null),
+      pageCustomColorBtn: () => ({ x: 22, y: 22, desc: 'Add a custom color' }),
+      pageHexBox: () => ({ x: 33, y: 33, maxLength: 6, value: '000000' }),
+    },
+    cs: {
+      menuFind: (q) => (q.label === 'OK' ? { x: 44, y: 44, exact: true, desc: 'OK' } : null),
+    },
+  });
+  const origClick = h.api.click;
+  h.api.click = async (id, x, y) => { clicked.push([x, y]); return origClick(id, x, y); };
+  const r = await gdocs.exec('gdocs_format', { color: '#1155cc' }, h.api);
+  assert.match(r.text, /color #1155cc/);
+  assert.deepEqual(clicked, [[11, 11], [22, 22], [33, 33], [44, 44]]);
+  assert.ok(h.texts.includes('1155cc'), 'omitted # for maxLength=6 hex input');
+});
+
+test('export: retries transient "Load failed" network errors before failing', async () => {
+  let tries = 0;
+  const h = harness({
+    handlers: {
+      pageExport: () => (++tries === 1 ? { err: 'Load failed' } : { body: 'Recovered body' }),
+    },
+  });
+  const r = await gdocs.exec('gdocs_read', { format: 'text' }, h.api);
+  assert.equal(r.text, 'Recovered body');
+  assert.equal(tries, 2);
+});
+
+test('multi-edit format: failure lists remaining unapplied edits', async () => {
+  const h = harness({
+    handlers: {
+      pageToolbarButton: () => null,
+    },
+  });
+  const m = await err(gdocs.exec('gdocs_format', {
+    edits: [
+      { text: 'first', bold: true },
+      { text: 'second', color: '#1155cc' },
+      { text: 'third', italic: true },
+    ],
+  }, h.api));
+  assert.match(m, /stopped at edit 2 of 3.*"second".*appliedCount=1.*Unapplied after this: 3\. "third"/);
+});
+
 test('schema and prompt: pages, page, alt; the scroll area is named', () => {
   const props = (name) => gdocs.tools.find((t) => t.function.name === name).function.parameters.properties;
   assert.ok(props('gdocs_read').format.enum.includes('pages'));

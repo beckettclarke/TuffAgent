@@ -239,6 +239,10 @@ window.runGdocsForensicsChecks = async () => {
       'Section Three</a></span><span class="c4"><a class="c7" href="#h.gxfmzgv3isyl">&nbsp;&nbsp;&nbsp;2</a></span></p>' + toc('h.3gbn9yp98eqe', 'Section One', 2));
     return has(summarize(dup).split('\n\n')[0], 'Worth checking:', 'duplicate table-of-contents entries');
   });
+  await check('read: equations (dimensionless img) are counted separately from dimensioned images', () => {
+    const s = summarize('<html><body><p><span style="width:192pt;height:65pt"><img src="x.png"></span></p><p><img src="eq.png"></p></body></html>');
+    return has(s.split('\n\n')[0], '1 image (+ 1 equation/unloaded img)');
+  });
   await check('read: paragraph numbers are the ones the places use', () => {
     const s = summarize(EXPORT({ header: 'Draft' }));
     return has(s, '¶6 Normal: Google Docs has become', '¶9 Heading 1 #h.e70fw76qd5ib: Section Two', '¶10 Normal: The table below records');
