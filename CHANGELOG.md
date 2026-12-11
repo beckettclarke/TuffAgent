@@ -2,6 +2,11 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.27.4 (2026-12-11)
+
+### Fixed
+- History rows keep the provider icon visible when the panel is narrow. 1.27.3 let the model name shrink to nothing, icon included.
+
 ## 1.27.3 (2026-12-11)
 
 ### Fixed
