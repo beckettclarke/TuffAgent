@@ -2,6 +2,11 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.30.1 (2026-12-11)
+
+### Added / Changed / Fixed
+- New **Misc** tab in Settings. It holds **Show “What’s new” after updates**, which is now **off by default**, so the update note no longer appears at the top of the chat unless you turn it on. No change to agent behaviour.
+
 ## 1.30.0 (2026-12-11)
 
 Fixes from the fourth Google Docs run retrospective (1.29.0). No live model runs were made.

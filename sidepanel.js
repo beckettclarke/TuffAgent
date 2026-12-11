@@ -45,6 +45,8 @@ const DEFAULTS = {
   // strict: the level set here is the level; off, the agent may ask for a higher one.
   consult: { enabled: false, backend: OPENROUTER, model: 'anthropic/claude-sonnet-5.5', effort: 'medium', strict: false, maxCalls: DEFAULT_MAX_CALLS },
   reasoning: 'auto', fast: true, capPrice: true, routing: 'default', overlay: true, technical: false, density: 'compact', memSuggest: false,
+  // Misc: the "Updated to vX. What's new" note after an update.
+  showWhatsNew: false,
   // Cookie banners: 'reject' (decline where the banner offers it, never accept), 'accept', or 'off' (left to the agent).
   cookies: 'reject',
   // Web search (prompt.js SEARCH_ENGINES): the results URL in the prompt and for a plain-text navigate.
@@ -2534,8 +2536,8 @@ document.querySelectorAll('.sugg').forEach((b) => {
 // "Updated to vX. What's new" after an update (background.js stores whatsNew), until dismissed.
 async function showWhatsNew() {
   const { whatsNew } = await chrome.storage.local.get('whatsNew').catch(() => ({}));
-  if (!whatsNew?.to) return;
   const box = $('#whatsNew');
+  if (!S.showWhatsNew || !whatsNew?.to) { box.hidden = true; return; }
   $('#wnVer').textContent = 'v' + whatsNew.to;
   const home = chrome.runtime.getManifest().homepage_url || 'https://github.com/beckettclarke/TuffAgent';
   $('#wnLink').href = `${home.replace(/\/$/, '')}/blob/main/CHANGELOG.md`;
@@ -3562,6 +3564,7 @@ function openSettings() {
   $('#setTechnical').checked = S.technical;
   $('#setDensity').value = S.density === 'verbose' ? 'verbose' : 'compact';
   $('#setMemSuggest').checked = !!S.memSuggest;
+  $('#setWhatsNew').checked = !!S.showWhatsNew;
   $('#setTrusted').checked = S.trusted;
   $('#setCookies').value = cookieChoice();
   $('#setSearch').value = searchChoice();
@@ -3628,6 +3631,7 @@ $('#setOverlay').onchange = (e) => { S.overlay = e.target.checked; save(); };
 $('#setTechnical').onchange = (e) => { S.technical = e.target.checked; save(); };
 $('#setDensity').onchange = (e) => { S.density = e.target.value; paintDensity(); save(); };
 $('#setMemSuggest').onchange = (e) => { S.memSuggest = e.target.checked; save(); };
+$('#setWhatsNew').onchange = (e) => { S.showWhatsNew = e.target.checked; save(); showWhatsNew(); };
 $('#setTrusted').onchange = (e) => { S.trusted = e.target.checked; save(); };
 $('#setCookies').onchange = (e) => { S.cookies = e.target.value; save(); };
 $('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); save(); };

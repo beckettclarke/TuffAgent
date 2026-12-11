@@ -246,6 +246,7 @@
         <button class="chip" type="button" role="tab" data-cat="memory" aria-selected="false">Memory</button>
         <button class="chip" type="button" role="tab" data-cat="expert" aria-selected="false">Expert</button>
         <button class="chip" type="button" role="tab" data-cat="data" aria-selected="false">Data</button>
+        <button class="chip" type="button" role="tab" data-cat="misc" aria-selected="false">Misc</button>
         <button class="chip" type="button" role="tab" data-cat="keys" aria-selected="false">Shortcuts</button>
       </div>
       <div class="set-body">
@@ -495,6 +496,12 @@
           <p class="set-warn" id="backupErr" hidden></p>
           <input id="jsonFile" type="file" accept=".json,application/json" hidden>
         </div>
+        </div>
+        <div class="set-pane" data-cat="misc" role="tabpanel" hidden>
+        <label class="set-row">
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-sparkles"/></svg></i><div><b>Show “What’s new” after updates</b><small>A note at the top of the chat with a link to the changelog after TuffAgent updates</small></div>
+          <input type="checkbox" class="switch" id="setWhatsNew">
+        </label>
         </div>
         <div class="set-pane" data-cat="keys" role="tabpanel" hidden>
         <dl class="keys" id="keyList"></dl>
