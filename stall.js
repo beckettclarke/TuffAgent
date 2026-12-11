@@ -21,6 +21,12 @@ const isAction = (name, args) => !READS.has(name)
 // Waits and expert calls run long on purpose.
 const LONG_OK = new Set(['wait', 'consult']);
 const isUndo = (name, args) => name === 'key' && /(?:^|\s)(?:Meta|Control)\+z\b/i.test(String(args?.keys || ''));
+const SELECTION_KEY_TOK = /^(?:(?:Meta|Control|Alt)\+)*Shift\+(?:Arrow(?:Left|Right|Up|Down)|Home|End|PageUp|PageDown)(?:\*\d+)?$/i;
+export function isSelectionKeys(name, args) {
+  if (name !== 'key' || !args || typeof args.keys !== 'string') return false;
+  const tokens = args.keys.trim().split(/\s+/).filter(Boolean);
+  return tokens.length > 0 && tokens.every((tok) => SELECTION_KEY_TOK.test(tok));
+}
 
 // Whether an action's result shows the page reacting.
 const CHANGED = /\n\n(?:New on screen|Changed|New text):|left the screen\)|new or changed lines follow\]|Page context after major update|Page navigated|URL changed →|Opened (?:a |link |tab )|now the current tab|pixel_changed: true|a new line now joins|the drawing (?:gained|lost) \d/;
@@ -37,7 +43,7 @@ const VALUE_ONLY = new Set(['run_js']);
 const FOCUS_CLICK = /^Clicked \[(?:f\d+)?e\d+\] (?:textbox|searchbox|combobox)\b[^\n]*$/;
 // true: the page reacted. false: it visibly didn't. null: unknown, which is
 // not the same as "changed nothing" and doesn't count toward that signal.
-export function changedSomething(name, ok, text) {
+export function changedSomething(name, ok, text, args = null) {
   if (!ok) return false;
   const t = String(text || '');
   if (NOTHING.test(t)) return false;
@@ -45,6 +51,8 @@ export function changedSomething(name, ok, text) {
   if (UNKNOWN.test(t) || VALUE_ONLY.has(name)) return null;
   // A click into a text field puts the caret there; nothing on the page shows it.
   if (name === 'click' && FOCUS_CLICK.test(t)) return null;
+  // Range-selection chords (Shift+Arrow*, Meta+Shift+Arrow*) move the selection invisibly on canvas/editors.
+  if (isSelectionKeys(name, args)) return null;
   if (name === 'batch' && /^Ran (\d+) of \1 actions/.test(t)) return /\n\d+\. (?:Typed|Selected|Dragged|Pasted|Pressed)/.test(t) ? true : null;
   return false;
 }
@@ -103,7 +111,7 @@ export class StallWatch {
     if (this.calls.length > maxWin) this.calls.shift();
     this.changed = null;
     if (isAction(name, args)) {
-      this.changed = changedSomething(name, ok, text);
+      this.changed = changedSomething(name, ok, text, args);
       if (this.changed !== null) {
         this.acts.push({ changed: this.changed });
         if (this.acts.length > this.L.window) this.acts.shift();

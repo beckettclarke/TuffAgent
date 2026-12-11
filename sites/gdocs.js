@@ -41,6 +41,27 @@ function pageFocus() {
   if (!a || a === document.body) return 'none';
   return a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable ? 'field' : 'other';
 }
+// Visibility of the focused find input / Docs' find bar (which can get stuck at visibility:hidden).
+function pageFindBarState() {
+  const isVis = (e) => {
+    if (!e) return false;
+    const r = e.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    for (let p = e; p && p !== document.documentElement; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.visibility === 'hidden' || cs.display === 'none' || cs.opacity === '0') return false;
+    }
+    return true;
+  };
+  let a = document.activeElement;
+  while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+  const focused = !!(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable));
+  const visible = focused && isVis(a);
+  const inDialog = !!(visible && a.closest('[role=dialog], .modal-dialog, .docs-findandreplacedialog-container'));
+  const barInputs = [...document.querySelectorAll('.docs-findinput-input, input[aria-label="Find in document"], .docs-findinput-container input')];
+  const hiddenBar = !visible && barInputs.length > 0 && barInputs.every((e) => !isVis(e));
+  return { focused, visible, hiddenBar, inDialog };
+}
 // "3 of 7" next to the focused find box.
 function pageFindCount() {
   const a = document.activeElement;
@@ -306,6 +327,25 @@ function pageTitleBox() {
   const el = [...document.querySelectorAll('input.docs-title-input, input[aria-label="Rename"]')].find((e) => e.getClientRects().length);
   const r = el?.getBoundingClientRect();
   return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+}
+// Open "Name current version" modal dialog (File › Version history › Name current version).
+function pageNameVersionDialog() {
+  const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none'; };
+  const at = (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const dlg = [...document.querySelectorAll('[role=dialog], .modal-dialog, .goog-modalpopup')]
+    .find((d) => vis(d) && /name current version|name this version/i.test(d.innerText || d.getAttribute('aria-label') || ''));
+  if (!dlg) return { open: false };
+  const input = [...dlg.querySelectorAll('input[type="text"], input:not([type]), textarea')].find(vis);
+  const btn = (re) => [...dlg.querySelectorAll('button, [role=button]')].find((b) => vis(b) && re.test((b.getAttribute('aria-label') || b.innerText || '').trim()));
+  const save = btn(/^save$/i);
+  const cancel = btn(/^cancel$/i);
+  return {
+    open: true,
+    title: (dlg.querySelector('[role=heading], h1, h2, .modal-dialog-title-text')?.innerText || 'Name current version').replace(/\s+/g, ' ').trim(),
+    input: input ? { ...at(input), value: (input.value || '').trim(), label: (input.getAttribute('aria-label') || input.placeholder || '').trim() } : null,
+    save: save ? at(save) : null,
+    cancel: cancel ? at(cancel) : null,
+  };
 }
 // Open insert/edit-link popover: on an existing link Docs focuses "Anchor Text" instead of "Link".
 function pageLinkDialog() {
@@ -606,11 +646,24 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
     for (const [id] of waiting) { targets.set(id, 'bookmark at the very end, on no text'); stray.push(id); }
   }
 
+  // Track fonts and heading formatting across paragraphs to flag font drift,
+  // inconsistent same-level headings, and fragmented non-body font runs.
+  const bodyFontChars = new Map();
+  let normalParaCount = 0;
+  const fontParas = new Map(); // font → Set of ¶N
+  const paraFontRuns = []; // { pn, kind, segs: [{ font, text }] }
+  const headingFormats = []; // { pn, kind, font, size, bold, italic }
+  const noteFontPara = (f, label) => {
+    if (!f || !label) return;
+    (fontParas.get(f) || fontParas.set(f, new Set()).get(f)).add(label);
+  };
+
   // Inline formatting summary for a paragraph or cell. self: the paragraph's own label.
   function inlineInfo(el, total, self = '') {
     const runs = { bold: [], italic: [], underline: [], strike: [], color: [], highlight: [] };
     const len = { bold: 0, italic: 0, underline: 0, strike: 0 };
     const sizes = new Map(), fonts = new Map(), sizeRuns = new Map(), fontRuns = new Map();
+    const fontSegs = [];
     const add = (m, k, t) => (m.get(k) || m.set(k, []).get(k)).push(t);
     for (const sp of el.querySelectorAll('span')) {
       if (sp.querySelector('span')) continue;
@@ -625,6 +678,10 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
       if (bg) runs.highlight.push(`${bg} "${clip(t, 30)}"`);
       const fs = prop(sp, 'font-size'); if (fs) { sizes.set(fs, (sizes.get(fs) || 0) + t.length); add(sizeRuns, fs, t); }
       const ff = prop(sp, 'font-family').replace(/["']/g, '').split(',')[0].trim(); if (ff) { fonts.set(ff, (fonts.get(ff) || 0) + t.length); add(fontRuns, ff, t); }
+      const segFont = ff || '__default__';
+      const prevSeg = fontSegs[fontSegs.length - 1];
+      if (prevSeg && prevSeg.font === segFont) prevSeg.text += ' ' + t;
+      else fontSegs.push({ font: segFont, text: t });
     }
     const out = [];
     for (const k of ['bold', 'italic', 'underline', 'strike']) {
@@ -635,6 +692,23 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
     if (runs.highlight.length) out.push(`highlight ${runs.highlight.slice(0, 3).join(', ')}`);
     const top = (m) => [...m].sort((a, b) => b[1] - a[1])[0]?.[0];
     const size = top(sizes), font = top(fonts);
+    if (self) {
+      const pTag = self.split(' ')[0];
+      const pKind = self.slice(pTag.length + 1);
+      if (pKind === 'Normal') normalParaCount++;
+      for (const [f, chars] of fonts) {
+        noteFontPara(f, pTag);
+        if (pKind === 'Normal') bodyFontChars.set(f, (bodyFontChars.get(f) || 0) + chars);
+      }
+      if (fontSegs.length > 1) paraFontRuns.push({ pTag, pKind, segs: fontSegs });
+      if (/^Heading [1-6]$/.test(pKind)) {
+        headingFormats.push({
+          pTag, kind: pKind, font: font || '', size: size || '',
+          bold: total > 0 && len.bold >= total * 0.95,
+          italic: total > 0 && len.italic >= total * 0.95,
+        });
+      }
+    }
     // The main size/font, then every other run: a phrase in another font must show up.
     if (size && pt(size) !== 11) out.push(size);
     for (const [s, ts] of sizeRuns) if (s !== size) out.push(`${s}: ${quoted(ts)}`);
@@ -799,6 +873,51 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
     }
   }
 
+  // Document-level font summary + automatic consistency / fragmented-run flags.
+  const bodyFont = [...bodyFontChars].sort((a, b) => b[1] - a[1])[0]?.[0] || 'Arial';
+  let fontLine = '';
+  const distinctFonts = [...fontParas.keys()];
+  if (distinctFonts.some((f) => f !== 'Arial') || distinctFonts.length > 1) {
+    const others = distinctFonts
+      .filter((f) => f !== bodyFont)
+      .map((f) => {
+        const ps = [...fontParas.get(f)];
+        return `${f} (${ps.slice(0, 4).join(', ')}${ps.length > 4 ? ` +${ps.length - 4}` : ''})`;
+      });
+    fontLine = `Fonts: body ${bodyFont}${others.length ? `; other: ${others.join('; ')}` : ''}`;
+  }
+  // Flag same-level headings that disagree in font, size, bold, or italic.
+  const byLevel = new Map();
+  for (const h of headingFormats) (byLevel.get(h.kind) || byLevel.set(h.kind, []).get(h.kind)).push(h);
+  for (const [lvl, list] of byLevel) {
+    if (list.length < 2) continue;
+    const buckets = new Map();
+    for (const h of list) {
+      const sig = [h.font || 'default', h.size, h.bold ? 'bold' : '', h.italic ? 'italic' : ''].filter(Boolean).join(', ') || 'default';
+      (buckets.get(sig) || buckets.set(sig, []).get(sig)).push(h.pTag);
+    }
+    if (buckets.size > 1) {
+      const desc = [...buckets].map(([sig, pTags]) => `${pTags.join(', ')} (${sig})`).join(' vs ');
+      flags.push(`${lvl} paragraphs have inconsistent formatting: ${desc}`);
+    }
+  }
+  // Flag non-body prose fonts split into non-contiguous runs inside one paragraph.
+  for (const { pTag, segs } of paraFontRuns) {
+    const byFont = new Map();
+    for (const s of segs) {
+      if (s.font === '__default__' || s.font === bodyFont || /mono|courier|consolas/i.test(s.font)) continue;
+      // In a 1-paragraph doc, a long highlighted middle sentence can out-char its own
+      // surrounding body font; don't flag the outer [A, B, A] bookends as fragmented.
+      if (normalParaCount <= 1 && segs.length === 3 && segs[0].font === s.font && segs[2].font === s.font) continue;
+      (byFont.get(s.font) || byFont.set(s.font, []).get(s.font)).push(s.text);
+    }
+    for (const [f, pieces] of byFont) {
+      if (pieces.length >= 2 && pieces.join('').length >= 12) {
+        flags.push(`font "${f}" is split across ${pieces.length} non-contiguous runs in ${pTag} (${quoted(pieces)}) — another font sits between them`);
+      }
+    }
+  }
+
   const body = doc.body;
   const pad = prop(body, 'padding').split(/\s+/).map(inch);
   const [mt, mr = mt, mb = mt, ml = mr] = pad;
@@ -808,6 +927,7 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
     `"${st.title || doc.title || 'Untitled'}"${st.status ? ' — ' + st.status : ''}${st.mode ? ' · mode: ' + st.mode : ''}`,
     width ? `Page: ${width}in wide${paper ? ` (${paper})` : ''}, margins ${[mt, mr, mb, ml].map((x) => x ?? '?').join('/')}in (top/right/bottom/left)` : '',
     `${pn} paragraphs, ${tables} tables, ${images} image${images === 1 ? '' : 's'}${noDimImages ? ` (+ ${noDimImages} equation/unloaded img)` : ''}, ~${words} words${empties ? `, ${empties} empty paragraphs` : ''}`,
+    fontLine,
     header.length ? `Header: ${header.map((h) => `"${clip(h, 120)}"`).join(' | ')}` : '',
     footer.length ? `Footer: ${footer.map((h) => `"${clip(h, 120)}"`).join(' | ')}` : '',
   ].filter(Boolean);
@@ -938,6 +1058,86 @@ export function normWhere(v) {
   if (/^(list|lists|list item|bullet|bullets|bulleted|numbered|checklist)$/.test(s)) return 'list';
   if (/^(table|tables|cell|table cell)$/.test(s)) return 'table';
   return s;
+}
+
+const FORMAT_ATTRS = ['style', 'list', 'checked', 'bold', 'italic', 'underline', 'strikethrough', 'align', 'link', 'font', 'size', 'color', 'highlight', 'clear_formatting'];
+const hasFormatAttr = (e) => !!e && typeof e === 'object' && FORMAT_ATTRS.some((k) => e[k] != null && (k !== 'clear_formatting' || e[k] === true));
+
+// Pre-validate 1..N gdocs_format edits against the HTML export before mutating the document.
+export function planFormatEdits(html, edits) {
+  const items = [], issues = [];
+  for (let i = 0; i < edits.length; i++) {
+    const e = edits[i];
+    const text = String(e?.text || '');
+    const recordErr = (err, extra = {}) => {
+      const it = { index: i, text, ok: false, err, ...extra };
+      items.push(it);
+      issues.push(it);
+    };
+    if (!text.trim()) { recordErr('needs non-empty text'); continue; }
+    if (!hasFormatAttr(e)) { recordErr('needs at least one format attribute'); continue; }
+    const where = e.in != null && String(e.in).trim() !== '' ? normWhere(e.in) : null;
+    if (where && !MATCH_KINDS.includes(where)) {
+      recordErr(`invalid in "${e.in}" (use ${MATCH_KINDS.join(', ')})`);
+      continue;
+    }
+    const places = matchPlaces(html, text);
+    if (places === null) {
+      items.push({ index: i, text, ok: true, status: 'UNCHECKED (also matches header/footer/footnote; will resolve in find bar)' });
+      continue;
+    }
+    if (!places.length) {
+      recordErr('not found in the saved document', { missing: true });
+      continue;
+    }
+    const named = e.occurrence != null && e.occurrence !== '';
+    const last = /^(last|-1)$/i.test(String(e.occurrence ?? '').trim());
+    if (where) {
+      const of = places.filter((p) => p.kind === where);
+      const n = last ? of.length : Math.max(1, +e.occurrence || 1);
+      if (!of.length || n > of.length) {
+        recordErr(`${of.length ? `only ${of.length} match${of.length === 1 ? '' : 'es'}` : 'no match'} in a ${where} paragraph; matches: ${placeList(places)}`);
+      } else {
+        items.push({ index: i, text, ok: true, place: of[n - 1], total: places.length });
+      }
+    } else if (places.length > 1 && !named) {
+      const kinds = [...new Set(places.map((p) => p.kind))].join('", "');
+      recordErr(`matches in ${places.length} places (${placeList(places)}) — specify occurrence (1–${places.length}) or in ("${kinds}")`);
+    } else {
+      const n = last ? places.length : Math.max(1, +e.occurrence || 1);
+      if (n > places.length) {
+        recordErr(`only ${places.length} match${places.length === 1 ? '' : 'es'} (requested occurrence ${n}): ${placeList(places)}`);
+      } else {
+        items.push({ index: i, text, ok: true, place: places[n - 1], total: places.length });
+      }
+    }
+  }
+  return { ok: issues.length === 0, items, issues };
+}
+
+// Convert Docs HTML export to clean plain text when /export?format=txt fails (e.g. Load failed).
+export function htmlToPlainText(html, fallbackStrip = null) {
+  if (typeof DOMParser === 'undefined') {
+    if (fallbackStrip) return fallbackStrip(html);
+    return String(html || '').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  const out = [];
+  for (const el of doc.body.children) {
+    const t = el.tagName;
+    if (t === 'P' || /^H[1-6]$/.test(t)) {
+      const s = textOf(el);
+      if (s) out.push(s);
+    } else if (t === 'UL' || t === 'OL') {
+      for (const li of el.children) if (li.tagName === 'LI') { const s = textOf(li); if (s) out.push(s); }
+    } else if (t === 'TABLE') {
+      for (const tr of [...el.querySelectorAll('tr')].filter((r) => r.closest('table') === el)) {
+        const row = [...tr.children].map((td) => textOf(td)).join('\t');
+        if (row.trim()) out.push(row);
+      }
+    }
+  }
+  return out.join('\n\n');
 }
 
 // ── Pages (gdocs_read format "pages", from Docs' PDF export) ──
@@ -1292,7 +1492,7 @@ async function exportDoc(api, id, fmt, tries = 3) {
   let r;
   for (let attempt = 0; attempt < tries; attempt++) {
     r = await api.page(id, pageExport, [fmt]);
-    if (r?.body) {
+    if (typeof r?.body === 'string' && !r?.err) {
       if (cache) cache.set(cacheKey, { res: r, at: Date.now(), editSeq });
       return r;
     }
@@ -1414,7 +1614,24 @@ async function fieldOpened(api, id, what) {
   const dlg = await api.page(id, pageDialogText).catch(() => '');
   throw new Error(dlg
     ? `${what} did not open: a dialog is open ("${clip(dlg, 120)}"). Close it (its Cancel or Close button, or key Escape), then retry.`
-    : `${what} did not open — click into the document text and retry.`);
+    : `${what} did not open — press Escape to close any open popup/menu, or reload the tab (navigate url:"reload") if Docs' UI is wedged.`);
+}
+async function findBarReady(api, id, ms = 1200) {
+  const end = performance.now() + ms;
+  let lastBar = null;
+  for (;;) {
+    const f = await api.page(id, pageFocus);
+    if (f === 'field') {
+      const bar = await api.page(id, pageFindBarState).catch(() => null);
+      if (bar == null || bar.visible) return { ok: true, inDialog: !!bar?.inDialog, hiddenBar: false };
+      lastBar = bar;
+    }
+    if (performance.now() > end) {
+      const bar = lastBar || await api.page(id, pageFindBarState).catch(() => null);
+      return { ok: false, inDialog: false, hiddenBar: !!bar?.hiddenBar };
+    }
+    await sleep(40);
+  }
 }
 async function closeMenus(api, id) {
   for (let i = 0; i < 3 && (await api.page(id, pageMenuOpen)); i++) { await api.keys(id, 'Escape'); await sleep(60); }
@@ -1448,14 +1665,35 @@ async function selectMatch(api, id, text, n, cursor, { where = null, strict = fa
     if (of.length < n) throw new Error(`${q} has ${of.length ? `only ${of.length} match${of.length === 1 ? '' : 'es'}` : 'no match'} in a ${where} paragraph${places.length ? `. It matches: ${placeList(places)}` : ' (it is not in the saved document at all)'}.`);
     n = of[n - 1].n;
   }
+  if (api.agent?.gdocsSelectAllTab === id) api.agent.gdocsSelectAllTab = null;
   await closeMenus(api, id);
   await focusDoc(api, id);
   await api.keys(id, `${M}+f`);
-  if (!(await until(api, id, pageFocus, (v) => v === 'field'))) {
+  let findOpen = await findBarReady(api, id, 1200);
+  if (!findOpen.ok) {
     // A dialog that is still closing takes the shortcut (seen right after Share › Done): once more.
     await focusDoc(api, id);
     await api.keys(id, `${M}+f`);
-    await fieldOpened(api, id, 'The find bar');
+    findOpen = await findBarReady(api, id, 1000);
+  }
+  if (!findOpen.ok) {
+    // Fallback when Docs' find bar is stuck at visibility:hidden: open Edit › Find and replace via menu.
+    try {
+      await api.exec('menu', { path: ['Edit', 'Find and replace'], tab_id: id });
+      findOpen = await findBarReady(api, id, 1200);
+    } catch {
+      await closeMenus(api, id).catch(() => {});
+    }
+  }
+  if (!findOpen.ok) {
+    const dlg = await api.page(id, pageDialogText).catch(() => '');
+    if (dlg) {
+      throw new Error(`The find bar did not open: a dialog is open ("${clip(dlg, 120)}"). Close it (its Cancel or Close button, or key Escape), then retry.`);
+    }
+    if (findOpen.hiddenBar) {
+      throw new Error(`The find bar is hidden (visibility: hidden) and did not open via ${M}+f or Edit › Find and replace — reload the tab (navigate url:"reload") to reset Docs' find UI.`);
+    }
+    throw new Error(`The find bar did not open (tried ${M}+f and Edit › Find and replace) — press Escape to close any open popup, or reload the tab (navigate url:"reload") to reset Docs' UI.`);
   }
   // Empty the box first: otherwise the "1 of 1" read below can be the previous
   // search's count, and the selection stays on the previous match.
@@ -1468,6 +1706,10 @@ async function selectMatch(api, id, text, n, cursor, { where = null, strict = fa
     c = await api.page(id, pageFindCount);
     // "0 of 0" can linger from the empty box for a moment, so trust it only after a beat.
     if (c && (c.cur > 0 || (c.total === 0 && t >= 5) || (c.total < 0 && t > 8))) break;
+  }
+  if (findOpen.inDialog && (!c || c.cur <= 0) && c?.total !== 0) {
+    await api.keys(id, 'Enter');
+    c = (await until(api, id, pageFindCount, (v) => v && (v.cur > 0 || v.total === 0), 600)) || (await api.page(id, pageFindCount));
   }
   if (c?.total === 0) { await api.keys(id, 'Escape'); throw new Error(`${q} is not in the document.`); }
   const unplaced = `Could not work out where ${q} matches (no export just now, or it also matches in a header or footer). Use occurrence instead of in`;
@@ -1876,7 +2118,24 @@ async function run(name, a, api) {
   switch (name) {
     case 'gdocs_read': {
       const fmt = String(a.format || (a.page != null ? 'pages' : 'outline')).toLowerCase();
-      if (!['outline', 'text', 'html', 'pages'].includes(fmt)) throw new Error('gdocs_read format must be outline, text, html, or pages.');
+      if (!['outline', 'text', 'html', 'pages', 'audit'].includes(fmt)) throw new Error('gdocs_read format must be outline, text, html, pages, or audit.');
+      if (fmt === 'audit') {
+        const { text: outlineText, st } = await readDoc(api, id, { full: !!a.full });
+        const h = await exportDoc(api, id, 'html');
+        const outline = h?.body && typeof DOMParser !== 'undefined' ? docOutline(h.body) : { heads: [], contents: [] };
+        let pagesText = '';
+        try {
+          const { pages, total } = await readPdfPages(api, id);
+          pagesText = pageReport(pages, outline, { page: 0, total, max: 8000 });
+        } catch (e) {
+          pagesText = `(PDF page check unavailable: ${e.message})`;
+        }
+        const combined = `=== Document structure & formatting ===\n${outlineText}\n\n=== Printed pages & pagination (PDF) ===\n${pagesText}\n\nNote: Share permissions and named version history are not in the export; check Share / Version history directly if required.`;
+        const maxC = a.max_chars != null ? Math.max(200, Math.min(+a.max_chars, 100000)) : 24000;
+        const off = Math.max(0, Math.floor(+a.offset || 0));
+        const sliced = !off && combined.length <= maxC ? combined : combined.slice(off, off + maxC) + (off + maxC < combined.length ? `\n… (${combined.length - (off + maxC)} more chars)` : '');
+        return { text: sliced, label: `Audit “${clip(st?.title || 'document', 34)}”` };
+      }
       if (fmt === 'pages') {
         // As printed: which page each heading is on, the contents' page numbers, header,
         // footer and page numbers per page. One run spent 32 screenshots, 6 run_js exports
@@ -1903,12 +2162,16 @@ async function run(name, a, api) {
         return `${meta}${slice}${more}`;
       };
       if (fmt === 'text' || fmt === 'html') {
-        const wait = 400 - (Date.now() - lastEdit);
-        if (wait > 0) await sleep(wait);
-        const r = await exportDoc(api, id, fmt === 'text' ? 'txt' : 'html');
-        if (!r?.body) throw new Error(`Could not export document as ${fmt} (${r?.err || 'no response'}).`);
-        const st = await api.page(id, pageState).catch(() => null);
-        return { text: sliceText(r.body, fmt), label: `Read “${clip(st?.title || 'document', 34)}” (${fmt})` };
+        const st = await saved(api, id);
+        let r = await exportDoc(api, id, fmt === 'text' ? 'txt' : 'html');
+        let body = typeof r?.body === 'string' && !r?.err ? r.body : null;
+        if (body == null && fmt === 'text') {
+          // /export?format=txt can fail cross-origin ("Load failed") while HTML export works: derive plain text from HTML.
+          const h = await exportDoc(api, id, 'html');
+          if (typeof h?.body === 'string' && !h?.err) body = htmlToPlainText(h.body, api.htmlToText);
+        }
+        if (body == null) throw new Error(`Could not export document as ${fmt} (${r?.err || 'no response'}).`);
+        return { text: sliceText(body, fmt), label: `Read “${clip(st?.title || 'document', 34)}” (${fmt})` };
       }
       const { text, st } = await readDoc(api, id, !!a.full);
       return { text: sliceText(text, 'outline'), label: `Read “${clip(st?.title || 'document', 40)}”` };
@@ -2358,7 +2621,9 @@ async function run(name, a, api) {
         imgCount && `${imgCount} images`, chunks.length > 1 && `${chunks.length - 1} page breaks`].filter(Boolean);
       const via = /clipboard/.test(last) ? ' via clipboard' : '';
       const verb = html != null ? 'Pasted' : 'Typed';
-      return attachExpect({ text: `${verb} ${where}${parts.length ? ': ' + parts.join(', ') : ''}${via}.${warn}`, label: `Wrote ${where}` });
+      const caretFont = html != null ? await api.page(id, pageToolbar, ['Font']).catch(() => null) : null;
+      const fontNote = caretFont ? ` (font at caret: ${caretFont})` : '';
+      return attachExpect({ text: `${verb} ${where}${parts.length ? ': ' + parts.join(', ') : ''}${via}${fontNote}.${warn}`, label: `Wrote ${where}` });
     }
 
     case 'gdocs_select': {
@@ -2394,14 +2659,44 @@ async function run(name, a, api) {
     }
 
     case 'gdocs_format': {
+      if (a.dry_run) {
+        const list = Array.isArray(a.edits) ? a.edits : a.text ? [a] : [];
+        if (!list.length) throw new Error('gdocs_format dry_run needs text or edits:[...]. Nothing was changed.');
+        if (list.length > 50) throw new Error('gdocs_format edits must contain 1–50 format objects. Nothing was changed.');
+        await saved(api, id, 25);
+        const r = await exportDoc(api, id, 'html', 2);
+        if (!r?.body || typeof DOMParser === 'undefined') throw new Error(`gdocs_format dry_run could not export the document (${r?.err || 'unavailable'}). Nothing was changed.`);
+        const plan = planFormatEdits(r.body, list);
+        const rows = plan.items.map((it, i) => `${i + 1}. "${clip(it.text, 34)}" — ${it.ok ? (it.status || `READY: match ${it.place.n} of ${it.total} (${placeText(it.place)})`) : `NEEDS FIX: ${it.err}`}`);
+        const ready = plan.items.filter((x) => x.ok).length;
+        return {
+          text: `Dry run (nothing was changed): ${ready}/${list.length} ready${plan.issues.length ? `, ${plan.issues.length} need disambiguation/fixes` : ''}.\n${rows.join('\n')}`,
+          label: `Dry-run format (${ready}/${list.length} ready)`,
+        };
+      }
       if (Array.isArray(a.edits)) {
         if (a.edits.length < 1 || a.edits.length > 50) {
           throw new Error('gdocs_format edits must contain 1–50 format objects. Nothing was changed.');
         }
         for (let i = 0; i < a.edits.length; i++) {
           const e = a.edits[i];
-          if (!e || typeof e !== 'object' || !String(e.text || '').trim()) {
+          if (!e || typeof e !== 'object' || !String(e.text || '').trim() || !hasFormatAttr(e)) {
             throw new Error(`gdocs_format edits[${i}] needs text and at least one format attribute. Nothing was changed.`);
+          }
+        }
+        // Pre-validate all N targets against one HTML export before applying edit 1,
+        // so ambiguous or out-of-range occurrences fail together with zero mutations.
+        if (typeof DOMParser !== 'undefined') {
+          const st = await saved(api, id, 25);
+          const r = await exportDoc(api, id, 'html', 2).catch(() => null);
+          if (r?.body) {
+            const hasSuggestions = !!st?.threads?.some((t) => /\b(?:Add|Delete|Replace|Format):/.test(t));
+            const plan = planFormatEdits(r.body, a.edits);
+            const blocking = plan.issues.filter((x) => !(hasSuggestions && x.missing));
+            if (blocking.length) {
+              const lines = blocking.map((x) => `  - edits[${x.index}] ("${clip(x.text, 34)}"): ${x.err}`);
+              throw new Error(`Multi-edit format pre-check found ${blocking.length} issue${blocking.length === 1 ? '' : 's'} — nothing was changed:\n${lines.join('\n')}\nFix occurrence / in / text and retry.`);
+            }
           }
         }
         const applied = [];
@@ -2420,9 +2715,15 @@ async function run(name, a, api) {
           label: `Formatted ${applied.length} passage${applied.length === 1 ? '' : 's'}`,
         });
       }
+      if (!a.text && !a.whole_document && api.agent?.gdocsSelectAllTab === id) {
+        throw new Error('Refused whole-document gdocs_format: the whole document is selected (from Meta+a/Control+a), which would overwrite mixed fonts, sizes, and styles across every paragraph. Target specific matches with gdocs_format(text:"…") or edits:[...], use clear_formatting:true on a match, or pass whole_document:true if you genuinely want to overwrite every run in the entire document. Nothing was changed.');
+      }
       const done = [];
       if (a.text) done.push(`selected “${clip(a.text, 30)}” (${await select(api, id, a.text, a.occurrence, 'select', { strict: true, where: a.in })})`);
-      else await focusDoc(api, id);
+      else {
+        if (api.agent?.gdocsSelectAllTab === id) api.agent.gdocsSelectAllTab = null;
+        await focusDoc(api, id);
+      }
       if (a.clear_formatting) { await api.keys(id, `${M}+\\`); done.push('cleared formatting'); }
       if (a.style) {
         const s = String(a.style).toLowerCase().replace(/[\s_-]+/g, '');
@@ -2635,18 +2936,59 @@ async function run(name, a, api) {
     }
 
     case 'gdocs_rename': {
-      const box = await api.page(id, pageTitleBox);
-      if (!box) throw new Error('Could not find the title box.');
-      await api.click(id, box.x, box.y);
-      await sleep(80);
-      await api.keys(id, `${M}+a`);
-      await typeKeys(api, id, a.title);
-      await api.keys(id, 'Enter');
-      await focusDoc(api, id);
-      const want = String(a.title).trim();
-      const ok = await until(api, id, pageState, (s) => s?.title === want, 2500);
-      if (!ok) throw new Error(`Docs did not keep the title (it shows "${(await api.page(id, pageState))?.title}"). Rename it from Drive instead: ${api.agent.lockedTabId != null ? 'navigate' : 'tab_open'} https://drive.google.com/file/d/${(tab.url.match(/\/d\/([\w-]+)/) || [])[1]}/view, click "Rename", type, OK.`);
-      return { text: `Renamed the document to “${want}” (checked).`, label: `Renamed to “${clip(want, 30)}”` };
+      const wantTitle = a.title != null && String(a.title).trim() !== '' ? String(a.title).trim() : null;
+      const wantVersion = a.version_name != null && String(a.version_name).trim() !== '' ? String(a.version_name).trim() : null;
+      if (!wantTitle && !wantVersion) throw new Error('gdocs_rename needs title and/or version_name.');
+      const out = [];
+      if (wantTitle) {
+        const box = await api.page(id, pageTitleBox);
+        if (!box) throw new Error('Could not find the title box.');
+        await api.click(id, box.x, box.y);
+        await sleep(80);
+        await api.keys(id, `${M}+a`);
+        await typeKeys(api, id, wantTitle);
+        await api.keys(id, 'Enter');
+        await focusDoc(api, id);
+        const ok = await until(api, id, pageState, (s) => s?.title === wantTitle, 2500);
+        if (!ok) throw new Error(`Docs did not keep the title (it shows "${(await api.page(id, pageState))?.title}"). Rename it from Drive instead: ${api.agent.lockedTabId != null ? 'navigate' : 'tab_open'} https://drive.google.com/file/d/${(tab.url.match(/\/d\/([\w-]+)/) || [])[1]}/view, click "Rename", type, OK.`);
+        out.push(`Renamed the document to “${wantTitle}” (checked)`);
+      }
+      if (wantVersion) {
+        await closeMenus(api, id);
+        await focusDoc(api, id);
+        try {
+          await api.exec('menu', { path: ['File', 'Version history', 'Name current version'], tab_id: id });
+        } catch {
+          await closeMenus(api, id).catch(() => {});
+          await run('gdocs_command', { query: 'Name current version', pick: 'Name current version', quiet: true }, api);
+        }
+        const dlg = await until(api, id, pageNameVersionDialog, (d) => d?.open, 2000);
+        if (!dlg?.open || !dlg.input) {
+          await closeMenus(api, id).catch(() => {});
+          throw new Error(`The "Name current version" dialog did not open.${out.length ? ` Already done: ${out.join('; ')}.` : ''}`);
+        }
+        const prevName = dlg.input.value;
+        await clickFound(api, id, dlg.input);
+        await sleep(60);
+        await api.keys(id, `${M}+a Backspace`);
+        await api.insertText(id, wantVersion);
+        await sleep(80);
+        const dlg2 = await api.page(id, pageNameVersionDialog).catch(() => dlg);
+        if (dlg2?.save) await clickFound(api, id, dlg2.save);
+        else await api.keys(id, 'Enter');
+        const closed = await until(api, id, pageNameVersionDialog, (d) => !d?.open, 2000);
+        if (!closed) {
+          await api.keys(id, 'Escape').catch(() => {});
+          throw new Error(`The "Name current version" dialog did not close after saving "${clip(wantVersion, 40)}".${out.length ? ` Already done: ${out.join('; ')}.` : ''}`);
+        }
+        out.push(prevName && prevName !== wantVersion
+          ? `Renamed current version from “${prevName}” to “${wantVersion}” (via "${dlg.title}" dialog, saved)`
+          : `Named current version “${wantVersion}” (via "${dlg.title}" dialog, saved)`);
+      }
+      return {
+        text: `${out.join('. ')}.`,
+        label: wantVersion && !wantTitle ? `Named version “${clip(wantVersion, 30)}”` : `Renamed to “${clip(wantTitle || wantVersion, 30)}”`,
+      };
     }
 
     case 'gdocs_equation': {
@@ -2684,7 +3026,7 @@ async function run(name, a, api) {
       await sleep(200);
       await api.keys(id, 'Escape');
       markEdited(api);
-      return { text: `Inserted an equation and typed “${clip(a.equation, 60)}”${a.after ? ` after “${clip(a.after, 30)}”` : ''}. gdocs_read can't show equation contents; one screenshot confirms it.`, label: 'Inserted equation' };
+      return { text: `Inserted an equation and typed “${clip(a.equation, 60)}”${a.after ? ` after “${clip(a.after, 30)}”` : ''}. gdocs_read format:"pages" (or "audit") reads the rendered equation from the PDF export.`, label: 'Inserted equation' };
     }
 
     case 'gdocs_mode': {
@@ -3086,14 +3428,14 @@ export default {
 - Fix-ups: gdocs_format on a text match. One call sets style, font, size, color, highlight, bold/italic/underline, list (numbered/bulleted/checklist), checked (checks off a checklist item), align and link together. Title/Subtitle exist only as gdocs_format style; a style resets the paragraph's font, so give style and font in the same call.
 - Put independent fix-ups in ONE response (several gdocs_format calls); they run in order and each re-finds its text. Same for comments (multiple gdocs_comment calls, or comment + reply/resolve in one call) and suggestions (gdocs_mode suggesting + all gdocs_write after/before/replace calls + gdocs_mode editing in ONE response).
 - gdocs tools check their own work and return an error when something didn't take. A result without an error is done: don't screenshot, re-read or redo it.
-- gdocs_read lists page size/margins (check before opening Page setup — Letter, 1-inch, portrait is already the default), every font and size run per paragraph, checklists (☐/☑), grouped comment threads, and header/footer. Call it once after the body and fix-ups, and once at the end; not after each edit, and never screenshots to read text. Which page holds what (headings, contents page numbers, page numbers): gdocs_read format "pages", not screenshots; gdocs_select page N shows one. The "Document pages" scroll area is the document.
+- gdocs_read lists page size/margins (check before opening Page setup — Letter, 1-inch, portrait is already the default), fonts/runs per paragraph (and flags heading/font drift), checklists (☐/☑), grouped comment threads, and header/footer. Which page holds what (headings, contents page numbers, page numbers): gdocs_read format "pages", not screenshots; format "audit" combines outline + font checks + pages in one call; gdocs_select page N shows one. The "Document pages" scroll area is the document.
 - Rename: gdocs_rename. Equation: gdocs_equation (e.g. "E=mc^2"). Comments: gdocs_comment posts, replies to (reply + thread) and resolves (resolve + thread) — no clicking on comment cards. To resolve or reply to the comment you are adding, do it in the SAME call (text + comment + resolve). For a later reply/resolve, also pass text = the passage it is on (cards are only drawn near the visible page). @mentions in comment text are picked from the people list automatically.
 - Inserts happen at the cursor: place it first with gdocs_select (cursor start/end). Text that is in the document more than once needs occurrence (1-based from the top) or in (the kind of paragraph, e.g. "heading"); without one the call is refused and lists the places. Fast exact commands (gdocs_command) and menus (batch predictable follow-up steps in one response):
   Header / footer / page numbers: ONE gdocs_header call (header:"…", footer:"…", page_numbers:"footer"), checked in the export; no menus or clicks.
   Table of contents: insert AFTER page breaks so page numbers are right (gdocs_select cursor end on subtitle/title, then gdocs_command query:"Table of contents" pick:"Insert table of contents with page numbers"). It repeats every heading: target the real one with in:"heading".
   Bookmark: gdocs_select the heading's text with in:"heading" and cursor end + gdocs_command query:"Bookmark" pick:"Insert bookmark" (in one response); the result checks it and gives the gdocs_format link to it. Heading links: this document's URL + "#heading=<id>" (ids are in gdocs_read).
   Horizontal line: <hr> in the gdocs_write HTML. Later: gdocs_select cursor start on the paragraph or heading it goes above + gdocs_command "Insert horizontal line" (in a list it leaves an empty bullet).
-  Named version: menu ["File","Version history","Name current version"], then type name + click Save.
+  Named version: gdocs_rename(version_name:"…") (names the current version directly and checks that it saved).
   Page setup: gdocs_page_setup (orientation, paper_size, margins; skip if gdocs_read already matches). Batch edits: gdocs_write edits (1–200) and gdocs_format edits (1–50).
   Image: put <img src width alt> in gdocs_write (width in px, 96px = 1in; height is worked out from the image) with a caption paragraph right after it. The result says whether the size took. For wrapping (or a size that didn't take): ONE gdocs_image call, before = the caption's first words, width (inches), wrap ("wrap"). It selects the image itself, no screenshots or clicks. The HTML alt carries over; to change it later, gdocs_image alt.
   Sharing: Share button › "Restricted change general access" › "Anyone with the link", then role › "Commenter" + Done.
@@ -3134,8 +3476,8 @@ export default {
     }
   },
   tools: [
-    fn('gdocs_read', 'Structured state of the open Google Doc (from its export): outline (default), raw text, or raw html, with optional offset and max_chars pagination. Outline includes page size/margins, paragraph styles, formatting, tables, images, links, bookmarks, header/footer, comments, save status, and mode. pages: the doc as printed (its PDF export) — headings per page, contents page numbers checked, header/footer and page numbers; with page, that page\'s text.', {
-      format: { type: 'string', enum: ['outline', 'text', 'html', 'pages'], description: 'Default outline' },
+    fn('gdocs_read', 'Structured state of the open Google Doc (from its export): outline (default), audit (outline + font/heading checks + PDF pages/TOC/page numbers in one call), text, html, or pages (PDF export — headings per page, contents page numbers checked, header/footer and page numbers; with page, that page\'s text).', {
+      format: { type: 'string', enum: ['outline', 'text', 'html', 'pages', 'audit'], description: 'Default outline' },
       full: { type: 'boolean', description: 'Full paragraph text in outline (default clipped)' },
       max_chars: { type: 'integer', minimum: 200, maximum: 100000 },
       offset: { type: 'integer', minimum: 0 },
@@ -3180,12 +3522,13 @@ export default {
     fn('gdocs_select', 'Select a text match in the Doc (case-insensitive find), or put the cursor at its start/end; cursor "doc_start"/"doc_end" (no text) puts it at the start or end of the whole document. Later key/type/paste calls act there. page (no text): scroll the view to that page; the cursor stays.', {
       cursor: { type: 'string', enum: ['select', 'start', 'end', 'doc_start', 'doc_end'] }, in: where, occurrence, page: { type: 'integer', minimum: 1 }, text: { type: 'string' },
     }),
-    fn('gdocs_format', 'Format a text match (or the current selection) in one call, or apply 1–50 format edits via edits:[{...}]. Sets paragraph style, list, checked (check/uncheck a checklist item), bold/italic/underline (true/false: set, not toggled), strikethrough (toggles), font family (any Google font), size, text color, highlight, align, link URL, clear_formatting.', {
+    fn('gdocs_format', 'Format a text match (or the current selection) in one call, or apply 1–50 format edits via edits:[{...}] (pre-validated before applying; pass dry_run:true to check matches only). Sets paragraph style, list, checked (check/uncheck a checklist item), bold/italic/underline (true/false: set, not toggled), strikethrough (toggles), font family (any Google font), size, text color, highlight, align, link URL, clear_formatting.', {
       align: { type: 'string', enum: ['left', 'center', 'right', 'justify'] },
       bold: { type: 'boolean' },
       checked: { type: 'boolean', description: 'Check or uncheck a checklist item (toggles via shortcut)' },
       clear_formatting: { type: 'boolean' },
       color: { type: 'string', description: 'Text color: hex (#1155cc) or CSS name' },
+      dry_run: { type: 'boolean', description: 'Validate all match targets without modifying the document' },
       edits: {
         type: 'array', minItems: 1, maxItems: 50,
         description: 'Apply 1–50 formatting edits sequentially',
@@ -3209,6 +3552,7 @@ export default {
       list: { type: 'string', enum: ['numbered', 'bulleted', 'checklist'] },
       occurrence, size: { type: 'number', description: 'Points' }, strikethrough: { type: 'boolean' },
       style: { type: 'string', description: STYLE_HINT }, text: { type: 'string' }, underline: { type: 'boolean' },
+      whole_document: { type: 'boolean', description: 'Explicitly allow formatting after whole-document select-all' },
     }),
     fn('gdocs_comment', 'Comments in one call: add one (text = passage to anchor it to, comment = its text), reply to a thread, and/or resolve a thread. thread = words from the thread\'s comment (defaults to the comment added in this call). Each step is checked on the comment card.', {
       text: { type: 'string' }, comment: { type: 'string' }, in: where, occurrence,
@@ -3223,7 +3567,10 @@ export default {
       width: { type: 'number', description: 'Inches; height follows (aspect ratio kept)' },
       wrap: { type: 'string', enum: ['inline', 'wrap', 'break', 'behind', 'front'] },
     }),
-    fn('gdocs_rename', 'Rename the document (checked against the title).', { title: { type: 'string' } }, ['title']),
+    fn('gdocs_rename', 'Rename the document (title, checked) and/or name the current version (version_name, via File › Version history › Name current version).', {
+      title: { type: 'string' },
+      version_name: { type: 'string', description: 'Name for the current version in Version history' },
+    }),
     fn('gdocs_equation', 'Insert an equation at the cursor, or after a text match, and type it: "E=mc^2", "x_1+x_2", "\\alpha r^2".', {
       equation: { type: 'string' }, after: { type: 'string' }, occurrence,
     }, ['equation']),
@@ -3237,12 +3584,12 @@ export default {
   preLabel(name, a = {}) {
     const q = (s) => `“${clip(String(s ?? ''), 36)}”`;
     switch (name) {
-      case 'gdocs_read': return a.format === 'pages' || a.page != null ? (a.page != null ? `Reading page ${a.page}` : 'Reading the pages') : 'Reading document';
+      case 'gdocs_read': return a.format === 'audit' ? 'Auditing document' : a.format === 'pages' || a.page != null ? (a.page != null ? `Reading page ${a.page}` : 'Reading the pages') : 'Reading document';
       case 'gdocs_write': return a.replace ? `Replacing ${q(a.replace)}` : 'Writing to document';
       case 'gdocs_select': return a.text ? `Selecting ${q(a.text)}` : a.page != null ? `Going to page ${a.page}` : `Cursor to document ${a.cursor === 'doc_end' ? 'end' : 'start'}`;
       case 'gdocs_format': return a.text ? `Formatting ${q(a.text)}` : 'Formatting selection';
       case 'gdocs_comment': return a.comment ? `Commenting on ${q(a.text)}` : a.resolve ? 'Resolving comment' : 'Replying to comment';
-      case 'gdocs_rename': return `Renaming to ${q(a.title)}`;
+      case 'gdocs_rename': return a.version_name && !a.title ? `Naming version ${q(a.version_name)}` : `Renaming to ${q(a.title || a.version_name)}`;
       case 'gdocs_equation': return `Inserting equation ${q(a.equation)}`;
       case 'gdocs_mode': return `Switching to ${a.mode || ''} mode`;
       case 'gdocs_command': return `Running ${q(a.pick || a.query)}`;
@@ -3264,7 +3611,7 @@ export default {
     const tracked = {
       ...api,
       // Core tools the pack drives (menus, clicks, typing); reading and navigating change nothing.
-      exec: (n, ...x) => { if (!/^(read_page|get_text|find|screenshot|navigate|wait)$/.test(n)) edited = true; return api.exec(n, ...x); },
+      exec: (n, ...x) => { if (!finding && !/^(read_page|get_text|find|screenshot|navigate|wait)$/.test(n)) edited = true; return api.exec(n, ...x); },
       paste: (...x) => { edited = true; return api.paste(...x); },
       click: (...x) => { edited = true; return api.click(...x); },
       insertText: (...x) => { if (!finding) edited = true; return api.insertText(...x); },

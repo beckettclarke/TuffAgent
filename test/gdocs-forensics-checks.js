@@ -6,7 +6,7 @@
 // occurrence), a horizontal line split the intro, and the table comment landed on the bullet.
 // The page functions are stubbed (there is no Docs here); the find bar is a counter.
 globalThis.chrome = { tabs: { get: async () => ({ id: 1, url: 'https://docs.google.com/document/d/abc123/edit' }) } };
-const { default: gdocs, matchPlaces, summarize, MATCH_KINDS, docOutline, cellLooks } = await import('../sites/gdocs.js');
+const { default: gdocs, matchPlaces, summarize, MATCH_KINDS, docOutline, cellLooks, planFormatEdits } = await import('../sites/gdocs.js');
 
 const toc = (id, name, page) => `<p class="c2"><span class="c4"><a class="c7" href="#${id}">${name}</a></span><span class="c4"><a class="c7" href="#${id}">&nbsp;&nbsp;&nbsp;${page}</a></span></p>`;
 const EXPORT = ({ bookmark = 'intro', header = 'Feature Test Document' } = {}) => `<html><head><style type="text/css">.c1{font-weight:700}.c8{color:#1155cc;text-decoration:underline}</style></head>
@@ -285,6 +285,64 @@ window.runGdocsForensicsChecks = async () => {
     h.api.page = async (id, fn, args) => (fn.name === 'pageExport' ? { body: n++ ? spilled : plain } : fn.name === 'pagePressed' ? null : page(id, fn, args));
     const r = await fails(gdocs.exec('gdocs_table', { table: 1, action: 'format', scope: 'cell', row: 1, col: 2, bold: true }, h.api));
     return has(r.err || '', 'but the export shows', 'r2c1 turned bold');
+  });
+  await check('read: flags inconsistent same-level headings, fragmented non-body font runs, and summarizes fonts', () => {
+    const html = `<html><head><style>
+      .body{font-family:"Figtree"} .merri{font-family:"Merriweather"} .play{font-family:"Playfair Display";font-size:36pt} .hbold{font-family:"Figtree";font-weight:700}
+    </style></head><body>
+      <p class="title"><span class="play">Feature Test Document</span></p>
+      <p><span class="body">Intro body text here in Figtree. </span><span class="merri">The small details collected here</span><span class="body"> matter a lot</span><span class="merri">, and you can check them.</span></p>
+      <h1 id="h.1"><span>Section One</span></h1>
+      <p><span class="body">This second body paragraph establishes Figtree clearly as the document body font across the whole page.</span></p>
+      <h1 id="h.2"><span class="hbold">Section Two</span></h1>
+      <h1 id="h.3"><span class="hbold">Section Three</span></h1>
+    </body></html>`;
+    const s = summarize(html);
+    const top = s.split('\n\n')[0];
+    return both(
+      has(top, 'Fonts: body Figtree', 'Playfair Display', 'Merriweather'),
+      has(top, 'Worth checking:', 'Heading 1 paragraphs have inconsistent formatting', 'font "Merriweather" is split across 2 non-contiguous runs in ¶2'),
+    );
+  });
+  await check('read: contiguous non-body font run is not flagged as fragmented', () => {
+    const html = `<html><head><style>.body{font-family:"Figtree"} .merri{font-family:"Merriweather"}</style></head><body>
+      <p><span class="body">First sentence. </span><span class="merri">One complete Merriweather sentence.</span><span class="body"> Last sentence.</span></p>
+    </body></html>`;
+    return lacks(summarize(html), 'non-contiguous runs');
+  });
+  await check('read: format audit returns structure, flags, and PDF fallback note in one call', async () => {
+    const h = harness({ html: EXPORT({ header: 'Draft' }) });
+    const r = await gdocs.exec('gdocs_read', { format: 'audit' }, h.api);
+    return has(r.text, '=== Document structure & formatting ===', '=== Printed pages & pagination (PDF) ===', 'Share permissions and named version history');
+  });
+  await check('gdocs_format: dry_run and multi-edit pre-check catch all ambiguities before mutating', async () => {
+    const html = EXPORT({ header: 'Draft' });
+    const p = planFormatEdits(html, [
+      { text: 'Section One', bold: true },
+      { text: 'Section Two', in: 'heading', bold: true },
+      { text: 'Section Three', bold: true },
+    ]);
+    const h = harness({ html });
+    const dry = await gdocs.exec('gdocs_format', {
+      dry_run: true,
+      edits: [
+        { text: 'Section One', bold: true },
+        { text: 'Section Two', in: 'heading', bold: true },
+      ],
+    }, h.api);
+    const fail = await fails(gdocs.exec('gdocs_format', {
+      edits: [
+        { text: 'Section Two', in: 'heading', bold: true },
+        { text: 'Section One', bold: true },
+        { text: 'Section Three', bold: true },
+      ],
+    }, h.api));
+    return both(
+      !p.ok && p.issues.length === 2 || { detail: JSON.stringify(p) },
+      has(dry.text, 'Dry run (nothing was changed): 1/2 ready, 1 need disambiguation/fixes', 'NEEDS FIX', 'READY: match 3 of 3'),
+      has(fail.err || '', 'Multi-edit format pre-check found 2 issues — nothing was changed', 'edits[1] ("Section One")', 'edits[2] ("Section Three")'),
+      h.keys.length === 0 || { detail: 'expected zero keys on dry_run/pre-check, got ' + h.keys.join(' ') },
+    );
   });
   return out.sort((a, b) => a.pass - b.pass);
 };

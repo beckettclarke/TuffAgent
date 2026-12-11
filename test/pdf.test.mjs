@@ -42,6 +42,13 @@ test('text operators: Tj, TJ kerning and word gaps, Td/TD/Tm/T*/TL, \' and " reb
   assert.deepEqual(t.split('\n').filter(Boolean), ['Hello worldKerning gap', 'Second line', 'Third via quote', 'Fourth via dquote', 'After TD', 'Moved by Tm']);
 });
 
+test('equation superscripts and subscripts stay on the same baseline line', async () => {
+  // E = mc at y=700 (12pt), followed by raised 2 at y=706 (7pt) and x_1 with lowered 1 at y=696 (7pt).
+  const c = `BT /F1 12 Tf 1 0 0 1 72 700 Tm (E = mc) Tj /F1 7 Tf 1 0 0 1 112 706 Tm (2) Tj
+    /F1 12 Tf 1 0 0 1 72 660 Tm (x) Tj /F1 7 Tf 1 0 0 1 79 656 Tm (1) Tj ET`;
+  assert.deepEqual((await one(pagesPdf([c]))).split('\n').filter(Boolean), ['E = mc²', 'x₁']);
+});
+
 test('cross-reference stream with PNG predictor, object stream, Flate content', async () => {
   const pdf = pagesPdf([stream('', 'BT /F1 12 Tf 72 700 Td (Packed in an object stream) Tj ET', { flate: true })], { xrefStream: true, objStm: [2, 3, 10] });
   assert.equal(await one(pdf), 'Packed in an object stream');

@@ -33,6 +33,48 @@ function parseItem(x, i) {
   return { id: m ? m[1] : String(i + 1), text: m ? m[2] : x, status: 'todo', note: '' };
 }
 
+// Extract an enumerated requirement list from a prompt so multi-item tasks
+// ("done when all N are complete", or 4–40 sequentially numbered items) get an
+// active checklist even if the model skips calling checklist on round 1.
+const REQUIREMENT_CUE = /\b(?:done when|all \d+|every (?:item|requirement|step)|each (?:item|requirement)|requirements?\s*:|must include|checklist|complete (?:all|each|every|the following))\b/i;
+
+export function deriveChecklistFromTask(task) {
+  const s = String(task || '').trim();
+  if (!s) return [];
+  const lines = s.split(/\r?\n/);
+  // Pass 1: longest sequentially numbered list starting at 1 (1., 2., … or 1), 2), …).
+  let best = [], cur = [];
+  for (const raw of lines) {
+    const m = raw.match(/^\s*(?:\*{0,2})(\d{1,2})(?:\*{0,2})[.)]\s+(.+)$/);
+    if (!m) continue;
+    const num = +m[1];
+    const text = m[2].replace(/^\*{1,2}|\*{1,2}$/g, '').replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    if (num === cur.length + 1) {
+      cur.push({ id: String(num), text: text.length > 120 ? text.slice(0, 119) + '…' : text });
+      if (cur.length > best.length) best = cur;
+    } else if (num === 1) {
+      cur = [{ id: '1', text: text.length > 120 ? text.slice(0, 119) + '…' : text }];
+      if (cur.length > best.length) best = cur;
+    }
+  }
+  if (best.length >= 4 && best.length <= PLAN_LIMITS.maxItems) return best;
+
+  // Pass 2: bulleted list only when paired with an explicit requirement/completion cue.
+  if (REQUIREMENT_CUE.test(s)) {
+    const bullets = [];
+    for (const raw of lines) {
+      const m = raw.match(/^\s*(?:[-*•]|-\s*\[[ xX]\])\s+(.+)$/);
+      if (!m) continue;
+      const text = m[1].replace(/^\*{1,2}|\*{1,2}$/g, '').replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      bullets.push({ id: String(bullets.length + 1), text: text.length > 120 ? text.slice(0, 119) + '…' : text });
+    }
+    if (bullets.length >= 4 && bullets.length <= PLAN_LIMITS.maxItems) return bullets;
+  }
+  return [];
+}
+
 export class PlanStore {
   constructor() {
     this.reset();
@@ -41,6 +83,7 @@ export class PlanStore {
   reset() {
     this.items = [];
     this.revision = 0;
+    this.autoSeeded = false;
     this.userInputNeeded = false;
     this.userInputReason = '';
     this.activitiesSinceRevision = 0;
@@ -52,6 +95,21 @@ export class PlanStore {
     this.editNames = [];
     this.tickNudged = false;
     this.tickNudges = 0;
+  }
+
+  // Seed from an enumerated prompt when no checklist is active yet.
+  seedFromTask(task) {
+    if (this.items.length) return 0;
+    const derived = deriveChecklistFromTask(task);
+    if (!derived.length) return 0;
+    this.items = derived.map((x) => ({ id: x.id, text: x.text, status: 'todo', note: '' }));
+    this.revision = 1;
+    this.autoSeeded = true;
+    this.activitiesSinceRevision = 0;
+    this.editsSinceRevision = 0;
+    this.editNames = [];
+    this.tickNudged = false;
+    return this.items.length;
   }
 
   // Called at the start of a new turn/run to reset per-run nudge budgets while
@@ -144,10 +202,12 @@ export class PlanStore {
 
     // Honest stop for user input: preserves items and does not increment revision.
     if (a.user_input_needed === true) {
+      this.autoSeeded = false;
       this.userInputNeeded = true;
       this.userInputReason = String(a.reason || a.note || '').trim();
       return { miss: [], userInputNeeded: true, revision: this.revision };
     }
+    this.autoSeeded = false;
     this.userInputNeeded = false;
     this.userInputReason = '';
 

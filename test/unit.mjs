@@ -2888,12 +2888,27 @@ await test('guard: refuses 4th identical mutation, allows 30 observations & 10 n
   assert.throws(() => g.beginCall('key', { keys: 'ArrowDown' }), /LOOP_DETECTED/);
   for (let i = 0; i < 3; i++) { g.beginCall('key', { keys: 'Meta+z' }); g.endCall('key', { keys: 'Meta+z' }, true); }
   assert.throws(() => g.beginCall('key', { keys: 'Meta+z' }), /LOOP_DETECTED/);
-  // 3 consecutive Docs edit failures trip DOCS_FAILURE_CIRCUIT; gdocs_read resets it.
+  // 3 consecutive Docs edit failures trip DOCS_FAILURE_CIRCUIT; gdocs_read and navigate reset it.
   g.reset();
   for (let i = 1; i <= 3; i++) { g.beginCall('gdocs_write', { replace: `a${i}`, text: 'b' }); g.endCall('gdocs_write', { replace: `a${i}`, text: 'b' }, false); }
-  assert.throws(() => g.beginCall('gdocs_write', { replace: 'a4', text: 'b' }), /DOCS_FAILURE_CIRCUIT/);
+  assert.throws(() => g.beginCall('gdocs_write', { replace: 'a4', text: 'b' }), /DOCS_FAILURE_CIRCUIT[\s\S]*Only Docs edit tools[\s\S]*gdocs_read[\s\S]*navigate/);
   g.beginCall('gdocs_read', {}); g.endCall('gdocs_read', {}, true);
   g.beginCall('gdocs_write', { replace: 'a4', text: 'b' }); g.endCall('gdocs_write', { replace: 'a4', text: 'b' }, true);
+  for (let i = 1; i <= 3; i++) { g.beginCall('gdocs_format', { text: `x${i}`, bold: true }); g.endCall('gdocs_format', { text: `x${i}`, bold: true }, false); }
+  assert.throws(() => g.beginCall('gdocs_format', { text: 'x4', bold: true }), /DOCS_FAILURE_CIRCUIT/);
+  g.beginCall('navigate', { url: 'reload' }); g.endCall('navigate', { url: 'reload' }, true);
+  g.beginCall('gdocs_format', { text: 'x4', bold: true }); g.endCall('gdocs_format', { text: 'x4', bold: true }, true);
+
+  const { isReadOnlyCall } = await import('../guard.js');
+  assert.equal(isReadOnlyCall('gdocs_read', {}), true);
+  assert.equal(isReadOnlyCall('read_page', {}), true);
+  assert.equal(isReadOnlyCall('table', { action: 'read' }), true);
+  assert.equal(isReadOnlyCall('clipboard', { action: 'read' }), true);
+  assert.equal(isReadOnlyCall('find', { query: 'x' }), true);
+  assert.equal(isReadOnlyCall('find', { query: 'x', reveal: true }), false);
+  assert.equal(isReadOnlyCall('gdocs_format', { text: 'x', bold: true }), false);
+  assert.equal(isReadOnlyCall('checklist', { done: ['1'] }), false);
+  assert.equal(isReadOnlyCall('wait', { ms: 500 }), false);
 });
 
 await test('expect: validates strictly and requires absent-to-present transitions', async () => {
@@ -2939,6 +2954,25 @@ await test('plan/checklist: revisions, blocked reasons, open removal guard, user
   assert.equal(p.shouldRemindStale(), true);
   for (let i = 0; i < PLAN_LIMITS.staleAfterActivities; i++) p.noteActivity();
   assert.equal(p.shouldRemindStale(), false, 'capped at maxStaleReminders per stretch');
+
+  // Auto-deriving a checklist from enumerated prompts.
+  const { deriveChecklistFromTask } = await import('../plan.js');
+  const numbered = 'Create a doc. Done when all 5 are complete:\n1. Set title\n2. Add subtitle\n3. Add TOC\n4. Insert table\n5. Name version';
+  assert.equal(deriveChecklistFromTask(numbered).length, 5);
+  assert.equal(deriveChecklistFromTask('Quick question:\n1. What is this?\n2. Why?').length, 0);
+  const bulleted = 'Done when all 4 requirements are complete:\n- Page setup Letter\n- Playfair title\n- Two horizontal lines\n- Share link Commenter';
+  assert.equal(deriveChecklistFromTask(bulleted).length, 4);
+  const uncuedBullets = 'Notes:\n- apple\n- banana\n- cherry\n- date';
+  assert.equal(deriveChecklistFromTask(uncuedBullets).length, 0);
+  const seeded = new PlanStore();
+  assert.equal(seeded.seedFromTask(numbered), 5);
+  assert.equal(seeded.autoSeeded, true);
+  assert.equal(seeded.openItems().length, 5);
+  assert.equal(seeded.canCompletionNudge(), true);
+  // Model can still replace an auto-seeded checklist with checklist({set:[...]}).
+  seeded.apply({ set: ['t: Title', 'b: Body'] });
+  assert.equal(seeded.autoSeeded, false);
+  assert.equal(seeded.items.length, 2);
 });
 
 await test('visual: full-page caps, multi-region validation, and bounded popup-first deltas', async () => {

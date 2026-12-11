@@ -2,6 +2,23 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.29.0 (2026-12-11)
+
+Fixes and harness upgrades from the third Google Docs run postmortem (1.28.0). No live model runs were made.
+
+### Agent behaviour
+- **Auto-derived checklists (`plan.js`, `sidepanel.js`):** prompts with 4–40 sequentially numbered items (or 4–40 bulleted items paired with a requirement/completion cue like `"done when all N"`) automatically seed `PlanStore` at run start (`seedFromTask`), activate completion nudges once tools run, and tell the model in `<context>` so skipping `checklist` no longer lets premature summaries slip through; calling `checklist({set:[...]})` still replaces it freely.
+- **Decoupled read-only calls after failures (`sidepanel.js`, `guard.js`):** read-only calls (`isReadOnlyCall`: `gdocs_read`, `read_page`, `get_text`, `screenshot`, `find` without `reveal`, etc.) now still execute when an earlier sibling tool in the same response failed (unless a page `DIALOG_OPEN` froze the tab), and `gdocs_read` is parallel-safe in `PARALLEL` while remaining sequenced after prior edits.
+- **Google Docs find-bar `visibility: hidden` resilience (`sites/gdocs.js`):** `selectMatch` now checks `pageFindBarState()` so it never types into a hidden find bar, falls back to `Edit › Find and replace` via `menu` (without marking the doc as edited), removes the misleading `"click into the document text"` advice, and instructs `navigate(url:"reload")` when Docs' find UI is stuck hidden.
+- **Docs circuit-breaker reset & clarity (`guard.js`):** `DOCS_FAILURE_CIRCUIT` now names the paused tool family (`gdocs_write`, `gdocs_format`, `gdocs_table`, `gdocs_page_setup`) and both reset paths; a successful `navigate` (e.g. tab reload) now resets the circuit alongside `gdocs_read`.
+- **Whole-document select-all guard (`tools.js`, `sites/gdocs.js`):** `key("Meta+a" / "Control+a")` inside the Docs editor warns about document-wide selection and sets `agent.gdocsSelectAllTab`; `gdocs_format` without `text` then refuses with zero mutations unless `whole_document: true` is passed explicitly.
+- **`gdocs_format` upfront pre-check & `dry_run` (`sites/gdocs.js`):** multi-edit `gdocs_format` validates all targets (`planFormatEdits`) against one HTML export before mutating edit 1, failing together on all ambiguous/out-of-range matches with zero changes; `dry_run: true` reports target resolution without editing.
+- **Font drift, heading consistency & fragmented-run audit (`sites/gdocs.js`):** `summarize` now prints a document-level `Fonts:` summary line when non-Arial or multiple fonts appear, and automatically flags inconsistent same-level headings and non-body fonts split across non-contiguous runs under `Worth checking:`.
+- **One-call `gdocs_read format:"audit"` & `format:"text"` fallback (`sites/gdocs.js`):** new `format: "audit"` combines the full outline (with font/heading flags) and PDF `pages` report (headings per page, TOC page-number checks, header/footer, page numbers) in one call; `format: "text"` waits for `saved` and falls back to HTML-to-plain-text extraction (`htmlToPlainText`) when `/export?format=txt` fails with `Load failed`.
+- **PDF equation superscripts & subscripts (`pdftext.js`):** `Layout.add` keeps adjacent smaller raised/lowered scripts on the same baseline line (`E = mc²`, `x₁`) instead of splitting them onto a second line.
+- **Paste font feedback & direct version naming (`sites/gdocs.js`):** `gdocs_write` reports `(font at caret: …)` after HTML pastes; `gdocs_rename` accepts `version_name` to open `File › Version history › Name current version`, report any existing name being replaced, save, and verify the dialog closed.
+- **Selection keystrokes in stall/grind tracking (`stall.js`, `sidepanel.js`):** `isSelectionKeys` recognizes `Shift+Arrow*` / `Meta+Shift+Arrow*` range-selection chords so they return `null` in `changedSomething` (no false `no-change` stall) and are tracked per call in `grind.selectKeys` with range-selection advice instead of counting `*N` repeats as wasted key nudges.
+
 ## 1.28.0 (2026-12-11)
 
 ### Agent behaviour

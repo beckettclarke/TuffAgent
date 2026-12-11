@@ -8,7 +8,7 @@ import { consultTool, runConsult } from './consult.js';
 import { findFile, readText } from './context.js';
 import { validateTextOutput, normalizeImageFilename, formatBytes } from './outputs.js';
 import { planBatch, batchRefs, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from './batch.js';
-import { createCallGuard } from './guard.js';
+import { createCallGuard, isReadOnlyCall } from './guard.js';
 import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor, expectBatchStepSchema } from './expect.js';
 import { PlanStore, PLAN_LIMITS } from './plan.js';
 import { searchUrl } from './prompt.js';
@@ -236,6 +236,7 @@ export function resetCallGuard() { callGuard.reset(); }
 export function bindRun(signal) {
   runSignal = signal;
   viewCtx = null; // the last run's final tool position means nothing to this one
+  agent.gdocsSelectAllTab = null;
   callGuard.reset();
   canvasOk.clear();
   runSites.clear();
@@ -3054,6 +3055,10 @@ async function run(name, a, hooks = {}) {
   }
   // resolveTab reads it to apply the user's Site rules (a read or an action?).
   if (a && typeof a === 'object') a[TOOL] = name;
+  // Any non-read tool other than key / gdocs_format moves selection away from select-all.
+  if (agent.gdocsSelectAllTab != null && name !== 'key' && name !== 'gdocs_format' && !isReadOnlyCall(name, a)) {
+    agent.gdocsSelectAllTab = null;
+  }
   switch (name) {
     case 'tabs_list': {
       const tabs = await chrome.tabs.query({});
@@ -3568,6 +3573,21 @@ async function run(name, a, hooks = {}) {
       }
       const state = { tabId: id };
       text = await afterAction(id, t0, text, state);
+      const keysStr = String(a.keys || '').trim();
+      if (!named && /(?:^|\s)(?:Meta|Control)\+a$/i.test(keysStr)) {
+        const kTab = await chrome.tabs.get(state.tabId || id).catch(() => null);
+        if (packsForUrl(kTab?.url).some((p) => p.id === 'gdocs')) {
+          const inDoc = await page(state.tabId || id, () => !!document.activeElement?.classList?.contains('docs-texteventtarget-iframe')).catch(() => false);
+          if (inDoc) {
+            agent.gdocsSelectAllTab = state.tabId || id;
+            text += '\nWarning: selected the entire Google Doc. Applying formatting now will overwrite every font, size, and style run in the document; target specific matches with gdocs_format(text:"…") instead.';
+          } else if (agent.gdocsSelectAllTab === (state.tabId || id)) {
+            agent.gdocsSelectAllTab = null;
+          }
+        }
+      } else if (agent.gdocsSelectAllTab === (state.tabId || id)) {
+        agent.gdocsSelectAllTab = null;
+      }
       const expNote = await finishExpect(state.tabId || id, exp, null);
       return { text: text + expNote, label: clip(firstLine(text), 80) };
     }

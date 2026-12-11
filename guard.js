@@ -30,13 +30,24 @@ export const DOCS_EDIT_TOOLS = new Set([
   'gdocs_write', 'gdocs_format', 'gdocs_table', 'gdocs_page_setup',
 ]);
 
-export function isObservationCall(name, args = {}) {
-  if (OBSERVATION_TOOLS.has(name)) return true;
+export const READ_ONLY_TOOLS = new Set([
+  'screenshot', 'read_page', 'get_text', 'downloads',
+  'tabs_list', 'bookmarks', 'history_search', 'read_context',
+  'surface_inspect',
+]);
+
+export function isReadOnlyCall(name, args = {}) {
+  if (READ_ONLY_TOOLS.has(name)) return true;
   if (/_(read|list|find|get|inspect|selection)$/.test(name)) return true;
   if (name === 'table' && args?.action === 'read') return true;
   if (name === 'clipboard' && args?.action === 'read') return true;
   if (name === 'find' && args?.reveal !== true) return true;
   return false;
+}
+
+export function isObservationCall(name, args = {}) {
+  if (OBSERVATION_TOOLS.has(name)) return true;
+  return isReadOnlyCall(name, args);
 }
 
 export function isNavigationKeyCall(name, args = {}) {
@@ -96,7 +107,7 @@ export function createCallGuard({
 
     if (DOCS_EDIT_TOOLS.has(name) && docsFailures >= maxDocs) {
       throw Object.assign(
-        new Error(`DOCS_FAILURE_CIRCUIT — ${docsFailures} consecutive Google Docs edit calls failed. Do not keep retrying or switching workarounds; call gdocs_read to inspect the document or report the blocked edit.`),
+        new Error(`DOCS_FAILURE_CIRCUIT — ${docsFailures} consecutive Google Docs edit calls failed. Only Docs edit tools (gdocs_write, gdocs_format, gdocs_table, gdocs_page_setup) are paused. Call gdocs_read to inspect the document (resets this circuit), reload the tab with navigate if Docs' UI/find bar is wedged (also resets it), or report the blocked edit.`),
         { code: 'DOCS_FAILURE_CIRCUIT', tool: name, failures: docsFailures },
       );
     }
@@ -126,8 +137,8 @@ export function createCallGuard({
     if (!obs) lastMutOk = !!ok;
     if (DOCS_EDIT_TOOLS.has(name)) {
       docsFailures = ok ? 0 : docsFailures + 1;
-    } else if (name === 'gdocs_read' && ok && docsFailures >= maxDocs) {
-      // Reading the doc after a tripped circuit lets the agent recover intentionally once it inspects state.
+    } else if ((name === 'gdocs_read' || name === 'navigate') && ok && docsFailures >= maxDocs) {
+      // Reading the doc or reloading the tab after a tripped circuit lets the agent recover intentionally.
       docsFailures = 0;
     }
   };

@@ -428,9 +428,93 @@ test('image wrap: retries opening after toolbar shift, re-locates Wrap text opti
   assert.match(m, /No "Wrap text" option in the wrap menu\. Already done: width 2in/);
 });
 
-test('schema and prompt: pages, page, alt; the scroll area is named', () => {
+test('find bar: visibility:hidden falls back to Edit › Find and replace, and reports reload when wedged', async () => {
+  let visible = false;
+  let menuPath = null;
+  const h = harness({
+    total: 1,
+    handlers: {
+      pageFindBarState: () => ({ focused: true, visible, hiddenBar: !visible, inDialog: visible }),
+    },
+  });
+  h.api.exec = async (n, a) => {
+    if (n === 'menu') { menuPath = a.path; visible = true; }
+    return { text: '' };
+  };
+  const r = await gdocs.exec('gdocs_select', { text: 'Section One' }, h.api);
+  assert.deepEqual(menuPath, ['Edit', 'Find and replace']);
+  assert.match(r.text, /Selected “Section One”/);
+
+  // When both Meta+f and Edit › Find and replace fail while the find bar is hidden, report reload clearly.
+  const stuck = harness({
+    handlers: {
+      pageFindBarState: () => ({ focused: false, visible: false, hiddenBar: true, inDialog: false }),
+    },
+  });
+  stuck.api.exec = async () => { throw new Error('menu unavailable'); };
+  const m = await err(gdocs.exec('gdocs_select', { text: 'Section One' }, stuck.api));
+  assert.match(m, /visibility: hidden[\s\S]*navigate url:"reload"/);
+  assert.doesNotMatch(m, /click into the document text/);
+});
+
+test('whole-document select-all guard: refuses gdocs_format without text unless whole_document:true', async () => {
+  const h = harness();
+  h.api.agent.gdocsSelectAllTab = 7;
+  const m = await err(gdocs.exec('gdocs_format', { font: 'Figtree' }, h.api));
+  assert.match(m, /Refused whole-document gdocs_format[\s\S]*Nothing was changed/);
+  assert.equal(h.keys.length, 0, 'zero keys sent on refusal');
+
+  // Explicit whole_document:true is permitted and clears the guard.
+  const ok = await gdocs.exec('gdocs_format', { bold: true, whole_document: true }, h.api);
+  assert.match(ok.text, /^Done:/);
+  assert.equal(h.api.agent.gdocsSelectAllTab, null);
+});
+
+test('gdocs_read format text: falls back to HTML export when txt export fails with Load failed', async () => {
+  const h = harness({
+    handlers: {
+      pageExport: (fmt) => (fmt === 'txt' ? { err: 'Load failed' } : { body: '<html><body><p>Hello world</p><p>Second para</p></body></html>' }),
+    },
+  });
+  h.api.htmlToText = (s) => s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const r = await gdocs.exec('gdocs_read', { format: 'text' }, h.api);
+  assert.match(r.text, /Hello world[\s\S]*Second para/);
+});
+
+test('gdocs_write reports font at caret after pasting HTML', async () => {
+  const h = harness({
+    handlers: {
+      pageToolbar: (lbl) => (lbl === 'Font' ? 'Figtree' : null),
+    },
+  });
+  h.api.paste = async () => 'Pasted';
+  const r = await gdocs.exec('gdocs_write', { html: '<p>Hello</p>' }, h.api);
+  assert.match(r.text, /\(font at caret: Figtree\)/);
+});
+
+test('gdocs_rename version_name: opens Name current version dialog, reports rename, and verifies close', async () => {
+  let open = false, saved = false, menuPath = null;
+  const h = harness({
+    handlers: {
+      pageNameVersionDialog: () => (open ? { open: true, title: 'Name current version', input: { x: 20, y: 20, value: 'old draft', label: '' }, save: { x: 40, y: 40 }, cancel: { x: 50, y: 40 } } : { open: false }),
+    },
+  });
+  h.api.exec = async (n, a) => { if (n === 'menu') { menuPath = a.path; open = true; } return { text: '' }; };
+  const origClick = h.api.click;
+  h.api.click = async (id, x, y) => { await origClick(id, x, y); if (x === 40 && y === 40) { saved = true; open = false; } };
+  const r = await gdocs.exec('gdocs_rename', { version_name: 'v1 — complete' }, h.api);
+  assert.deepEqual(menuPath, ['File', 'Version history', 'Name current version']);
+  assert.equal(saved, true);
+  assert.match(r.text, /Renamed current version from “old draft” to “v1 — complete”/);
+  assert.ok(h.texts.includes('v1 — complete'));
+});
+
+test('schema and prompt: pages, audit, dry_run, version_name, alt; the scroll area is named', () => {
   const props = (name) => gdocs.tools.find((t) => t.function.name === name).function.parameters.properties;
   assert.ok(props('gdocs_read').format.enum.includes('pages'));
+  assert.ok(props('gdocs_read').format.enum.includes('audit'));
+  assert.ok(props('gdocs_format').dry_run && props('gdocs_format').whole_document);
+  assert.ok(props('gdocs_rename').version_name);
   assert.ok(props('gdocs_read').page && props('gdocs_select').page && props('gdocs_image').alt);
   assert.match(gdocs.prompt, /gdocs_read format "pages", not screenshots/);
   assert.match(gdocs.prompt, /The "Document pages" scroll area is the document/);

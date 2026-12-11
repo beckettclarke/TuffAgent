@@ -1199,6 +1199,14 @@ async function makeFont(doc, fd) {
 // space, a tab for a column gap, a line break, a blank line). A page whose
 // pieces jump about is sorted top to bottom instead.
 const SPACE_GAP = 0.15, TAB_GAP = 2, SAME_LINE = 0.45, BACK = 0.5, PARA_GAP = 1.8;
+const SUPER_MAP = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '+': '⁺', '-': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', n: 'ⁿ', i: 'ⁱ' };
+const SUB_MAP = { '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉', '+': '₊', '-': '₋', '=': '₌', '(': '₍', ')': '₎', a: 'ₐ', e: 'ₑ', h: 'ₕ', i: 'ᵢ', j: 'ⱼ', k: 'ₖ', l: 'ₗ', m: 'ₘ', n: 'ₙ', o: 'ₒ', p: 'ₚ', r: 'ᵣ', s: 'ₛ', t: 'ₜ', u: 'ᵤ', v: 'ᵥ', x: 'ₓ' };
+const scriptText = (s, map, prefix) => {
+  const t = s.trim();
+  if (!t) return '';
+  if ([...t].every((ch) => map[ch])) return [...t].map((ch) => map[ch]).join('');
+  return prefix + t;
+};
 class Layout {
   constructor() { this.frags = []; this.cur = null; this.lastText = ''; this.lastA = 0; this.lastC = 0; this.span = null; }
 
@@ -1217,6 +1225,24 @@ class Layout {
       if (!text) return;
     } else if (text === this.lastText && Math.abs(a0 - this.lastA) < 0.08 * h && Math.abs(c - this.lastC) < 0.08 * h && text.trim()) return; // drawn twice a hair apart: a bold or shadow effect, not more text
     this.lastText = span ? '' : text; this.lastA = a0; this.lastC = c;
+    // Adjacent smaller superscript/subscript (e.g. equation exponents like E = mc²):
+    // join onto the baseline instead of splitting into a separate line.
+    if (cur && cur.d === d && h > 0 && h < cur.h * 0.85 && text.trim()) {
+      const gap = a0 - cur.a1;
+      const dy = cur.c - c; // positive = raised above baseline (y grows down)
+      if (gap >= -0.25 * cur.h && gap <= 0.6 * cur.h) {
+        if (dy > 0.15 * cur.h && dy <= 0.85 * cur.h) {
+          cur.text += scriptText(text, SUPER_MAP, '^');
+          if (a1 > cur.a1) cur.a1 = a1;
+          return;
+        }
+        if (dy < -0.15 * cur.h && dy >= -0.65 * cur.h) {
+          cur.text += scriptText(text, SUB_MAP, '_');
+          if (a1 > cur.a1) cur.a1 = a1;
+          return;
+        }
+      }
+    }
     if (cur && cur.d === d && Math.abs(c - cur.c) <= SAME_LINE * Math.max(h, cur.h)) {
       const gap = a0 - cur.a1, m = Math.min(h, cur.h);
       if (gap > -BACK * Math.max(h, cur.h)) {

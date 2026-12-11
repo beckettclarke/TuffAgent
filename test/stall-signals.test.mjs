@@ -6,7 +6,7 @@
 // Run with: node --test test/stall-signals.test.mjs (test/unit.mjs runs it too).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { StallWatch, changedSomething, advisoryText } from '../stall.js';
+import { StallWatch, changedSomething, advisoryText, isSelectionKeys } from '../stall.js';
 
 const feed = (w, calls) => { let last = null; for (const [name, text = 'ok', args = {}] of calls) last = w.finish({ name, args: { ...args, n: Math.random() }, ok: true, text }) || last; return w.pending; };
 const shot = ['screenshot', 'Area screenshot of Page — view_id 3; 1024×720 image'];
@@ -80,4 +80,15 @@ test('actions that visibly did nothing still raise no-change', () => {
   const dead = ['click', 'Clicked [e5] button "Save"'];
   const sig = feed(w, Array(8).fill(dead));
   assert.equal(sig.kind, 'no-change');
+});
+
+test('selection keystrokes (Shift+Arrow / Meta+Shift+Arrow) do not trigger no-change stall', () => {
+  assert.equal(isSelectionKeys('key', { keys: 'Meta+Shift+ArrowRight*8' }), true);
+  assert.equal(isSelectionKeys('key', { keys: 'Shift+ArrowDown*3 Shift+End' }), true);
+  assert.equal(isSelectionKeys('key', { keys: 'ArrowDown' }), false);
+  assert.equal(isSelectionKeys('key', { keys: 'Meta+a' }), false);
+  assert.equal(changedSomething('key', true, 'Pressed Meta+Shift+ArrowRight*8', { keys: 'Meta+Shift+ArrowRight*8' }), null);
+  const w = new StallWatch({ now: () => 0 });
+  const sel = ['key', 'Pressed Meta+Shift+ArrowRight*5', { keys: 'Meta+Shift+ArrowRight*5' }];
+  assert.equal(feed(w, Array(8).fill(sel)), null);
 });

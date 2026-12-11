@@ -14,7 +14,8 @@ import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from './rules.
 import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
 import { sortModels, SORTS } from './modelsort.js';
 import { probeEndpoint, OLLAMA_NOTE } from './endpoint.js';
-import { StallWatch } from './stall.js';
+import { StallWatch, isSelectionKeys } from './stall.js';
+import { isReadOnlyCall } from './guard.js';
 import { callKind, verifyRound, verifyStart } from './converge.js';
 import { validateFile, activeFiles, filesBlock, fileSummary, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from './context.js';
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from './outputs.js';
@@ -79,7 +80,7 @@ const RETRIES = 5;
 // that reads, greps and finds would otherwise run them one after another).
 // Captures stay in order: a capture draws its ref tags on the page first.
 // get_text urls (other pages, read by the panel itself) touches no tab at all.
-const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'read_context', 'read_page', 'get_text', 'find', 'output_file']);
+const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'read_context', 'read_page', 'get_text', 'find', 'output_file', 'gdocs_read']);
 function isParallelCall(tc) {
   const args = parseArgs(tc.function.arguments) || {};
   const [n, a] = normalize(tc.function.name, args);
@@ -1505,9 +1506,10 @@ async function run({ resume = false } = {}) {
   // Small steps repeated toward one goal (arrow-key nudges, drags that move
   // nothing, probing the page with run_js), counted since the checklist last
   // changed. Past a limit the model is told to change approach.
-  const grind = { keys: 0, drags: 0, js: 0, next: {} };
+  const grind = { keys: 0, selectKeys: 0, drags: 0, js: 0, next: {} };
   const GRIND = {
     keys: [20, 'key presses', 'Tapping keys to nudge or step through things is the slow path: type the value into the app\'s number field, or use a menu command.'],
+    selectKeys: [6, 'range-selection key calls', 'Highlighting text by stepping Shift+Arrow keys is fragile: use gdocs_select/gdocs_format with text:"…" (on Google Docs) or triple-click / shift-click instead.'],
     drags: [5, 'drags that moved nothing', 'Dragging is not working here: use the app\'s size and position fields, or a site tool.'],
     js: [10, 'run_js calls', 'Probing the page with run_js is not converging: use read_page, find, screenshot, a site tool, or act on what you already know.'],
   };
@@ -1523,6 +1525,11 @@ async function run({ resume = false } = {}) {
   // run left open are still there. They only drive nudges and reminders when
   // this message continues that work, or this run uses the checklist itself.
   let checklistLive = resume || isContinuation(task);
+  let autoSeededCount = 0;
+  if (!checklistLive && !plan.items.length) {
+    autoSeededCount = plan.seedFromTask(task);
+    if (autoSeededCount) { checklistLive = true; paintPlan(); }
+  }
   const openItems = () => (checklistLive ? openChecklist() : []);
   squeeze = 0;
   moreOutput = false;
@@ -1560,6 +1567,9 @@ async function run({ resume = false } = {}) {
   const typedMessage = messages.findLast(typed);
   if (initial.visual && initial.image) messages.push(initialTurnMessages(task, '', initial)[1]);
   else if (typedMessage && initial.text) typedMessage.content += `\n\n${initial.text}`;
+  if (autoSeededCount && typedMessage) {
+    typedMessage.content += `\n\n<context>Auto-created a ${autoSeededCount}-item checklist from the numbered requirements in this prompt (rev ${plan.revision}). Tick items off as you verify them with checklist({done:[...]}), or refine the list with checklist({set:[...]}). The run checks for open items before finishing.</context>`;
+  }
   let lastModelImage = initial.image || null;
   let lastModelImageText = initial.imageText || '';
   // The expert for this run: its own key, model, price and running totals.
@@ -1709,7 +1719,7 @@ async function run({ resume = false } = {}) {
       let waitingForUser = null;
       // The calls in one response are a plan; once one fails, the rest act on a
       // page that isn't what the model expected (typing into the wrong place).
-      let chain = Promise.resolve(), group = null, started = 0, failed = null, cutOff = false, acting = 0;
+      let chain = Promise.resolve(), group = null, started = 0, failed = null, failedDialog = false, cutOff = false, acting = 0;
       const parses = (tc) => { try { JSON.parse(tc.function.arguments?.trim() || '{}'); return true; } catch { return false; } };
       const pump = (final) => {
         while (started < calls.length && calls[started] && (final || parses(calls[started]))) {
@@ -1732,7 +1742,9 @@ async function run({ resume = false } = {}) {
           sv.done(false, { label: 'Cancelled' });
           return;
         }
-        if (failed) {
+        const args = parseArgs(tc.function.arguments);
+        const [normName, normArgs] = normalize(name, args || {});
+        if (failed && (failedDialog || !isReadOnlyCall(normName, normArgs))) {
           results[k] = { role: 'tool', tool_call_id: tc.id, content: `Skipped (${name} did NOT run): ${failed}. Re-issue this call if it is still needed.`, _label: 'Skipped', _ok: false };
           sv.done(false, { label: 'Skipped' });
           return;
@@ -1742,7 +1754,6 @@ async function run({ resume = false } = {}) {
           sv.done(false, { label: 'Skipped (steered)' });
           return;
         }
-        const args = parseArgs(tc.function.arguments);
         sv.label(stepLabel(name, args || {}), args);
         watch.start(name, args);
         acting++;
@@ -1764,7 +1775,8 @@ async function run({ resume = false } = {}) {
           // frozen until it is answered, so the rest of the plan waits too.
           const dialog = e.code === 'DIALOG_OPEN' && !signal.aborted;
           ok = dialog;
-          failed = dialog ? 'a page dialog opened earlier in this response' : `${name} failed earlier in this response`;
+          if (dialog) failedDialog = true;
+          if (!failed || dialog) failed = dialog ? 'a page dialog opened earlier in this response' : `${name} failed earlier in this response`;
           content = signal.aborted ? 'Cancelled: the user stopped the agent.' : dialog ? e.message : `Error: ${e.message}`;
           label = signal.aborted ? 'Cancelled' : dialog ? `${stepLabel(name, args || {})} — page opened a ${e.dialog?.type === 'beforeunload' ? 'leave-page' : e.dialog?.type || ''} dialog` : `${stepLabel(name, args || {})} — failed`;
           image = e.image; imageText = e.imageText; metrics = e.metrics; preview = e.preview;
@@ -1792,11 +1804,14 @@ async function run({ resume = false } = {}) {
         }
         if (name === 'checklist' && ok) { checklistLive = true; paintPlan(); }
         else if (checklistLive && name !== 'checklist') plan.noteActivity();
-        if (name === 'checklist' && ok && (args?.set || args?.done?.length || args?.failed?.length || args?.blocked?.length)) Object.assign(grind, { keys: 0, drags: 0, js: 0, next: {} });
+        if (name === 'checklist' && ok && (args?.set || args?.done?.length || args?.failed?.length || args?.blocked?.length)) Object.assign(grind, { keys: 0, selectKeys: 0, drags: 0, js: 0, next: {} });
         if (checklistLive && name !== 'checklist' && plan.shouldRemindStale()) {
           said += `\n\n<plan_reminder>The checklist (rev ${plan.revision}) has not been updated for several steps. Update completed/in_progress/blocked items if progress changed.</plan_reminder>`;
         }
-        if (name === 'key' && args?.keys) grind.keys += globalThis.TuffKeys.parse(String(args.keys)).reduce((n, k) => n + (k.text ? 0 : k.n), 0);
+        if (name === 'key' && args?.keys) {
+          if (isSelectionKeys(name, args)) grind.selectKeys++;
+          else grind.keys += globalThis.TuffKeys.parse(String(args.keys)).reduce((n, k) => n + (k.text ? 0 : k.n), 0);
+        }
         if (name === 'drag' && /nothing moved|did not move/.test(content)) grind.drags++;
         if (name === 'run_js') grind.js++;
         if (['run_js', 'screenshot', 'surface_inspect'].includes(name)) perceptionProbes++;
@@ -2112,7 +2127,7 @@ async function run({ resume = false } = {}) {
         }
         // Quitting with requirements still open is the usual way long tasks fail.
         // Governed by PLAN_LIMITS per-stretch and lifetime budgets; user_input_needed stops cleanly.
-        const open = openItems();
+        const open = plan.autoSeeded && seq === 0 && lastEdit === 0 ? [] : openItems();
         const openIds = open.map((x) => x.id).join(',');
         if (open.length && nudges > 0 && plan.canCompletionNudge() && openIds !== nudgedFor) {
           nudgedFor = openIds;
