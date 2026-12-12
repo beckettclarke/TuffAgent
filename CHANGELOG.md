@@ -2,6 +2,14 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.5 (2026-12-12)
+
+### Changed
+- Hidden the element picker crosshair button in the composer toolbar.
+
+### Fixed
+- Moving the cursor to the left of an inline pill now renders the caret cleanly outside the pill (anchored on a zero-width text node with single-press Left/Right navigation across pills and no `position: relative` stacking overlap).
+
 ## 1.34.4 (2026-12-12)
 
 ### Fixed

@@ -2332,12 +2332,16 @@ const sendBtn = $('#sendBtn');
 const pillData = new WeakMap();
 let lastCaret = null;
 
+const ZWS = '\u200B';
+const isZwsNode = (n) => n?.nodeType === 3 && n.nodeValue === ZWS;
+const isEmptyOrZws = (n) => n?.nodeType === 3 && !(n.nodeValue || '').replace(/\u200B/g, '');
+
 function walkInput(fn, root = input) {
   if (root === input && input.childNodes.length === 1 && input.firstChild.nodeName === 'BR') return;
   let emitted = false;
   for (const node of root.childNodes) {
     if (node.nodeType === 3) {
-      const text = (node.nodeValue || '').replace(/\u00A0/g, ' ');
+      const text = (node.nodeValue || '').replace(/\u00A0/g, ' ').replace(/\u200B/g, '');
       if (text) emitted = true;
       fn({ type: 'text', node, text });
     } else if (node.nodeType === 1) {
@@ -2409,6 +2413,66 @@ function cleanSentinel() {
     input.appendChild(br);
   }
 }
+// Keep a zero-width text anchor beside any pill edge that lacks real text so
+// Blink anchors the caret cleanly outside the pill instead of behind/inside it.
+function normalizePillAnchors() {
+  const sel = window.getSelection();
+  const inInput = !!(sel && sel.rangeCount && input.contains(sel.anchorNode));
+  // Strip ZWS out of any Text node that also holds real characters (adjusting caret).
+  for (const node of [...input.childNodes]) {
+    if (node.nodeType !== 3) continue;
+    const raw = node.nodeValue || '';
+    if (!raw.includes(ZWS)) continue;
+    const clean = raw.replace(/\u200B/g, '');
+    if (!clean) continue;
+    let newOff = null;
+    if (inInput && sel.isCollapsed && sel.anchorNode === node) {
+      newOff = raw.slice(0, sel.anchorOffset).replace(/\u200B/g, '').length;
+    }
+    node.nodeValue = clean;
+    if (newOff != null) {
+      const r = document.createRange();
+      r.setStart(node, newOff);
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+  }
+  const pills = [...input.querySelectorAll('.ctx-pill')];
+  if (!pills.length) {
+    for (const node of [...input.childNodes]) if (isEmptyOrZws(node)) node.remove();
+    return;
+  }
+  const isRealText = (n) => n?.nodeType === 3 && !!(n.nodeValue || '').replace(/\u200B/g, '');
+  // Remove stray empty/ZWS nodes not needed beside a pill.
+  for (const node of [...input.childNodes]) {
+    if (!isEmptyOrZws(node)) continue;
+    const prevPill = node.previousSibling?.classList?.contains('ctx-pill');
+    const nextPill = node.nextSibling?.classList?.contains('ctx-pill');
+    if (!prevPill && !nextPill) {
+      if (!(inInput && (sel.anchorNode === node || sel.focusNode === node))) node.remove();
+    } else if (node.nodeValue !== ZWS) {
+      const keepCaret = inInput && sel.isCollapsed && sel.anchorNode === node;
+      node.nodeValue = ZWS;
+      if (keepCaret) {
+        const r = document.createRange();
+        r.setStart(node, prevPill && !nextPill ? 1 : 0);
+        r.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+    }
+  }
+  // Ensure every pill edge without real text has a single ZWS anchor.
+  for (const pill of pills) {
+    if (!isRealText(pill.previousSibling) && !isZwsNode(pill.previousSibling)) {
+      pill.before(document.createTextNode(ZWS));
+    }
+    if (!isRealText(pill.nextSibling) && !isZwsNode(pill.nextSibling)) {
+      pill.after(document.createTextNode(ZWS));
+    }
+  }
+}
 // Blink inserts a bogus <br> (or wraps lines in <div>) when deleting text right
 // before a contenteditable="false" inline pill. Because every real newline in
 // `#input` is a '\n' text character (with `<br data-sentinel="1">` only at the
@@ -2424,10 +2488,7 @@ function cleanEditorDom() {
     }
   }
   for (const br of [...input.querySelectorAll('br:not([data-sentinel="1"])')]) br.remove();
-  const sel = window.getSelection();
-  for (const node of [...input.childNodes]) {
-    if (node.nodeType === 3 && !node.nodeValue && sel?.anchorNode !== node && sel?.focusNode !== node) node.remove();
-  }
+  normalizePillAnchors();
   cleanSentinel();
 }
 function syncEmpty() {
@@ -2445,9 +2506,9 @@ function domPosToOffset(container, offset) {
   walkInput((p) => {
     if (done) return;
     if (p.type === 'text') {
-      if (p.node === container) { total += Math.min(offset, p.text.length); done = true; return; }
+      if (p.node === container) { total += (p.node.nodeValue || '').slice(0, offset).replace(/\u200B/g, '').length; done = true; return; }
       if (r.comparePoint(p.node, 0) > 0) { done = true; return; }
-      if (r.comparePoint(p.node, p.text.length) <= 0) total += p.text.length;
+      if (r.comparePoint(p.node, (p.node.nodeValue || '').length) <= 0) total += p.text.length;
       else done = true;
     } else if (p.node) {
       if (p.node === container || p.node.contains(container)) { total += offset > 0 ? p.text.length : 0; done = true; return; }
@@ -2467,13 +2528,25 @@ function offsetToDomPos(target) {
   walkInput((p) => {
     if (found) return;
     if (p.type === 'text') {
-      if (pos <= p.text.length) { found = { node: p.node, offset: pos }; return; }
+      if (pos <= p.text.length) {
+        if (isZwsNode(p.node)) { found = { node: p.node, offset: p.node.previousSibling?.classList?.contains('ctx-pill') && !p.node.nextSibling?.classList?.contains('ctx-pill') ? 1 : 0 }; return; }
+        found = { node: p.node, offset: pos };
+        return;
+      }
       pos -= p.text.length;
     } else if (p.node) {
       const parent = p.node.parentNode;
       const idx = [...parent.childNodes].indexOf(p.node);
-      if (pos === 0) { found = { node: parent, offset: idx }; return; }
-      if (pos <= p.text.length) { found = { node: parent, offset: idx + 1 }; return; }
+      if (pos === 0) {
+        const prev = p.node.previousSibling;
+        found = isZwsNode(prev) ? { node: prev, offset: 0 } : { node: parent, offset: idx };
+        return;
+      }
+      if (pos <= p.text.length) {
+        const next = p.node.nextSibling;
+        found = isZwsNode(next) ? { node: next, offset: 1 } : next?.nodeType === 3 ? { node: next, offset: 0 } : { node: parent, offset: idx + 1 };
+        return;
+      }
       pos -= p.text.length;
     } else {
       pos = Math.max(0, pos - p.text.length);
@@ -2550,11 +2623,38 @@ function adjacentPill(dir) {
   let node = null;
   if (c === input) node = dir < 0 ? input.childNodes[o - 1] : input.childNodes[o];
   else if (c.nodeType === 3) {
-    if (dir < 0 && o === 0) node = c.previousSibling;
+    if (isZwsNode(c)) node = dir < 0 ? c.previousSibling : c.nextSibling;
+    else if (dir < 0 && o === 0) node = c.previousSibling;
     else if (dir > 0 && o === c.nodeValue.length) node = c.nextSibling;
   }
-  while (node && node.nodeType === 3 && !node.nodeValue) node = dir < 0 ? node.previousSibling : node.nextSibling;
+  while (node && isEmptyOrZws(node)) node = dir < 0 ? node.previousSibling : node.nextSibling;
   return node?.nodeType === 1 && node.classList.contains('ctx-pill') ? node : null;
+}
+function handlePillArrow(dir) {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || !sel.isCollapsed || !input.contains(sel.anchorNode)) return false;
+  const pill = adjacentPill(dir);
+  if (pill) {
+    if (dir < 0) placeCaretBeforePill(pill);
+    else placeCaretAfterPill(pill);
+    return true;
+  }
+  const { startContainer: c, startOffset: o } = sel.getRangeAt(0);
+  if (isZwsNode(c)) {
+    if (dir < 0 && o === 1 && !adjacentPill(-1)) {
+      const r = document.createRange();
+      r.setStart(c, 0); r.collapse(true);
+      sel.removeAllRanges(); sel.addRange(r);
+      return true;
+    }
+    if (dir > 0 && o === 0 && !adjacentPill(1)) {
+      const r = document.createRange();
+      r.setStart(c, 1); r.collapse(true);
+      sel.removeAllRanges(); sel.addRange(r);
+      return true;
+    }
+  }
+  return false;
 }
 function handleEdgeDelete(dir) {
   const sel = window.getSelection();
@@ -2567,16 +2667,16 @@ function handleEdgeDelete(dir) {
   const { startContainer: c, startOffset: o } = sel.getRangeAt(0);
   const nextNonEmpty = (n) => {
     let cur = n;
-    while (cur && cur.nodeType === 3 && !cur.nodeValue) cur = cur.nextSibling;
+    while (cur && isEmptyOrZws(cur)) cur = cur.nextSibling;
     return cur;
   };
   let txt = null, delAt = -1;
-  if (c.nodeType === 3) {
+  if (c.nodeType === 3 && !isZwsNode(c)) {
     if (dir < 0 && o > 0) { txt = c; delAt = o - 1; }
     else if (dir > 0 && o < c.nodeValue.length) { txt = c; delAt = o; }
   } else if (c === input) {
     const cand = dir < 0 ? input.childNodes[o - 1] : input.childNodes[o];
-    if (cand?.nodeType === 3 && cand.nodeValue.length > 0) {
+    if (cand?.nodeType === 3 && !isZwsNode(cand) && cand.nodeValue.length > 0) {
       txt = cand;
       delAt = dir < 0 ? cand.nodeValue.length - 1 : 0;
     }
@@ -2585,12 +2685,16 @@ function handleEdgeDelete(dir) {
     const after = nextNonEmpty(txt.nextSibling);
     const beforePill = after?.nodeType === 1 && after.classList.contains('ctx-pill');
     if (beforePill && (txt.nodeValue.length === 1 || txt.nodeValue[delAt] === '\n')) {
-      const parent = txt.parentNode;
-      const idx = [...parent.childNodes].indexOf(txt);
       const r = document.createRange();
       if (txt.nodeValue.length === 1) {
-        txt.remove();
-        r.setStart(parent, idx);
+        if (isZwsNode(txt.nextSibling)) {
+          const z = txt.nextSibling;
+          txt.remove();
+          r.setStart(z, 0);
+        } else {
+          txt.nodeValue = ZWS;
+          r.setStart(txt, 0);
+        }
       } else {
         txt.deleteData(delAt, 1);
         r.setStart(txt, delAt);
@@ -2612,20 +2716,8 @@ function wirePillPointer(pill) {
     if (e.target.closest('.ctx-x')) return;
     e.preventDefault();
     const rect = pill.getBoundingClientRect();
-    const before = e.clientX < rect.left + rect.width / 2;
-    input.focus();
-    const sel = window.getSelection();
-    const parent = pill.parentNode;
-    if (!sel || !parent) return;
-    const idx = [...parent.childNodes].indexOf(pill);
-    const r = document.createRange();
-    if (before) r.setStart(parent, idx);
-    else if (pill.nextSibling?.nodeType === 3) r.setStart(pill.nextSibling, 0);
-    else r.setStart(parent, idx + 1);
-    r.collapse(true);
-    sel.removeAllRanges();
-    sel.addRange(r);
-    lastCaret = input.selectionEnd;
+    if (e.clientX < rect.left + rect.width / 2) placeCaretBeforePill(pill);
+    else placeCaretAfterPill(pill);
   };
 }
 Object.defineProperties(input, {
@@ -2844,19 +2936,12 @@ function removePillNode(pill) {
   const parent = pill.parentNode;
   if (!parent) return;
   const idx = [...parent.childNodes].indexOf(pill);
+  const off = domPosToOffset(parent, idx);
   pill.remove();
   syncMentionsFromDom();
   autosize(); updateSend(); draftChanged();
   input.focus();
-  const sel = window.getSelection();
-  if (sel) {
-    const r = document.createRange();
-    r.setStart(parent, Math.min(idx, parent.childNodes.length));
-    r.collapse(true);
-    sel.removeAllRanges();
-    sel.addRange(r);
-    lastCaret = input.selectionEnd;
-  }
+  setInputSelection(off, off);
 }
 function makeTabPill(t) {
   let host = '';
@@ -2905,13 +2990,30 @@ function makeElPill(picked) {
   pillData.set(pill, { type: 'el', picked });
   return pill;
 }
-function placeCaretAfterPill(pill) {
+function placeCaretBeforePill(pill) {
+  normalizePillAnchors();
   input.focus();
   const sel = window.getSelection();
-  if (!sel) return;
+  if (!sel || !pill.parentNode) return;
+  const r = document.createRange();
+  const prev = pill.previousSibling;
+  if (isZwsNode(prev)) r.setStart(prev, 0);
+  else if (prev?.nodeType === 3) r.setStart(prev, prev.nodeValue.length);
+  else r.setStartBefore(pill);
+  r.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(r);
+  lastCaret = input.selectionEnd;
+}
+function placeCaretAfterPill(pill, { skipSpace = false } = {}) {
+  normalizePillAnchors();
+  input.focus();
+  const sel = window.getSelection();
+  if (!sel || !pill.parentNode) return;
   const r = document.createRange();
   const next = pill.nextSibling;
-  if (next?.nodeType === 3 && /^\s/.test(next.nodeValue || '')) r.setStart(next, 1);
+  if (isZwsNode(next)) r.setStart(next, 1);
+  else if (next?.nodeType === 3) r.setStart(next, skipSpace && /^\s/.test(next.nodeValue || '') ? 1 : 0);
   else r.setStartAfter(pill);
   r.collapse(true);
   sel.removeAllRanges();
@@ -2956,10 +3058,10 @@ function insertInlinePill(pill, { range = null, focus = true } = {}) {
   if (!(next?.nodeType === 3 && /^\s/.test(next.nodeValue || ''))) {
     pill.after(document.createTextNode(' '));
   }
-  cleanSentinel();
+  cleanEditorDom();
   syncMentionsFromDom();
   autosize(); updateSend(); draftChanged();
-  if (focus) placeCaretAfterPill(pill);
+  if (focus) placeCaretAfterPill(pill, { skipSpace: true });
 }
 function paintMentions({ focus = false } = {}) {
   const wantTabs = [...pendingTabs];
@@ -2974,9 +3076,9 @@ function paintMentions({ focus = false } = {}) {
     if (pillData.get(existingEl)?.picked !== wantPicked) {
       const next = makeElPill(wantPicked);
       existingEl.replaceWith(next);
-      if (focus) placeCaretAfterPill(next);
+      if (focus) placeCaretAfterPill(next, { skipSpace: true });
     } else if (focus) {
-      placeCaretAfterPill(existingEl);
+      placeCaretAfterPill(existingEl, { skipSpace: true });
     }
   } else {
     insertInlinePill(makeElPill(wantPicked), { focus });
@@ -3146,6 +3248,9 @@ input.addEventListener('keydown', (e) => {
     const v = input.value, at = input.selectionStart, to = input.selectionEnd;
     const edge = at === to && (e.key === 'ArrowUp' ? !v.slice(0, at).includes('\n') : !v.slice(at).includes('\n'));
     if ((!v || recall.i !== -1 || (e.key === 'ArrowUp' && at === 0)) && edge && stepRecall(e.key === 'ArrowUp' ? 1 : -1)) { e.preventDefault(); return; }
+  }
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing) {
+    if (handlePillArrow(e.key === 'ArrowLeft' ? -1 : 1)) { e.preventDefault(); return; }
   }
   if ((e.key === 'Backspace' || e.key === 'Delete') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) {
     if (handleEdgeDelete(e.key === 'Backspace' ? -1 : 1)) { e.preventDefault(); return; }
