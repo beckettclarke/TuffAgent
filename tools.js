@@ -12,7 +12,8 @@ import { createCallGuard, isReadOnlyCall } from './guard.js';
 import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor, expectBatchStepSchema } from './expect.js';
 import { PlanStore, PLAN_LIMITS } from './plan.js';
 import { searchUrl } from './prompt.js';
-import { readUrls, wantedUrls, READ, setPdfExtractor } from './reader.js';
+import { readUrls, wantedUrls, READ, setPdfExtractor, pageBody } from './reader.js';
+import { youtubeVideoId, fetchYouTubeTranscript } from './youtube.js';
 import { pdfText } from './pdftext.js';
 import { isPdfTab, pdfGetText, pdfView, resetPdfCache } from './pdftab.js';
 // get_text urls reads PDFs with the same extractor as PDF tabs, page-marked the same way.
@@ -1673,7 +1674,7 @@ async function openingView(id, maxChars, { view = true, wait = true } = {}) {
 
 // A new page's content and controls, once it has rendered (apps often draw
 // after DOMContentLoaded), so the model can read and act without a read_page.
-async function quickSnapshot(tabId, maxChars = 10000) {
+async function quickSnapshot(tabId, maxChars = 10000, view = null) {
   // The banner's own click navigated (a consent page): its caller takes the view.
   if (consentBusy) return '';
   try {
@@ -1681,7 +1682,8 @@ async function quickSnapshot(tabId, maxChars = 10000) {
     if (pdf) return `\n\nPage now:\n${await pdfView(pdf, { maxChars }, runSignal)}`;
     const { s, note } = await openingView(tabId, maxChars);
     // A new page: always printed in full, and the base later views compare to.
-    return s ? `\n\n${note ? `${note}\n\n` : ''}Page now:\n${await deltaSnapshot(tabId, 'page:all', s, { full: true })}` : note ? `\n\n${note}` : '';
+    const opts = view ? { full: true, ordinal: view.ordinal, floor: view.floor } : { full: true };
+    return s ? `\n\n${note ? `${note}\n\n` : ''}Page now:\n${await deltaSnapshot(tabId, 'page:all', s, opts)}` : note ? `\n\n${note}` : '';
   } catch (e) { return `\n\n(${e.message})`; }
 }
 
@@ -1697,7 +1699,7 @@ async function tabReady(tabId) {
 // After an input action: if it opened a tab or kicked off a navigation, wait
 // for the new document and hand back a fresh snapshot — saves the model a
 // round trip, and keeps it from acting on a tab it has left.
-async function afterAction(tabId, t0, text, state = null) {
+async function afterAction(tabId, t0, text, state = null, view = null) {
   if (!navStartedSince(tabId, t0)) await sleep(0);
   const locked = agent.lockedTabId != null;
   // A tab with an opener is ours only if this tab opened it; one with no opener
@@ -1728,7 +1730,7 @@ async function afterAction(tabId, t0, text, state = null) {
         await wait;
         if (state) { state.navigated = true; state.tabId = tabId; }
         const now = await chrome.tabs.get(tabId).catch(() => null);
-        return `${text}\nOpened link in this locked tab → ${now?.title || ''} — ${now?.url || nextUrl}` + (await quickSnapshot(tabId));
+        return `${text}\nOpened link in this locked tab → ${now?.title || ''} — ${now?.url || nextUrl}` + (await quickSnapshot(tabId, 10000, view));
       }
       return `${text}\n(Blocked a popup/new tab in single-tab mode.)`;
     }
@@ -1741,7 +1743,7 @@ async function afterAction(tabId, t0, text, state = null) {
       agent.shown = t.id;
       if (state) state.tabId = t.id;
       return `${text}\nOpened a new tab [${t.id}] ${t.title || ''} — ${t.url || t.pendingUrl || ''} (now the current tab; the old one is [${tabId}]).` +
-        (await quickSnapshot(t.id));
+        (await quickSnapshot(t.id, 10000, view));
     }
   }
   if (!navStartedSince(tabId, t0)) {
@@ -1756,7 +1758,7 @@ async function afterAction(tabId, t0, text, state = null) {
   if (state) { state.navigated = true; state.tabId = tabId; }
   await waitNav(tabId);
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  return `${text}\nPage navigated → ${tab?.title || ''} — ${tab?.url || ''}` + (await quickSnapshot(tabId));
+  return `${text}\nPage navigated → ${tab?.title || ''} — ${tab?.url || ''}` + (await quickSnapshot(tabId, 10000, view));
 }
 
 // Canvas apps say what a click selected (a shape, the page background), so the
@@ -2792,7 +2794,7 @@ export async function exec(name, a = {}, hooks = {}) {
     if (tr) r.metrics = { ...(r.metrics || {}), trace: traceText(tr, performance.now() - since) };
   } catch (e) {
     if (guarded) callGuard.endCall(name, a, e?.code === 'DIALOG_OPEN');
-    if (guarded) await screenAfterMiss(e, a);
+    if (guarded) await screenAfterMiss(e, a, hooks.view);
     if (tr && e && typeof e === 'object') e.metrics = { ...(e.metrics || {}), trace: traceText(tr, performance.now() - since) };
     throw clean(e);
   } finally {
@@ -2830,14 +2832,14 @@ async function withheldIfBlocked(name, a, r, tabBefore) {
 // carries what is on screen, as a scroll result does, and drops that advice.
 const MISSED_TARGET = /is stale or unknown|Read the page for the exact label|is no longer shown on the page|not on the page right now|^Batch stopped at step \d/;
 const READ_ADVICE = / Use target \(its label\) or read_page again\.| Read the page for the exact label\.| read_page again, or aim with target \(the field's label\)\.|\nRead the page before redoing anything\./g;
-async function screenAfterMiss(e, a) {
+async function screenAfterMiss(e, a, view = null) {
   if (!e || typeof e.message !== 'string' || !MISSED_TARGET.test(e.message) || e.image || halted()) return;
   try {
     const id = agent.lockedTabId ?? (a?.tab_id != null ? +a.tab_id : agent.tabId);
     if (id == null || dialogs.has(id)) return;
     const snap = await cs(id, 'snapshot', { mode: 'all', viewportOnly: true, maxChars: 5000 });
     if (!snap) return;
-    e.message = `${e.message.replace(READ_ADVICE, '')}\n\nOn screen now:\n${await deltaSnapshot(id, 'viewport', snap)}`;
+    e.message = `${e.message.replace(READ_ADVICE, '')}\n\nOn screen now:\n${await deltaSnapshot(id, 'viewport', snap, view ? { ordinal: view.ordinal, floor: view.floor } : {})}`;
   } catch {}
 }
 
@@ -2994,6 +2996,30 @@ function validateDownloadFilename(raw) {
   return s;
 }
 
+// Live YouTube tab transcript helper: reads the current player response from
+// MAIN world (surviving YouTube SPA navigation) and fetches the best caption track.
+async function readYouTubeTab(id, tab, opts) {
+  if (opts.selector || !youtubeVideoId(tab?.url)) return null;
+  let playerData = null;
+  try {
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId: id },
+      world: 'MAIN',
+      func: () => {
+        try { const p = document.getElementById('movie_player')?.getPlayerResponse?.(); if (p?.videoDetails) return p; } catch {}
+        try { const app = document.querySelector('ytd-app'); if (app?.data?.playerResponse?.videoDetails) return app.data.playerResponse; } catch {}
+        return window.ytInitialPlayerResponse || null;
+      },
+    });
+    playerData = res?.result || null;
+  } catch {}
+  const yt = await fetchYouTubeTranscript(tab.url, { playerData, signal: runSignal, credentials: 'include' }).catch(() => null);
+  if (!yt) return null;
+  const text = pageBody({ lines: yt.lines, links: 'none' }, { query: opts.query, any: opts.any, offset: opts.offset }, opts.maxChars, true);
+  const label = yt.hasCaptions ? `Read YouTube transcript${yt.title ? ` “${clip(yt.title, 28)}”` : ''}` : `Read YouTube video${yt.title ? ` “${clip(yt.title, 28)}”` : ''}`;
+  return { text, label };
+}
+
 // get_text urls: the panel reads the pages itself (reader.js), so no tab is
 // opened, focused or changed. Single-tab mode allows it for the reason it
 // allows navigate to any URL: the agent may read the web, just not the user's
@@ -3032,7 +3058,9 @@ async function readBackground(a) {
     tab: /^https?:/i.test(tab?.url || '') ? { url: tab.url, read: async () => {
       const opts = { maxChars: a.max_chars || 15000, offset: a.offset || 0, selector: a.selector, query: a.query, any: !!a.any };
       const pdf = await pdfTabOf(id);
-      return pdf ? pdfGetText(pdf, opts, runSignal) : cs(id, 'text', opts);
+      if (pdf) return pdfGetText(pdf, opts, runSignal);
+      const yt = await readYouTubeTab(id, tab, opts);
+      return yt ? yt.text : cs(id, 'text', opts);
     } } : null,
     // Firefox grants site access per site; without it the request just fails.
     denied: async (url) => FIREFOX && !(await chrome.permissions.contains({ origins: [`${new URL(url).origin}/*`] })),
@@ -3093,7 +3121,7 @@ async function run(name, a, hooks = {}) {
       const active = a.active !== false && seq === opens;
       if (active) { agent.tabId = tab.id; agent.shown = tab.id; }
       return {
-        text: `Opened tab [${tab.id}] ${t.title || ''} — ${t.url || url}${active ? ' (now current)' : ''}` + (active ? await quickSnapshot(tab.id) : ''),
+        text: `Opened tab [${tab.id}] ${t.title || ''} — ${t.url || url}${active ? ' (now current)' : ''}` + (active ? await quickSnapshot(tab.id, 10000, hooks.view) : ''),
         label: `Opened ${hostOf(t.url || url)}`,
       };
     }
@@ -3120,7 +3148,7 @@ async function run(name, a, hooks = {}) {
       agent.tabId = id;
       agent.shown = id;
       // The tab's content too, so the model can act without a read_page round.
-      return { text: `Current tab is now [${id}] ${t.title} — ${t.url}` + (await quickSnapshot(id)), label: `Switched to “${clip(t.title, 32)}”` };
+      return { text: `Current tab is now [${id}] ${t.title} — ${t.url}` + (await quickSnapshot(id, 10000, hooks.view)), label: `Switched to “${clip(t.title, 32)}”` };
     }
 
     case 'tab_close': {
@@ -3165,7 +3193,7 @@ async function run(name, a, hooks = {}) {
       const t = await chrome.tabs.get(id);
       noteSite(t.url);
       return {
-        text: `Now at ${t.title || ''} — ${t.url}` + (await quickSnapshot(id)),
+        text: `Now at ${t.title || ''} — ${t.url}` + (await quickSnapshot(id, 10000, hooks.view)),
         label: special ? `Went ${word}` : `Went to ${hostOf(t.url)}`,
       };
     }
@@ -3187,10 +3215,12 @@ async function run(name, a, hooks = {}) {
       const pdf = await pdfTabOf(id);
       if (pdf) return { text: await pdfGetText(pdf, { maxChars: a.max_chars || 15000, offset: a.offset || 0, selector: a.selector, query: a.query, any: !!a.any }, runSignal), label: `Read PDF ${hostOf(pdf.url)}` };
       const opts = { maxChars: a.max_chars || 15000, offset: a.offset || 0, selector: a.selector, query: a.query, any: !!a.any };
+      const tab = await chrome.tabs.get(id);
+      const yt = await readYouTubeTab(id, tab, opts);
+      if (yt) return yt;
       let s = await cs(id, 'text', opts);
       // The text of embedded cross-origin frames is part of the page a person reads.
       if (s != null && !a.selector && FR.any(id)) s = await textWithFrames(id, s, opts);
-      const tab = await chrome.tabs.get(id);
       return { text: s ?? 'Page is navigating; try again.', label: `Read text of ${hostOf(tab.url)}` };
     }
 
@@ -3370,7 +3400,7 @@ async function run(name, a, hooks = {}) {
       let tail = '';
       if (batchSawMajor && !String(last?.text || '').includes(MAJOR) && !BATCH_BREAK.test(last?.text || '') && !pendingDialog(id)) {
         const s = await cs(id, 'snapshot', { mode: 'all', viewportOnly: true, maxChars: 5000 }).catch(() => null);
-        if (s) tail = MAJOR + await deltaSnapshot(id, 'viewport', s);
+        if (s) tail = MAJOR + await deltaSnapshot(id, 'viewport', s, hooks.view ? { ordinal: hooks.view.ordinal, floor: hooks.view.floor } : {});
       }
       batchSawMajor = false;
       const ran = labels.length;
@@ -4392,4 +4422,26 @@ export async function currentTabInfo() {
     const t = await chrome.tabs.get(id);
     return t;
   } catch { return null; }
+}
+
+export async function pickElementOnTab(tabId) {
+  if (tabId == null) return null;
+  const check = await chrome.scripting.executeScript({
+    target: { tabId }, func: () => !!window.__tuff?.pickElement,
+  }).catch(() => null);
+  if (!check) return null;
+  if (!check[0]?.result) {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['keys.js', 'obstacles.js', 'content.js'] });
+  }
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId }, func: () => window.__tuff?.pickElement?.(),
+  });
+  return res?.result || null;
+}
+
+export async function cancelPickOnTab(tabId) {
+  if (tabId == null) return;
+  await chrome.scripting.executeScript({
+    target: { tabId }, func: () => window.__tuff?.cancelPick?.(),
+  }).catch(() => {});
 }

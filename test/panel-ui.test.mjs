@@ -54,6 +54,7 @@ test('icons: every name the panel uses draws a bundled symbol', () => {
   const sp = read('sidepanel.js');
   add(/\bfa\('([a-z0-9-]+)'/g, sp);
   add(/icon: '([a-z0-9-]+)'/g, sp);
+  add(/icon: '([a-z0-9-]+)'/g, read('inputs.js'));
   add(/, '([a-z0-9-]+)'\],/g, sp.slice(sp.indexOf('const SUGGESTIONS'), sp.indexOf('const SUGGESTIONS') + 4000));
   add(/: '([a-z0-9-]+)'/g, read('activity.js').match(/const ICONS = \{[^}]*\}/)[0]);
   for (const c of COMMANDS) names.add(c.icon);

@@ -1,5 +1,5 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
-import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, TOOLS, initialView } from './tools.js';
+import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, TOOLS, initialView, pickElementOnTab, cancelPickOnTab } from './tools.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
 import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, knownModel, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
@@ -26,7 +26,7 @@ import { wantedUrls } from './reader.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, diagnostics } from './runlife.js';
 import { explainLog } from './explain.js';
 import { setUserFiles } from './tools.js';
-import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
+import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
 import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, PROMPT_MAX } from './prompts.js';
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings } from './backup.js';
@@ -156,6 +156,12 @@ let chatMeta = { name: '', starred: false };
 // with the next message ([{ name, url, w, h }]).
 let chatUserFiles = [];
 let pendingImages = [];
+// Private / incognito window (B8): chats, drafts, prompts and files stay in memory only.
+let isPrivateWindow = false;
+// Composer @tab mentions and picked page element (D13), sent with the next message.
+let pendingTabs = [];
+let pickedElement = null;
+let pickingElement = false;
 // Messages typed while a run works ("steer"), as { id, text }, delivered
 // together before its next model call; steerCall aborts the model call in
 // flight when the user sends them now.
@@ -175,7 +181,7 @@ const firstUser = (msgs) => msgs.find(typed);
 const chatTitle = (msgs) => { const u = firstUser(msgs); return String(u?._display ?? u?.content ?? 'New chat').replace(/\s+/g, ' ').slice(0, 90); };
 
 async function saveThread() {
-  if (!messages.length) return;
+  if (!messages.length || isPrivateWindow) return;
   chatId ||= newId();
   chatCreated ||= Date.now();
   // Images the user attached stay (downscaled, at most a few): the chat shows them and can send them again.
@@ -231,6 +237,9 @@ function loadChat(c) {
   chatMeta = { name: typeof c?.name === 'string' ? c.name : '', starred: !!c?.starred };
   endEdit();
   pendingImages = [];
+  pendingTabs = [];
+  pickedElement = null;
+  paintMentions();
   loadUserFiles(chatId);
   chatCreated = c?.created || 0;
   chatLog = c?.log || [];
@@ -1376,12 +1385,14 @@ async function reachable(base, signal) {
 let starting = false;
 // images: attached in the composer (D1). cut: the stored message an Edit or
 // Run again replaces; it and everything after it go first (D4).
-async function send(text, { images = [], cut = null } = {}) {
+async function send(text, { images = [], cut = null, tabs = [], picked = null } = {}) {
   text = text.trim();
   if (!text || running || starting) return;
   if (!isConnected(S.backend) || !S.model) {
     input.value = text; autosize(); updateSend();
     if (images.length && !pendingImages.length) { pendingImages = images; paintThumbs(); }
+    if (tabs.length && !pendingTabs.length) { pendingTabs = tabs; paintMentions(); }
+    if (picked && !pickedElement) { pickedElement = picked; paintMentions(); }
     if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); } else openPicker('main');
     return;
   }
@@ -1391,10 +1402,10 @@ async function send(text, { images = [], cut = null } = {}) {
   // The connection opens while the page is read.
   warmUp(WARM.FRESH_MS);
   starting = true;
-  try { await prepareSend(text, images); }
+  try { await prepareSend(text, images, tabs, picked); }
   finally { starting = false; }
 }
-async function prepareSend(text, images = []) {
+async function prepareSend(text, images = [], tabs = [], picked = null) {
   // The last run's cleanup (debugger detach, overlay) lands before this one attaches.
   await runEnded;
   if (S.mode === 'tab' && agent.lockedTabId == null) await setMode('tab', { silent: true });
@@ -1420,7 +1431,11 @@ async function prepareSend(text, images = []) {
   // user's turn, not the system prompt, so the cached prefix stays put.
   const sel = selectionBlock(await pageSelection(tab), text);
   if (sel) log('selection', { chars: sel.length });
-  const msg = { role: 'user', content: text + rulesBlock(chatRules) + filesBlock(files) + userFilesBlock(chatUserFiles) + (mem?.text || '') + sel + (await contextLine()), _display: text, ...(mem ? { _memory: mem.ids.length } : {}) };
+  const refTabs = referencedTabsBlock(tabs);
+  const pickedBlk = pickedElementBlock(picked);
+  if (refTabs) log('referenced_tabs', { count: tabs.length });
+  if (pickedBlk) log('picked_element', { tag: picked.tag, role: picked.role });
+  const msg = { role: 'user', content: text + rulesBlock(chatRules) + filesBlock(files) + userFilesBlock(chatUserFiles) + refTabs + pickedBlk + (mem?.text || '') + sel + (await contextLine()), _display: text, ...(mem ? { _memory: mem.ids.length } : {}) };
   messages.push(msg);
   attachMsg(bubble, msg);
   // Images ride in a message of their own just after it (visual.js trims them with screenshots).
@@ -2254,7 +2269,7 @@ async function run({ resume = false } = {}) {
     await savesDone();
     await saveThread();
     // Optional post-run memory suggestions (one compact extra call when enabled).
-    if (S.memSuggest && !stopped && !errored && !hitLimit && lastAssistant?.content) {
+    if (S.memSuggest && !isPrivateWindow && !stopped && !errored && !hitLimit && lastAssistant?.content) {
       const visited = [...new Set(chatLog.slice(logStart).filter((e) => e.type === 'tool' && e.url).map((e) => hostOfUrl(e.url)).filter(Boolean))];
       if (visited.length) {
         // A failure is logged, not swallowed: the call was made and paid for.
@@ -2460,8 +2475,142 @@ function explainChat() {
   follow(true);
   setEmpty();
 }
-input.addEventListener('blur', closeSlash);
-input.addEventListener('input', () => { autosize(); updateSend(); recall.i = -1; paintSlash(); warmUp(); draftChanged(); });
+// ── @tab mentions and element picker (D13) ──
+const mentionMenu = $('#mentionMenu');
+const mentionList = $('#mentionList');
+const mention = { open: false, items: [], i: 0, q: null, range: null, seq: 0 };
+function closeMention() {
+  if (!mention.open) return;
+  Object.assign(mention, { open: false, items: [], i: 0, q: null, range: null });
+  mentionMenu.hidden = true;
+  if (!slash.open) {
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  }
+}
+function paintMentions() {
+  const box = $('#mentions');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const t of pendingTabs) {
+    const pill = el('div', 'rule file tab-ref', `${fa('app-window')}<span></span><button type="button" aria-label="Remove tab reference" title="Remove">${fa('xmark')}</button>`);
+    pill.querySelector('span').textContent = (t.title || t.url || `Tab ${t.id}`).slice(0, 34);
+    pill.title = `${t.title || 'Tab'} — ${t.url || ''}`;
+    pill.querySelector('button').onclick = () => { pendingTabs = pendingTabs.filter((x) => x.id !== t.id); paintMentions(); input.focus(); };
+    box.appendChild(pill);
+  }
+  if (pickedElement) {
+    const label = [pickedElement.role && pickedElement.role !== pickedElement.tag ? pickedElement.role : pickedElement.tag, pickedElement.name ? `“${pickedElement.name.slice(0, 26)}”` : ''].filter(Boolean).join(' ');
+    const pill = el('div', 'rule file picked-el', `${fa('crosshairs')}<span></span><button type="button" aria-label="Remove picked element" title="Remove">${fa('xmark')}</button>`);
+    pill.querySelector('span').textContent = label || pickedElement.selector || 'Picked element';
+    pill.title = `${pickedElement.selector || label}${pickedElement.text ? ` — ${pickedElement.text.slice(0, 80)}` : ''}`;
+    pill.querySelector('button').onclick = () => { pickedElement = null; paintMentions(); input.focus(); };
+    box.appendChild(pill);
+  }
+  box.hidden = !box.children.length;
+  $('#pickElBtn')?.classList.toggle('on', !!pickedElement);
+}
+function markMention() {
+  [...mentionList.children].forEach((o, k) => {
+    const on = k === mention.i;
+    o.classList.toggle('on', on);
+    o.setAttribute('aria-selected', on);
+  });
+  const cur = mentionList.children[mention.i];
+  if (cur) { input.setAttribute('aria-activedescendant', cur.id); cur.scrollIntoView({ block: 'nearest' }); }
+}
+function pickMention(t) {
+  const range = mention.range;
+  closeMention();
+  if (!t) return;
+  if (!pendingTabs.some((x) => x.id === t.id)) {
+    pendingTabs = [...pendingTabs.slice(-7), { id: t.id, title: t.title || 'Untitled', url: t.url || '' }];
+    paintMentions();
+  }
+  if (range) {
+    const label = String(t.title || t.url || `tab ${t.id}`).replace(/\s+/g, ' ').trim().slice(0, 36);
+    const v = input.value;
+    const inserted = `${label} `;
+    input.value = v.slice(0, range.start) + inserted + v.slice(range.end);
+    const pos = range.start + inserted.length;
+    input.setSelectionRange(pos, pos);
+    autosize(); updateSend(); draftChanged();
+  }
+  input.focus();
+}
+async function paintMention() {
+  if (slash.open) return closeMention();
+  const hit = parseMentionQuery(input.value, input.selectionStart);
+  if (!hit) return closeMention();
+  const seq = ++mention.seq;
+  let tabs = [];
+  try {
+    tabs = await chrome.tabs.query(agent.windowId != null ? { windowId: agent.windowId } : {});
+  } catch { tabs = []; }
+  if (seq !== mention.seq) return;
+  const q = hit.query.toLowerCase();
+  const items = tabs
+    .filter((t) => t?.id != null && !pendingTabs.some((x) => x.id === t.id))
+    .filter((t) => !q || (t.title || '').toLowerCase().includes(q) || (t.url || '').toLowerCase().includes(q))
+    .slice(0, 10);
+  if (!items.length) return closeMention();
+  if (!mention.open || hit.query !== mention.q) mention.i = 0;
+  Object.assign(mention, { open: true, items, q: hit.query, range: hit, i: Math.min(mention.i, items.length - 1) });
+  mentionList.innerHTML = '';
+  items.forEach((t, k) => {
+    let host = '';
+    try { host = new URL(t.url || '').hostname.replace(/^www\./, ''); } catch {}
+    const o = el('div', 'slash-opt', `${fa('app-window')}<b>${esc((t.title || 'Untitled').slice(0, 44))}</b><span>${esc(host || t.url || '')}</span>`);
+    o.id = `mention-opt-${k}`;
+    o.setAttribute('role', 'option');
+    o.onpointerdown = (e) => { e.preventDefault(); pickMention(t); };
+    o.onpointerenter = () => { mention.i = k; markMention(); };
+    mentionList.appendChild(o);
+  });
+  mentionMenu.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+  markMention();
+}
+
+const pickElBtn = $('#pickElBtn');
+if (pickElBtn) {
+  pickElBtn.onclick = async () => {
+    const tab = await currentTabInfo();
+    if (pickingElement) {
+      pickingElement = false;
+      pickElBtn.classList.remove('picking');
+      pickElBtn.setAttribute('aria-pressed', 'false');
+      if (tab?.id != null) cancelPickOnTab(tab.id);
+      return;
+    }
+    if (!tab?.id || !tab.url || NO_PAGE.test(tab.url)) {
+      toast('Open a web page first to pick an element', 2600);
+      return;
+    }
+    pickingElement = true;
+    pickElBtn.classList.add('picking');
+    pickElBtn.setAttribute('aria-pressed', 'true');
+    toast('Click an element on the page (Esc to cancel)', 2800);
+    try {
+      const picked = await pickElementOnTab(tab.id);
+      if (picked) {
+        pickedElement = picked;
+        paintMentions();
+        announce(`Picked ${picked.role || picked.tag} ${picked.name || ''}`);
+        input.focus();
+      }
+    } catch {
+      toast('Couldn’t attach element picker on this page', 2600);
+    } finally {
+      pickingElement = false;
+      pickElBtn.classList.remove('picking');
+      pickElBtn.setAttribute('aria-pressed', 'false');
+    }
+  };
+}
+
+input.addEventListener('blur', () => { closeSlash(); closeMention(); });
+input.addEventListener('input', () => { autosize(); updateSend(); recall.i = -1; paintSlash(); paintMention(); warmUp(); draftChanged(); });
 input.addEventListener('focus', () => warmUp());
 
 // ↑ / ↓ in an empty composer (or at its first / last line) steps through earlier prompts.
@@ -2470,7 +2619,7 @@ chrome.storage.local.get('prompts').then(({ prompts }) => { if (Array.isArray(pr
 function remember(text) {
   recall.list = [text, ...recall.list.filter((p) => p !== text)].slice(0, 50);
   recall.i = -1;
-  chrome.storage.local.set({ prompts: recall.list }).catch(() => {});
+  if (!isPrivateWindow) chrome.storage.local.set({ prompts: recall.list }).catch(() => {});
 }
 function stepRecall(dir) {
   const next = recall.i + dir;
@@ -2495,6 +2644,16 @@ input.addEventListener('keydown', (e) => {
     // Esc closes the menu, not the run.
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSlash(); return; }
   }
+  if (mention.open && !e.isComposing) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      mention.i = wrapIndex(mention.i, mention.items.length, e.key === 'ArrowDown' ? 1 : -1);
+      markMention();
+      return;
+    }
+    if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { e.preventDefault(); pickMention(mention.items[mention.i]); return; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMention(); return; }
+  }
   if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing) {
     const v = input.value, at = input.selectionStart, to = input.selectionEnd;
     const edge = at === to && (e.key === 'ArrowUp' ? !v.slice(0, at).includes('\n') : !v.slice(at).includes('\n'));
@@ -2512,6 +2671,7 @@ function submit() {
   // Enter on an empty composer with a message queued: deliver it now.
   if (!v.trim()) { if (running) steerNow(); return; }
   closeSlash();
+  closeMention();
   // A command typed out in full and sent with the menu closed still runs.
   // ("/pin " with the space is already filled in: rules.js answers it.)
   const c = exactSlash(v, savedSlash(''));
@@ -2520,12 +2680,13 @@ function submit() {
   // A saved prompt's {slots} left as they were: point at the first, once (D3).
   if (slotsWarn(v)) return;
   if (running || starting) { input.value = ''; autosize(); updateSend(); draftChanged(); queueSteer(v); return; }
-  const images = pendingImages, cut = editing;
+  const images = pendingImages, tabs = pendingTabs, picked = pickedElement, cut = editing;
   pendingImages = []; paintThumbs();
+  pendingTabs = []; pickedElement = null; paintMentions();
   endEdit();
   input.value = '';
   autosize(); updateSend(); draftChanged();
-  send(v, { images, cut });
+  send(v, { images, cut, tabs, picked });
 }
 sendBtn.onclick = () => (running && !input.value.trim() ? stop() : submit());
 document.querySelectorAll('.sugg').forEach((b) => {
@@ -2548,17 +2709,31 @@ async function showWhatsNew() {
   $('#wnLink').addEventListener('click', done);
 }
 // Browser pages, a new tab and the extension stores can't be read or acted on, so
-// suggestions about "this page" are greyed out there instead of failing mid-run.
+// suggestions adapt to the active site (G7) and grey out page-bound items there.
 const NO_PAGE = /^(chrome|edge|brave|opera|vivaldi|about|chrome-extension|moz-extension|view-source|devtools|resource|chrome-search):|^https:\/\/(chrome\.google\.com\/webstore|chromewebstore\.google\.com|microsoftedge\.microsoft\.com\/addons|addons\.mozilla\.org)(\/|$)/i;
 function paintSuggestions(url = paintSuggestions.url) {
   if (url === undefined) return;
   paintSuggestions.url = url;
   const blocked = !url || NO_PAGE.test(url);
-  document.querySelectorAll('#empty .sugg').forEach((b) => {
-    const off = blocked && /\bthis page\b|\bhere\b/i.test(b.dataset.prompt || '');
+  const list = suggestionsForUrl(blocked ? '' : url);
+  const sig = `${blocked ? '1' : '0'}|${list.map((s) => s.label).join('|')}`;
+  if (paintSuggestions.sig === sig) return;
+  paintSuggestions.sig = sig;
+  const box = $('#empty .suggestions');
+  if (!box) return;
+  box.innerHTML = '';
+  list.forEach((s, i) => {
+    const off = blocked && !!s.needsPage;
+    const b = el('button', `sugg${off ? ' off' : ''}`,
+      `<span class="n">${String(i + 1).padStart(2, '0')}</span><span class="st">${esc(s.label)}</span><span class="go">${fa(s.icon)}</span>`);
+    b.dataset.prompt = s.prompt;
     b.setAttribute('aria-disabled', String(off));
-    b.classList.toggle('off', off);
     b.title = off ? 'Open a web page first: TuffAgent can’t work on this one' : '';
+    b.onclick = () => {
+      if (b.getAttribute('aria-disabled') === 'true') { toast('Open a web page first: TuffAgent can’t work on this one', 3000); return; }
+      send(b.dataset.prompt);
+    };
+    box.appendChild(b);
   });
 }
 
@@ -2613,7 +2788,7 @@ async function newChat({ ask = true } = {}) {
   if (ask && running && !(await confirmStop())) return;
   await halt();
   loadChat(null);
-  chrome.storage.local.set({ currentChat: null });
+  if (!isPrivateWindow) chrome.storage.local.set({ currentChat: null });
   thread.innerHTML = '';
   paintTotals();
   const em = $('#empty');
@@ -3589,10 +3764,72 @@ function openSettings() {
   paintModel();
   let cat = 'model';
   try { cat = sessionStorage.getItem('setCat') || cat; } catch {}
+  if ($('#setQ')) $('#setQ').value = '';
+  filterSettings('');
   setCat(cat);
   openSheet('#settings');
 }
 $('#settingsBtn').onclick = openSettings;
+
+// Settings search across all tabs (G10): hides non-matching rows/cols via
+// data-search-hide="1" so existing [hidden] logic on conditional rows stays intact.
+function filterSettings(raw) {
+  const sheet = $('#settings');
+  const q = String(raw || '').trim().toLowerCase();
+  const clearBtn = $('#setQClear');
+  if (clearBtn) clearBtn.hidden = !q;
+  const tabs = $('#setTabs');
+  const empty = $('#setEmpty');
+  const panes = [...document.querySelectorAll('#settings .set-pane')];
+  const labelFor = (cat) => document.querySelector(`#setTabs .chip[data-cat="${cat}"]`)?.textContent?.trim() || cat;
+  sheet.querySelectorAll('[data-search-hide]').forEach((n) => n.removeAttribute('data-search-hide'));
+  if (!q) {
+    sheet.classList.remove('searching');
+    if (tabs) tabs.hidden = false;
+    if (empty) empty.hidden = true;
+    panes.forEach((p) => p.removeAttribute('data-pane-label'));
+    let cat = 'model';
+    try { cat = sessionStorage.getItem('setCat') || cat; } catch {}
+    setCat(cat);
+    return;
+  }
+  const tokens = q.split(/\s+/).filter(Boolean);
+  const matches = (txt) => {
+    const lo = txt.toLowerCase();
+    return tokens.every((t) => lo.includes(t));
+  };
+  sheet.classList.add('searching');
+  if (tabs) tabs.hidden = true;
+  let totalHits = 0;
+  for (const p of panes) {
+    const lbl = labelFor(p.dataset.cat);
+    p.setAttribute('data-pane-label', lbl);
+    let paneHits = 0;
+    if (p.dataset.cat === 'keys') {
+      const dts = [...p.querySelectorAll('#keyList dt')];
+      for (const dt of dts) {
+        const dd = dt.nextElementSibling;
+        const ok = matches(`${lbl} ${dt.textContent} ${dd?.textContent || ''}`);
+        if (!ok) { dt.setAttribute('data-search-hide', '1'); dd?.setAttribute('data-search-hide', '1'); }
+        else paneHits++;
+      }
+    } else {
+      const items = [...p.children].flatMap((c) => (c.id === 'consultRows' ? [...c.children] : [c]));
+      for (const item of items) {
+        if (!item.matches('.set-row, .set-col')) continue;
+        const ok = matches(`${lbl} ${item.textContent || ''}`);
+        if (!ok) item.setAttribute('data-search-hide', '1');
+        else paneHits++;
+      }
+    }
+    p.hidden = paneHits === 0;
+    totalHits += paneHits;
+  }
+  if (empty) empty.hidden = totalHits > 0;
+  $('#settings .set-body').scrollTop = 0;
+}
+$('#setQ')?.addEventListener('input', (e) => filterSettings(e.target.value));
+$('#setQClear')?.addEventListener('click', () => { $('#setQ').value = ''; filterSettings(''); $('#setQ').focus(); });
 function setCat(cat) {
   try { sessionStorage.setItem('setCat', cat); } catch {}
   document.querySelectorAll('#setTabs .chip').forEach((b) => {
@@ -4082,7 +4319,7 @@ function loadUserFiles(id) {
   }).catch(() => {});
 }
 function saveUserFiles() {
-  if (!chatId) return;
+  if (!chatId || isPrivateWindow) return;
   const k = userFilesKey(chatId);
   (chatUserFiles.length ? chrome.storage.local.set({ [k]: chatUserFiles }) : chrome.storage.local.remove(k)).catch(() => {});
 }
@@ -4154,6 +4391,7 @@ function writeDraft() {
   if (!draftDirty) return;
   draftDirty = false;
   drafts = setDraft(drafts, draftFor, input.value);
+  if (isPrivateWindow) return;
   // Not before the stored drafts are in, or they would be written over.
   if (draftsLoaded) chrome.storage.local.set({ drafts }).catch(() => {});
   else draftsReady.then(() => chrome.storage.local.set({ drafts }).catch(() => {}));
@@ -4714,6 +4952,7 @@ async function paintKeys() {
     ['⏎', 'Send'], [MAC ? '⇧⏎' : 'Shift+⏎', 'New line'], ['↑ ↓', 'Earlier prompts'],
     ['Esc', 'Clear the draft, then stop the agent; or close a sheet'], [keyCombo('Mod', 'Shift', 'O'), 'New chat'],
     ['/', 'Commands: new chat, model, tab access, history, export, settings'],
+    ['@', 'Reference an open tab in your message'],
     ['/pin', 'Pin a rule for this chat'], ['/unpin', 'Remove one (number, words, or all)'], ['/rules', 'Show the pinned rules'],
     ['/attach', 'Attach a file (style guide, notes) to this chat'],
   ];
@@ -4804,17 +5043,21 @@ $('#obForm').onsubmit = async (e) => {
   if (S.v !== DEFAULTS.v) { S.v = DEFAULTS.v; save(); }
   agent.windowId = win.id;
   const [active] = await chrome.tabs.query({ active: true, windowId: win.id });
+  isPrivateWindow = isPrivateContext(win, active, chrome.extension?.inIncognitoContext);
+  if ($('#privateBadge')) $('#privateBadge').hidden = !isPrivateWindow;
   activeTabId = active?.id ?? null;
   agent.tabId = activeTabId;
   if (!MODES[S.mode]) S.mode = 'full';
   agent.follow = S.mode === 'monitor';
   if (S.mode === 'tab' && activeTabId != null) await setLockedTab(activeTabId);
-  if (currentChat) loadChat((await chrome.storage.local.get('chat:' + currentChat))['chat:' + currentChat]);
-  else if (Array.isArray(legacy) && legacy.length) {
-    loadChat({ messages: legacy });
-    await saveThread();
+  if (!isPrivateWindow) {
+    if (currentChat) loadChat((await chrome.storage.local.get('chat:' + currentChat))['chat:' + currentChat]);
+    else if (Array.isArray(legacy) && legacy.length) {
+      loadChat({ messages: legacy });
+      await saveThread();
+    }
+    chrome.storage.local.remove('thread');
   }
-  chrome.storage.local.remove('thread');
   paintModel();
   paintMode();
   refreshTab();

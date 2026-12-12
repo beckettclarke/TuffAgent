@@ -5511,6 +5511,123 @@
     return out;
   }
 
+  // Interactive element picker for the panel's crosshair button (D13): highlights
+  // hovered elements in a shadow overlay, intercepts the click so the page doesn't
+  // act, and returns a compact description (tag, role, name, selector, text, rect).
+  let activePickerCancel = null;
+  function cancelPick() {
+    if (activePickerCancel) { const fn = activePickerCancel; activePickerCancel = null; fn(); return true; }
+    return false;
+  }
+  function cssEsc(s) {
+    return typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(s) : String(s).replace(/([^\w-])/g, '\\$1');
+  }
+  function shortSelector(el) {
+    if (!el || el.nodeType !== 1) return '';
+    if (el.id) {
+      const idSel = '#' + cssEsc(el.id);
+      try { if (document.querySelectorAll(idSel).length === 1) return idSel; } catch {}
+    }
+    const parts = [];
+    let cur = el;
+    for (let depth = 0; cur && cur.nodeType === 1 && cur !== document.documentElement && depth < 4; depth++) {
+      let seg = cur.tagName.toLowerCase();
+      if (cur.id) {
+        const idSel = '#' + cssEsc(cur.id);
+        try { if (document.querySelectorAll(idSel).length === 1) { parts.unshift(idSel); break; } } catch {}
+      }
+      const tid = cur.getAttribute('data-testid') || cur.getAttribute('name');
+      if (tid && tid.length <= 40) seg += `[${cur.hasAttribute('data-testid') ? 'data-testid' : 'name'}="${tid.replace(/"/g, '\\"')}"]`;
+      else if (cur.parentElement) {
+        const sibs = [...cur.parentElement.children].filter((c) => c.tagName === cur.tagName);
+        if (sibs.length > 1) seg += `:nth-of-type(${sibs.indexOf(cur) + 1})`;
+      }
+      parts.unshift(seg);
+      const sel = parts.join(' > ');
+      try { if (document.querySelectorAll(sel).length === 1) return sel; } catch {}
+      cur = cur.parentElement;
+    }
+    return parts.join(' > ');
+  }
+  function pickElement() {
+    cancelPick();
+    return new Promise((resolve) => {
+      const host = document.createElement('div');
+      host.id = HOST_ID + '-pick';
+      host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;';
+      const root = host.attachShadow({ mode: 'open' });
+      root.innerHTML = `<style>
+        .box{position:fixed;border:2px solid #f59e0b;background:rgba(245,158,11,.12);border-radius:4px;pointer-events:none;transition:all .04s linear;display:none;}
+        .tip{position:fixed;padding:3px 7px;border-radius:5px;background:#111318;color:#f8fafc;font:600 11px/1.3 -apple-system,system-ui,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,.35);white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis;pointer-events:none;display:none;}
+        .bar{position:fixed;top:10px;left:50%;transform:translateX(-50%);padding:5px 11px;border-radius:999px;background:#111318;color:#f8fafc;font:500 12px/1.3 -apple-system,system-ui,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.35);pointer-events:none;}
+      </style><div class="bar">Click an element to attach it · Esc to cancel</div><div class="box"></div><div class="tip"></div>`;
+      const box = root.querySelector('.box');
+      const tip = root.querySelector('.tip');
+      (document.documentElement || document.body).appendChild(host);
+      let current = null;
+      const cleanup = () => {
+        clearTimeout(timer);
+        document.removeEventListener('mousemove', onMove, true);
+        document.removeEventListener('pointerdown', stopEv, true);
+        document.removeEventListener('mousedown', stopEv, true);
+        document.removeEventListener('click', onClick, true);
+        document.removeEventListener('keydown', onKey, true);
+        host.remove();
+        if (activePickerCancel === cancel) activePickerCancel = null;
+      };
+      const cancel = () => { cleanup(); resolve(null); };
+      activePickerCancel = cancel;
+      const timer = setTimeout(cancel, 60000);
+      const targetAt = (x, y) => {
+        const hit = hitDeep(x, y)?.el || document.elementFromPoint(x, y);
+        if (!hit || hit === host || hit.closest?.(`#${HOST_ID},#${HOST_ID}-pick`)) return null;
+        return hit;
+      };
+      const onMove = (e) => {
+        const el = targetAt(e.clientX, e.clientY);
+        current = el;
+        if (!el) { box.style.display = 'none'; tip.style.display = 'none'; return; }
+        const r = el.getBoundingClientRect();
+        box.style.display = 'block';
+        box.style.left = `${r.left}px`; box.style.top = `${r.top}px`;
+        box.style.width = `${r.width}px`; box.style.height = `${r.height}px`;
+        const role = roleOf(el);
+        const name = (nameOf(el) || '').slice(0, 60);
+        const tag = el.tagName.toLowerCase();
+        tip.textContent = [role && role !== tag ? `${tag}[${role}]` : tag, name ? `“${name}”` : ''].filter(Boolean).join(' ');
+        tip.style.display = 'block';
+        tip.style.left = `${Math.max(8, Math.min(window.innerWidth - 260, r.left))}px`;
+        tip.style.top = `${r.top >= 28 ? r.top - 24 : Math.min(window.innerHeight - 28, r.bottom + 4)}px`;
+      };
+      const stopEv = (e) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); };
+      const onClick = (e) => {
+        stopEv(e);
+        const el = targetAt(e.clientX, e.clientY) || current;
+        cleanup();
+        if (!el) { resolve(null); return; }
+        const r = el.getBoundingClientRect();
+        const rawText = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+        resolve({
+          tag: el.tagName.toLowerCase(),
+          role: roleOf(el) || '',
+          name: (nameOf(el) || '').slice(0, 140),
+          text: rawText,
+          selector: shortSelector(el),
+          rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
+          url: location.href,
+        });
+      };
+      const onKey = (e) => {
+        if (e.key === 'Escape') { stopEv(e); cancel(); }
+      };
+      document.addEventListener('mousemove', onMove, true);
+      document.addEventListener('pointerdown', stopEv, true);
+      document.addEventListener('mousedown', stopEv, true);
+      document.addEventListener('click', onClick, true);
+      document.addEventListener('keydown', onKey, true);
+    });
+  }
+
   window.__tuff = {
     snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, elementRect,
     fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, tableRead, tableWrite,
@@ -5530,5 +5647,5 @@
     hrefs,
   };
   // Obstacles: covers, and consent banners.
-  Object.assign(window.__tuff, { uncover, opening, consentScan, consentNext });
+  Object.assign(window.__tuff, { uncover, opening, consentScan, consentNext, pickElement, cancelPick });
 })();

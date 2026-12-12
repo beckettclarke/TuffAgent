@@ -2,6 +2,26 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.32.0 (2026-12-11)
+
+Remaining items from `IMPROVEMENT-PLAN-3.md` (A7, B8, D13, F3, G7, G10) and `IMPROVEMENT-PLAN.md` (Phase 1.10, Phase 4). No live model runs were made.
+
+### Agent behaviour
+- **YouTube transcripts (`youtube.js`, `reader.js`, `tools.js`):** `get_text` (both on a live YouTube watch/shorts/live tab and via `get_text urls`) now extracts video metadata, description, and timed captions (`ytInitialPlayerResponse` caption tracks, preferring manual over auto-generated and English/requested language, parsing JSON3 and XML/srv3 with entity decoding, grouped into `[M:SS]` lines). Background reads mark YouTube pages as `kind: "youtube"` instead of flagging them as unreadable JavaScript shells.
+- **Explicit per-call snapshot context (`tools.js`):** `quickSnapshot`, `afterAction`, `screenAfterMiss`, and `batch` now thread `hooks.view` (`ordinal` / `floor`) explicitly into `deltaSnapshot` so parallel `tab_open` / read calls cannot overwrite each other's trim window.
+- **Canva pack verification (`sites/canva.js`):** `canva_read` drops its redundant first `design()` call; `canva_set` tries a unique text match on re-render and reports unverified explicitly when `fill`/`color` cannot be read back or the element was re-rendered; `canva_arrange` checks the actual layer index when a Move button is disabled and fails instead of assuming the element was already at the front or back.
+- **Composer `@` tab mentions & page element picker (`inputs.js`, `content.js`, `tools.js`, `sidepanel.js`):** user turns now carry `<referenced_tabs>` (tab id, title, URL) and `<picked_element>` (tag, role, name, CSS selector, text snippet, viewport rect, marked as untrusted page data) when attached from the composer.
+
+### Added
+- **Incognito / private window protection (`inputs.js`, `sidepanel.js`):** private windows keep chats, drafts, prompt history, and attached files strictly in memory (never written to `chrome.storage.local`), skip restoring normal chats and post-run memory suggestions, and show a `Private` badge in the header.
+- **Settings search (`sidepanel.html`, `sidepanel.js`, `sidepanel.css`):** search across all settings tabs and shortcuts in real time from the top of the Settings sheet.
+- **Dynamic site-aware empty-state suggestions (`inputs.js`, `sidepanel.js`):** empty-state suggestions adapt to Google Docs, Google Sheets, Canva, YouTube, GitHub (PRs/issues vs repos), Gmail/Outlook, and PDFs.
+- **Composer `@` tab mentions & element picker (`sidepanel.html`, `sidepanel.js`, `content.js`):** type `@` to reference open tabs with keyboard navigation, or click the crosshair button to highlight and attach an element on the active page.
+
+### Changed / Fixed
+- Updated `docs/STATUS.md` and the `README.md` version badge to match `manifest.json`.
+- Added unit tests for YouTube transcript parsing/reading (`test/youtube.test.mjs`), Canva pack verification (`test/canva-pack.test.mjs`), and incognito/suggestions/`@` mentions/picked elements (`test/inputs.test.mjs`).
+
 ## 1.31.2 (2026-12-11)
 
 ### Added / Changed / Fixed

@@ -21,6 +21,7 @@
         <svg class="mark"><use href="#i-mark"/></svg>
         <span class="word">TuffAgent</span>
         <span class="tier-badge" aria-label="Pro tier">PRO</span>
+        <span id="privateBadge" class="priv-badge" hidden title="Private window: chats, drafts and prompts are not saved">Private</span>
       </div>
       <div class="top-actions">
         <button id="newBtn" class="icon-btn" title="New chat" aria-label="New chat">
@@ -86,6 +87,7 @@
         <div id="planBar" class="plan-bar" hidden aria-label="Current task plan"></div>
         <div id="rules" class="rules" hidden aria-label="Pinned rules for this chat"></div>
         <div id="files" class="rules" hidden aria-label="Files the agent can read in this chat"></div>
+        <div id="mentions" class="rules" hidden aria-label="Referenced tabs and picked element"></div>
         <div id="thumbs" class="thumbs" hidden aria-label="Images to send with your message"></div>
         <div id="editing" class="editing" hidden role="status">
           <i class="ic" aria-hidden="true"><svg><use href="#i-pen"/></svg></i>
@@ -121,6 +123,10 @@
           <div id="slashList" class="slash-list" role="listbox" aria-label="Commands"></div>
           <div class="slash-hint" aria-hidden="true">↑↓ choose · ⏎ run · esc close</div>
         </div>
+        <div id="mentionMenu" class="slash-menu" hidden>
+          <div id="mentionList" class="slash-list" role="listbox" aria-label="Open tabs"></div>
+          <div class="slash-hint" aria-hidden="true">↑↓ choose · ⏎ reference · esc close</div>
+        </div>
         <div class="composer-row">
           <div class="tab-scope" id="tabScope">
             <button id="modeBtn" class="mode-btn" type="button" title="Tab access" aria-label="Tab access: Full Access" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu">
@@ -146,6 +152,9 @@
             <div id="attachMenu" class="mode-menu attach-menu" role="menu" aria-label="Context files" hidden></div>
             <input id="ctxFile" type="file" multiple hidden>
           </div>
+          <button id="pickElBtn" class="attach-btn" type="button" title="Pick an element on this page" aria-label="Pick an element on this page" aria-pressed="false">
+            <i class="ic" aria-hidden="true"><svg><use href="#i-crosshair"/></svg></i>
+          </button>
           <button id="modelBtn" class="model-chip" title="Choose model &amp; reasoning" aria-label="Choose model">
             <span id="modelIcon" class="model-prov"></span>
             <span id="modelName" class="model-name">Model</span>
@@ -239,6 +248,13 @@
     <section id="settings" class="sheet" role="dialog" aria-modal="true" aria-label="Settings" aria-hidden="true">
       <div class="grab"></div>
       <div class="sheet-title">Settings</div>
+      <div class="sheet-head set-search-wrap">
+        <div class="search">
+          <i class="ic" aria-hidden="true"><svg><use href="#i-search"/></svg></i>
+          <input id="setQ" placeholder="Search settings…" spellcheck="false" autocomplete="off" aria-label="Search settings">
+          <button type="button" class="icon-btn set-q-clear" id="setQClear" hidden aria-label="Clear settings search"><i class="ic" aria-hidden="true"><svg><use href="#i-x"/></svg></i></button>
+        </div>
+      </div>
       <div class="set-tabs" id="setTabs" role="tablist">
         <button class="chip on" type="button" role="tab" data-cat="model" aria-selected="true">Model</button>
         <button class="chip" type="button" role="tab" data-cat="appearance" aria-selected="false">Appearance</button>
@@ -506,6 +522,7 @@
         <div class="set-pane" data-cat="keys" role="tabpanel" hidden>
         <dl class="keys" id="keyList"></dl>
         </div>
+        <p class="empty-msg" id="setEmpty" hidden>No matching settings</p>
         <div class="about">
           <div class="about-id"><svg class="mark"><use href="#i-mark"/></svg><span class="word">TuffAgent</span><span class="ver" id="ver"></span></div>
           <nav class="about-links">

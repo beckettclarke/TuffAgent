@@ -10,6 +10,8 @@
 // (test/reader.test.mjs). extractPage needs a DOM: test/reader.html runs it in
 // the browser gate.
 
+import { youtubeVideoId, fetchYouTubeTranscript } from './youtube.js';
+
 export const READ = {
   MAX_URLS: 6,
   // Per URL, headers and body together. A body still arriving at the limit is
@@ -494,6 +496,17 @@ async function readOne(raw, url, a, o) {
     const { text, charset } = decodeBytes(r.bytes, sniffCharset(r.contentType, r.bytes));
     p.charset = charset;
     if (kind === 'html') {
+      if (!a.selector && youtubeVideoId(r.finalUrl)) {
+        const yt = await fetchYouTubeTranscript(r.finalUrl, { html: text, fetchFn: o.fetchFn, signal: o.signal, credentials: o.credentials?.(r.finalUrl) || 'include' });
+        if (yt) {
+          p.title = yt.title || '';
+          p.lines = yt.lines;
+          p.kind = 'youtube';
+          p.links = 'none';
+          if (r.status >= 400) p.note = diagnose({ textChars: 1e6 }, h, o.how).note;
+          return p;
+        }
+      }
       let page;
       try { page = o.extract(text, { url: r.finalUrl, selector: a.selector, whole: !!a.query }); }
       catch (e) { p.note = e?.badSelector ? `${e.message}.` : `The page could not be parsed (${e?.message || e}). ${o.how}`; return p; }

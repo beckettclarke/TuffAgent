@@ -1,6 +1,6 @@
 # TuffAgent Status
 
-- **Current version:** `1.27.0` ([`manifest.json`](../manifest.json))
+- **Current version:** `1.32.0` ([`manifest.json`](../manifest.json))
 - **Architecture:** Self-contained MV3 extension (Chrome trusted CDP + Firefox CDP-free fallbacks, zero build step, zero npm dependencies).
 - **Standing core tool count:** `34` (with vision enabled, no site packs active; enforced by contract test in [`test/unit.mjs`](../test/unit.mjs)).
 - **System prompt budget:** `18,500` characters for the heaviest setup (vision + expert + largest site pack + context files + ask-first; enforced by [`test/unit.mjs`](../test/unit.mjs)).

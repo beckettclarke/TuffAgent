@@ -501,11 +501,10 @@ async function run(name, a, api) {
     }
 
     case 'canva_read': {
-      let d = await design(api, id);
       let note = '';
       let rows = null;
       try { rows = (await layers(api, id)).rows; } catch (e) { note = `\n(Stacking order from the page, not Position › Layers: ${e.message})`; }
-      d = await design(api, id);
+      const d = await design(api, id);
       if (rows) attachLayers(d, rows);
       const was = d.selection;
       // Font names live only in the toolbar: select each text box through Layers to read them.
@@ -584,15 +583,26 @@ async function run(name, a, api) {
         if (a.fill && d.background !== toHex(a.fill)) throw new Error(`The background reads ${d.background}, not ${toHex(a.fill)}. Already done: ${done.join(', ')}.`);
         return { text: `Done: ${done.join(', ')}. Background is ${d.background}.`, label: 'Set background' };
       }
-      const now = d.elements.find((e) => e.id === el.id);
-      if (!now) return { text: `Done: ${done.join(', ')}. (${el.id} was re-rendered; canva_read for its new id.)`, label: `Set ${el.id}` };
+      let now = d.elements.find((e) => e.id === el.id);
+      if (!now && el.text != null) {
+        const sameText = d.elements.filter((e) => e.text === el.text);
+        if (sameText.length === 1) now = sameText[0];
+      }
+      if (!now) return { text: `Applied ${done.join(', ')}, but ${el.id} was re-rendered so the result could not be verified. Call canva_read to inspect its new id and values.`, label: `Set ${el.id}` };
       now.layer = el.layer;
       if (isText) Object.assign(now, await textToolbar(api, id));
-      const off = [];
-      if (a.fill && now.fill && !now.fill.startsWith(toHex(a.fill))) off.push(`fill reads ${now.fill}`);
-      if (a.color && now.color && now.color !== toHex(a.color)) off.push(`text color reads ${now.color}`);
+      const off = [], unverified = [];
+      if (a.fill) {
+        if (!now.fill) unverified.push('fill could not be read back');
+        else if (!now.fill.startsWith(toHex(a.fill))) off.push(`fill reads ${now.fill}`);
+      }
+      if (a.color) {
+        if (!now.color) unverified.push('text color could not be read back');
+        else if (now.color !== toHex(a.color)) off.push(`text color reads ${now.color}`);
+      }
       if (off.length) throw new Error(`After ${done.join(', ')}: ${off.join(', ')}.`);
-      return { text: `Done: ${done.join(', ')}.\nNow: ${fmtEl(now)}`, label: `Set ${el.id}` };
+      const note = unverified.length ? `\n(Note: ${unverified.join('; ')} — verify visually if needed.)` : '';
+      return { text: `Done: ${done.join(', ')}.\nNow: ${fmtEl(now)}${note}`, label: `Set ${el.id}` };
     }
 
     case 'canva_arrange': {
@@ -610,7 +620,12 @@ async function run(name, a, api) {
       const d = attachLayers(await design(api, id), rows);
       const pos = d.elements.findIndex((e) => e.id === el.id);
       const order = d.elements.map((e) => `${e.id} ${e.layer || e.kind}`).join(' › ');
-      return { text: `${moved ? `Moved ${el.id} ${label.toLowerCase()}` : `${el.id} was already ${where === 'front' || where === 'forward' ? 'at the front' : 'at the back'}`}: now ${pos + 1} of ${d.elements.length} (1 = front). Layers front to back: ${order} › Background.`, label: `${label}: ${el.id}` };
+      const wantFront = where === 'front' || where === 'forward';
+      const atBoundary = pos >= 0 && (wantFront ? pos === 0 : pos === d.elements.length - 1);
+      if (!moved && !atBoundary) {
+        throw new Error(`"${label}" is disabled even though ${el.id} is at ${pos >= 0 ? `${pos + 1} of ${d.elements.length}` : 'an unknown position'} (1 = front). Layers front to back: ${order} › Background.`);
+      }
+      return { text: `${moved ? `Moved ${el.id} ${label.toLowerCase()}` : `${el.id} was already ${wantFront ? 'at the front' : 'at the back'}`}: now ${pos + 1} of ${d.elements.length} (1 = front). Layers front to back: ${order} › Background.`, label: `${label}: ${el.id}` };
     }
 
     case 'canva_rename': {
