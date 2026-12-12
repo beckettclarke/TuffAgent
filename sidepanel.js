@@ -2324,9 +2324,206 @@ function stop() { ctrl?.abort(); }
 async function halt() { if (running) { stop(); await runEnded; } }
 
 // ── Composer ──
+// `#input` is a plain-text contenteditable with inline `.ctx-pill` nodes for
+// @tab mentions and picked elements, exposing `.value`, `.placeholder`,
+// `.selectionStart`, `.selectionEnd` and `.setSelectionRange` like a textarea.
 const input = $('#input');
 const sendBtn = $('#sendBtn');
-function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 180) + 'px'; }
+const pillData = new WeakMap();
+let lastCaret = null;
+
+function walkInput(fn, root = input) {
+  if (root === input && input.childNodes.length === 1 && input.firstChild.nodeName === 'BR') return;
+  let emitted = false;
+  for (const node of root.childNodes) {
+    if (node.nodeType === 3) {
+      const text = (node.nodeValue || '').replace(/\u00A0/g, ' ');
+      if (text) emitted = true;
+      fn({ type: 'text', node, text });
+    } else if (node.nodeType === 1) {
+      if (node.classList.contains('ctx-pill')) {
+        emitted = true;
+        fn({ type: 'pill', node, text: node.dataset.text || '' });
+      } else if (node.nodeName === 'BR') {
+        if (node.dataset.sentinel === '1') continue;
+        emitted = true;
+        fn({ type: 'br', node, text: '\n' });
+      } else if (node.nodeName === 'DIV' || node.nodeName === 'P') {
+        if (emitted) fn({ type: 'sep', node: null, text: '\n' });
+        emitted = true;
+        walkInput(fn, node);
+      } else {
+        walkInput(fn, node);
+      }
+    }
+  }
+}
+function getInputValue() {
+  let out = '';
+  walkInput((p) => { out += p.text; });
+  return out;
+}
+function cleanSentinel() {
+  const brs = [...input.querySelectorAll('br[data-sentinel="1"]')];
+  const endsNl = getInputValue().endsWith('\n');
+  if (!endsNl) { brs.forEach((b) => b.remove()); return; }
+  for (let i = 0; i < brs.length - 1; i++) brs[i].remove();
+  const last = brs[brs.length - 1];
+  if (!last || last !== input.lastChild) {
+    last?.remove();
+    const br = document.createElement('br');
+    br.dataset.sentinel = '1';
+    input.appendChild(br);
+  }
+}
+function syncEmpty() {
+  const hasPill = !!input.querySelector('.ctx-pill');
+  const empty = !hasPill && !getInputValue();
+  input.classList.toggle('is-empty', empty);
+  if (empty && input.childNodes.length === 1 && input.firstChild.nodeName === 'BR') input.textContent = '';
+}
+function domPosToOffset(container, offset) {
+  if (!input.contains(container)) return getInputValue().length;
+  const r = document.createRange();
+  r.setStart(input, 0);
+  try { r.setEnd(container, offset); } catch { return getInputValue().length; }
+  let total = 0, done = false;
+  walkInput((p) => {
+    if (done) return;
+    if (p.type === 'text') {
+      if (p.node === container) { total += Math.min(offset, p.text.length); done = true; return; }
+      if (r.comparePoint(p.node, 0) > 0) { done = true; return; }
+      if (r.comparePoint(p.node, p.text.length) <= 0) total += p.text.length;
+      else done = true;
+    } else if (p.node) {
+      if (p.node === container || p.node.contains(container)) { total += offset > 0 ? p.text.length : 0; done = true; return; }
+      const parent = p.node.parentNode;
+      const idx = [...parent.childNodes].indexOf(p.node);
+      if (r.comparePoint(parent, idx + 1) <= 0) total += p.text.length;
+      else done = true;
+    } else {
+      total += p.text.length;
+    }
+  });
+  return total;
+}
+function offsetToDomPos(target) {
+  let pos = Math.max(0, target);
+  let found = null;
+  walkInput((p) => {
+    if (found) return;
+    if (p.type === 'text') {
+      if (pos <= p.text.length) { found = { node: p.node, offset: pos }; return; }
+      pos -= p.text.length;
+    } else if (p.node) {
+      const parent = p.node.parentNode;
+      const idx = [...parent.childNodes].indexOf(p.node);
+      if (pos === 0) { found = { node: parent, offset: idx }; return; }
+      if (pos <= p.text.length) { found = { node: parent, offset: idx + 1 }; return; }
+      pos -= p.text.length;
+    } else {
+      pos = Math.max(0, pos - p.text.length);
+    }
+  });
+  if (found) return found;
+  const sentinel = input.lastChild?.nodeName === 'BR' && input.lastChild.dataset?.sentinel === '1';
+  return { node: input, offset: sentinel ? input.childNodes.length - 1 : input.childNodes.length };
+}
+function getSelectionOffsets() {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || !input.contains(sel.anchorNode)) {
+    const n = getInputValue().length;
+    return { start: n, end: n };
+  }
+  const r = sel.getRangeAt(0);
+  return { start: domPosToOffset(r.startContainer, r.startOffset), end: domPosToOffset(r.endContainer, r.endOffset) };
+}
+function setInputSelection(start, end = start) {
+  const s = offsetToDomPos(start);
+  const e = end === start ? s : offsetToDomPos(end);
+  const sel = window.getSelection();
+  if (!sel) return;
+  const r = document.createRange();
+  try {
+    r.setStart(s.node, s.offset);
+    r.setEnd(e.node, e.offset);
+    sel.removeAllRanges();
+    sel.addRange(r);
+    lastCaret = end;
+  } catch {}
+}
+function syncMentionsFromDom() {
+  const tabs = [];
+  let picked = null;
+  for (const node of input.querySelectorAll('.ctx-pill')) {
+    const d = pillData.get(node);
+    if (!d) continue;
+    if (d.type === 'tab' && !tabs.some((x) => x.id === d.tab.id)) tabs.push(d.tab);
+    else if (d.type === 'el') picked = d.picked;
+  }
+  pendingTabs = tabs;
+  pickedElement = picked;
+  $('#pickElBtn')?.classList.toggle('on', !!pickedElement);
+}
+function insertPlainText(text) {
+  const clean = String(text ?? '').replace(/\r\n?/g, '\n');
+  if (!clean) return;
+  const sel = window.getSelection();
+  let r;
+  if (sel && sel.rangeCount && input.contains(sel.anchorNode)) {
+    r = sel.getRangeAt(0);
+  } else {
+    r = document.createRange();
+    const p = offsetToDomPos(getInputValue().length);
+    r.setStart(p.node, p.offset);
+    r.collapse(true);
+  }
+  r.deleteContents();
+  const node = document.createTextNode(clean);
+  r.insertNode(node);
+  r.setStart(node, node.nodeValue.length);
+  r.collapse(true);
+  if (sel) { sel.removeAllRanges(); sel.addRange(r); }
+  cleanSentinel();
+  syncMentionsFromDom();
+  autosize(); updateSend(); recall.i = -1; paintSlash(); paintMention(); warmUp(); draftChanged();
+  lastCaret = input.selectionEnd;
+}
+function adjacentPill(dir) {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || !sel.isCollapsed || !input.contains(sel.anchorNode)) return null;
+  const { startContainer: c, startOffset: o } = sel.getRangeAt(0);
+  let node = null;
+  if (c === input) node = dir < 0 ? input.childNodes[o - 1] : input.childNodes[o];
+  else if (c.nodeType === 3) {
+    if (dir < 0 && o === 0) node = c.previousSibling;
+    else if (dir > 0 && o === c.nodeValue.length) node = c.nextSibling;
+  }
+  while (node && node.nodeType === 3 && !node.nodeValue) node = dir < 0 ? node.previousSibling : node.nextSibling;
+  return node?.nodeType === 1 && node.classList.contains('ctx-pill') ? node : null;
+}
+Object.defineProperties(input, {
+  value: {
+    get: getInputValue,
+    set(v) {
+      const s = String(v ?? '').replace(/\r\n?/g, '\n');
+      input.textContent = '';
+      if (s) input.appendChild(document.createTextNode(s));
+      cleanSentinel();
+      syncMentionsFromDom();
+      syncEmpty();
+      lastCaret = s.length;
+    },
+  },
+  placeholder: {
+    get: () => input.dataset.placeholder || '',
+    set: (v) => { input.dataset.placeholder = String(v ?? ''); },
+  },
+  selectionStart: { get: () => getSelectionOffsets().start },
+  selectionEnd: { get: () => getSelectionOffsets().end },
+});
+input.setSelectionRange = setInputSelection;
+function autosize() { cleanSentinel(); syncEmpty(); }
 function updateSend() {
   const has = !!input.value.trim();
   const steer = running && has;
@@ -2517,46 +2714,155 @@ function pickedChipParts(picked) {
   if (!name && picked.text) name = picked.text.trim();
   return { kind: kind || 'element', name: name.slice(0, 60) };
 }
-function paintMentions() {
-  const box = $('#mentions');
-  if (!box) return;
-  box.innerHTML = '';
-  for (const t of pendingTabs) {
-    const chip = el('div', 'ctx-chip tab-ref');
-    let host = '';
-    try { host = new URL(t.url || '').hostname.replace(/^www\./, ''); } catch {}
-    const label = (t.title || host || t.url || `Tab ${t.id}`).trim();
+function removePillNode(pill) {
+  const parent = pill.parentNode;
+  if (!parent) return;
+  const idx = [...parent.childNodes].indexOf(pill);
+  pill.remove();
+  syncMentionsFromDom();
+  autosize(); updateSend(); draftChanged();
+  input.focus();
+  const sel = window.getSelection();
+  if (sel) {
+    const r = document.createRange();
+    r.setStart(parent, Math.min(idx, parent.childNodes.length));
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+    lastCaret = input.selectionEnd;
+  }
+}
+function makeTabPill(t) {
+  let host = '';
+  try { host = new URL(t.url || '').hostname.replace(/^www\./, ''); } catch {}
+  const label = (t.title || host || t.url || `Tab ${t.id}`).replace(/\s+/g, ' ').trim();
+  const pill = el('span', 'ctx-pill tab-ref');
+  pill.contentEditable = 'false';
+  pill.dataset.kind = 'tab';
+  pill.dataset.tabId = String(t.id);
+  pill.dataset.text = label.slice(0, 36);
+  pill.title = [t.title || 'Tab', t.url].filter(Boolean).join(' — ');
+  const name = el('span', 'ctx-name');
+  name.textContent = label;
+  const rm = el('button', 'ctx-x', fa('xmark'));
+  rm.type = 'button';
+  rm.tabIndex = -1;
+  rm.setAttribute('aria-label', `Remove tab reference ${label}`);
+  rm.title = 'Remove';
+  rm.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); };
+  rm.onclick = (e) => { e.preventDefault(); e.stopPropagation(); removePillNode(pill); };
+  pill.append(tabIconNode(t.favIconUrl), name, rm);
+  pillData.set(pill, { type: 'tab', tab: t });
+  return pill;
+}
+function makeElPill(picked) {
+  const { kind, name: label } = pickedChipParts(picked);
+  const pill = el('span', 'ctx-pill picked-el', `${fa('crosshairs', 'ctx-ic')}<span class="ctx-kind"></span>`);
+  pill.contentEditable = 'false';
+  pill.dataset.kind = 'el';
+  pill.dataset.text = [kind, label ? `“${label.slice(0, 26)}”` : ''].filter(Boolean).join(' ') || 'element';
+  pill.querySelector('.ctx-kind').textContent = kind;
+  if (label) {
     const name = el('span', 'ctx-name');
     name.textContent = label;
-    const rm = el('button', 'ctx-x', fa('xmark'));
-    rm.type = 'button';
-    rm.setAttribute('aria-label', `Remove tab reference ${label}`);
-    rm.title = 'Remove';
-    rm.onclick = () => { pendingTabs = pendingTabs.filter((x) => x.id !== t.id); paintMentions(); input.focus(); };
-    chip.title = [t.title || 'Tab', t.url].filter(Boolean).join(' — ');
-    chip.append(tabIconNode(t.favIconUrl), name, rm);
-    box.appendChild(chip);
+    pill.appendChild(name);
   }
-  if (pickedElement) {
-    const { kind, name: label } = pickedChipParts(pickedElement);
-    const chip = el('div', 'ctx-chip picked-el', `${fa('crosshairs', 'ctx-ic')}<span class="ctx-kind"></span>`);
-    chip.querySelector('.ctx-kind').textContent = kind;
-    if (label) {
-      const name = el('span', 'ctx-name');
-      name.textContent = label;
-      chip.appendChild(name);
+  const rm = el('button', 'ctx-x', fa('xmark'));
+  rm.type = 'button';
+  rm.tabIndex = -1;
+  rm.setAttribute('aria-label', `Remove picked element ${[kind, label].filter(Boolean).join(' ')}`);
+  rm.title = 'Remove';
+  rm.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); };
+  rm.onclick = (e) => { e.preventDefault(); e.stopPropagation(); removePillNode(pill); };
+  pill.title = `${picked.selector || [kind, label].filter(Boolean).join(' ')}${picked.text ? ` — ${picked.text.slice(0, 120)}` : ''}`;
+  pill.appendChild(rm);
+  pillData.set(pill, { type: 'el', picked });
+  return pill;
+}
+function placeCaretAfterPill(pill) {
+  input.focus();
+  const sel = window.getSelection();
+  if (!sel) return;
+  const r = document.createRange();
+  const next = pill.nextSibling;
+  if (next?.nodeType === 3 && /^\s/.test(next.nodeValue || '')) r.setStart(next, 1);
+  else r.setStartAfter(pill);
+  r.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(r);
+  lastCaret = input.selectionEnd;
+}
+function insertInlinePill(pill, { range = null, focus = true } = {}) {
+  const r = document.createRange();
+  let needLeadSpace = false;
+  if (range) {
+    const s = offsetToDomPos(range.start);
+    const e = offsetToDomPos(range.end);
+    r.setStart(s.node, s.offset);
+    r.setEnd(e.node, e.offset);
+    r.deleteContents();
+  } else {
+    const val = getInputValue();
+    const sel = window.getSelection();
+    const active = document.activeElement === input && sel?.rangeCount && input.contains(sel.anchorNode);
+    let at;
+    if (active) {
+      const sr = sel.getRangeAt(0);
+      sr.deleteContents();
+      at = domPosToOffset(sr.startContainer, sr.startOffset);
+    } else {
+      at = lastCaret != null && lastCaret <= val.length ? lastCaret : val.length;
     }
-    const rm = el('button', 'ctx-x', fa('xmark'));
-    rm.type = 'button';
-    rm.setAttribute('aria-label', `Remove picked element ${[kind, label].filter(Boolean).join(' ')}`);
-    rm.title = 'Remove';
-    rm.onclick = () => { pickedElement = null; paintMentions(); input.focus(); };
-    chip.title = `${pickedElement.selector || [kind, label].filter(Boolean).join(' ')}${pickedElement.text ? ` — ${pickedElement.text.slice(0, 120)}` : ''}`;
-    chip.appendChild(rm);
-    box.appendChild(chip);
+    const curVal = getInputValue();
+    needLeadSpace = at > 0 && !/\s/.test(curVal[at - 1]);
+    const p = offsetToDomPos(at);
+    r.setStart(p.node, p.offset);
+    r.collapse(true);
   }
-  box.hidden = !box.children.length;
-  $('#pickElBtn')?.classList.toggle('on', !!pickedElement);
+  if (needLeadSpace) {
+    const lead = document.createTextNode(' ');
+    r.insertNode(lead);
+    r.setStartAfter(lead);
+    r.collapse(true);
+  }
+  r.insertNode(pill);
+  const next = pill.nextSibling;
+  if (!(next?.nodeType === 3 && /^\s/.test(next.nodeValue || ''))) {
+    pill.after(document.createTextNode(' '));
+  }
+  cleanSentinel();
+  syncMentionsFromDom();
+  autosize(); updateSend(); draftChanged();
+  if (focus) placeCaretAfterPill(pill);
+}
+function paintMentions({ focus = false } = {}) {
+  const wantTabs = [...pendingTabs];
+  const wantPicked = pickedElement;
+  for (const node of [...input.querySelectorAll('.ctx-pill.tab-ref')]) {
+    if (!wantTabs.some((t) => String(t.id) === node.dataset.tabId)) node.remove();
+  }
+  const existingEl = input.querySelector('.ctx-pill.picked-el');
+  if (!wantPicked) {
+    existingEl?.remove();
+  } else if (existingEl) {
+    if (pillData.get(existingEl)?.picked !== wantPicked) {
+      const next = makeElPill(wantPicked);
+      existingEl.replaceWith(next);
+      if (focus) placeCaretAfterPill(next);
+    } else if (focus) {
+      placeCaretAfterPill(existingEl);
+    }
+  } else {
+    insertInlinePill(makeElPill(wantPicked), { focus });
+  }
+  for (const t of wantTabs) {
+    if (!input.querySelector(`.ctx-pill.tab-ref[data-tab-id="${CSS.escape(String(t.id))}"]`)) {
+      insertInlinePill(makeTabPill(t), { focus });
+    }
+  }
+  syncMentionsFromDom();
+  autosize();
+  updateSend();
 }
 function markMention() {
   [...mentionList.children].forEach((o, k) => {
@@ -2571,20 +2877,14 @@ function pickMention(t) {
   const range = mention.range;
   closeMention();
   if (!t) return;
-  if (!pendingTabs.some((x) => x.id === t.id)) {
-    pendingTabs = [...pendingTabs.slice(-7), { id: t.id, title: t.title || 'Untitled', url: t.url || '', favIconUrl: safeFavIcon(t.favIconUrl) }];
-    paintMentions();
+  const tab = { id: t.id, title: t.title || 'Untitled', url: t.url || '', favIconUrl: safeFavIcon(t.favIconUrl) };
+  if (!pendingTabs.some((x) => x.id === tab.id)) {
+    const existing = [...input.querySelectorAll('.ctx-pill.tab-ref')];
+    while (existing.length >= 8) existing.shift().remove();
+    insertInlinePill(makeTabPill(tab), { range, focus: true });
+  } else {
+    input.focus();
   }
-  if (range) {
-    const label = String(t.title || t.url || `tab ${t.id}`).replace(/\s+/g, ' ').trim().slice(0, 36);
-    const v = input.value;
-    const inserted = `${label} `;
-    input.value = v.slice(0, range.start) + inserted + v.slice(range.end);
-    const pos = range.start + inserted.length;
-    input.setSelectionRange(pos, pos);
-    autosize(); updateSend(); draftChanged();
-  }
-  input.focus();
 }
 async function paintMention() {
   if (slash.open) return closeMention();
@@ -2644,9 +2944,8 @@ if (pickElBtn) {
       const picked = await pickElementOnTab(tab.id);
       if (picked) {
         pickedElement = picked;
-        paintMentions();
+        paintMentions({ focus: true });
         announce(`Picked ${picked.role || picked.tag} ${picked.name || ''}`);
-        input.focus();
       }
     } catch {
       toast('Couldn’t attach element picker on this page', 2600);
@@ -2658,8 +2957,22 @@ if (pickElBtn) {
   };
 }
 
-input.addEventListener('blur', () => { closeSlash(); closeMention(); });
-input.addEventListener('input', () => { autosize(); updateSend(); recall.i = -1; paintSlash(); paintMention(); warmUp(); draftChanged(); });
+input.addEventListener('beforeinput', (e) => {
+  if (/^format/i.test(e.inputType || '')) e.preventDefault();
+});
+input.addEventListener('blur', () => {
+  const sel = window.getSelection();
+  if (sel?.rangeCount && input.contains(sel.anchorNode)) lastCaret = input.selectionEnd;
+  closeSlash(); closeMention();
+});
+input.addEventListener('input', () => {
+  cleanSentinel();
+  syncMentionsFromDom();
+  autosize(); updateSend(); recall.i = -1; paintSlash(); paintMention(); warmUp(); draftChanged();
+  lastCaret = input.selectionEnd;
+});
+input.addEventListener('keyup', () => { lastCaret = input.selectionEnd; });
+input.addEventListener('mouseup', () => { lastCaret = input.selectionEnd; });
 input.addEventListener('focus', () => warmUp());
 
 // ↑ / ↓ in an empty composer (or at its first / last line) steps through earlier prompts.
@@ -2708,8 +3021,17 @@ input.addEventListener('keydown', (e) => {
     const edge = at === to && (e.key === 'ArrowUp' ? !v.slice(0, at).includes('\n') : !v.slice(at).includes('\n'));
     if ((!v || recall.i !== -1 || (e.key === 'ArrowUp' && at === 0)) && edge && stepRecall(e.key === 'ArrowUp' ? 1 : -1)) { e.preventDefault(); return; }
   }
+  if ((e.key === 'Backspace' || e.key === 'Delete') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) {
+    const pill = adjacentPill(e.key === 'Backspace' ? -1 : 1);
+    if (pill) { e.preventDefault(); removePillNode(pill); return; }
+  }
   // Tab moves through a saved prompt's {slots} while it has any left.
   if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && promptFill.on && selectSlot(input.selectionEnd)) { e.preventDefault(); return; }
+  if (e.key === 'Enter' && e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    insertPlainText('\n');
+    return;
+  }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     submit();
@@ -4310,12 +4632,19 @@ document.addEventListener('click', (e) => {
     else addFiles([...e.dataTransfer.files]);
   });
 }
-// Pasted images (a screenshot on the clipboard) go with the message; pasted text stays text.
+// Pasted images (a screenshot on the clipboard) go with the message; pasted text stays plain text.
 input.addEventListener('paste', (e) => {
   const files = [...(e.clipboardData?.files || [])];
-  if (!files.length) return;
-  e.preventDefault();
-  addFiles(files);
+  if (files.length) {
+    e.preventDefault();
+    addFiles(files);
+    return;
+  }
+  const text = e.clipboardData?.getData('text/plain');
+  if (text != null) {
+    e.preventDefault();
+    insertPlainText(text);
+  }
 });
 
 // ── What the composer hands over besides text (inputs.js) ──

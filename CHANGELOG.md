@@ -2,6 +2,11 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.3 (2026-12-12)
+
+### Changed
+- Referenced `@` tabs and picked page elements now appear as rounded pills inline with the text inside the composer input (instead of in a separate row above the text), with Backspace/Delete and click-to-remove support.
+
 ## 1.34.2 (2026-12-12)
 
 ### Changed

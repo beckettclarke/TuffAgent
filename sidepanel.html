@@ -113,11 +113,11 @@
         </div>
         <svg class="tracer" aria-hidden="true"><rect class="t3" pathLength="100"/><rect class="t2" pathLength="100"/><rect class="t1" pathLength="100"/></svg>
         <div class="bouncer" aria-hidden="true"><i class="bb"></i><i class="bb bb2"></i></div>
-        <div id="mentions" class="composer-chips" hidden aria-label="Referenced tabs and picked element"></div>
         <div class="input-row">
           <span class="prompt" aria-hidden="true">›</span>
-          <textarea id="input" rows="1" placeholder="Tell it what to do" spellcheck="false" aria-label="Message TuffAgent"
-            role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="slashList"></textarea>
+          <div id="input" class="composer-input is-empty" contenteditable="true" spellcheck="false"
+            data-placeholder="Tell it what to do" aria-label="Message TuffAgent" aria-multiline="true"
+            role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="slashList"></div>
         </div>
         <div id="slashMenu" class="slash-menu" hidden>
           <div id="slashList" class="slash-list" role="listbox" aria-label="Commands"></div>
