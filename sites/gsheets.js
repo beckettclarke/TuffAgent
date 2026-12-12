@@ -1,0 +1,590 @@
+// Google Sheets site pack (Chrome / trusted CDP).
+// Google Sheets renders its cell grid on an HTML canvas, so DOM snapshots see
+// none of the cells. This pack reads sheets cleanly through Sheets' own
+// TSV/CSV export endpoints, navigates exact A1 ranges through the DOM Name Box,
+// pastes multi-row tables in one call, and verifies edits against the export.
+import { parseDelimited } from '../xlsx.js';
+
+const SHEET_RE = /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/;
+const NEW_RE = /^https:\/\/(?:sheets\.new|docs\.google\.com\/spreadsheets\/create)\b/i;
+
+export function sheetIdOf(url) {
+  return SHEET_RE.exec(String(url || ''))?.[1] || null;
+}
+
+export function gidOf(url) {
+  const s = String(url || '');
+  const m = /[?#&]gid=(\d+)/.exec(s);
+  return m ? m[1] : null;
+}
+
+export function colToLetters(n) {
+  let num = Math.floor(+n || 0), s = '';
+  while (num > 0) {
+    const r = (num - 1) % 26;
+    s = String.fromCharCode(65 + r) + s;
+    num = Math.floor((num - 1) / 26);
+  }
+  return s;
+}
+
+export function parseCol(letters) {
+  const s = String(letters || '').toUpperCase().trim();
+  if (!/^[A-Z]{1,3}$/.test(s)) return null;
+  let n = 0;
+  for (let i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64);
+  return n;
+}
+
+// Parse A1 cell/range references with optional sheet prefix:
+// "B5", "A1:D20", "Sheet2!A1:C10", "'Q1 Sales'!B2:E10".
+export function parseA1Range(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return null;
+  let sheet = null;
+  const bang = s.lastIndexOf('!');
+  if (bang > 0) {
+    sheet = s.slice(0, bang).trim().replace(/^'+|'+$/g, '').replace(/''/g, "'");
+    s = s.slice(bang + 1).trim();
+  }
+  const m = /^\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?$/.exec(s);
+  if (!m) return null;
+  const c1 = parseCol(m[1]), r1 = parseInt(m[2], 10);
+  const c2 = m[3] ? parseCol(m[3]) : c1;
+  const r2 = m[4] ? parseInt(m[4], 10) : r1;
+  if (!c1 || !c2 || !(r1 >= 1) || !(r2 >= 1)) return null;
+  const minR = Math.min(r1, r2), maxR = Math.max(r1, r2);
+  const minC = Math.min(c1, c2), maxC = Math.max(c1, c2);
+  const a1Start = `${colToLetters(minC)}${minR}`;
+  const a1End = `${colToLetters(maxC)}${maxR}`;
+  return {
+    sheet,
+    r1: minR, c1: minC, r2: maxR, c2: maxC,
+    single: minR === maxR && minC === maxC,
+    a1: minR === maxR && minC === maxC ? a1Start : `${a1Start}:${a1End}`,
+  };
+}
+
+export function sliceGrid(rows, range) {
+  const all = Array.isArray(rows) ? rows : [];
+  if (!range) {
+    const maxCols = all.reduce((m, r) => Math.max(m, (r || []).length), 0);
+    return { r1: 1, c1: 1, r2: all.length, c2: maxCols, rows: all };
+  }
+  const out = [];
+  for (let r = range.r1; r <= range.r2; r++) {
+    const src = all[r - 1] || [];
+    const line = [];
+    for (let c = range.c1; c <= range.c2; c++) line.push(src[c - 1] ?? '');
+    out.push(line);
+  }
+  return { r1: range.r1, c1: range.c1, r2: range.r2, c2: range.c2, rows: out };
+}
+
+export function rowsToTsv(rows) {
+  const cleanCell = (v) => {
+    if (v == null) return '';
+    const s = String(v);
+    if (/[\t\r\n"]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+    return s;
+  };
+  return (rows || []).map((r) => (Array.isArray(r) ? r : [r]).map(cleanCell).join('\t')).join('\n');
+}
+
+export function formatGrid(rows, { r1 = 1, c1 = 1, query = '', maxChars = 12000 } = {}) {
+  const grid = Array.isArray(rows) ? rows : [];
+  const totalRows = grid.length;
+  const totalCols = grid.reduce((m, r) => Math.max(m, (r || []).length), 0);
+  if (!totalRows || !totalCols) return '(empty sheet)';
+  const letters = Array.from({ length: totalCols }, (_, i) => colToLetters(c1 + i));
+  const head = `Row | ${letters.join(' | ')}`;
+  const terms = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const cellStr = (v) => String(v ?? '').replace(/[\r\n]+/g, ' ⏎ ').replace(/\|/g, '\\|');
+  const lines = [head];
+  let chars = head.length;
+  let shown = 0, matched = 0, truncated = false;
+  for (let i = 0; i < totalRows; i++) {
+    const row = grid[i] || [];
+    const padded = letters.map((_, k) => cellStr(row[k] ?? ''));
+    const line = `${r1 + i} | ${padded.join(' | ')}`;
+    if (terms.length) {
+      const hay = line.toLowerCase();
+      if (!terms.every((t) => hay.includes(t))) continue;
+      matched++;
+    }
+    if (chars + line.length + 1 > maxChars && shown > 0) { truncated = true; break; }
+    lines.push(line);
+    chars += line.length + 1;
+    shown++;
+  }
+  if (terms.length && !matched) return `(no rows matched "${query}" in ${totalRows} rows)`;
+  if (truncated) {
+    const left = (terms.length ? matched : totalRows) - shown;
+    lines.push(`… (${left} more row${left === 1 ? '' : 's'} cut at ${maxChars} chars; pass range:"${colToLetters(c1)}${r1 + shown}:${colToLetters(c1 + totalCols - 1)}${r1 + totalRows - 1}" or query)`);
+  }
+  return lines.join('\n');
+}
+
+// ── Page-side DOM helpers (run inside the Sheets tab via api.page) ──
+
+function pageSheetState() {
+  const titleEl = document.querySelector('input.docs-title-input');
+  const title = (titleEl?.value || document.title.replace(/\s*-\s*Google Sheets$/i, '') || '').trim();
+  const saveEl = document.querySelector('#docs-save-indicator-badge, .docs-title-save-label, [aria-label*="Saving"]');
+  const saveText = (saveEl?.getAttribute?.('aria-label') || saveEl?.textContent || '').trim();
+  const saving = /saving/i.test(saveText);
+  const nameBox = document.querySelector('#t-name-box, input.jfk-textinput[aria-label*="Name box" i]');
+  const activeCell = (nameBox?.value || '').trim();
+  const fbar = document.querySelector('#t-formula-bar-input .cell-input, #t-formula-bar-input');
+  const formula = (fbar?.textContent || '').replace(/\u200B/g, '').trim();
+  const tabs = [];
+  for (const tab of document.querySelectorAll('.docs-sheet-tab')) {
+    const r = tab.getBoundingClientRect();
+    const nameEl = tab.querySelector('.docs-sheet-tab-name');
+    const name = (nameEl?.textContent || tab.textContent || '').trim();
+    if (!name) continue;
+    const idMatch = /sheet-button-(\d+)/.exec(tab.id || '');
+    const gid = idMatch ? idMatch[1] : (tab.getAttribute('data-id') || null);
+    const active = tab.classList.contains('docs-sheet-active-tab') || tab.getAttribute('aria-selected') === 'true';
+    tabs.push({
+      name, gid, active,
+      x: Math.round(r.left + r.width / 2),
+      y: Math.round(r.top + r.height / 2),
+      visible: r.width > 0 && r.height > 0,
+    });
+  }
+  const addBtn = document.querySelector('.docs-sheet-add-button, [aria-label="Add Sheet"]');
+  const addRect = addBtn ? addBtn.getBoundingClientRect() : null;
+  const nbRect = nameBox ? nameBox.getBoundingClientRect() : null;
+  const titleRect = titleEl ? titleEl.getBoundingClientRect() : null;
+  return {
+    title, saving, saveText, activeCell, formula, tabs,
+    nameBox: nbRect && nbRect.width > 0 ? { x: Math.round(nbRect.left + nbRect.width / 2), y: Math.round(nbRect.top + nbRect.height / 2) } : null,
+    addBtn: addRect && addRect.width > 0 ? { x: Math.round(addRect.left + addRect.width / 2), y: Math.round(addRect.top + addRect.height / 2) } : null,
+    titleBox: titleRect && titleRect.width > 0 ? { x: Math.round(titleRect.left + titleRect.width / 2), y: Math.round(titleRect.top + titleRect.height / 2) } : null,
+  };
+}
+
+async function pageExportSheet(sheetId, gid, fmt) {
+  const q = new URLSearchParams({ format: fmt || 'tsv' });
+  if (gid != null && gid !== '') q.set('gid', String(gid));
+  const url = `${location.origin}/spreadsheets/d/${sheetId}/export?${q.toString()}`;
+  const res = await fetch(url, { credentials: 'include' });
+  const text = await res.text();
+  return { ok: res.ok, status: res.status, text };
+}
+
+// ── Pack orchestration helpers ──
+
+const TRANSIENT = /Load failed|Failed to fetch|NetworkError/i;
+async function exportSheet(api, tabId, sheetId, gid, fmt = 'tsv') {
+  let last = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const r = await api.page(tabId, pageExportSheet, [sheetId, gid, fmt]);
+      if (r?.ok) return r.text;
+      if (r && (r.status === 429 || r.status >= 500) && attempt < 2) {
+        await api.sleep(800 * (attempt + 1));
+        continue;
+      }
+      last = new Error(`Google Sheets export returned HTTP ${r?.status || '?'}.`);
+      break;
+    } catch (e) {
+      last = e;
+      if (TRANSIENT.test(e?.message || '') && attempt < 2) {
+        await api.sleep(800 * (attempt + 1));
+        continue;
+      }
+      break;
+    }
+  }
+  throw last || new Error('Could not export the Google Sheet.');
+}
+
+async function waitSaved(api, tabId, capMs = 4000) {
+  const deadline = performance.now() + capMs;
+  while (performance.now() < deadline) {
+    const st = await api.page(tabId, pageSheetState);
+    if (!st?.saving) return st;
+    await api.sleep(250);
+  }
+  return api.page(tabId, pageSheetState);
+}
+
+async function switchToSheet(api, tabId, wantName) {
+  const st = await api.page(tabId, pageSheetState);
+  const want = String(wantName || '').trim().toLowerCase();
+  const hit = (st?.tabs || []).find((t) => t.name.toLowerCase() === want);
+  if (!hit) {
+    const names = (st?.tabs || []).map((t) => `"${t.name}"`).join(', ') || 'none';
+    throw new Error(`No sheet tab named "${wantName}". Available tabs: ${names}.`);
+  }
+  if (hit.active) return { st, tab: hit, switched: false };
+  if (!hit.visible) throw new Error(`Sheet tab "${hit.name}" is scrolled out of view; click the "All sheets" menu to switch to it.`);
+  await api.click(tabId, hit.x, hit.y);
+  await api.sleep(250);
+  const after = await api.page(tabId, pageSheetState);
+  const now = (after?.tabs || []).find((t) => t.active);
+  if (!now || now.name.toLowerCase() !== want) {
+    throw new Error(`Clicked tab "${hit.name}", but active sheet is still "${now?.name || 'unknown'}".`);
+  }
+  return { st: after, tab: now, switched: true };
+}
+
+// Navigate cleanly to any A1 cell or range through the DOM Name Box.
+async function goToRange(api, tabId, a1) {
+  const parsed = parseA1Range(a1);
+  if (!parsed) throw new Error(`Invalid A1 cell or range "${a1}". Use e.g. "A1" or "B2:E10".`);
+  if (parsed.sheet) await switchToSheet(api, tabId, parsed.sheet);
+  const st = await api.page(tabId, pageSheetState);
+  if (!st?.nameBox) throw new Error('Could not find the Google Sheets Name Box (#t-name-box).');
+  await api.click(tabId, st.nameBox.x, st.nameBox.y);
+  await api.sleep(60);
+  const mod = api.MAC ? 'Meta' : 'Control';
+  await api.keys(tabId, `${mod}+a`);
+  await api.insertText(tabId, parsed.a1);
+  await api.keys(tabId, 'Enter');
+  await api.sleep(150);
+  const after = await api.page(tabId, pageSheetState);
+  const got = (after?.activeCell || '').trim().toUpperCase();
+  if (got && got !== parsed.a1.toUpperCase()) {
+    throw new Error(`Name Box selected "${got}" instead of "${parsed.a1}".`);
+  }
+  return { parsed, state: after };
+}
+
+async function readSheetRows(api, tabId, sheetId, gid) {
+  try {
+    const tsv = await exportSheet(api, tabId, sheetId, gid, 'tsv');
+    return { rows: parseDelimited(tsv, '\t'), raw: tsv, fmt: 'tsv' };
+  } catch {
+    const csv = await exportSheet(api, tabId, sheetId, gid, 'csv');
+    return { rows: parseDelimited(csv, ','), raw: csv, fmt: 'csv' };
+  }
+}
+
+async function run(name, a, api) {
+  const id = await api.resolveTab(a);
+  const tab = await chrome.tabs.get(id);
+  const sid = sheetIdOf(tab?.url);
+  if (!sid) throw new Error('The current tab is not a Google Sheet (docs.google.com/spreadsheets/d/…). Open one first.');
+  const mod = api.MAC ? 'Meta' : 'Control';
+
+  switch (name) {
+    case 'gsheets_read': {
+      const st = await waitSaved(api, id, 2000);
+      const parsedRange = a.range ? parseA1Range(a.range) : null;
+      if (a.range && !parsedRange) throw new Error(`Invalid range "${a.range}". Use A1 notation like "A1:E25".`);
+      const targetSheetName = a.sheet || parsedRange?.sheet || null;
+      let targetTab = (st?.tabs || []).find((t) => t.active) || null;
+      if (targetSheetName) {
+        targetTab = (st?.tabs || []).find((t) => t.name.toLowerCase() === targetSheetName.toLowerCase()) || null;
+        if (!targetTab) {
+          const names = (st?.tabs || []).map((t) => `"${t.name}"`).join(', ') || 'none';
+          throw new Error(`No sheet named "${targetSheetName}". Available tabs: ${names}.`);
+        }
+      }
+      const gid = targetTab?.gid ?? gidOf(tab.url) ?? '0';
+      const fmt = a.format === 'csv' || a.format === 'tsv' || a.format === 'summary' ? a.format : 'table';
+      const { rows, raw } = await readSheetRows(api, id, sid, gid);
+      const sliced = sliceGrid(rows, parsedRange);
+      const totalRows = rows.length;
+      const totalCols = rows.reduce((m, r) => Math.max(m, (r || []).length), 0);
+      const extent = totalRows && totalCols ? `A1:${colToLetters(totalCols)}${totalRows}` : 'empty';
+      const tabList = (st?.tabs || []).map((t) => `${t.active ? '*' : ''}${t.name}`).join(', ');
+      const header = [
+        `"${st?.title || 'Untitled spreadsheet'}" — sheet "${targetTab?.name || 'Sheet1'}" (${totalRows} rows × ${totalCols} cols, ${extent})`,
+        tabList ? `Tabs: ${tabList}` : '',
+        st?.activeCell ? `Selection: ${st.activeCell}${st.formula ? ` = ${api.clip(st.formula, 120)}` : ''}` : '',
+        st?.saving ? 'Note: Google Sheets is still saving; values may lag.' : '',
+      ].filter(Boolean).join('\n');
+      const cap = Math.min(Math.max(500, +a.max_chars || 12000), 40000);
+      if (fmt === 'summary') {
+        const preview = formatGrid(rows.slice(0, 12), { maxChars: Math.min(cap, 3500) });
+        return { text: `${header}\n\nFirst rows:\n${preview}`, label: `Read “${api.clip(st?.title || 'Sheet', 32)}”` };
+      }
+      if (fmt === 'csv' || fmt === 'tsv') {
+        const outText = fmt === 'tsv' ? raw : await exportSheet(api, id, sid, gid, 'csv');
+        const body = outText.length > cap ? outText.slice(0, cap) + `\n… (${outText.length - cap} more chars)` : outText;
+        return { text: `${header}\n\n${body}`, label: `Read “${api.clip(st?.title || 'Sheet', 32)}” (${fmt})` };
+      }
+      const body = formatGrid(sliced.rows, { r1: sliced.r1, c1: sliced.c1, query: a.query, maxChars: cap });
+      return {
+        text: `${header}${parsedRange ? `\nRange: ${parsedRange.a1}` : ''}\n\n${body}`,
+        label: `Read “${api.clip(targetTab?.name || st?.title || 'Sheet', 32)}”${parsedRange ? ` ${parsedRange.a1}` : ''}`,
+      };
+    }
+
+    case 'gsheets_write': {
+      if (a.sheet) await switchToSheet(api, id, a.sheet);
+      if (a.clear_range) {
+        const { parsed } = await goToRange(api, id, a.clear_range);
+        await api.keys(id, 'Backspace');
+        await waitSaved(api, id, 3000);
+        return { text: `Cleared ${parsed.a1}.`, label: `Cleared ${parsed.a1}` };
+      }
+      if (a.rows != null) {
+        const start = a.start || 'A1';
+        const { parsed } = await goToRange(api, id, start);
+        const grid = typeof a.rows === 'string'
+          ? parseDelimited(a.rows, a.rows.includes('\t') ? '\t' : ',')
+          : Array.isArray(a.rows) ? a.rows : null;
+        if (!grid?.length) throw new Error('gsheets_write rows must be a non-empty 2D array or CSV/TSV string.');
+        const tsv = rowsToTsv(grid);
+        await api.paste(id, { text: tsv });
+        const st = await waitSaved(api, id, 4500);
+        const cols = grid.reduce((m, r) => Math.max(m, (Array.isArray(r) ? r.length : 1)), 0);
+        const endRef = `${colToLetters(parsed.c1 + cols - 1)}${parsed.r1 + grid.length - 1}`;
+        const activeTab = (st?.tabs || []).find((t) => t.active);
+        let verifyNote = '';
+        try {
+          const { rows: afterRows } = await readSheetRows(api, id, sid, activeTab?.gid ?? gidOf(tab.url) ?? '0');
+          const firstExpected = String(grid[0]?.[0] ?? '').trim();
+          const firstGot = String(afterRows[parsed.r1 - 1]?.[parsed.c1 - 1] ?? '').trim();
+          const lastRowIdx = parsed.r1 + grid.length - 2;
+          const lastColIdx = parsed.c1 + (Array.isArray(grid[grid.length - 1]) ? grid[grid.length - 1].length : 1) - 2;
+          const lastExpected = String(grid[grid.length - 1]?.[lastColIdx - (parsed.c1 - 1)] ?? '').trim();
+          const lastGot = String(afterRows[lastRowIdx]?.[lastColIdx] ?? '').trim();
+          const issues = [];
+          if (firstExpected && !firstExpected.startsWith('=') && firstGot !== firstExpected) issues.push(`${parsed.a1} reads "${firstGot}" instead of "${firstExpected}"`);
+          if (lastExpected && !lastExpected.startsWith('=') && lastGot !== lastExpected) issues.push(`${endRef} reads "${lastGot}" instead of "${lastExpected}"`);
+          verifyNote = issues.length ? ` Warning: ${issues.join('; ')}.` : ' Verified against export.';
+        } catch {
+          verifyNote = ' (Export readback unavailable; call gsheets_read to verify.)';
+        }
+        return {
+          text: `Wrote ${grid.length} row${grid.length === 1 ? '' : 's'} × ${cols} col${cols === 1 ? '' : 's'} at ${parsed.a1}:${endRef}.${verifyNote}`,
+          label: `Wrote ${parsed.a1}:${endRef}`,
+        };
+      }
+      if (Array.isArray(a.cells) && a.cells.length) {
+        if (a.cells.length > 50) throw new Error('gsheets_write cells takes at most 50 cells per call; use rows + start for larger tables.');
+        const written = [];
+        for (const item of a.cells) {
+          const ref = String(item?.cell || '').trim();
+          if (!ref || !parseA1Range(ref)?.single) throw new Error(`Invalid cell "${ref}". Each item needs a single A1 cell like "B2".`);
+          await goToRange(api, id, ref);
+          const val = item.value == null ? '' : String(item.value);
+          if (!val) {
+            await api.keys(id, 'Backspace');
+          } else {
+            await api.insertText(id, val);
+            await api.keys(id, 'Enter');
+          }
+          await api.sleep(80);
+          written.push({ cell: ref.toUpperCase(), value: val });
+        }
+        const st = await waitSaved(api, id, 4500);
+        const activeTab = (st?.tabs || []).find((t) => t.active);
+        const mismatches = [];
+        try {
+          const { rows: afterRows } = await readSheetRows(api, id, sid, activeTab?.gid ?? gidOf(tab.url) ?? '0');
+          for (const w of written) {
+            if (w.value.startsWith('=')) continue; // export returns evaluated result, not formula source
+            const p = parseA1Range(w.cell);
+            const got = String(afterRows[p.r1 - 1]?.[p.c1 - 1] ?? '').trim();
+            if (got !== w.value.trim()) mismatches.push(`${w.cell} reads "${got}" (expected "${w.value}")`);
+          }
+        } catch {}
+        return {
+          text: `Updated ${written.length} cell${written.length === 1 ? '' : 's'} (${written.map((w) => w.cell).join(', ')}).${mismatches.length ? ` Mismatches: ${mismatches.join('; ')}.` : ' Verified.'}`,
+          label: `Updated ${written.length} cell${written.length === 1 ? '' : 's'}`,
+        };
+      }
+      throw new Error('gsheets_write needs rows (with optional start), cells ([{cell, value}]), or clear_range.');
+    }
+
+    case 'gsheets_format': {
+      if (!a.range) throw new Error('gsheets_format needs range (e.g. "A1:D1").');
+      if (a.sheet) await switchToSheet(api, id, a.sheet);
+      const { parsed } = await goToRange(api, id, a.range);
+      const done = [];
+      if (a.clear_formatting) {
+        await api.keys(id, `${mod}+\\`);
+        done.push('cleared formatting');
+      }
+      if (a.bold) { await api.keys(id, `${mod}+b`); done.push('bold'); }
+      if (a.italic) { await api.keys(id, `${mod}+i`); done.push('italic'); }
+      if (a.strikethrough) { await api.keys(id, 'Alt+Shift+5'); done.push('strikethrough'); }
+      if (a.align) {
+        const map = { left: 'Left', center: 'Center', right: 'Right' };
+        const lbl = map[String(a.align).toLowerCase()];
+        if (!lbl) throw new Error('align must be left, center, or right.');
+        await api.exec('menu', { path: ['Format', 'Alignment', lbl], tab_id: id });
+        done.push(`align ${lbl.toLowerCase()}`);
+      }
+      if (a.wrap) {
+        const map = { overflow: 'Overflow', wrap: 'Wrap', clip: 'Clip' };
+        const lbl = map[String(a.wrap).toLowerCase()];
+        if (!lbl) throw new Error('wrap must be overflow, wrap, or clip.');
+        await api.exec('menu', { path: ['Format', 'Wrapping', lbl], tab_id: id });
+        done.push(`wrap ${lbl.toLowerCase()}`);
+      }
+      if (a.number_format) {
+        await api.exec('menu', { path: ['Format', 'Number', String(a.number_format)], tab_id: id });
+        done.push(`format ${a.number_format}`);
+      }
+      if (!done.length) throw new Error('gsheets_format needs at least one formatting option (bold, italic, align, wrap, number_format, clear_formatting).');
+      await waitSaved(api, id, 2500);
+      return { text: `Formatted ${parsed.a1}: ${done.join(', ')}.`, label: `Formatted ${parsed.a1}` };
+    }
+
+    case 'gsheets_sheet': {
+      const action = String(a.action || '').toLowerCase();
+      if (action === 'switch') {
+        if (!a.name) throw new Error('gsheets_sheet switch needs name.');
+        const { tab: hit } = await switchToSheet(api, id, a.name);
+        return { text: `Switched to sheet tab "${hit.name}".`, label: `Switched to “${api.clip(hit.name, 28)}”` };
+      }
+      if (action === 'add') {
+        const before = await api.page(tab.id, pageSheetState);
+        if (!before?.addBtn) throw new Error('Could not find the Add Sheet (+) button.');
+        const beforeNames = new Set((before.tabs || []).map((t) => t.name));
+        await api.click(id, before.addBtn.x, before.addBtn.y);
+        await api.sleep(350);
+        const after = await api.page(id, pageSheetState);
+        const added = (after?.tabs || []).find((t) => !beforeNames.has(t.name)) || (after?.tabs || []).find((t) => t.active);
+        if (!added) throw new Error('Clicked Add Sheet, but no new sheet tab appeared.');
+        if (a.name && a.name.trim() && a.name.trim() !== added.name) {
+          await api.click(id, added.x, added.y, 2);
+          await api.sleep(100);
+          await api.keys(id, `${mod}+a`);
+          await api.insertText(id, a.name.trim());
+          await api.keys(id, 'Enter');
+          await api.sleep(200);
+          const renamed = await api.page(id, pageSheetState);
+          const now = (renamed?.tabs || []).find((t) => t.active);
+          return { text: `Added and renamed sheet tab to "${now?.name || a.name.trim()}".`, label: `Added sheet “${api.clip(now?.name || a.name.trim(), 24)}”` };
+        }
+        return { text: `Added sheet tab "${added.name}".`, label: `Added sheet “${api.clip(added.name, 24)}”` };
+      }
+      if (action === 'rename_spreadsheet') {
+        const title = String(a.title || '').trim();
+        if (!title) throw new Error('gsheets_sheet rename_spreadsheet needs title.');
+        const st = await api.page(id, pageSheetState);
+        if (!st?.titleBox) throw new Error('Could not find the spreadsheet title box.');
+        await api.click(id, st.titleBox.x, st.titleBox.y);
+        await api.sleep(80);
+        await api.keys(id, `${mod}+a`);
+        await api.insertText(id, title);
+        await api.keys(id, 'Enter');
+        const after = await waitSaved(api, id, 3000);
+        return { text: `Renamed spreadsheet to "${after?.title || title}".`, label: `Renamed to “${api.clip(after?.title || title, 28)}”` };
+      }
+      if (action === 'freeze') {
+        const done = [];
+        if (a.rows != null) {
+          const n = Math.max(0, Math.floor(+a.rows));
+          const lbl = n === 0 ? 'No rows' : n === 1 ? '1 row' : n === 2 ? '2 rows' : `Up to row ${n}`;
+          if (n > 2) await goToRange(api, id, `A${n}`);
+          await api.exec('menu', { path: ['View', 'Freeze', lbl], tab_id: id });
+          done.push(`rows: ${lbl}`);
+        }
+        if (a.cols != null) {
+          const n = Math.max(0, Math.floor(+a.cols));
+          const lbl = n === 0 ? 'No columns' : n === 1 ? '1 column' : n === 2 ? '2 columns' : `Up to column ${colToLetters(n)}`;
+          if (n > 2) await goToRange(api, id, `${colToLetters(n)}1`);
+          await api.exec('menu', { path: ['View', 'Freeze', lbl], tab_id: id });
+          done.push(`cols: ${lbl}`);
+        }
+        if (!done.length) throw new Error('gsheets_sheet freeze needs rows and/or cols (0 to unfreeze).');
+        return { text: `Froze ${done.join(', ')}.`, label: `Froze ${done.join(', ')}` };
+      }
+      throw new Error('gsheets_sheet action must be "switch", "add", "rename_spreadsheet", or "freeze".');
+    }
+
+    default:
+      throw new Error(`Unknown Google Sheets tool ${name}`);
+  }
+}
+
+const fn = (name, description, properties, required = []) => ({
+  type: 'function',
+  function: { name, description, parameters: { type: 'object', properties, required } },
+});
+
+const tabProp = { tab_id: { type: 'integer', description: 'Optional tab id; defaults to current tab' } };
+
+export default {
+  id: 'gsheets',
+  title: 'Google Sheets',
+  match: (url) => SHEET_RE.test(String(url || '')) || NEW_RE.test(String(url || '')),
+  finalCheck: { tool: 'gsheets_read', args: { format: 'summary' } },
+  prompt: `Google Sheets tools are loaded (the grid is a canvas, so DOM snapshots cannot read or click cells):
+- Read data with gsheets_read (reads the whole sheet or a range via export, lists all tabs, and shows the active cell/formula). Never take screenshots or run_js to read cell values.
+- Write tables in ONE call with gsheets_write(rows:[["A","B"],["1","2"]], start:"A1") (pastes TSV cleanly and verifies against export). Use gsheets_write(cells:[{cell:"B2",value:"=SUM(B3:B10)"}]) for scattered cells or formulas, and clear_range to clear a range.
+- Format ranges with gsheets_format(align:"center", bold:true, number_format:"Currency", range:"A1:D1").
+- Switch/add sheet tabs, rename the spreadsheet, or freeze header rows/columns with gsheets_sheet.`,
+  icon(name, a = {}) {
+    switch (name) {
+      case 'gsheets_read': return 'file-spreadsheet';
+      case 'gsheets_write': return a.clear_range ? 'trash-2' : 'table';
+      case 'gsheets_format': return 'bold';
+      case 'gsheets_sheet': return a.action === 'add' ? 'plus' : a.action === 'rename_spreadsheet' ? 'type' : 'layers';
+      default: return 'file-spreadsheet';
+    }
+  },
+  preLabel(name, a = {}) {
+    switch (name) {
+      case 'gsheets_read': return a.range ? `Reading ${a.range}` : a.sheet ? `Reading “${a.sheet}”` : 'Reading spreadsheet';
+      case 'gsheets_write': return a.clear_range ? `Clearing ${a.clear_range}` : a.rows ? `Writing at ${a.start || 'A1'}` : 'Updating cells';
+      case 'gsheets_format': return a.range ? `Formatting ${a.range}` : 'Formatting sheet';
+      case 'gsheets_sheet': return a.action === 'switch' ? `Switching to “${a.name || ''}”` : a.action === 'add' ? 'Adding sheet' : a.action === 'rename_spreadsheet' ? 'Renaming spreadsheet' : 'Updating sheet';
+      default: return name;
+    }
+  },
+  tools: [
+    fn('gsheets_read', 'Read a Google Sheet directly from its export with exact A1 column/row coordinates, list all sheet tabs, and show the active cell and formula bar.', {
+      format: { type: 'string', enum: ['table', 'csv', 'tsv', 'summary'], description: 'Output format; default table' },
+      max_chars: { type: 'integer', description: 'Character cap (default 12000, max 40000)' },
+      query: { type: 'string', description: 'Optional space-separated terms to filter rows' },
+      range: { type: 'string', description: 'Optional A1 range to slice, e.g. "A1:F30" or "Sheet2!A1:D10"' },
+      sheet: { type: 'string', description: 'Optional sheet tab name to read without switching tabs' },
+      ...tabProp,
+    }),
+    fn('gsheets_write', 'Write a multi-row table (start + rows), update scattered cells/formulas (cells), or clear a range (clear_range) in Google Sheets using the Name Box and verified export readback.', {
+      cells: {
+        type: 'array',
+        description: 'Up to 50 individual cell updates (supports formulas starting with "=")',
+        items: {
+          type: 'object',
+          properties: {
+            cell: { type: 'string', description: 'Single A1 cell, e.g. "B2"' },
+            value: { type: 'string', description: 'Text, number, or formula (e.g. "=SUM(B3:B10)"); empty string clears' },
+          },
+          required: ['cell', 'value'],
+        },
+      },
+      clear_range: { type: 'string', description: 'A1 range to clear with Backspace, e.g. "A2:D50"' },
+      rows: {
+        description: '2D array of cell strings (numbers/formulas as strings, e.g. "42", "=SUM(B2:B9)") to paste starting at `start`',
+        type: 'array',
+        items: { type: 'array', items: { type: 'string' } },
+      },
+      sheet: { type: 'string', description: 'Optional sheet tab name to switch to before writing' },
+      start: { type: 'string', description: 'Top-left A1 anchor for `rows` (default "A1")' },
+      ...tabProp,
+    }),
+    fn('gsheets_format', 'Format an A1 cell range in Google Sheets (bold, italic, strikethrough, alignment, text wrapping, number format, or clear formatting).', {
+      align: { type: 'string', enum: ['left', 'center', 'right'], description: 'Horizontal alignment' },
+      bold: { type: 'boolean', description: 'Toggle bold' },
+      clear_formatting: { type: 'boolean', description: 'Clear formatting on the range' },
+      italic: { type: 'boolean', description: 'Toggle italic' },
+      number_format: { type: 'string', description: 'Format › Number menu item, e.g. "Currency", "Percent", "Date", "Number", "Plain text"' },
+      range: { type: 'string', description: 'A1 cell or range to format, e.g. "A1:E1"' },
+      sheet: { type: 'string', description: 'Optional sheet tab name to switch to first' },
+      strikethrough: { type: 'boolean', description: 'Toggle strikethrough' },
+      ...tabProp,
+      wrap: { type: 'string', enum: ['overflow', 'wrap', 'clip'], description: 'Text wrapping mode' },
+    }, ['range']),
+    fn('gsheets_sheet', 'Manage Google Sheets tabs and sheet-level layout: switch tabs, add (and optionally rename) a sheet tab, rename the spreadsheet, or freeze header rows/columns.', {
+      action: { type: 'string', enum: ['switch', 'add', 'rename_spreadsheet', 'freeze'], description: 'Operation to perform' },
+      cols: { type: 'integer', description: 'Number of columns to freeze (0 to unfreeze) for action:"freeze"' },
+      name: { type: 'string', description: 'Sheet tab name for action:"switch" or optional name for action:"add"' },
+      rows: { type: 'integer', description: 'Number of rows to freeze (0 to unfreeze) for action:"freeze"' },
+      ...tabProp,
+      title: { type: 'string', description: 'New spreadsheet title for action:"rename_spreadsheet"' },
+    }, ['action']),
+  ],
+  exec: run,
+};

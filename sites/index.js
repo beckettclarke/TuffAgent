@@ -5,10 +5,11 @@
 // and selection(api, tabId) (what a click on the page selected, for canvas apps).
 import { CAN_DEBUG } from '../compat.js';
 import gdocs from './gdocs.js';
+import gsheets from './gsheets.js';
 import canva from './canva.js';
 
-// Both packs drive their apps through the DevTools protocol, so Firefox gets none.
-export const PACKS = CAN_DEBUG ? [gdocs, canva] : [];
+// All packs drive their apps through the DevTools protocol, so Firefox gets none.
+export const PACKS = CAN_DEBUG ? [gdocs, gsheets, canva] : [];
 
 const byTool = new Map(PACKS.flatMap((p) => p.tools.map((t) => [t.function.name, p])));
 export const packOf = (toolName) => byTool.get(toolName);

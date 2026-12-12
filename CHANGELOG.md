@@ -2,6 +2,24 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.33.0 (2026-12-11)
+
+Spreadsheet capabilities and form-fill profile from `IMPROVEMENT-PLAN-3.md` (D11, D12, F2). No live model runs were made.
+
+### Agent behaviour
+- **Google Sheets site pack (`sites/gsheets.js`, `sites/index.js`, `prompt.js`, `sidepanel.js`):** Chrome automatically loads dedicated Google Sheets tools (`gsheets_read`, `gsheets_write`, `gsheets_format`, `gsheets_sheet`) on `docs.google.com/spreadsheets/*` and `sheets.new`:
+  - `gsheets_read` reads cell grids with exact A1 coordinates via Sheets' TSV/CSV export (with transient retry), lists all sheet tabs, shows the Name Box selection and formula bar, supports `sheet`, `range`, `query`, `format`, and runs in `PARALLEL`.
+  - `gsheets_write` navigates exact A1 ranges via the DOM Name Box, pastes multi-row tables in one call (`rows` + `start`), updates scattered cells/formulas (`cells`), or clears ranges (`clear_range`), verifying values against the sheet export.
+  - `gsheets_format` applies bold, italic, strikethrough, alignment, text wrapping, number formats, or clear formatting to any A1 range.
+  - `gsheets_sheet` switches or adds/renames sheet tabs, renames the spreadsheet, and freezes header rows/columns.
+  - Registers `finalCheck: gsheets_read(summary)` and adds Google Sheets (`sheets.new`) to Chrome's site-pack discovery hint in `prompt.js`.
+- **Excel `.xlsx` export & upload (`xlsx.js`, `outputs.js`, `tools.js`):** `output_file` now generates valid, zero-dependency OOXML `.xlsx` workbooks from CSV, TSV, JSON arrays of objects/arrays, or multi-sheet JSON (`{ sheets: [{ name, rows }] }`), supporting typed numbers, booleans, formulas, styled header rows, in-panel TSV preview, binary download, and `upload({ output_file })` attachment.
+- **Form-fill profile (`profile.js`, `sidepanel.js`):** when turned on with non-empty fields, appends a compact `<user_profile>` block to the user's turn (zero system-prompt cost when off or empty).
+
+### Added
+- **Settings › Memory › Form-fill profile (`sidepanel.html`, `sidepanel.js`, `sidepanel.css`):** save non-sensitive contact details (name, email, phone, company, job title, website, address) with an on/off toggle; blocks passwords, API keys, card numbers, SSNs, and prompt injections via `memory.js`, and rides along with Settings backup/import/reset.
+- Added unit tests for OOXML `.xlsx` generation and `output_file` integration (`test/xlsx.test.mjs`), the Google Sheets site pack (`test/gsheets.test.mjs`), and form-fill profile validation/backup (`test/profile.test.mjs`).
+
 ## 1.32.0 (2026-12-11)
 
 Remaining items from `IMPROVEMENT-PLAN-3.md` (A7, B8, D13, F3, G7, G10) and `IMPROVEMENT-PLAN.md` (Phase 1.10, Phase 4). No live model runs were made.

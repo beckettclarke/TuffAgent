@@ -30,6 +30,7 @@ import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, u
 import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, PROMPT_MAX } from './prompts.js';
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings } from './backup.js';
+import { PROFILE_FIELDS, EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from './profile.js';
 import { COMMANDS as SLASH_COMMANDS } from './slash.js';
 
 const $ = (s) => document.querySelector(s);
@@ -59,6 +60,8 @@ const DEFAULTS = {
   ...CAP_DEFAULTS,
   // A model on the main provider the run switches to when its own can't go on ('' for none).
   fallback: '',
+  // Form-fill profile (profile.js): non-sensitive contact details shared when enabled.
+  profile: { ...EMPTY_PROFILE },
 };
 // Settings › Agent › Cookie banners, as the engine and the prompt take it.
 const cookieChoice = () => (['reject', 'accept', 'off'].includes(S.cookies) ? S.cookies : 'reject');
@@ -82,7 +85,7 @@ const RETRIES = 5;
 // that reads, greps and finds would otherwise run them one after another).
 // Captures stay in order: a capture draws its ref tags on the page first.
 // get_text urls (other pages, read by the panel itself) touches no tab at all.
-const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'read_context', 'read_page', 'get_text', 'find', 'output_file', 'gdocs_read']);
+const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'read_context', 'read_page', 'get_text', 'find', 'output_file', 'gdocs_read', 'gsheets_read']);
 function isParallelCall(tc) {
   const args = parseArgs(tc.function.arguments) || {};
   const [n, a] = normalize(tc.function.name, args);
@@ -1433,9 +1436,10 @@ async function prepareSend(text, images = [], tabs = [], picked = null) {
   if (sel) log('selection', { chars: sel.length });
   const refTabs = referencedTabsBlock(tabs);
   const pickedBlk = pickedElementBlock(picked);
+  const profBlk = profileBlock(S.profile);
   if (refTabs) log('referenced_tabs', { count: tabs.length });
   if (pickedBlk) log('picked_element', { tag: picked.tag, role: picked.role });
-  const msg = { role: 'user', content: text + rulesBlock(chatRules) + filesBlock(files) + userFilesBlock(chatUserFiles) + refTabs + pickedBlk + (mem?.text || '') + sel + (await contextLine()), _display: text, ...(mem ? { _memory: mem.ids.length } : {}) };
+  const msg = { role: 'user', content: text + rulesBlock(chatRules) + filesBlock(files) + userFilesBlock(chatUserFiles) + refTabs + pickedBlk + profBlk + (mem?.text || '') + sel + (await contextLine()), _display: text, ...(mem ? { _memory: mem.ids.length } : {}) };
   messages.push(msg);
   attachMsg(bubble, msg);
   // Images ride in a message of their own just after it (visual.js trims them with screenshots).
@@ -3757,6 +3761,7 @@ function openSettings() {
   paintMemory();
   paintFiles();
   paintPrompts();
+  paintProfile();
   $('#setLoader').value = S.loader;
   $('#setTheme').value = S.theme;
   paintStorage();
@@ -4503,6 +4508,56 @@ function slotsWarn(v) {
   toast(`Fill in {${s.name}} first (Tab moves between them). Send again to send it as it is.`, 3200);
   return true;
 }
+// ── Form-fill profile (D12: profile.js) ──
+function paintProfile() {
+  const box = $('#profileFields');
+  if (!box) return;
+  const p = { ...EMPTY_PROFILE, ...(S.profile || {}) };
+  if ($('#setProfileOn')) $('#setProfileOn').checked = !!p.enabled;
+  const count = profileFilledCount(p);
+  if ($('#profileStatus')) {
+    $('#profileStatus').textContent = p.enabled
+      ? (count ? `Active · ${count} field${count === 1 ? '' : 's'} saved` : 'On · add details below')
+      : (count ? `Off · ${count} field${count === 1 ? '' : 's'} saved` : 'Off');
+  }
+  if (!box.children.length) {
+    for (const f of PROFILE_FIELDS) {
+      const wide = f.key === 'address' || f.key === 'website' ? ' wide' : '';
+      const row = el('label', wide, `<span>${esc(f.label)}</span><input type="text" data-pkey="${f.key}" placeholder="${esc(f.placeholder)}" spellcheck="false" autocomplete="off" maxlength="120">`);
+      box.appendChild(row);
+    }
+  }
+  box.querySelectorAll('input[data-pkey]').forEach((inp) => { inp.value = p[inp.dataset.pkey] || ''; });
+  if ($('#profileErr')) $('#profileErr').hidden = true;
+}
+$('#setProfileOn')?.addEventListener('change', (e) => {
+  S.profile = { ...EMPTY_PROFILE, ...(S.profile || {}), enabled: e.target.checked };
+  save();
+  paintProfile();
+});
+$('#profileForm')?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const raw = { enabled: !!$('#setProfileOn')?.checked };
+  $('#profileFields')?.querySelectorAll('input[data-pkey]').forEach((inp) => { raw[inp.dataset.pkey] = inp.value; });
+  const r = validateProfile(raw);
+  const err = $('#profileErr');
+  if (r.error) {
+    if (err) { err.textContent = r.error; err.hidden = false; }
+    return;
+  }
+  if (err) err.hidden = true;
+  S.profile = r.profile;
+  save();
+  paintProfile();
+  toast('Form-fill profile saved');
+});
+$('#profileClear')?.addEventListener('click', () => {
+  S.profile = { ...EMPTY_PROFILE };
+  save();
+  paintProfile();
+  toast('Form-fill profile cleared');
+});
+
 let promptEditId = null;
 function paintPrompts() {
   const box = $('#promptList');
@@ -5028,6 +5083,7 @@ $('#obForm').onsubmit = async (e) => {
   S.bases = { ...(settings?.bases || {}) };
   S.prices = { ...(settings?.prices || {}) };
   S.consult = { ...DEFAULTS.consult, ...(settings?.consult || {}) };
+  S.profile = { ...EMPTY_PROFILE, ...(settings?.profile || {}) };
   if (!BACKENDS[S.backend]) S.backend = OPENROUTER;
   paintLoader();
   paintTheme();

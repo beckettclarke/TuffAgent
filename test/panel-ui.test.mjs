@@ -45,7 +45,7 @@ test('icons: every name the panel uses draws a bundled symbol', () => {
   const add = (re, src) => { for (const m of src.matchAll(re)) names.add(m[1]); };
   const icons = read('icons.js');
   add(/'([a-z0-9-]+)'/g, icons.slice(icons.indexOf('const KEY')));
-  for (const f of ['sites/gdocs.js', 'sites/canva.js']) {
+  for (const f of ['sites/gdocs.js', 'sites/gsheets.js', 'sites/canva.js']) {
     const s = read(f);
     const at = s.indexOf('icon(name, a)');
     add(/'([a-z0-9-]+)'/g, s.slice(at, s.indexOf('tools: [', at)));

@@ -2680,3 +2680,10 @@ body.running .msg-edit, body.running .msg-again { display: none; }
   border-color: var(--focus);
 }
 .rule.picked-el { border-color: color-mix(in oklch, var(--focus) 45%, var(--line-2)); }
+
+/* Form-fill profile grid (D12) */
+.profile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.profile-grid label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.profile-grid label.wide { grid-column: 1 / -1; }
+.profile-grid span { font-size: 10.5px; color: var(--fg-3); }
+.profile-grid input { width: 100%; min-width: 0; }

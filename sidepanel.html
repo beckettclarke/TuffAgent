@@ -456,6 +456,22 @@
             <button class="btn ghost sm" id="promptExport" type="button">Export</button>
           </div>
         </div>
+        <div class="set-col">
+          <b><i class="set-ic ic" aria-hidden="true"><svg><use href="#i-clipboard-list"/></svg></i>Form-fill profile</b>
+          <small class="set-note">Non-sensitive contact details (name, email, address) shared with your messages when turned on so the agent can fill forms without asking. Passwords, keys, card numbers and SSNs are blocked.</small>
+          <label class="set-row" style="margin-top:6px">
+            <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-check"/></svg></i><div><b>Use profile for form filling</b><small id="profileStatus">Off</small></div>
+            <input type="checkbox" class="switch" id="setProfileOn">
+          </label>
+          <form id="profileForm" class="mem-form">
+            <div id="profileFields" class="profile-grid"></div>
+            <div class="mem-acts">
+              <button class="btn ghost sm" type="button" id="profileClear">Clear</button>
+              <button class="btn ghost sm" type="submit">Save details</button>
+            </div>
+            <p class="set-warn" id="profileErr" hidden></p>
+          </form>
+        </div>
         </div>
         <div class="set-pane" data-cat="expert" role="tabpanel" hidden>
         <label class="set-row">

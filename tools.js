@@ -2616,10 +2616,10 @@ export const TOOLS = [
     tab_id: tabId,
     table: { type: 'integer', minimum: 1, description: '1-based table index' },
   }, ['action']),
-  fn('output_file', 'Create a downloadable text or data file (.md, .txt, .json, .csv, .html, .svg, etc.) to present to the user with a preview and download button at the end of your reply. Reusing a filename replaces the earlier file in this turn. For screenshots to download, use screenshot with save_as.', {
-    content: { type: 'string', description: 'Full text contents of the file' },
+  fn('output_file', 'Create a downloadable text or data file (.md, .txt, .json, .csv, .xlsx, .html, .svg, etc.) to present to the user with a preview and download button at the end of your reply. For .xlsx, pass CSV/TSV or JSON ({sheets:[{name,rows}]} or array of rows/objects). Reusing a filename replaces the earlier file in this turn. For screenshots to download, use screenshot with save_as.', {
+    content: { type: 'string', description: 'Full text contents (or CSV/TSV/JSON table data for .xlsx)' },
     description: { type: 'string', description: 'Optional short caption shown on the file card' },
-    filename: { type: 'string', description: 'File name with extension, e.g. "report.md", "data.json", "table.csv"' },
+    filename: { type: 'string', description: 'File name with extension, e.g. "report.md", "data.json", "table.csv", "budget.xlsx"' },
     mime_type: { type: 'string', description: 'Optional MIME type override (inferred from extension by default)' },
   }, ['content', 'filename']),
   fn('surface_inspect', 'Inspect one visible canvas or labelled SVG without exploratory run_js. info returns exact CSS viewport mapping, canvas top colors, and SVG groups/texts/shapes/paths with CSS centers (css.cx/cy). components returns shape_counts, by_color breakdown (rgb + per-shape counts; touching shapes are flagged as "compound"), and classified components. scan finds row/column pixel runs. Pass region:[x,y,w,h] with view:"full" for a zoomed-in crop of that exact surface region.', {
@@ -3776,7 +3776,10 @@ async function run(name, a, hooks = {}) {
       if (!synth && a.output_file != null) {
         const f = madeFiles.get(String(a.output_file).trim());
         if (!f) throw new Error(`No output_file named "${clip(String(a.output_file), 60)}" this chat${madeFiles.size ? ` (made: ${[...madeFiles.keys()].slice(-8).join(', ')})` : ''}. Nothing was uploaded.`);
-        synth = { name: f.name, content: f.content, mimeType: f.mime || 'text/plain' };
+        const comma = typeof f.dataUrl === 'string' ? f.dataUrl.indexOf(',') : -1;
+        synth = comma >= 0
+          ? { name: f.name, base64: f.dataUrl.slice(comma + 1), mimeType: f.mime || 'application/octet-stream' }
+          : { name: f.name, content: f.content, mimeType: f.mime || 'text/plain' };
       }
       if (!synth && a.user_file != null) {
         const want = String(a.user_file).trim();

@@ -1,6 +1,7 @@
 // Output files created by the agent and presented at the end of a turn with a
-// preview and download button: text/data files (.md, .txt, .json, .csv, …) via
+// preview and download button: text/data files (.md, .txt, .json, .csv, .xlsx, …) via
 // output_file, and clean full-resolution screenshots via screenshot({ save_as }).
+import { XLSX_MIME, parseTabularInput, buildXlsxBytes, bytesToBase64, xlsxPreviewText } from './xlsx.js';
 
 export const OUTPUT_MAX_FILES = 20;
 export const OUTPUT_MAX_CHARS = 500_000;
@@ -18,6 +19,7 @@ const MIME_BY_EXT = {
   '.ndjson': 'application/x-ndjson;charset=utf-8',
   '.csv': 'text/csv;charset=utf-8',
   '.tsv': 'text/tab-separated-values;charset=utf-8',
+  '.xlsx': XLSX_MIME,
   '.html': 'text/html;charset=utf-8',
   '.htm': 'text/html;charset=utf-8',
   '.xml': 'application/xml;charset=utf-8',
@@ -46,7 +48,7 @@ const MIME_BY_EXT = {
 
 const BINARY_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.ico', '.avif']);
 const CODE_EXTS = new Set(['.json', '.jsonl', '.ndjson', '.html', '.htm', '.xml', '.svg', '.yaml', '.yml', '.toml', '.css', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.sql', '.sh']);
-const TABLE_EXTS = new Set(['.csv', '.tsv']);
+const TABLE_EXTS = new Set(['.csv', '.tsv', '.xlsx']);
 
 export function extOf(name) {
   const m = /\.([a-z0-9]{1,10})$/i.exec(String(name ?? '').trim());
@@ -125,10 +127,25 @@ export function validateTextOutput({ filename, content, mime_type, description }
   if (text.length > OUTPUT_MAX_CHARS) {
     return { error: `"${name}" is too large (${text.length.toLocaleString('en-US')} chars; max ${OUTPUT_MAX_CHARS.toLocaleString('en-US')}).` };
   }
+  const desc = description != null ? String(description).trim().slice(0, 200) : '';
+  if (ext === '.xlsx') {
+    const sheets = parseTabularInput(typeof content === 'object' ? content : text);
+    if (!sheets.length) return { error: `output_file "${name}" needs CSV/TSV rows or JSON table data ({ sheets:[{name,rows}] } or array of rows/objects).` };
+    const rawBytes = buildXlsxBytes(sheets);
+    const dataUrl = `data:${XLSX_MIME};base64,${bytesToBase64(rawBytes)}`;
+    const preview = xlsxPreviewText(sheets);
+    const totalRows = sheets.reduce((n, s) => n + s.rows.length, 0);
+    return {
+      file: {
+        kind: 'text', name, mime: XLSX_MIME, content: preview, dataUrl,
+        bytes: rawBytes.length, lines: totalRows, sheets: sheets.length,
+        ...(desc ? { description: desc } : {}),
+      },
+    };
+  }
   const mime = inferMime(name, mime_type);
   const bytes = new TextEncoder().encode(text).length;
   const lines = text.split(/\r\n|\r|\n/).length;
-  const desc = description != null ? String(description).trim().slice(0, 200) : '';
   return {
     file: {
       kind: 'text', name, mime, content: text, bytes, lines,
@@ -164,11 +181,11 @@ export function mergeOutputs(list = [], file) {
 // Synchronous Blob builder for both text files and data-URL images (preserves
 // user-gesture timing inside click handlers for browser downloads).
 export function outputBlob(file) {
-  if (file.kind === 'image' && typeof file.dataUrl === 'string') {
+  if (typeof file.dataUrl === 'string' && file.dataUrl.startsWith('data:')) {
     const comma = file.dataUrl.indexOf(',');
-    if (comma < 0) return new Blob([], { type: file.mime || 'image/png' });
+    if (comma < 0) return new Blob([], { type: file.mime || 'application/octet-stream' });
     const header = file.dataUrl.slice(0, comma);
-    const mime = file.mime || header.slice(5).split(';')[0] || 'image/png';
+    const mime = file.mime || header.slice(5).split(';')[0] || 'application/octet-stream';
     const bin = atob(file.dataUrl.slice(comma + 1));
     const buf = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
@@ -177,7 +194,7 @@ export function outputBlob(file) {
   return new Blob([String(file.content ?? '')], { type: file.mime || 'text/plain;charset=utf-8' });
 }
 
-// Compact metadata for debug log exports (omits raw image base64 and huge bodies).
+// Compact metadata for debug log exports (omits raw image/binary base64 and huge bodies).
 export function slimOutputsForExport(outputs) {
   if (!Array.isArray(outputs) || !outputs.length) return outputs;
   return outputs.map((f) => {
@@ -185,9 +202,10 @@ export function slimOutputsForExport(outputs) {
       const { dataUrl, ...rest } = f;
       return { ...rest, dataUrl: `[image omitted, ${formatBytes(f.bytes)}]` };
     }
-    if (typeof f.content === 'string' && f.content.length > 4000) {
-      return { ...f, content: f.content.slice(0, 4000) + `\n…[${f.content.length} chars]` };
+    const base = typeof f.dataUrl === 'string' ? { ...f, dataUrl: `[binary omitted, ${formatBytes(f.bytes)}]` } : f;
+    if (typeof base.content === 'string' && base.content.length > 4000) {
+      return { ...base, content: base.content.slice(0, 4000) + `\n…[${base.content.length} chars]` };
     }
-    return f;
+    return base;
   });
 }
