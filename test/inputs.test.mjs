@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, validateUserFile,
+  fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, validateUserFile, readableKind, readableUserFiles,
   selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery,
   referencedTabsBlock, pickedElementBlock, DRAFT_MAX, SELECTION_MAX_CHARS, USER_FILE_MAX_BYTES, USER_FILE_MAX_COUNT,
 } from '../inputs.js';
@@ -85,6 +85,23 @@ test('user files: size and count limits, same name replaces, the note names them
   assert.match(b, /user_file/);
   assert.match(b, /"cv\.pdf" \(application\/pdf, 2\.0 MB\)/);
   assert.match(b, /"xy\.bin" \(2 KB\)/);
+  assert.match(b, /"cv\.pdf" [^\n]*read_context returns its text/, 'a PDF is readable');
+  assert.ok(!/"xy\.bin" [^\n]*read_context/.test(b), 'a binary file is upload-only');
+});
+
+test('picked files: PDFs and text files are readable, other files are upload-only', () => {
+  assert.equal(readableKind({ name: 'Outline.PDF' }), 'pdf');
+  assert.equal(readableKind({ name: 'x', type: 'application/pdf' }), 'pdf');
+  assert.equal(readableKind({ name: 'marks.csv', type: '' }), 'text');
+  assert.equal(readableKind({ name: 'a', type: 'application/ld+json' }), 'text');
+  assert.equal(readableKind({ name: 'notes.txt' }), 'text');
+  assert.equal(readableKind({ name: 'slides.pptx', type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }), null);
+  assert.equal(readableKind({ name: 'photo.zip' }), null);
+  const files = [{ name: 'Test Outline.pdf', type: 'application/pdf' }, { name: 'a.zip' }, { name: 'style.md' }, { name: 'data.json' }];
+  assert.deepEqual(readableUserFiles(files, [{ name: 'Style.md' }]), [
+    { id: 'user:Test Outline.pdf', name: 'Test Outline.pdf', user: true },
+    { id: 'user:data.json', name: 'data.json', user: true },
+  ], 'a context file of the same name wins; binaries are left out');
 });
 
 test('selection: labelled as page text, capped, skipped when empty or already quoted', () => {

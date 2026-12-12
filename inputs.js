@@ -80,13 +80,38 @@ export function textOnly(m) {
   return { ...m, content };
 }
 
-// The note on the user's message listing the files the agent may upload.
+// Picked files whose text read_context can return: 'pdf', 'text' or null.
+const TEXT_EXTENSIONS = new Set(['.csv', '.tsv', '.json', '.xml', '.html', '.htm', '.yaml', '.yml', '.log', '.ics', '.vtt', '.srt', '.tex']);
+export function readableKind({ name, type } = {}) {
+  const t = String(type || '').toLowerCase(), ext = extOf(name);
+  if (t === 'application/pdf' || ext === '.pdf') return 'pdf';
+  if (/^text\//.test(t) || /^application\/(json|xml|[\w.+-]*\+(json|xml))$/.test(t) || TEXT_EXTENSIONS.has(ext) || CONTEXT_EXTENSIONS.includes(ext)) return 'text';
+  return null;
+}
+
+// The picked files read_context offers, as entries beside the context files
+// ({ id, name, user: true }; the bytes stay in tools.js). A name a context file
+// already has is left to the context file.
+export function readableUserFiles(files, taken = []) {
+  const seen = new Set(taken.map((f) => String(f?.name || '').toLowerCase()));
+  const out = [];
+  for (const f of files || []) {
+    const name = String(f?.name || '').trim();
+    if (!name || !readableKind(f) || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push({ id: 'user:' + name, name, user: true });
+  }
+  return out;
+}
+
+// The note on the user's message listing the files the agent may upload, and read.
 export function userFilesBlock(files) {
   const list = (files || []).filter((f) => f?.name);
   if (!list.length) return '';
   const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-  const rows = list.map((f) => `- "${cleanName(f.name)}" (${[f.type, size(f.size || dataUrlBytes(`,${f.data || ''}`))].filter(Boolean).join(', ')})`);
-  return `\n\n<user_files>The user picked these files in the panel for this chat. To put one into a page's file input, call upload with user_file set to its name. Nothing else reads them.\n${rows.join('\n')}\n</user_files>`;
+  const rows = list.map((f) => `- "${cleanName(f.name)}" (${[f.type, size(f.size || dataUrlBytes(`,${f.data || ''}`))].filter(Boolean).join(', ')})${readableKind(f) ? ': read_context returns its text' : ''}`);
+  const any = list.some((f) => readableKind(f));
+  return `\n\n<user_files>The user attached these files in the panel for this chat. ${any ? 'Read a PDF or text file with read_context({name}) before work it covers; its text is not shown here. ' : ''}To put one into a page's file input, call upload with user_file set to its name.\n${rows.join('\n')}\n</user_files>`;
 }
 
 // Checks a file picked for upload against what this chat already has.

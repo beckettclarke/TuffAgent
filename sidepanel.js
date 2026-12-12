@@ -17,7 +17,7 @@ import { probeEndpoint, OLLAMA_NOTE } from './endpoint.js';
 import { StallWatch, isSelectionKeys } from './stall.js';
 import { isIndependentAfterFailure } from './guard.js';
 import { callKind, verifyRound, verifyStart } from './converge.js';
-import { validateFile, activeFiles, filesBlock, fileSummary, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from './context.js';
+import { validateFile, activeFiles, filesBlock, fileSummary, normalizeFile, fileListed, filesOfChats, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from './context.js';
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from './outputs.js';
 import { confirmMode, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from './safety.js';
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
@@ -26,7 +26,7 @@ import { wantedUrls } from './reader.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, diagnostics } from './runlife.js';
 import { explainLog } from './explain.js';
 import { setUserFiles } from './tools.js';
-import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
+import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
 import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, PROMPT_MAX } from './prompts.js';
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings } from './backup.js';
@@ -1608,6 +1608,8 @@ async function run({ resume = false } = {}) {
   // The files read_context offers this run. Fixed for the run so the tool list
   // (and the prompt cache) doesn't change if a file is attached mid-run.
   agent.contextFiles = activeFiles(contextFiles, chatFiles).map(({ id, name, content }) => ({ id, name, content }));
+  // PDFs and text files picked for this chat are read the same way (text pulled out on first read).
+  agent.contextFiles.push(...readableUserFiles(chatUserFiles, agent.contextFiles));
   agent.contextRead = new Set();
   runSpec = ci && { name: ci.name, vision: ci.vision, max: ci.max, effort: !ci.strict, level: ci.level };
   // Auto: from the prompt, but not back down to minimal right after a run that
@@ -3541,10 +3543,11 @@ async function deleteChat(id) {
   const draft = drafts[id];
   await chrome.storage.local.set({ chats: chats.filter((c) => c.id !== id) });
   await chrome.storage.local.remove(key);
-  forgetChatExtras([id]);
+  const files = forgetChatExtras([id]);
   if (id === chatId) newChat({ ask: false });
   if (!meta || !got[key]) return null;
   return async () => {
+    if (files.length) { contextFiles = [...contextFiles, ...files.filter((f) => !contextFiles.some((x) => x.id === f.id))]; saveContextFiles(); paintFiles(); }
     const { chats: now = [] } = await chrome.storage.local.get('chats');
     const list = [...now.filter((c) => c.id !== id), meta].sort((a, b) => (b.updated || 0) - (a.updated || 0));
     await chrome.storage.local.set({ chats: list, [key]: got[key], ...(got[userFilesKey(id)] ? { [userFilesKey(id)]: got[userFilesKey(id)] } : {}) });
@@ -4084,9 +4087,11 @@ let contextFiles = [];
 const saveContextFiles = () => chrome.storage.local.set({ contextFiles }).catch(() => {});
 async function loadContextFiles() {
   const { contextFiles: saved } = await chrome.storage.local.get('contextFiles');
-  contextFiles = Array.isArray(saved) ? saved.filter((f) => f && f.id && f.name && typeof f.content === 'string') : [];
+  contextFiles = Array.isArray(saved) ? saved.filter((f) => f && f.id && f.name && typeof f.content === 'string').map(normalizeFile) : [];
   paintFiles();
 }
+// Whether this chat's paperclip menu lists a saved file (context.js fileListed).
+const listedHere = (f) => fileListed(f, chatId, chatFiles);
 const charCount = (n) => (n < 1000 ? `${n} chars` : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k chars`);
 function setChatFiles(next) {
   chatFiles = next;
@@ -4137,11 +4142,14 @@ async function addContextFiles(list, { everyChat = false } = {}) {
   const errs = [], done = [];
   for (const file of list) {
     const content = file.size > CONTEXT_MAX_BYTES ? '' : await file.text().catch(() => '');
-    const r = validateFile({ name: file.name, content, size: file.size }, contextFiles);
+    // A same-named file replaces one this chat lists, never another chat's own file.
+    const r = validateFile({ name: file.name, content, size: file.size }, everyChat ? contextFiles : contextFiles.filter(listedHere));
+    if (!r.error && !r.replaces && contextFiles.length >= CONTEXT_MAX_FILES) r.error = `At most ${CONTEXT_MAX_FILES} files. Delete one in Settings › Memory first.`;
     if (r.error) { errs.push(r.error); continue; }
     let f = r.replaces && contextFiles.find((x) => x.id === r.replaces);
-    if (f) Object.assign(f, r.entry, { updated: Date.now() }, everyChat ? { always: true } : {});
-    else contextFiles = [...contextFiles, f = { id: newId(), ...r.entry, always: everyChat, created: Date.now() }];
+    if (f) Object.assign(f, r.entry, { updated: Date.now() }, everyChat ? { always: true, pinned: true } : {});
+    // From the composer it belongs to this chat (a new chat takes its id now); from Settings, to every chat.
+    else contextFiles = [...contextFiles, f = { id: newId(), ...r.entry, always: everyChat, pinned: everyChat, ...(everyChat ? {} : { chat: (chatId ||= newId()) }), created: Date.now() }];
     if (!everyChat && !f.always && !chatFiles.includes(f.id)) chatFiles = [...chatFiles, f.id];
     done.push(f.name);
   }
@@ -4167,15 +4175,16 @@ $('#ctxAdd').onclick = () => pickFiles(true);
 // The paperclip: with nothing saved yet it opens the file picker; otherwise a
 // menu to attach saved files to this chat, or upload another.
 const attachMenu = $('#attachMenu');
-const attachOpts = () => [...attachMenu.querySelectorAll('.mode-opt:not([aria-disabled="true"])')];
-function openAttach(open = attachMenu.hidden) {
-  if (open && !contextFiles.length) { pickFiles(false); return; }
+const attachOpts = () => [...attachMenu.querySelectorAll('.mode-opt:not([aria-disabled="true"]), .attach-pin:not(:disabled)')];
+function openAttach(open = attachMenu.hidden, focusId = null) {
+  if (open && !contextFiles.some(listedHere)) { pickFiles(false); return; }
   attachMenu.hidden = !open;
   $('#attachBtn').setAttribute('aria-expanded', String(open));
   if (!open) return;
   attachMenu.innerHTML = '';
-  for (const f of contextFiles) {
+  for (const f of contextFiles.filter(listedHere)) {
     const on = f.always || chatFiles.includes(f.id);
+    const row = el('div', 'attach-row');
     const o = el('button', 'mode-opt', `${fa('file-lines')}<span><b></b><small></small></span>${fa('check', 'ck')}`);
     o.type = 'button';
     o.setAttribute('role', 'menuitemcheckbox');
@@ -4184,20 +4193,43 @@ function openAttach(open = attachMenu.hidden) {
     o.querySelector('small').textContent = f.always ? 'On for every chat' : `${charCount(f.content.length)}${fileSummary(f.content) ? ` · ${fileSummary(f.content)}` : ''}`;
     if (f.always) o.setAttribute('aria-disabled', 'true');
     o.dataset.id = f.id;
-    attachMenu.appendChild(o);
+    // The pin: listed in every chat's menu, or only in the chat it was uploaded in.
+    const pinned = !!(f.pinned || f.always);
+    const pin = el('button', `attach-pin${pinned ? ' on' : ''}`, fa('thumbtack'));
+    pin.type = 'button';
+    pin.dataset.pin = f.id;
+    pin.setAttribute('aria-pressed', String(pinned));
+    pin.setAttribute('aria-label', `${pinned ? 'Unpin' : 'Pin'} ${f.name}`);
+    pin.title = f.always ? 'On for every chat (Settings › Memory)' : pinned ? 'Pinned: listed in every chat. Unpin to keep it in the chat it came from' : 'Pin: list it in every chat';
+    if (f.always) pin.disabled = true;
+    row.append(o, pin);
+    attachMenu.appendChild(row);
   }
-  const up = el('button', 'mode-opt', `${fa('arrow-up-from-bracket')}<span><b>Attach a file…</b><small>Notes to read (.md, .txt), images to look at, or a file the agent can upload</small></span>`);
+  const up = el('button', 'mode-opt', `${fa('arrow-up-from-bracket')}<span><b>Attach a file…</b><small>Notes and PDFs to read, images to look at, or a file the agent can upload</small></span>`);
   up.type = 'button';
   up.setAttribute('role', 'menuitem');
   up.dataset.upload = '1';
   attachMenu.appendChild(up);
-  attachOpts()[0]?.focus();
+  (focusId && attachOpts().find((x) => x.dataset.pin === focusId || x.dataset.id === focusId) || attachOpts()[0])?.focus();
 }
 $('#attachBtn').onclick = (e) => { e.stopPropagation(); openAttach(); };
 attachMenu.onclick = (e) => {
   e.stopPropagation();
   const o = e.target.closest('.mode-opt');
-  if (!o || o.getAttribute('aria-disabled') === 'true') return;
+  if (o?.getAttribute('aria-disabled') === 'true') return;
+  const pin = e.target.closest('.attach-pin');
+  if (pin) {
+    const f = contextFiles.find((x) => x.id === pin.dataset.pin);
+    if (!f || f.always) return;
+    f.pinned = !f.pinned;
+    // A file from before chats owned files goes to the chat it is unpinned in.
+    if (!f.pinned && !f.chat) f.chat = (chatId ||= newId());
+    saveContextFiles();
+    toast(f.pinned ? `Pinned ${f.name}: listed in every chat` : `Unpinned ${f.name}: listed only in the chat it came from`);
+    if (contextFiles.some(listedHere)) openAttach(true, listedHere(f) ? f.id : null); else openAttach(false);
+    return;
+  }
+  if (!o) return;
   if (o.dataset.upload) { openAttach(false); pickFiles(false); return; }
   const f = contextFiles.find((x) => x.id === o.dataset.id);
   if (!f) return;
@@ -4419,12 +4451,16 @@ function restoreDraft() {
 }
 // The panel closing mid-typing.
 addEventListener('pagehide', writeDraft);
-// A chat that is deleted takes its draft and its files with it.
+// A chat that is deleted takes its draft and its files with it: the ones picked
+// for it, and the saved files uploaded in it and never pinned (returned, for undo).
 function forgetChatExtras(ids) {
   let changed = false;
   for (const id of ids) if (id in drafts) { delete drafts[id]; changed = true; }
   if (changed) chrome.storage.local.set({ drafts }).catch(() => {});
   chrome.storage.local.remove(ids.map(userFilesKey)).catch(() => {});
+  const gone = filesOfChats(contextFiles, ids);
+  if (gone.length) { contextFiles = contextFiles.filter((f) => !gone.includes(f)); saveContextFiles(); paintFiles(); }
+  return gone;
 }
 
 // ── Edit and resend, Run again (D4) ──
@@ -4692,7 +4728,7 @@ $('#backupImport').onclick = () => pickJson((data) => {
     if (b.memory) { memory = b.memory.map((m) => ({ ...m, id: m.id || newId() })); saveMemory(); }
     if (b.savedPrompts) { savedPrompts = b.savedPrompts.map((p) => ({ ...p, id: p.id || newId() })); saveSavedPrompts(); }
     if (b.contextFiles) {
-      contextFiles = b.contextFiles.map((f) => ({ ...f, id: f.id || newId(), chars: f.content.length }));
+      contextFiles = b.contextFiles.map((f) => normalizeFile({ ...f, id: f.id || newId(), chars: f.content.length }));
       saveContextFiles();
     }
     repaintAll();

@@ -63,6 +63,16 @@ export function fileSummary(content) {
 
 const size = (n) => (n < 1000 ? `${n} chars` : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k chars`);
 
+// Where a saved file is listed. `chat` is the chat it was uploaded in: only
+// that chat's paperclip menu lists it, until it is pinned (`pinned`), which
+// lists it in every chat's menu. Listed is not attached: each chat still picks.
+// Files saved before chats owned them have no `chat`, and stay pinned.
+export const normalizeFile = (f) => (f && !('chat' in f) && !('pinned' in f) ? { ...f, pinned: true } : f);
+export const fileListed = (f, chatId, chatIds = []) =>
+  !!f && (!!f.pinned || !!f.always || (!!f.chat && f.chat === chatId) || chatIds.includes(f.id));
+// Files that go with deleted chats: uploaded there and never pinned.
+export const filesOfChats = (files, ids) => files.filter((f) => f.chat && ids.includes(f.chat) && !f.pinned && !f.always);
+
 // The files a run can use: every `always` file, then this chat's attachments.
 export function activeFiles(files, chatIds = []) {
   if (!Array.isArray(files)) return [];

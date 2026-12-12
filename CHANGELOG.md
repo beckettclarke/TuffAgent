@@ -2,6 +2,15 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.0 (2026-12-12)
+
+### Agent behaviour
+- **Attached PDFs and text files are readable (`tools.js`, `inputs.js`, `sidepanel.js`):** a PDF (or `.csv`, `.json`, `.html` and other text) picked from the paperclip used to be upload-only ("Nothing else reads them"), so the agent asked the user to paste it. Such files are now also offered to `read_context`, which pulls their text out on first read with `pdftext.js` (up to 200 pages, page-marked, capped at `CONTEXT_MAX_CHARS`, prompt tags stripped). Scanned PDFs report that there's no text and ask the user to paste it. `<user_files>` marks which files are readable. `upload` still takes them as before.
+
+### Changed
+- The paperclip menu lists a saved file only in the chat it was uploaded in. A pin on each row lists it in every chat's menu; each chat still decides whether to attach it. Files saved before this version start out pinned.
+- Deleting a chat deletes the saved files that were uploaded there and never pinned (undo brings them back).
+
 ## 1.33.0 (2026-12-11)
 
 Spreadsheet capabilities and form-fill profile from `IMPROVEMENT-PLAN-3.md` (D11, D12, F2). No live model runs were made.

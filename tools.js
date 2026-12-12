@@ -5,7 +5,7 @@ import './keys.js';
 import { mdToHtml, htmlToText } from './docmd.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { consultTool, runConsult } from './consult.js';
-import { findFile, readText } from './context.js';
+import { findFile, readText, cleanText, CONTEXT_MAX_CHARS } from './context.js';
 import { validateTextOutput, normalizeImageFilename, formatBytes } from './outputs.js';
 import { planBatch, batchRefs, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from './batch.js';
 import { createCallGuard, isReadOnlyCall } from './guard.js';
@@ -15,6 +15,7 @@ import { searchUrl } from './prompt.js';
 import { readUrls, wantedUrls, READ, setPdfExtractor, pageBody } from './reader.js';
 import { youtubeVideoId, fetchYouTubeTranscript } from './youtube.js';
 import { pdfText } from './pdftext.js';
+import { readableKind } from './inputs.js';
 import { isPdfTab, pdfGetText, pdfView, resetPdfCache } from './pdftab.js';
 // get_text urls reads PDFs with the same extractor as PDF tabs, page-marked the same way.
 setPdfExtractor(async (bytes, { signal }) => {
@@ -196,6 +197,33 @@ export function setUserFiles(files) {
     .filter((f) => f && typeof f.name === 'string' && f.name.trim() && typeof f.data === 'string')
     .map((f) => ({ name: f.name.trim(), type: String(f.type || ''), data: f.data }));
 }
+// The text of a picked file, for read_context: a PDF's pages (marked like a PDF
+// tab's) with any warnings, or a text file decoded as UTF-8.
+const USER_PDF_PAGES = 200;
+export async function userFileText(name, signal) {
+  const want = String(name || '').toLowerCase();
+  const f = userFiles.find((x) => x.name.toLowerCase() === want);
+  if (!f) throw new Error(`"${name}" is no longer attached to this chat.`);
+  const bin = atob(f.data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const capped = (t, notes = []) => {
+    let text = cleanText(t);
+    if (text.length > CONTEXT_MAX_CHARS) { notes.push(`Only the first ${CONTEXT_MAX_CHARS.toLocaleString('en-US')} characters are shown (the file has ${text.length.toLocaleString('en-US')}).`); text = text.slice(0, CONTEXT_MAX_CHARS).trimEnd() + '…'; }
+    return (notes.length ? `[${notes.join(' ')}]\n\n` : '') + text;
+  };
+  if (readableKind(f) !== 'pdf') return capped(new TextDecoder().decode(bytes));
+  let got;
+  try { got = await pdfText(bytes, { maxPages: USER_PDF_PAGES, signal }); }
+  catch (e) { if (e?.name === 'AbortError') throw e; throw new Error(`Couldn't read the PDF "${f.name}": ${e.message} Ask the user to paste its text instead.`); }
+  const { pages, info, warnings } = got;
+  const body = pages.map((t, i) => `[page ${i + 1} of ${info.pages}]\n${t.trim() || '(no text on this page)'}`).join('\n\n');
+  // A file in the panel can't be screenshotted: point the agent at the user instead.
+  const notes = warnings.map((w) => w.replace(/[:.]?\s*take a screenshot to read (?:it|them)\.?/gi, '.').replace(/\.\.$/, '.'));
+  if (!info.textPages) notes.push('There is no text to read in this file: ask the user to paste its text, or attach the pages as images.');
+  return capped(body, notes);
+}
+
 // Files output_file made, by name (newest wins), for upload output_file.
 const madeFiles = new Map();
 const MADE_MAX = 20;
@@ -2709,7 +2737,7 @@ function stripTabId(tool) {
 
 // read_context, offered only while files are attached. The names are an enum so
 // constrained decoders can't invent one.
-export const contextTool = (names) => fn('read_context', 'Read a file the user attached (listed in <context_files>). Returns its full text. Read it before work it covers, e.g. a writing style guide before writing anything in the user\'s voice, then follow it.', {
+export const contextTool = (names) => fn('read_context', 'Read a file the user attached (listed in <context_files>, or a PDF or text file in <user_files>). Returns its full text. Read it before work it covers, e.g. a writing style guide before writing anything in the user\'s voice, then follow it.', {
   name: { type: 'string', enum: [...names], description: 'The file name as listed' },
 }, ['name']);
 
@@ -3783,7 +3811,7 @@ async function run(name, a, hooks = {}) {
       }
       if (!synth && a.user_file != null) {
         const want = String(a.user_file).trim();
-        const all = [...userFiles, ...(agent.contextFiles || []).map((f) => ({ name: f.name, type: 'text/plain', text: f.content }))];
+        const all = [...userFiles, ...(agent.contextFiles || []).filter((f) => !f.user).map((f) => ({ name: f.name, type: 'text/plain', text: f.content }))];
         const f = all.find((x) => x.name === want) || all.find((x) => x.name.toLowerCase() === want.toLowerCase());
         if (!f) throw new Error(`The user attached no file named "${clip(want, 60)}"${all.length ? ` (attached: ${all.slice(0, 8).map((x) => x.name).join(', ')})` : ''}. Nothing was uploaded.`);
         synth = f.text != null ? { name: f.name, content: String(f.text), mimeType: f.type } : { name: f.name, base64: f.data, mimeType: f.type || 'application/octet-stream' };
@@ -4344,6 +4372,8 @@ async function run(name, a, hooks = {}) {
       const f = r.file;
       // Still in full further up this run (the panel never trims these mid-run).
       if (agent.contextRead.has(f.id)) return { text: `"${f.name}" was already read in this run and is unchanged: its full text is in the earlier read_context result. Use that.`, label: `Already read ${f.name}` };
+      // A picked file (PDF or text): its text is pulled out the first time it is read this run.
+      if (f.user && f.content == null) f.content = await userFileText(f.name, runSignal);
       agent.contextRead.add(f.id);
       return { text: readText(f), label: `Read ${f.name}`, context: f.name };
     }
