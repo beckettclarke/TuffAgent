@@ -1620,6 +1620,7 @@ body.running .send .sq { transform: none; opacity: 1; }
   box-shadow: var(--pill-shadow);
 }
 .slash-opt > i { font-size: 11px; width: 14px; text-align: center; flex: none; }
+.slash-opt > .ctx-fav { width: 14px; height: 14px; border-radius: 3px; flex: none; object-fit: contain; }
 .slash-opt b { font: 500 12px var(--mono); color: var(--fg-strong); flex: none; }
 .slash-opt em { font-style: normal; color: var(--fg-3); }
 .slash-opt span { flex: 1; min-width: 0; font-size: 11.5px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
@@ -2695,13 +2696,101 @@ body.running .msg-edit, body.running .msg-again { display: none; }
 #settings .empty-msg { padding: 28px 16px; text-align: center; font-size: 12.5px; color: var(--fg-3); margin: 0; }
 #settings .empty-msg[hidden] { display: none; }
 
-/* Composer element picker & @tab mention pills (D13) */
+/* Composer element picker & @tab mention chips (D13) */
 #pickElBtn.picking {
   color: var(--warn-fg, #f59e0b);
   background: var(--focus-surface);
   border-color: var(--focus);
 }
-.rule.picked-el { border-color: color-mix(in oklch, var(--focus) 45%, var(--line-2)); }
+.composer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: -3px 0 9px;
+  padding-right: 4px;
+}
+.composer-chips[hidden] { display: none; }
+body.running .composer-chips { margin-top: 0; }
+.ctx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 25px;
+  max-width: min(260px, 100%);
+  min-width: 0;
+  padding: 0 4px 0 7px;
+  border-radius: 8px;
+  background: var(--raise-2);
+  border: 1px solid var(--line-2);
+  box-shadow: inset 0 1px 0 var(--rim-top);
+  color: var(--fg);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  transition: background .14s, border-color .14s, color .14s;
+  animation: rise .2s var(--out) both;
+}
+.ctx-chip:hover {
+  background: var(--selected);
+  border-color: var(--line-3);
+  color: var(--fg-strong);
+}
+.ctx-chip .ctx-ic {
+  font-size: 10.5px;
+  color: var(--fg-3);
+  flex: none;
+  width: 13px;
+  text-align: center;
+}
+.ctx-chip .ctx-fav {
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  flex: none;
+  object-fit: contain;
+  opacity: .9;
+}
+.ctx-chip .ctx-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ctx-chip .ctx-x {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-3);
+  font-size: 9.5px;
+  transition: background .14s, color .14s;
+}
+.ctx-chip .ctx-x:hover, .ctx-chip .ctx-x:focus-visible {
+  background: var(--focus-surface);
+  color: var(--fg-strong);
+  outline: none;
+}
+.ctx-chip.picked-el {
+  background: color-mix(in oklch, var(--warn-soft) 72%, var(--raise-2));
+  border-color: color-mix(in oklch, var(--warn) 34%, var(--line-2));
+}
+.ctx-chip.picked-el:hover {
+  background: color-mix(in oklch, var(--warn-soft) 92%, var(--selected));
+  border-color: color-mix(in oklch, var(--warn) 50%, var(--line-2));
+}
+.ctx-chip.picked-el .ctx-ic { color: var(--warn-fg); }
+.ctx-chip .ctx-kind {
+  flex: none;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: color-mix(in oklch, var(--warn) 14%, transparent);
+  color: var(--warn-fg);
+  font: 600 9.5px/1 var(--mono);
+  letter-spacing: .02em;
+}
 
 /* Form-fill profile grid (D12) */
 .profile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }

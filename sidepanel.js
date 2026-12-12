@@ -2494,24 +2494,66 @@ function closeMention() {
     input.removeAttribute('aria-activedescendant');
   }
 }
+const safeFavIcon = (u) => (typeof u === 'string' && /^(?:https?:|data:image\/)/i.test(u) ? u : '');
+function tabIconNode(url, cls = 'ctx-ic') {
+  const fallback = () => el('span', '', fa('app-window', cls)).firstElementChild;
+  const src = safeFavIcon(url);
+  if (!src) return fallback();
+  const img = document.createElement('img');
+  img.className = 'ctx-fav';
+  img.alt = '';
+  img.src = src;
+  img.onerror = () => { const f = fallback(); if (f) img.replaceWith(f); };
+  return img;
+}
+function pickedChipParts(picked) {
+  const kind = (picked.role && picked.role !== picked.tag ? picked.role : picked.tag) || '';
+  let name = (picked.name || '').trim();
+  if (!name && picked.selector) {
+    const sel = picked.selector.trim();
+    const prefix = picked.tag && sel.toLowerCase().startsWith(picked.tag.toLowerCase()) ? sel.slice(picked.tag.length) : '';
+    name = prefix && /^[.#\[:]/.test(prefix) ? prefix : (sel !== kind ? sel : '');
+  }
+  if (!name && picked.text) name = picked.text.trim();
+  return { kind: kind || 'element', name: name.slice(0, 60) };
+}
 function paintMentions() {
   const box = $('#mentions');
   if (!box) return;
   box.innerHTML = '';
   for (const t of pendingTabs) {
-    const pill = el('div', 'rule file tab-ref', `${fa('app-window')}<span></span><button type="button" aria-label="Remove tab reference" title="Remove">${fa('xmark')}</button>`);
-    pill.querySelector('span').textContent = (t.title || t.url || `Tab ${t.id}`).slice(0, 34);
-    pill.title = `${t.title || 'Tab'} — ${t.url || ''}`;
-    pill.querySelector('button').onclick = () => { pendingTabs = pendingTabs.filter((x) => x.id !== t.id); paintMentions(); input.focus(); };
-    box.appendChild(pill);
+    const chip = el('div', 'ctx-chip tab-ref');
+    let host = '';
+    try { host = new URL(t.url || '').hostname.replace(/^www\./, ''); } catch {}
+    const label = (t.title || host || t.url || `Tab ${t.id}`).trim();
+    const name = el('span', 'ctx-name');
+    name.textContent = label;
+    const rm = el('button', 'ctx-x', fa('xmark'));
+    rm.type = 'button';
+    rm.setAttribute('aria-label', `Remove tab reference ${label}`);
+    rm.title = 'Remove';
+    rm.onclick = () => { pendingTabs = pendingTabs.filter((x) => x.id !== t.id); paintMentions(); input.focus(); };
+    chip.title = [t.title || 'Tab', t.url].filter(Boolean).join(' — ');
+    chip.append(tabIconNode(t.favIconUrl), name, rm);
+    box.appendChild(chip);
   }
   if (pickedElement) {
-    const label = [pickedElement.role && pickedElement.role !== pickedElement.tag ? pickedElement.role : pickedElement.tag, pickedElement.name ? `“${pickedElement.name.slice(0, 26)}”` : ''].filter(Boolean).join(' ');
-    const pill = el('div', 'rule file picked-el', `${fa('crosshairs')}<span></span><button type="button" aria-label="Remove picked element" title="Remove">${fa('xmark')}</button>`);
-    pill.querySelector('span').textContent = label || pickedElement.selector || 'Picked element';
-    pill.title = `${pickedElement.selector || label}${pickedElement.text ? ` — ${pickedElement.text.slice(0, 80)}` : ''}`;
-    pill.querySelector('button').onclick = () => { pickedElement = null; paintMentions(); input.focus(); };
-    box.appendChild(pill);
+    const { kind, name: label } = pickedChipParts(pickedElement);
+    const chip = el('div', 'ctx-chip picked-el', `${fa('crosshairs', 'ctx-ic')}<span class="ctx-kind"></span>`);
+    chip.querySelector('.ctx-kind').textContent = kind;
+    if (label) {
+      const name = el('span', 'ctx-name');
+      name.textContent = label;
+      chip.appendChild(name);
+    }
+    const rm = el('button', 'ctx-x', fa('xmark'));
+    rm.type = 'button';
+    rm.setAttribute('aria-label', `Remove picked element ${[kind, label].filter(Boolean).join(' ')}`);
+    rm.title = 'Remove';
+    rm.onclick = () => { pickedElement = null; paintMentions(); input.focus(); };
+    chip.title = `${pickedElement.selector || [kind, label].filter(Boolean).join(' ')}${pickedElement.text ? ` — ${pickedElement.text.slice(0, 120)}` : ''}`;
+    chip.appendChild(rm);
+    box.appendChild(chip);
   }
   box.hidden = !box.children.length;
   $('#pickElBtn')?.classList.toggle('on', !!pickedElement);
@@ -2530,7 +2572,7 @@ function pickMention(t) {
   closeMention();
   if (!t) return;
   if (!pendingTabs.some((x) => x.id === t.id)) {
-    pendingTabs = [...pendingTabs.slice(-7), { id: t.id, title: t.title || 'Untitled', url: t.url || '' }];
+    pendingTabs = [...pendingTabs.slice(-7), { id: t.id, title: t.title || 'Untitled', url: t.url || '', favIconUrl: safeFavIcon(t.favIconUrl) }];
     paintMentions();
   }
   if (range) {
@@ -2566,7 +2608,8 @@ async function paintMention() {
   items.forEach((t, k) => {
     let host = '';
     try { host = new URL(t.url || '').hostname.replace(/^www\./, ''); } catch {}
-    const o = el('div', 'slash-opt', `${fa('app-window')}<b>${esc((t.title || 'Untitled').slice(0, 44))}</b><span>${esc(host || t.url || '')}</span>`);
+    const o = el('div', 'slash-opt', `<b>${esc((t.title || 'Untitled').slice(0, 44))}</b><span>${esc(host || t.url || '')}</span>`);
+    o.prepend(tabIconNode(t.favIconUrl, ''));
     o.id = `mention-opt-${k}`;
     o.setAttribute('role', 'option');
     o.onpointerdown = (e) => { e.preventDefault(); pickMention(t); };

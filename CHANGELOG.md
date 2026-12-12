@@ -2,6 +2,11 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.2 (2026-12-12)
+
+### Changed
+- Referenced `@` tabs and picked page elements now appear as chips inside the top of the composer (with tab favicons and element tag/role badges), while attached files remain above the composer.
+
 ## 1.34.1 (2026-12-12)
 
 ### Fixed
