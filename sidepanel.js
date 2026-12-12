@@ -3634,7 +3634,8 @@ const pickQ = $('#pickQ');
 const pickList = $('#pickList');
 let kbIndex = -1;
 const pick = { role: 'main', backend: OPENROUTER };
-const roleModel = () => (pick.role === 'consult' ? { backend: S.consult.backend, model: S.consult.model } : { backend: S.backend, model: S.model });
+const roleModel = () => (pick.role === 'consult' ? { backend: S.consult.backend, model: S.consult.model }
+  : pick.role === 'fallback' ? { backend: S.backend, model: S.fallback } : { backend: S.backend, model: S.model });
 const price = (p) => (p == null ? '—' : p === 0 ? 'free' : p * 1e6 < 0.1 ? `$${(p * 1e6).toFixed(3)}` : `$${(p * 1e6).toFixed(2)}`);
 const ctxFmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : `${Math.round(n / 1000)}K`);
 const shortName = (id) => BACKENDS[id].name.replace(/ \(.*\)$/, '').replace(/ endpoint$/, '');
@@ -3711,6 +3712,9 @@ function modelRow(backend, m) {
 function renderBackendTabs() {
   const box = $('#pickBackends');
   box.innerHTML = '';
+  // The fallback runs on the main model's provider, so there is nothing to switch.
+  box.hidden = pick.role === 'fallback';
+  if (box.hidden) return;
   for (const id of BACKEND_IDS.filter(isConnected)) {
     const b = el('button', 'chip' + (id === pick.backend ? ' on' : ''), `<span class="chip-ic">${providerIcon(id)}</span><span>${esc(shortName(id))}</span>`);
     b.type = 'button';
@@ -3738,6 +3742,11 @@ function renderPicker() {
   pickList.innerHTML = '';
   kbIndex = -1;
   renderBackendTabs();
+  if (pick.role === 'fallback' && !q) {
+    const none = el('button', 'pick' + (S.fallback ? '' : ' sel'), `<span class="pav">${fa('x')}</span><span class="pmain"><div class="pname">None</div><div class="pid">The run stops if the main model fails</div></span>`);
+    none.onclick = () => chooseModel(bid, '');
+    pickList.appendChild(none);
+  }
   pickQ.placeholder = bid === OPENROUTER ? 'Search 300+ models…' : 'Search, or type a model id…';
   let legend = true;
   const sec = (title, list) => {
@@ -3839,6 +3848,8 @@ function paintEffort() {
   const tag = $('#effortTag');
   if (tag) tag.textContent = EFFORT_LABEL[S.reasoning === 'auto' ? 'auto' : fitEffort(S.reasoning, modelInfo() || {}) || S.reasoning] || 'Auto';
   const seg = $('#pickEffort');
+  // The fallback uses the main model's reasoning setting.
+  seg.hidden = pick.role === 'fallback';
   const choices = effortChoices(info, pick.role);
   seg.style.setProperty('--n', choices.length);
   seg.innerHTML = '';
@@ -3868,6 +3879,14 @@ function paintEffort() {
 }
 
 function chooseModel(backend, id) {
+  if (pick.role === 'fallback') {
+    if (id && id === S.model) { toast('That’s the main model: pick another one'); return; }
+    S.fallback = id;
+    save();
+    paintFallback();
+    closeSheets();
+    return;
+  }
   const ref = modelRef(backend, id);
   if (pick.role === 'consult') S.consult = { ...S.consult, backend, model: id };
   else { S.backend = backend; S.model = id; }
@@ -3892,16 +3911,17 @@ function paintModel() {
   $('#setModelIcon').innerHTML = providerIcon(S.model);
   paintEffort();
   paintConsult();
+  paintFallback();
   // Attached images warn when the model chosen can't see them.
   paintThumbs();
 }
 function openPicker(role = 'main') {
-  pick.role = role === 'consult' ? 'consult' : 'main';
+  pick.role = ['consult', 'fallback'].includes(role) ? role : 'main';
   const cur = roleModel();
   pick.backend = isConnected(cur.backend) ? cur.backend : BACKEND_IDS.find(isConnected) || OPENROUTER;
   openSheet('#picker');
   pickQ.value = '';
-  $('#pickTitle').textContent = pick.role === 'consult' ? 'Expert model for hard questions' : 'Main model';
+  $('#pickTitle').textContent = { consult: 'Expert model for hard questions', fallback: 'Fallback if the main model fails' }[pick.role] || 'Main model';
   paintEffort();
   renderPicker();
   pickList.scrollTop = 0;
@@ -4540,18 +4560,18 @@ function paintCaps() {
     ? 'No step limit and no spending cap: a run that loops keeps paying for every round until you stop it. Set a spending cap above.'
     : 'No step limit and no time cap: a run can keep working (and paying) for hours. A time cap pauses it.';
 }
-// The fallback model: a model id on the main provider (the catalog fills the suggestions).
+// The fallback model: a model id on the main provider, used when the main model
+// can't go on (no tool support, unavailable, its provider failing after every retry).
 function paintFallback() {
-  $('#setFallback').value = S.fallback || '';
-  $('#setFallbackHint').firstChild.textContent = `If the model can't go on (no tool support, unavailable, its provider failing after every retry), the run switches to this one on ${BACKENDS[S.backend]?.name || 'the same provider'} and says so. Empty for none.`;
-  const list = $('#fallbackList');
-  if (!list.childElementCount && models.length) list.innerHTML = models.slice(0, 400).map((m) => `<option value="${esc(m.id)}">${esc(m.name || '')}</option>`).join('');
+  const id = S.fallback || '';
+  $('#setFallback').textContent = id || 'None';
+  $('#setFallbackIcon').innerHTML = id ? providerIcon(id) : fa('refresh-cw');
+  $('#setFallbackBtn').textContent = id ? 'Change' : 'Choose';
+  $('#setFallbackBtn').closest('.set-row').title = `If the main model can't go on, the run switches to this one on ${BACKENDS[S.backend]?.name || 'the same provider'} and says so.`;
 }
-$('#setFallback').onchange = (e) => {
-  S.fallback = e.target.value.trim();
-  e.target.value = S.fallback;
-  if (S.fallback && S.fallback === S.model) toast('That’s the main model: pick another one');
-  save();
+$('#setFallbackBtn').onclick = () => {
+  if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); return; }
+  openPicker('fallback');
 };
 $('#setInstr').oninput = (e) => { S.instructions = e.target.value; save(); };
 $('#setLoader').onchange = (e) => { S.loader = e.target.value; paintLoader(); save(); };

@@ -2,6 +2,13 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.6 (2026-12-12)
+
+### Changed
+- Settings: shortened the long descriptions across every tab so each row reads in a line or two.
+- Settings: the fallback model is now chosen from the model picker (same provider as the main model, with a None option) instead of a cramped text box with the browser's native suggestion list.
+- Settings: "OpenRouter routing suffix" is now "Routing", with plain Default / Nitro / Floor options.
+
 ## 1.34.5 (2026-12-12)
 
 ### Changed

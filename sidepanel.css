@@ -2620,8 +2620,6 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .sa-acts { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
 .sa-acts .sa-stop { background: var(--err); color: #fff; }
 .explain { font-size: 12.5px; }
-.fb-input { width: 150px; height: 30px; padding: 0 9px; border: 1px solid var(--line-2); background: var(--surface); border-radius: 10px; outline: 0; color: var(--fg-strong); font: 10.5px var(--mono); }
-.fb-input:focus { border-color: var(--focus); }
 @media (prefers-reduced-motion: reduce) { .changes, .stop-ask, .sa-card { animation: none; } }
 
 /* ── Composer inputs: images, files to upload, edit and resend (inputs.js) ── */
