@@ -1976,9 +1976,14 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
   background: var(--tooltip-bg);
   color: var(--fg-strong);
   border: 1px solid var(--line-2);
-  font: 500 12px var(--font);
+  font: 500 12px/1.4 var(--font);
   padding: 7px 14px;
-  border-radius: 999px;
+  /* One line reads as a pill; a long message wraps into a rounded box, not a blob. */
+  border-radius: 15px;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 32px));
+  text-align: center;
+  overflow-wrap: anywhere;
   box-shadow: var(--tooltip-shadow);
   pointer-events: none;
   transition: opacity .2s, transform .3s var(--out);

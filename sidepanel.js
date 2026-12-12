@@ -26,7 +26,7 @@ import { wantedUrls } from './reader.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, diagnostics } from './runlife.js';
 import { explainLog } from './explain.js';
 import { setUserFiles } from './tools.js';
-import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
+import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
 import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, PROMPT_MAX } from './prompts.js';
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings } from './backup.js';
@@ -4381,7 +4381,7 @@ async function addUserFiles(files) {
   if (done.length) {
     useUserFiles(next);
     saveUserFiles();
-    toast(done.length === 1 ? `${done[0]} can be uploaded by the agent` : `${done.length} files can be uploaded by the agent`, 2400);
+    toast(done.length === 1 ? `Attached ${done[0]}` : `Attached ${done.length} files`);
   }
   if (errs.length) toast(errs[0], 3000);
 }
@@ -4393,7 +4393,7 @@ function paintUserFiles() {
   for (const f of chatUserFiles) {
     const pill = el('div', 'rule file ufile', `${fa('file-arrow-up')}<span></span><button type="button" aria-label="Remove this file" title="Remove">${fa('xmark')}</button>`);
     pill.querySelector('span').textContent = f.name;
-    pill.title = `${f.name}: the agent can upload it (upload user_file)`;
+    pill.title = `${f.name}: ${readableKind(f) ? 'the agent can read it, or upload it to a page' : 'the agent can upload it to a page'}`;
     pill.querySelector('button').onclick = () => { useUserFiles(chatUserFiles.filter((x) => x !== f)); saveUserFiles(); toast(`Removed ${f.name}`); };
     box.appendChild(pill);
   }

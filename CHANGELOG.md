@@ -2,6 +2,12 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.1 (2026-12-12)
+
+### Fixed
+- Attaching a file shows "Attached <name>" instead of "can be uploaded by the agent", and the file's pill says whether the agent can read it or only upload it.
+- Toasts with long text wrap into a rounded box (at most 300px wide) instead of a stretched pill.
+
 ## 1.34.0 (2026-12-12)
 
 ### Agent behaviour
