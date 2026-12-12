@@ -2363,6 +2363,39 @@ function getInputValue() {
   walkInput((p) => { out += p.text; });
   return out;
 }
+function getPlainDraftText() {
+  let out = '';
+  walkInput((p) => { if (p.type !== 'pill') out += p.text; });
+  return out.replace(/^ +/, '');
+}
+function captureInputParts() {
+  const parts = [];
+  walkInput((p) => {
+    if (p.type === 'pill') {
+      const d = pillData.get(p.node);
+      if (d?.type === 'tab') parts.push({ type: 'tab', tab: d.tab });
+      else if (d?.type === 'el') parts.push({ type: 'el', picked: d.picked });
+    } else if (p.text) {
+      const prev = parts[parts.length - 1];
+      if (prev?.type === 'text') prev.text += p.text;
+      else parts.push({ type: 'text', text: p.text });
+    }
+  });
+  return parts;
+}
+function restoreInputParts(parts) {
+  input.textContent = '';
+  for (const p of parts) {
+    if (p.type === 'text' && p.text) input.appendChild(document.createTextNode(p.text));
+    else if (p.type === 'tab') input.appendChild(makeTabPill(p.tab));
+    else if (p.type === 'el') input.appendChild(makeElPill(p.picked));
+  }
+  cleanEditorDom();
+  syncMentionsFromDom();
+  autosize();
+  updateSend();
+  lastCaret = getInputValue().length;
+}
 function cleanSentinel() {
   const brs = [...input.querySelectorAll('br[data-sentinel="1"]')];
   const endsNl = getInputValue().endsWith('\n');
@@ -2375,6 +2408,27 @@ function cleanSentinel() {
     br.dataset.sentinel = '1';
     input.appendChild(br);
   }
+}
+// Blink inserts a bogus <br> (or wraps lines in <div>) when deleting text right
+// before a contenteditable="false" inline pill. Because every real newline in
+// `#input` is a '\n' text character (with `<br data-sentinel="1">` only at the
+// very end after '\n'), any other <br> or block wrapper is always spurious.
+function cleanEditorDom() {
+  for (const node of [...input.children]) {
+    if (node.classList.contains('ctx-pill') || node.nodeName === 'BR') continue;
+    if (node.nodeName === 'DIV' || node.nodeName === 'P') {
+      const frag = document.createDocumentFragment();
+      if (node.previousSibling) frag.appendChild(document.createTextNode('\n'));
+      while (node.firstChild) frag.appendChild(node.firstChild);
+      node.replaceWith(frag);
+    }
+  }
+  for (const br of [...input.querySelectorAll('br:not([data-sentinel="1"])')]) br.remove();
+  const sel = window.getSelection();
+  for (const node of [...input.childNodes]) {
+    if (node.nodeType === 3 && !node.nodeValue && sel?.anchorNode !== node && sel?.focusNode !== node) node.remove();
+  }
+  cleanSentinel();
 }
 function syncEmpty() {
   const hasPill = !!input.querySelector('.ctx-pill');
@@ -2502,6 +2556,78 @@ function adjacentPill(dir) {
   while (node && node.nodeType === 3 && !node.nodeValue) node = dir < 0 ? node.previousSibling : node.nextSibling;
   return node?.nodeType === 1 && node.classList.contains('ctx-pill') ? node : null;
 }
+function handleEdgeDelete(dir) {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || !sel.isCollapsed || !input.contains(sel.anchorNode)) return false;
+  const pill = adjacentPill(dir);
+  if (pill) { removePillNode(pill); return true; }
+  const pos = getSelectionOffsets();
+  if (dir < 0 && pos.start === 0) return true;
+  if (dir > 0 && pos.end >= getInputValue().length) return true;
+  const { startContainer: c, startOffset: o } = sel.getRangeAt(0);
+  const nextNonEmpty = (n) => {
+    let cur = n;
+    while (cur && cur.nodeType === 3 && !cur.nodeValue) cur = cur.nextSibling;
+    return cur;
+  };
+  let txt = null, delAt = -1;
+  if (c.nodeType === 3) {
+    if (dir < 0 && o > 0) { txt = c; delAt = o - 1; }
+    else if (dir > 0 && o < c.nodeValue.length) { txt = c; delAt = o; }
+  } else if (c === input) {
+    const cand = dir < 0 ? input.childNodes[o - 1] : input.childNodes[o];
+    if (cand?.nodeType === 3 && cand.nodeValue.length > 0) {
+      txt = cand;
+      delAt = dir < 0 ? cand.nodeValue.length - 1 : 0;
+    }
+  }
+  if (txt && delAt >= 0) {
+    const after = nextNonEmpty(txt.nextSibling);
+    const beforePill = after?.nodeType === 1 && after.classList.contains('ctx-pill');
+    if (beforePill && (txt.nodeValue.length === 1 || txt.nodeValue[delAt] === '\n')) {
+      const parent = txt.parentNode;
+      const idx = [...parent.childNodes].indexOf(txt);
+      const r = document.createRange();
+      if (txt.nodeValue.length === 1) {
+        txt.remove();
+        r.setStart(parent, idx);
+      } else {
+        txt.deleteData(delAt, 1);
+        r.setStart(txt, delAt);
+      }
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      cleanEditorDom();
+      syncMentionsFromDom();
+      autosize(); updateSend(); recall.i = -1; paintSlash(); paintMention(); draftChanged();
+      lastCaret = input.selectionEnd;
+      return true;
+    }
+  }
+  return false;
+}
+function wirePillPointer(pill) {
+  pill.onpointerdown = (e) => {
+    if (e.target.closest('.ctx-x')) return;
+    e.preventDefault();
+    const rect = pill.getBoundingClientRect();
+    const before = e.clientX < rect.left + rect.width / 2;
+    input.focus();
+    const sel = window.getSelection();
+    const parent = pill.parentNode;
+    if (!sel || !parent) return;
+    const idx = [...parent.childNodes].indexOf(pill);
+    const r = document.createRange();
+    if (before) r.setStart(parent, idx);
+    else if (pill.nextSibling?.nodeType === 3) r.setStart(pill.nextSibling, 0);
+    else r.setStart(parent, idx + 1);
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+    lastCaret = input.selectionEnd;
+  };
+}
 Object.defineProperties(input, {
   value: {
     get: getInputValue,
@@ -2523,7 +2649,7 @@ Object.defineProperties(input, {
   selectionEnd: { get: () => getSelectionOffsets().end },
 });
 input.setSelectionRange = setInputSelection;
-function autosize() { cleanSentinel(); syncEmpty(); }
+function autosize() { cleanEditorDom(); syncEmpty(); }
 function updateSend() {
   const has = !!input.value.trim();
   const steer = running && has;
@@ -2744,14 +2870,14 @@ function makeTabPill(t) {
   pill.title = [t.title || 'Tab', t.url].filter(Boolean).join(' — ');
   const name = el('span', 'ctx-name');
   name.textContent = label;
-  const rm = el('button', 'ctx-x', fa('xmark'));
-  rm.type = 'button';
-  rm.tabIndex = -1;
+  const rm = el('span', 'ctx-x', fa('xmark'));
+  rm.setAttribute('role', 'button');
   rm.setAttribute('aria-label', `Remove tab reference ${label}`);
   rm.title = 'Remove';
   rm.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); };
   rm.onclick = (e) => { e.preventDefault(); e.stopPropagation(); removePillNode(pill); };
   pill.append(tabIconNode(t.favIconUrl), name, rm);
+  wirePillPointer(pill);
   pillData.set(pill, { type: 'tab', tab: t });
   return pill;
 }
@@ -2767,15 +2893,15 @@ function makeElPill(picked) {
     name.textContent = label;
     pill.appendChild(name);
   }
-  const rm = el('button', 'ctx-x', fa('xmark'));
-  rm.type = 'button';
-  rm.tabIndex = -1;
+  const rm = el('span', 'ctx-x', fa('xmark'));
+  rm.setAttribute('role', 'button');
   rm.setAttribute('aria-label', `Remove picked element ${[kind, label].filter(Boolean).join(' ')}`);
   rm.title = 'Remove';
   rm.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); };
   rm.onclick = (e) => { e.preventDefault(); e.stopPropagation(); removePillNode(pill); };
   pill.title = `${picked.selector || [kind, label].filter(Boolean).join(' ')}${picked.text ? ` — ${picked.text.slice(0, 120)}` : ''}`;
   pill.appendChild(rm);
+  wirePillPointer(pill);
   pillData.set(pill, { type: 'el', picked });
   return pill;
 }
@@ -2966,7 +3092,7 @@ input.addEventListener('blur', () => {
   closeSlash(); closeMention();
 });
 input.addEventListener('input', () => {
-  cleanSentinel();
+  cleanEditorDom();
   syncMentionsFromDom();
   autosize(); updateSend(); recall.i = -1; paintSlash(); paintMention(); warmUp(); draftChanged();
   lastCaret = input.selectionEnd;
@@ -3022,8 +3148,7 @@ input.addEventListener('keydown', (e) => {
     if ((!v || recall.i !== -1 || (e.key === 'ArrowUp' && at === 0)) && edge && stepRecall(e.key === 'ArrowUp' ? 1 : -1)) { e.preventDefault(); return; }
   }
   if ((e.key === 'Backspace' || e.key === 'Delete') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) {
-    const pill = adjacentPill(e.key === 'Backspace' ? -1 : 1);
-    if (pill) { e.preventDefault(); removePillNode(pill); return; }
+    if (handleEdgeDelete(e.key === 'Backspace' ? -1 : 1)) { e.preventDefault(); return; }
   }
   // Tab moves through a saved prompt's {slots} while it has any left.
   if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && promptFill.on && selectSlot(input.selectionEnd)) { e.preventDefault(); return; }
@@ -3055,6 +3180,7 @@ function submit() {
   pendingImages = []; paintThumbs();
   pendingTabs = []; pickedElement = null; paintMentions();
   endEdit();
+  draftParts.delete(chatId || '');
   input.value = '';
   autosize(); updateSend(); draftChanged();
   send(v, { images, cut, tabs, picked });
@@ -4791,6 +4917,8 @@ async function pageSelection(tab) {
 
 // ── Drafts kept per chat (D6): storage "drafts", { [chatId or '']: text } ──
 let drafts = {};
+// In-session structured drafts (keeps inline tab/element pills intact across chat switches).
+const draftParts = new Map();
 // draftFor: the chat the composer's text belongs to, taken when it changed (a
 // first message gives the chat its id before the debounced write lands).
 let draftDirty = false, draftT = 0, draftFor = null, draftsLoaded = false;
@@ -4799,7 +4927,11 @@ function writeDraft() {
   clearTimeout(draftT);
   if (!draftDirty) return;
   draftDirty = false;
-  drafts = setDraft(drafts, draftFor, input.value);
+  const key = draftFor || '';
+  const parts = captureInputParts();
+  if (parts.length) draftParts.set(key, parts);
+  else draftParts.delete(key);
+  drafts = setDraft(drafts, draftFor, getPlainDraftText());
   if (isPrivateWindow) return;
   // Not before the stored drafts are in, or they would be written over.
   if (draftsLoaded) chrome.storage.local.set({ drafts }).catch(() => {});
@@ -4815,10 +4947,17 @@ function draftChanged() {
 const stashDraft = () => writeDraft();
 function restoreDraft() {
   const id = chatId;
-  input.value = drafts[id || ''] || '';
-  autosize(); updateSend();
+  const key = id || '';
+  if (draftParts.has(key)) {
+    restoreInputParts(draftParts.get(key));
+  } else {
+    input.value = drafts[key] || '';
+    autosize(); updateSend();
+  }
   draftsReady.then(() => {
-    if (chatId === id && !draftDirty && !input.value && drafts[id || '']) { input.value = drafts[id || '']; autosize(); updateSend(); }
+    if (chatId === id && !draftDirty && !draftParts.has(key) && !input.value && !input.querySelector('.ctx-pill') && drafts[key]) {
+      input.value = drafts[key]; autosize(); updateSend();
+    }
   });
 }
 // The panel closing mid-typing.
@@ -4827,7 +4966,10 @@ addEventListener('pagehide', writeDraft);
 // for it, and the saved files uploaded in it and never pinned (returned, for undo).
 function forgetChatExtras(ids) {
   let changed = false;
-  for (const id of ids) if (id in drafts) { delete drafts[id]; changed = true; }
+  for (const id of ids) {
+    draftParts.delete(id || '');
+    if (id in drafts) { delete drafts[id]; changed = true; }
+  }
   if (changed) chrome.storage.local.set({ drafts }).catch(() => {});
   chrome.storage.local.remove(ids.map(userFilesKey)).catch(() => {});
   const gone = filesOfChats(contextFiles, ids);

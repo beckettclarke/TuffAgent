@@ -2,6 +2,12 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.4 (2026-12-12)
+
+### Fixed
+- Pressing Backspace/Delete before a leading inline pill (or deleting text/newlines right before a pill) no longer creates an un-deletable blank line above the pill; pill close controls use inline `<span role="button">` and clicking a pill places the caret cleanly before or after it.
+- Switching chats or opening a new chat now preserves inline pills in per-chat drafts instead of flattening them into plain text, and persisted storage drafts exclude ephemeral pill labels.
+
 ## 1.34.3 (2026-12-12)
 
 ### Changed
