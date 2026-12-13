@@ -17,14 +17,7 @@ A static site with no build step: plain HTML, CSS and a few small scripts. It's 
 
 ## Before publishing
 
-1. **Store links.** Every "Add to Chrome" and "Add to Firefox" button points at a placeholder. Replace these two strings across all pages once the listings are live:
-
-   ```
-   https://chromewebstore.google.com/detail/tuffagent/CHROME_EXTENSION_ID
-   https://addons.mozilla.org/firefox/addon/FIREFOX_ADDON_SLUG/
-   ```
-
-   The buttons also carry `data-store="chrome"` and `data-store="firefox"`, so they're easy to find.
+1. **Store links.** Done. The buttons point at the live Chrome Web Store and Firefox Add-ons listings. They carry `data-store="chrome"` and `data-store="firefox"`, so they're easy to find if a listing URL changes.
 
 2. **Link previews.** `og:image` is a relative path (`assets/img/og-dark.png`). Most social sites need an absolute URL, so change it to the full address once you know the domain.
 
