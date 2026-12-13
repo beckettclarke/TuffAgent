@@ -58,7 +58,7 @@ All of these are in [`branding/`](branding) (see its README for regenerating the
 
 | Asset | Chrome Web Store | AMO |
 | --- | --- | --- |
-| Icon | `branding/chrome-web-store/icon-128.png` (96×96 artwork centred in 128×128, transparent padding) | Taken from the zip |
+| Icon | `branding/chrome-web-store/icon-128.png` (`favicon.png` with rounded corners) | Taken from the zip |
 | Screenshots | `branding/chrome-web-store/dark/screenshot-{1..5}-1280x800.png` (640×400 copies alongside; light set in `light/`) | The same 1280×800 files |
 | Small promo tile | `branding/chrome-web-store/dark/promo-small-440x280.png` (**required**) | — |
 | Marquee | `branding/chrome-web-store/dark/promo-marquee-1400x560.png` (optional) | — |

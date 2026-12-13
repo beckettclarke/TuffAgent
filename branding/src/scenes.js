@@ -1,77 +1,86 @@
 // Demo data for the panel screenshots. Each scene seeds chrome.storage.local
 // (read by stub.js) and can adjust the rendered panel afterwards (after()).
-// Sites, products and listings here are made up.
+//
+// The pages behind the panel are real (captures/, made by `render.mjs capture`),
+// and so is what the chats say about them:
+// - Hacker News stories, points and comment counts come from captures/data.json,
+//   saved in the same page load as the screenshot.
+// - The model list is OpenRouter's, from the same file.
+// - The city figures are from the Wikipedia infoboxes of Lisbon, Porto and
+//   Seville (December 2026). Update them if you capture newer pages.
 (() => {
-  const M = (id, name, ctx, vision, pin, pout, created) =>
-    ({ id, name, provider: id.split('/')[0], ctx, vision, reasoning: true, pin: pin / 1e6, pout: pout / 1e6, maxOut: 64000, created });
-  const MODELS = [
-    M('anthropic/claude-sonnet-5.5', 'Claude Sonnet 5.5', 1e6, true, 3, 15, 1790000000),
-    M('anthropic/claude-haiku-5.5', 'Claude Haiku 5.5', 2e5, true, 1, 5, 1789000000),
-    M('anthropic/claude-opus-5.5', 'Claude Opus 5.5', 1e6, true, 5, 25, 1791000000),
-    M('openai/gpt-5.6-luna', 'GPT-5.6 Luna', 4e5, true, 1.25, 10, 1788000000),
-    M('openai/gpt-5.6-terra', 'GPT-5.6 Terra', 4e5, true, 0.25, 2, 1787000000),
-    M('google/gemini-3.8-flash', 'Gemini 3.8 Flash', 1e6, true, 0.3, 2.5, 1786000000),
-    M('x-ai/grok-4.7', 'Grok 4.7', 256000, true, 3, 15, 1785000000),
-    M('moonshotai/kimi-k3', 'Kimi K3', 256000, false, 0.6, 2.5, 1784000000),
-    M('qwen/qwen3.8-flash', 'Qwen3.8 Flash', 128000, false, 0.05, 0.4, 1783000000),
-  ];
+  const DATA = globalThis.__TUFF_DATA || { hn: [], models: [] };
+  const MODELS = DATA.models;
+  const SONNET = 'anthropic/claude-sonnet-5.5';
+  const GPT = 'openai/gpt-6.3-astra';
+
+  // The three most-discussed of Hacker News' top 10, as captured.
+  const HN = [...DATA.hn].sort((a, b) => b.comments - a.comments).slice(0, 3);
+  const n = (x) => x.toLocaleString('en-US');
+  const totalComments = DATA.hn.reduce((s, x) => s + x.comments, 0);
 
   // A user prompt, rounds of tool calls ([name, args, label, ms, ok]), and a final answer.
-  function convo(prompt, rounds, answer, meta) {
+  function convo(prompt, rounds, answer, meta, think) {
     const msgs = [{ role: 'user', content: prompt, _display: prompt }];
-    let n = 0;
-    for (const r of rounds) {
-      const calls = r.map(([name, args]) => ({ id: `c${++n}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }));
-      msgs.push({ role: 'assistant', content: '', tool_calls: calls });
+    let k = 0;
+    rounds.forEach((r, ri) => {
+      const calls = r.map(([name, args]) => ({ id: `c${++k}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }));
+      const a = { role: 'assistant', content: '', tool_calls: calls };
+      if (think?.[ri]) a._think = think[ri];
+      msgs.push(a);
       r.forEach(([, , label, ms, ok], i) => msgs.push({ role: 'tool', tool_call_id: calls[i].id, content: label, _label: label, _ms: ms, _ok: ok !== false }));
-    }
+    });
     if (answer) msgs.push({ role: 'assistant', content: answer, _meta: meta });
     return msgs;
   }
 
+  const HN_PROMPT = 'Open the three most-discussed stories in the Hacker News top 10 in new tabs.';
   const CHATS = {
+    // Hacker News: finished. ("shop" keeps its old name because the website uses it.)
     shop: {
-      title: 'Find the best-reviewed 27-inch 4K monitor under $350 and add it to my cart.',
-      model: 'anthropic/claude-sonnet-5.5',
+      title: HN_PROMPT,
+      model: SONNET,
+      think: [{ text: 'Go to Hacker News and read the comment counts of the top 10.', ms: 1200 }, null, { text: 'Sort by comments and open the top three.', ms: 640 }],
       rounds: [
-        [['navigate', { url: 'https://lumen.supply' }, 'Opened lumen.supply', 612]],
-        [['type', { target: 'Search', text: '27 inch 4K', submit: true }, 'Typed “27 inch 4K” into Search', 438]],
-        [['click', { target: 'Top rated' }, 'Clicked “Sort: Top rated”', 391]],
-        [['get_text', { query: '$' }, 'Read 24 results · 9 under $350', 96]],
-        [['click', { target: 'Add to cart', near: 'Arden 27 UHD' }, 'Clicked “Add to cart” · Cart (1)', 702]],
+        [['navigate', { url: 'https://news.ycombinator.com' }, 'Opened news.ycombinator.com', 588]],
+        [['get_text', { query: 'comments' }, `Read the top 10 · ${n(totalComments)} comments in all`, 84]],
+        [['click', { target: HN[0]?.commentsText, modifiers: ['Meta'] }, `Opened “${HN[0]?.commentsText}” in a new tab`, 412]],
+        HN.slice(1).map((s) => ['click', { target: s.commentsText, modifiers: ['Meta'] }, `Opened “${s.commentsText}” in a new tab`, 377]),
       ],
-      answer: 'Done. The **Arden 27 UHD** ($289) is in your cart.\n\n- It has the highest rating of the 27-inch 4K monitors under $350: 4.8 from 1,204 reviews.\n- Reviewers mention sharp text, a 120Hz panel and a height-adjustable stand.\n- Runner-up was the Pike P27K ($319), rated 4.6.',
-      meta: { steps: 5, ms: 18400, tokens: 38200, cost: 0.047 },
+      answer: `Opened the three most-discussed of the top 10 in new tabs:\n\n${HN.map((s, i) => `${i + 1}. **${s.title}** (${s.site}): ${n(s.comments)} comments, ${n(s.points)} points`).join('\n')}\n\n${HN[0] && HN[0].comments > totalComments - HN[0].comments ? 'The first has more comments than the other nine stories put together.' : ''}`,
+      meta: { steps: 5, ms: 14600, tokens: 31800, cost: 0.041 },
     },
+    // Three Wikipedia tabs compared.
     rentals: {
-      title: 'Compare the three apartment listings I have open and put them in a table.',
-      model: 'anthropic/claude-sonnet-5.5',
+      title: 'Compare the three cities I have open: population, area and elevation, in a table.',
+      model: SONNET,
+      think: [{ text: 'List the tabs, then read each city article’s infobox.', ms: 900 }],
       rounds: [
-        [['tabs_list', {}, 'Listed 9 tabs', 3]],
-        [['tab_switch', { tab: 3 }, 'Switched to “Loft in Alfama”', 41], ['read_page', {}, 'Read nestly.co', 162]],
-        [['tab_switch', { tab: 4 }, 'Switched to “Flat in Príncipe Real”', 38], ['read_page', {}, 'Read nestly.co', 147]],
-        [['tab_switch', { tab: 5 }, 'Switched to “Studio in Graça”', 36], ['read_page', {}, 'Read nestly.co', 151]],
+        [['tabs_list', {}, 'Listed 6 tabs', 3]],
+        [['tab_switch', { tab: 2 }, 'Switched to “Lisbon - Wikipedia”', 41], ['read_page', {}, 'Read en.wikipedia.org', 162]],
+        [['tab_switch', { tab: 3 }, 'Switched to “Porto - Wikipedia”', 38], ['read_page', {}, 'Read en.wikipedia.org', 147]],
+        [['tab_switch', { tab: 4 }, 'Switched to “Seville - Wikipedia”', 36], ['read_page', {}, 'Read en.wikipedia.org', 151]],
       ],
-      answer: 'Here are the three listings side by side:\n\n| | Alfama | Príncipe Real | Graça |\n|---|---|---|---|\n| Per night | €142 | €168 | €96 |\n| Bedrooms | 1 | 2 | Studio |\n| Rating | 4.91 | 4.84 | 4.77 |\n| To metro | 6 min | 4 min | 11 min |\n\nThe **Alfama loft** has the best reviews for the price. The Graça studio is the cheapest, but it’s the furthest from the metro and has no washing machine.',
-      meta: { steps: 7, ms: 21200, tokens: 48200, cost: 0.061 },
+      answer: 'From each article’s infobox:\n\n| | Lisbon | Porto | Seville |\n|---|---|---|---|\n| City population | 658,236 | 273,476 | 700,002 |\n| Metro population | 3,352,939 | 1,861,727 | 1,547,640 |\n| City area | 100.05 km² | 41.42 km² | 142.00 km² |\n| Elevation | 2 m | 104 m | 7 m |\n\n**Seville** has the most people inside city limits, but **Lisbon**’s metro area is the largest by far. Lisbon is also the most densely built, at about 6,580 people per km². City figures are 2025 for Lisbon and Porto, 2026 for Seville.',
+      meta: { steps: 7, ms: 19800, tokens: 46900, cost: 0.058 },
     },
     tabs: {
       title: 'Group my tabs by topic.',
-      model: 'openai/gpt-5.6-luna',
+      model: GPT,
       rounds: [
-        [['tabs_list', {}, 'Listed 14 tabs', 2]],
+        [['tabs_list', {}, 'Listed 8 tabs', 2]],
         [
-          ['tab_group', { tabs: [2, 3, 4, 5, 6], name: 'Lisbon trip' }, 'Grouped 5 tabs as “Lisbon trip”', 18],
-          ['tab_group', { tabs: [7, 8, 9, 10], name: 'Monitors' }, 'Grouped 4 tabs as “Monitors”', 12],
-          ['tab_group', { tabs: [11, 12, 13], name: 'Taxes' }, 'Grouped 3 tabs as “Taxes”', 11],
+          ['tab_group', { tabs: [2, 3, 4], name: 'Iberia trip' }, 'Grouped 3 tabs as “Iberia trip”', 18],
+          ['tab_group', { tabs: [5, 6, 7], name: 'Reading' }, 'Grouped 3 tabs as “Reading”', 12],
+          ['tab_group', { tabs: [0, 1], name: 'TuffAgent' }, 'Grouped 2 tabs as “TuffAgent”', 11],
         ],
       ],
-      answer: 'Done. 12 of your 14 tabs are now in three groups: **Lisbon trip**, **Monitors** and **Taxes**. I left your email and calendar tabs on their own.',
-      meta: { steps: 4, ms: 6100, tokens: 9800, cost: 0.011 },
+      answer: 'Done. All 8 tabs are in three groups: **TuffAgent** (the repo and its privacy policy), **Iberia trip** (Lisbon, Porto and Seville on Wikipedia) and **Reading** (Hacker News and two discussions).',
+      meta: { steps: 4, ms: 5900, tokens: 9600, cost: 0.012 },
     },
     docs: {
       title: 'Turn my meeting notes into a proper doc: title, action items as a checklist, and a table of owners.',
-      model: 'anthropic/claude-sonnet-5.5',
+      model: SONNET,
       rounds: [
         [['gdocs_read', {}, 'Read the document · 1 page, 31 paragraphs', 284]],
         [['gdocs_write', { at: 'start', replace: true, markdown: '…' }, 'Rewrote the document · 4 headings, 1 table', 1630]],
@@ -87,7 +96,7 @@
 
   function chatRecord(id, key, ago, now) {
     const c = CHATS[key];
-    const messages = convo(c.title, c.rounds, c.answer, c.meta);
+    const messages = convo(c.title, c.rounds, c.answer, c.meta, c.think);
     return {
       id, title: c.title, created: now - ago - c.meta.ms, updated: now - ago, model: c.model,
       steps: c.meta.steps, messages, log: [{ t: now - ago, type: 'end', ms: c.meta.ms, cost: c.meta.cost, tokens: c.meta.tokens }], packs: key === 'docs' ? ['gdocs'] : [],
@@ -96,26 +105,24 @@
 
   const H = 3600e3, D = 24 * H;
   const HISTORY = [
-    ['Find the best-reviewed 27-inch 4K monitor under $350 and add it to my cart.', 'anthropic/claude-sonnet-5.5', 0.2 * H, 5],
-    ['Compare the three apartment listings I have open and put them in a table.', 'anthropic/claude-sonnet-5.5', 1.4 * H, 7],
-    ['Group my tabs by topic.', 'openai/gpt-5.6-luna', 3 * H, 4],
-    ['Turn my meeting notes into a proper doc: title, action items as a checklist, and a table of owners.', 'anthropic/claude-sonnet-5.5', 1.1 * D, 6],
+    [HN_PROMPT, SONNET, 0.2 * H, 5],
+    ['Compare the three cities I have open: population, area and elevation, in a table.', SONNET, 1.4 * H, 7],
+    ['Group my tabs by topic.', GPT, 3 * H, 4],
+    ['Turn my meeting notes into a proper doc: title, action items as a checklist, and a table of owners.', SONNET, 1.1 * D, 6],
     ['Find the receipt for my March flight in my downloads and bookmark the airline’s refund page.', 'anthropic/claude-haiku-5.5', 1.3 * D, 9],
-    ['Fill in the conference registration form with the details from my notes tab.', 'google/gemini-3.8-flash', 2.5 * D, 14],
+    ['Fill in the conference registration form with the details from my notes tab.', 'google/gemini-4-neon', 2.5 * D, 14],
     ['Summarize this page in a few bullet points.', 'anthropic/claude-haiku-5.5', 3.2 * D, 2],
-    ['Open the top 3 Hacker News stories in background tabs and tell me what each is about.', 'x-ai/grok-4.7', 4.1 * D, 8],
+    ['Find the article I read last week about heat pumps and save it to my Reading folder.', 'deepseek/deepseek-v4.1-flash', 4.1 * D, 6],
     ['Move every card in the “Review” column to “Done” and add a due date to each.', 'anthropic/claude-opus-5.5', 9 * D, 23],
-    ['Find the article I read last week about heat pumps and save it to my Reading folder.', 'openai/gpt-5.6-terra', 12 * D, 6],
+    ['Open my three most recent GitHub notifications and tell me which need a reply.', 'x-ai/grok-4.7', 12 * D, 8],
   ];
 
-  const favicon = (letter) => 'data:image/svg+xml,' + encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#2b2b2b"/><text x="8" y="12" font-family="Arial" font-weight="700" font-size="10" text-anchor="middle" fill="#fff">${letter}</text></svg>`);
-
-  function base({ now, theme, model = 'anthropic/claude-sonnet-5.5', key = 'sk-or-v1-3f9a2c7e4b1d8a6f', current, history }) {
+  function base({ now, theme, model = SONNET, key = 'sk-or-v1-3f9a2c7e4b1d8a6f', current, history }) {
     const s = {
       settings: { apiKey: key, model, theme, reasoning: 'auto', fast: true, overlay: true, trusted: true, maxSteps: 100, unlimited: false,
-        instructions: '', loader: 'line', recent: ['anthropic/claude-sonnet-5.5', 'anthropic/claude-haiku-5.5'], v: 3 },
-      modelCache: { at: now, list: MODELS },
+        instructions: '', loader: 'line', recent: [SONNET, 'anthropic/claude-opus-5.5', GPT], v: 3 },
+      // v: 3 is the cache format the panel expects; anything else makes it refetch.
+      modelCache: { at: now, v: 3, list: MODELS },
       chats: [],
     };
     if (current) {
@@ -133,81 +140,79 @@
     return s;
   }
 
-  const SHOP_TAB = { title: '27-inch 4K monitors · Lumen Supply', url: 'https://lumen.supply/s?q=27-inch+4k+monitor', favIconUrl: favicon('L') };
-  const RENT_TAB = { title: 'Loft in Alfama with river view · Nestly', url: 'https://nestly.co/l/48213', favIconUrl: favicon('N') };
-  const DOC_TAB = { title: 'Q4 launch sync · Docs', url: 'https://docs.google.com/document/d/demo/edit', favIconUrl: favicon('D') };
+  // Tab favicons: the sites' own, from where they serve them.
+  const HN_TAB = { title: 'Hacker News', url: 'https://news.ycombinator.com/', favIconUrl: 'https://news.ycombinator.com/favicon.ico' };
+  const WIKI_TAB = { title: 'Lisbon - Wikipedia', url: 'https://en.wikipedia.org/wiki/Lisbon', favIconUrl: 'https://en.wikipedia.org/static/favicon/wikipedia.ico' };
+  const GH_TAB = { title: 'beckettclarke/TuffAgent', url: 'https://github.com/beckettclarke/TuffAgent', favIconUrl: 'https://github.githubassets.com/favicons/favicon.svg' };
+  const OR_TAB = { title: 'Models | OpenRouter', url: 'https://openrouter.ai/models', favIconUrl: 'https://openrouter.ai/favicon.ico' };
+  const PRIV_TAB = { title: 'TuffAgent/PRIVACY.md', url: 'https://github.com/beckettclarke/TuffAgent/blob/main/PRIVACY.md', favIconUrl: 'https://github.githubassets.com/favicons/favicon.svg' };
+  const DOC_TAB = { title: 'Q4 launch sync - Google Docs', url: 'https://docs.google.com/document/d/demo/edit', favIconUrl: 'https://ssl.gstatic.com/docs/documents/images/kix-favicon-2023q4.ico' };
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const $ = (s) => document.querySelector(s);
-  const icon = (n) => `<i class="fa-sharp fa-regular fa-${n}" aria-hidden="true"></i>`;
-  const think = (t) => {
-    const d = document.createElement('details');
-    d.className = 'think';
-    d.style.animation = 'none';
-    d.innerHTML = `<summary>${icon('chevron-right')}<span>Thought for ${t}</span></summary><div class="tbody"></div>`;
-    return d;
-  };
   const blur = () => document.activeElement?.blur?.();
+  // Show a chat from its prompt rather than scrolled to the end.
+  const top = async () => {
+    blur();
+    for (const el of document.querySelectorAll('*')) if (el.scrollTop > 0) el.scrollTop = 0;
+  };
 
   globalThis.__TUFF_SCENES = {
-    // The agent mid-task: three steps done, a click running, the page pill and timer going.
+    // The agent mid-task on Hacker News: two steps done, a click running,
+    // matching the frame, pill and cursor in captures/hn-live.png.
     live: {
-      tab: SHOP_TAB,
+      tab: HN_TAB,
       storage: (now, theme) => {
         const s = base({ now, theme, current: 'shop' });
         const c = s['chat:demo'];
-        c.messages = c.messages.slice(0, 1 + 2 * 4); // prompt + first four rounds
+        c.messages = c.messages.slice(0, 1 + 2 * 2); // prompt + the first two rounds
+        c.messages.push({ role: 'assistant', content: '', _think: { text: 'Sort by comments and open the top three.', ms: 640 } });
         c.log = [];
         return s;
       },
       async after() {
-        const turn = $('.thread .turn:last-of-type');
-        const first = turn.querySelector('.steps');
-        turn.insertBefore(think('1.2s'), first);
-        turn.appendChild(think('640ms'));
+        const { fa, toolIcon } = await import('/icons.js');
+        const { activity } = await import('/activity.js');
+        const label = `Clicking “${HN[0]?.commentsText}”`;
+        const ico = fa(toolIcon('click', { target: 'x' }));
+        const turn = $('#thread .turn:last-of-type') || $('.turn:last-of-type');
         const steps = turn.appendChild(document.createElement('div'));
         steps.className = 'steps';
         const s = steps.appendChild(document.createElement('div'));
         s.className = 'step running';
         s.style.animation = 'none';
-        s.innerHTML = `<button class="step-head"><span class="sicon">${icon('arrow-pointer')}</span><span class="slabel">Clicking “Add to cart”</span><span class="stime"></span><span class="sstate"><i class="ring"></i></span></button><div class="step-body"><div></div></div>`;
+        s.innerHTML = `<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${ico}</span><span class="slabel">${label}</span><span class="stime"></span><span class="sstate"><i class="ring"></i></span></button><div class="step-body"><div></div></div>`;
         document.body.classList.add('running');
-        document.body.dataset.phase = 'act';
-        $('#status').textContent = 'Acting';
-        $('#actLabel').textContent = 'Clicking “Add to cart”';
-        $('#actIcon').innerHTML = icon('arrow-pointer');
-        $('#actMeter').textContent = '╱╱  ╱╱  ╱╱  ';
-        $('#actTime').textContent = '0.4s';
+        activity.set('act', label, ico);
+        await wait(450);
         $('#totals').hidden = false;
-        $('#totTime').textContent = '12s';
-        $('#totTok').textContent = '21.4k';
-        $('#totCost').textContent = '$0.026';
+        $('#totTime').textContent = '9s';
+        $('#totTok').textContent = '18.7k';
+        $('#totCost').textContent = '$0.024';
         $('#sendBtn').disabled = false;
+        // Reduced motion leaves the phase timer at 0.0s; give it a believable reading.
+        $('#actTime').textContent = '0.4s';
         blur();
       },
     },
-    shop: { tab: SHOP_TAB, storage: (now, theme) => base({ now, theme, current: 'shop' }), after: blur },
-    rentals: { tab: RENT_TAB, storage: (now, theme) => base({ now, theme, current: 'rentals' }), after: blur },
-    tabs: {
-      tab: { title: 'Rua Augusta · Lisbon guide', url: 'https://example.com', favIconUrl: favicon('W') },
-      storage: (now, theme) => base({ now, theme, current: 'tabs', model: 'openai/gpt-5.6-luna' }),
-      after: blur,
-    },
+    shop: { tab: HN_TAB, storage: (now, theme) => base({ now, theme, current: 'shop' }), after: top },
+    rentals: { tab: WIKI_TAB, storage: (now, theme) => base({ now, theme, current: 'rentals' }), after: blur },
+    tabs: { tab: GH_TAB, storage: (now, theme) => base({ now, theme, current: 'tabs', model: GPT }), after: blur },
     docs: { tab: DOC_TAB, storage: (now, theme) => base({ now, theme, current: 'docs' }), after: blur },
     picker: {
-      tab: RENT_TAB,
+      tab: OR_TAB,
       storage: (now, theme) => base({ now, theme, current: 'rentals' }),
-      async after() { $('#modelBtn').click(); await wait(80); blur(); },
+      async after() { $('#modelBtn').click(); await wait(120); blur(); },
     },
     settings: {
-      tab: RENT_TAB,
+      tab: PRIV_TAB,
       storage: (now, theme) => base({ now, theme, current: 'rentals', history: true }),
-      async after() { $('#settingsBtn').click(); await wait(80); blur(); },
+      async after() { $('#settingsBtn').click(); await wait(120); blur(); },
     },
     history: {
-      tab: RENT_TAB,
+      tab: WIKI_TAB,
       storage: (now, theme) => base({ now, theme, current: 'shop', history: true }),
-      async after() { $('#historyBtn').click(); await wait(80); blur(); },
+      async after() { $('#historyBtn').click(); await wait(120); blur(); },
     },
     empty: { tab: { title: 'New Tab', url: 'chrome://newtab' }, storage: (now, theme) => base({ now, theme }), after: blur },
     onboard: { tab: { title: 'New Tab', url: 'chrome://newtab' }, storage: (now, theme) => base({ now, theme, key: '' }), after: blur },

@@ -34,9 +34,111 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
-const init = (await readFile(join(here, 'scenes.js'), 'utf8')) + '\n' + (await readFile(join(here, 'stub.js'), 'utf8'));
+const VERSION = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8')).version;
+const SCRIPTS = (await readFile(join(here, 'scenes.js'), 'utf8')) + '\n' + (await readFile(join(here, 'stub.js'), 'utf8'));
 const THEMES = ['dark', 'light'];
 const what = process.argv[2] || 'all';
+const caps = join(here, 'captures');
+
+// ── Real web pages ──
+// Screenshots of live sites, at the size of the page area in compose.html's
+// browser window (772×562 CSS px, 2x), plus the facts the demo chats quote
+// (data.json). Run on its own when you want fresh pages; the other stages only
+// read what it saved, so the chats and the pages always match:
+//   node branding/src/render.mjs capture
+// Hacker News changes by the minute, so it's loaded once and shared by both
+// themes (it has no dark mode anyway).
+const PAGE_W = 772, PAGE_H = 562;
+const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
+const REPO = 'https://github.com/beckettclarke/TuffAgent';
+// [url for a theme, CSS that hides banners and passing CI noise]
+const GH_CSS = '[data-testid="checks-status-badge-icon"], [data-testid="checks-status-badge-button"] { visibility: hidden !important; }';
+const SITES = {
+  wiki: [(t) => `https://en.wikipedia.org/wiki/Lisbon${t === 'dark' ? '?vectornightmode=1' : ''}`, '#siteNotice, #centralNotice, .cn-fundraising, [class*="frb-"], [id^="frb"] { display: none !important; }'],
+  github: [() => REPO, GH_CSS],
+  openrouter: [() => 'https://openrouter.ai/models', ''],
+  privacy: [() => `${REPO}/blob/main/PRIVACY.md`, GH_CSS],
+};
+// Models the picker lists first, by OpenRouter id; the rest of OpenRouter's list follows.
+const PICK = ['anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'openai/gpt-6.3-astra', 'google/gemini-4-neon', 'x-ai/grok-4.7', 'moonshotai/kimi-k3.1-pro', 'qwen/qwen4-max', 'deepseek/deepseek-v4.1-flash'];
+
+async function load(url, theme) {
+  const ctx = await browser.newContext({ viewport: { width: PAGE_W, height: PAGE_H }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: 'reduce', userAgent: UA, locale: 'en-US' });
+  const page = await ctx.newPage();
+  await page.goto(url, { waitUntil: 'load', timeout: 45000 });
+  await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(1200);
+  return { ctx, page };
+}
+
+// The agent's real on-page overlay (content.js): frame, pill and cursor.
+async function overlay(page, label, selector) {
+  const src = await Promise.all(['keys.js', 'obstacles.js', 'content.js'].map((f) => readFile(join(root, f), 'utf8')));
+  await page.evaluate(() => {
+    const ev = { addListener() {}, removeListener() {} };
+    globalThis.chrome = { runtime: { id: 'tuffagent', onMessage: ev, onConnect: ev, sendMessage: () => Promise.resolve(), connect: () => ({ onMessage: ev, onDisconnect: ev, postMessage() {} }), getURL: (p) => p }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: ev } };
+  });
+  for (const s of src) await page.addScriptTag({ content: s });
+  const box = await page.locator(selector).first().boundingBox();
+  await page.evaluate(([l, x, y]) => { window.__tuff.overlay(true, l); window.__tuff.cursorTo(x, y); }, [label, box.x + box.width * .45, box.y + box.height * .6]);
+  await page.waitForTimeout(900);
+}
+
+async function capture(only) {
+  await mkdir(caps, { recursive: true });
+  const data = { at: new Date().toISOString().slice(0, 10) };
+
+  // Hacker News: the front page, the facts, then the same page with the agent at work.
+  const old = JSON.parse(await readFile(join(caps, 'data.json'), 'utf8').catch(() => '{}'));
+  if (only && only !== 'hn') Object.assign(data, { hn: old.hn });
+  else {
+    const { ctx, page } = await load('https://news.ycombinator.com/', 'light');
+    data.hn = await page.$$eval('tr.athing', (rows) => rows.slice(0, 10).map((r, i) => {
+      const sub = r.nextElementSibling;
+      const links = [...(sub?.querySelectorAll('a') || [])];
+      const c = links.map((a) => a.textContent.trim()).find((t) => /\d+\s+comments?$/.test(t)) || '0 comments';
+      return { rank: i + 1, id: r.id, title: r.querySelector('.titleline > a')?.textContent.trim(), site: r.querySelector('.sitestr')?.textContent.trim() || 'news.ycombinator.com', points: parseInt(sub?.querySelector('.score')?.textContent) || 0, comments: parseInt(c) || 0, commentsText: c.replace(/ /g, ' ') };
+    }));
+    await page.screenshot({ path: join(caps, 'hn.png') });
+    const top = [...data.hn].sort((a, b) => b.comments - a.comments)[0];
+    await overlay(page, `Clicking “${top.commentsText}”`, `[id="${top.id}"] + tr a >> text=/comments?$/`);
+    await page.screenshot({ path: join(caps, 'hn-live.png') });
+    await ctx.close();
+    console.log('capture  hn');
+  }
+
+  for (const [name, [url, css]] of Object.entries(SITES)) {
+    if (only && only !== name) continue;
+    for (const theme of THEMES) {
+      const { ctx, page } = await load(url(theme), theme);
+      if (css) { await page.addStyleTag({ content: css }); await page.waitForTimeout(300); }
+      await page.screenshot({ path: join(caps, `${name}-${theme}.png`) });
+      await ctx.close();
+    }
+    console.log('capture ', name);
+  }
+
+  // OpenRouter's model list, as the panel would load it (llm.js listModels).
+  const { data: list } = await (await fetch('https://openrouter.ai/api/v1/models')).json();
+  const opt = (v) => (v != null && v !== '' && Number.isFinite(+v) ? +v : undefined);
+  const models = list
+    .filter((m) => !m.id.endsWith(':batch') && (m.supported_parameters || []).includes('tools'))
+    .map((m) => ({
+      id: m.id, name: m.name.replace(/^[^:]+:\s*/, ''), provider: m.id.split('/')[0].replace(/^~/, ''), ctx: m.context_length,
+      vision: (m.architecture?.input_modalities || []).includes('image'), reasoning: (m.supported_parameters || []).includes('reasoning'),
+      efforts: Array.isArray(m.reasoning?.supported_efforts) ? m.reasoning.supported_efforts : undefined, mandatory: m.reasoning?.mandatory === true || undefined,
+      pin: +m.pricing?.prompt || 0, pout: +m.pricing?.completion || 0, pcr: opt(m.pricing?.input_cache_read), pcw: opt(m.pricing?.input_cache_write),
+      maxOut: m.top_provider?.max_completion_tokens || 0, created: m.created || 0,
+    }));
+  const missing = PICK.filter((id) => !models.some((m) => m.id === id));
+  if (missing.length) console.warn('  not on OpenRouter any more:', missing.join(', '));
+  data.models = models;
+  await writeFile(join(caps, 'data.json'), JSON.stringify(data, null, 1) + '\n');
+  console.log('capture  data.json:', data.hn.length, 'stories,', models.length, 'models');
+}
+if (what === 'capture') await capture(process.argv[3]);
+const DATA = await readFile(join(caps, 'data.json'), 'utf8').catch(() => 'null');
 
 // ── Panel screenshots ──
 // name: [scene, width, height]. Sizes are CSS px; output is 2x.
@@ -51,7 +153,7 @@ const PANELS = {
 
 async function panel(name, [scene, w, h], theme) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: 'reduce' });
-  await ctx.addInitScript(init);
+  await ctx.addInitScript(INIT);
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.warn(`  [${name}/${theme}] ${e.message}`));
   await page.goto(`${origin}/sidepanel.html?scene=${scene}&theme=${theme}`, { waitUntil: 'networkidle' });
@@ -66,6 +168,7 @@ async function panel(name, [scene, w, h], theme) {
   return file;
 }
 
+const INIT = `globalThis.__TUFF_VERSION = ${JSON.stringify(VERSION)};\nglobalThis.__TUFF_DATA = ${DATA};\n` + SCRIPTS;
 if (what === 'all' || what === 'panels') {
   await mkdir(join(out, 'panel'), { recursive: true });
   const only = process.argv[3];
