@@ -1702,7 +1702,9 @@ async function run({ resume = false } = {}) {
   // Auto: from the prompt, but not back down to minimal right after a run that
   // was stopped or left unfinished while reasoning hard.
   const prevRun = chatLog.slice(0, logStart).findLast((e) => e.type === 'end');
-  let effort = reasoningEffort(task, S.reasoning, { visual: initial.visual });
+  // A seeing expert with calls left does the looking, so visual work doesn't raise effort.
+  const expertCanLook = () => !!consultCfg?.vision && consultCfg.stats.calls < consultCfg.maxCalls;
+  let effort = reasoningEffort(task, S.reasoning, { visual: initial.visual, expert: expertCanLook() });
   if (S.reasoning === 'auto' && prevRun) effort = effortAfter({ unfinished: prevRun.stopped || prevRun.hitLimit || prevRun.error, stopped: prevRun.stopped, effort: prevRun.effort }, effort, task);
   const baseEffort = effort;
   let errored = false;
@@ -2197,7 +2199,7 @@ async function run({ resume = false } = {}) {
       if (mainHeadings.length && heading && lastHeading && heading !== lastHeading && !hasSurface) {
         imgFloor = Math.max(imgFloor, messages.filter((m) => m._img).length);
       }
-      const nextEffort = escalateReasoning(effort, S.reasoning, { heading, prevHeading: lastHeading, visual: hasSurface, probes: perceptionProbes, base: baseEffort });
+      const nextEffort = escalateReasoning(effort, S.reasoning, { heading, prevHeading: lastHeading, visual: hasSurface, probes: perceptionProbes, base: baseEffort, expert: expertCanLook() });
       if (nextEffort !== effort) {
         log('reasoning', { from: effort, to: nextEffort, heading, probes: perceptionProbes });
         effort = nextEffort;

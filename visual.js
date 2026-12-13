@@ -262,25 +262,30 @@ const maxEffort = (a, b) => (effortRank(a) >= effortRank(b) ? a : b);
 const explicit = (selected) => EFFORTS.includes(selected);
 const ANALYSIS = /\b(count|how many|tally|identify|what (?:do you see|is shown)|describe the (?:image|picture|chart|map|diagram))\b/i;
 const KNOWN_POINTS = /\b(?:click|tap|press)\b[^.\n]*\(\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*\)/i;
-const needsMedium = (text, visual) => ANALYSIS.test(text) || (visual && !KNOWN_POINTS.test(text));
+// With an expert that can see (consult), looking is the expert's job: raising
+// the agent's own effort for it only bought thinking before the consult and
+// re-checking its answer after (Count the shapes 00:08 → 00:19 / 00:20).
+const needsMedium = (text, visual, expert = false) => !expert && (ANALYSIS.test(text) || (visual && !KNOWN_POINTS.test(text)));
 
-export function reasoningEffort(task, selected = 'auto', { visual = false } = {}) {
+export function reasoningEffort(task, selected = 'auto', { visual = false, expert = false } = {}) {
   if (explicit(selected)) return selected;
   const t = String(task || '');
   const auto = autoEffort(classifyPrompt(t));
-  return needsMedium(t, visual) ? maxEffort(auto, 'medium') : auto;
+  return needsMedium(t, visual, expert) ? maxEffort(auto, 'medium') : auto;
 }
 
 // Within a run, effort only goes up: to medium for visual or analysis work, or
 // after repeated probing. Dropping back at each new heading broke the prompt
 // cache (7 of 12 mid-run switches had under 50% cache hits), which cost more
 // than the extra thinking saved. Headings are not prompts, so they only ever
-// raise effort to medium. base is the effort the run started at.
-export function escalateReasoning(current, selected = 'auto', { heading = '', visual = false, probes = 0, base = 'low' } = {}) {
+// raise effort to medium. base is the effort the run started at. expert: a
+// seeing expert with calls left, which takes the visual step-up's place;
+// repeated probing still raises effort.
+export function escalateReasoning(current, selected = 'auto', { heading = '', visual = false, probes = 0, base = 'low', expert = false } = {}) {
   if (explicit(selected)) return selected;
   const now = current || base;
   if (effortRank(now) >= effortRank('medium')) return now;
-  if (probes >= 3 || needsMedium(heading, visual)) return 'medium';
+  if (probes >= 3 || needsMedium(heading, visual, expert)) return 'medium';
   return now;
 }
 

@@ -104,6 +104,11 @@ await test('reasoning: Auto escalates within a run and never steps back down', (
   assert.equal(escalateReasoning('minimal', 'auto', { heading: 'Settings' }), 'minimal');
   assert.equal(escalateReasoning('minimal', 'auto', { heading: 'Settings', prevHeading: 'Home', base: 'minimal' }), 'minimal');
   assert.equal(escalateReasoning('minimal', 'auto', { heading: 'Count the shapes', prevHeading: 'Home', base: 'minimal' }), 'medium');
+  // A seeing expert does the looking: no visual step-up, but probing still raises it.
+  assert.equal(escalateReasoning('minimal', 'auto', { heading: 'Count the shapes', visual: true, base: 'minimal', expert: true }), 'minimal');
+  assert.equal(escalateReasoning('minimal', 'auto', { heading: 'Count the shapes', probes: 3, base: 'minimal', expert: true }), 'medium');
+  assert.equal(reasoningEffort('Count the shapes', 'auto'), 'medium');
+  assert.equal(reasoningEffort('Count the shapes', 'auto', { expert: true }), 'low', 'the prompt class alone (inspect)');
 });
 await test('reasoning: after an unfinished run at Medium or above, the next one doesn\'t start at Minimal', async () => {
   const { effortAfter } = await import('../visual.js');

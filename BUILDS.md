@@ -2,6 +2,11 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.35.0d (2026-12-13)
+
+### Agent behaviour
+- Auto reasoning no longer steps up to medium for visual or counting work while a seeing expert (consult) has calls left (`needsMedium` / `escalateReasoning` in `visual.js`, `expert` option). Three or more perception probes still raise it, and the step-up comes back once the expert's calls run out or if it can't see images. On 1.35.0c, Count the shapes went 00:08 → 00:19 / 00:20: the agent thought and took extra screenshots before consulting, or re-checked the expert's answer after. Not benchmarked yet.
+
 ## 1.35.0c (2026-12-13)
 
 ### Agent behaviour
