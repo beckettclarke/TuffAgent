@@ -2692,7 +2692,7 @@ export const TOOLS = [
   fn('menu', 'Click through a menu path by visible labels in one call, e.g. ["Format","Paragraph styles","Title"]. Opens menus and submenus in order; returns what is on screen after the last click.', {
     path: { type: 'array', items: { type: 'string' } }, tab_id: tabId,
   }, ['path']),
-  fn('drag', 'Drag from a required start (ref/target, or start_x/start_y) to a destination (to_ref/to_target, to_x/to_y, or to_dx/to_dy for sliders, resizing, panning). Drags by ref/label go in batch (several list moves, several connections); coordinate drags cannot — call drag directly (pass view:"none" on intermediate drags when all endpoints are known). Sortable results include the full order; a drag in an SVG drawing says when a new line joins the two ends.', {
+  fn('drag', 'Drag from a required start (ref/target, or start_x/start_y) to a destination (to_ref/to_target, to_x/to_y, or to_dx/to_dy for sliders, resizing, panning). Panning moves the content with the pointer: drag down to see what is above, drag left to see what is to the right. Drags by ref/label go in batch (several list moves, several connections); coordinate drags cannot — call drag directly (pass view:"none" on intermediate drags when all endpoints are known). Sortable results include the full order; a drag in an SVG drawing says when a new line joins the two ends.', {
     ...aimBy, start_x: { type: 'number', description: 'Start x coordinate' }, start_y: { type: 'number', description: 'Start y coordinate' },
     to_ref: { type: 'string' }, to_target: { type: 'string', description: 'Destination\'s visible label (a column title, list item, drop zone)' },
     to_near: { type: 'string', description: 'With to_target: the match nearest this text' },
