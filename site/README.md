@@ -1,6 +1,6 @@
 # TuffAgent website
 
-A static site with no build step: plain HTML, one stylesheet and one small script. It follows the system light or dark setting, like the panel.
+A static site with no build step: plain HTML, CSS and a few small scripts. It's dark, in TuffAgent's own colours: the obsidian ground and amber dot of the logo, set in Instrument Sans with DM Mono for figures.
 
 | Page | File |
 | --- | --- |
@@ -44,6 +44,21 @@ Then open <http://localhost:4317>.
 
 Any static host works. For GitHub Pages, publish the `site` folder with a Pages workflow (Pages can only serve the repository root or `/docs` directly). `404.html` is picked up automatically on GitHub Pages and Netlify.
 
+## How it's built
+
+The pages use a design system copied into `assets/` (from the design-taste-frontend skill):
+
+| File | What it does |
+| --- | --- |
+| `assets/system.css`, `system.js` | Grid, type scale, buttons, nav, footer, tabs, the phone menu |
+| `assets/ui/`, `layout/`, `motion/`, `icons/icon.css` | Cards and panels, the hero layouts, hover and entrance motion, icon tiles |
+| `assets/moments/` | The two scroll moments on the home page: the statement's letters and the circle that opens the feature band |
+| `assets/brand.css` | TuffAgent's own parts: the logo, keycaps, the fact list, the legal row |
+| `assets/inner.css` | The inner pages, which are read top to bottom instead of one screen per section |
+| `assets/icons/` | Real provider and browser logos, from `icons.mjs` (credits in `icons-credits.json`) |
+
+Don't edit the system's files; put changes in `brand.css`, `inner.css` or a page's own `<style>`. The palette sits in a `:root` block at the top of every page.
+
 ## Editing
 
-The header and footer are repeated in each page, so a nav change means editing every file. Screenshots in `assets/img/` come from `branding/`; see `branding/README.md` to regenerate them.
+The header and footer are repeated in each page, so a nav change means editing every file. Screenshots in `assets/img/` come from `branding/`; see `branding/README.md` to regenerate them. That also writes the smaller `-480` and `-1280` copies the pages use in `srcset`.

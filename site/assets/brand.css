@@ -1,0 +1,25 @@
+/* TuffAgent's own parts on top of the system: the logo, keycaps, the fact list and the statement.
+   Colours and type come from the :root block on each page (TuffAgent's obsidian and amber). */
+
+.ta-mark { width: 26px; height: 26px; flex: none; }
+.nav__logo svg.ta-mark { height: 26px; width: 26px; }
+
+kbd {
+  display: inline-grid; place-items: center; min-width: 1.75em; height: 1.75em; margin: 0 .08em; padding: 0 .4em;
+  font: 500 .8em/1 var(--font-mono); color: var(--ink); vertical-align: .08em;
+  border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line), inset 0 -2px 0 var(--line);
+}
+
+/* three plain facts under a split's text, each over a hairline */
+.ta-facts { display: grid; gap: var(--s-3); padding: 0; list-style: none; }
+.ta-facts li { padding-top: var(--s-3); border-top: 1px solid var(--line); }
+
+/* the statement moment: the line set very large on the left line, the sub-line under it */
+.ta-statement { max-width: 14ch; }
+
+/* the store links in running text keep the page's link look */
+.closing .t-lead kbd { font-size: .7em; }
+
+/* the legal row's first group: the year, Privacy and Terms */
+.ta-legal { display: inline-flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); }
+@media (max-width: 639px) { .ta-legal { display: grid; justify-items: start; } }

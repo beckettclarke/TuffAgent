@@ -252,9 +252,28 @@ if (what === 'all' || what === 'site') {
     }, `/branding/${from}`);
     await writeFile(join(site, to), Buffer.from(data, 'base64'));
   }
+  // Smaller copies for srcset, so a phone never downloads the 2x file: panels at 480 wide, windows at 1280.
+  const smaller = [
+    ...['shop', 'rentals', 'tabs', 'docs', 'history', 'settings', 'live', 'picker', 'onboard', 'empty'].map((n) => [`panel/${n}-tall-dark.png`, `panel-${n}-dark-480.webp`, 480]),
+    ...[1, 3, 4].map((n) => [`scenes/scene-${n}-dark.png`, `scene-${n}-dark-1280.webp`, 1280]),
+  ];
+  for (const [from, to, w] of smaller) {
+    const data = await page.evaluate(async ([src, w]) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const h = Math.round(img.naturalHeight * w / img.naturalWidth);
+      const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+      const x = c.getContext('2d');
+      x.imageSmoothingQuality = 'high';
+      x.drawImage(img, 0, 0, w, h);
+      return c.toDataURL('image/webp', 0.86).split(',')[1];
+    }, [`/branding/${from}`, w]);
+    await writeFile(join(site, to), Buffer.from(data, 'base64'));
+  }
   await page.close();
   for (const [from, to] of copies) await copyFile(join(out, from), join(site, to)).catch((e) => console.warn('  copy', from, e.message));
-  console.log('site     wrote', webp.length + copies.length, 'files');
+  console.log('site     wrote', webp.length + smaller.length + copies.length, 'files');
 }
 
 await browser.close();
