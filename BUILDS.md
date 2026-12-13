@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.35.0b (2026-12-13)
+
+### Agent behaviour
+- No change to the prompt, tools, reasoning or retries. Not benchmarked.
+
+### Added
+- Settings › Data › Sync settings (D10, off by default): preferences go to `chrome.storage.sync`, one item per setting, and come back from the user's other browsers. Keys, base URLs, the provider and model (main, fallback, expert), the form-fill profile and the panel mode stay per device. The switch itself is per device and is never in a backup.
+
+### Fixed
+- Two panels in two windows (A9) no longer write an old copy of settings, site notes, saved prompts, files, drafts, prompt recall or usage totals over the other's change: each panel tells its own writes apart from the other's and takes the other's in (`shared.js`). Live check: `scripts/check-two-panels.mjs` (fails on 1.35.0a).
+
 ## 1.35.0a (2026-12-13)
 
 ### Changed
