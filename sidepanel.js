@@ -2910,6 +2910,51 @@ function closeMention() {
   }
 }
 const safeFavIcon = (u) => (typeof u === 'string' && /^(?:https?:|data:image\/|blob:)/i.test(u) ? u : '');
+const tabFavCache = new Map();
+const tabFavInflight = new Map();
+function cacheTabFav(key, href) {
+  if (tabFavCache.size >= 200) tabFavCache.delete(tabFavCache.keys().next().value);
+  tabFavCache.set(key, href);
+}
+async function resolveTabFavIcon(tab) {
+  if (!tab?.id || !tab.url || NO_PAGE.test(tab.url)) return '';
+  if (safeFavIcon(tab.favIconUrl)) return safeFavIcon(tab.favIconUrl);
+  const key = `${tab.id}|${tab.url}`;
+  if (tabFavCache.has(key)) return tabFavCache.get(key);
+  if (tabFavInflight.has(key)) return tabFavInflight.get(key);
+  const p = (async () => {
+    try {
+      const res = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => {
+          const links = [...document.querySelectorAll('link[rel*="icon" i][href]')];
+          if (!links.length) return '';
+          const rank = (l) => {
+            const rel = (l.getAttribute('rel') || '').toLowerCase();
+            if (rel.includes('mask-icon')) return 9;
+            if (rel.includes('apple-touch')) return 4;
+            const sz = parseInt((l.getAttribute('sizes') || '').split('x')[0], 10);
+            if (sz >= 16 && sz <= 64) return 0;
+            if (/\.svg(?:$|[?#])/i.test(l.href)) return 1;
+            return 2;
+          };
+          links.sort((a, b) => rank(a) - rank(b));
+          return links[0].href || '';
+        },
+      });
+      const href = safeFavIcon(res?.[0]?.result || '');
+      cacheTabFav(key, href);
+      return href;
+    } catch {
+      cacheTabFav(key, '');
+      return '';
+    } finally {
+      tabFavInflight.delete(key);
+    }
+  })();
+  tabFavInflight.set(key, p);
+  return p;
+}
 function favIconCandidates(favIconUrl, pageUrl) {
   const list = [];
   const push = (u) => { if (u && !list.includes(u)) list.push(u); };
@@ -2918,29 +2963,53 @@ function favIconCandidates(favIconUrl, pageUrl) {
     const u = new URL(pageUrl || '');
     if (u.protocol === 'https:' || u.protocol === 'http:') {
       push(`${u.origin}/favicon.ico`);
+      push(`${u.origin}/favicon.svg`);
       push(`${u.origin}/apple-touch-icon.png`);
       push(`${u.origin}/favicon.png`);
     }
   } catch {}
   return list;
 }
-function tabIconNode(favIconUrl, pageUrl = '', cls = 'ctx-ic') {
-  const fallback = () => el('span', '', fa('app-window', cls)).firstElementChild;
-  const srcs = favIconCandidates(favIconUrl, pageUrl);
-  if (!srcs.length) return fallback();
-  const img = document.createElement('img');
-  img.className = 'ctx-fav';
-  img.alt = '';
-  img.referrerPolicy = 'no-referrer';
-  let i = 0;
-  const next = () => {
-    if (++i < srcs.length) img.src = srcs[i];
-    else { const f = fallback(); if (f) img.replaceWith(f); }
+function tabIconNode(tab, cls = 'ctx-ic') {
+  const key = tab?.id && tab?.url ? `${tab.id}|${tab.url}` : '';
+  const initialFav = safeFavIcon(tab?.favIconUrl) || (key ? tabFavCache.get(key) : '') || '';
+  const srcs = favIconCandidates(initialFav, tab?.url);
+  const makeFallback = () => el('span', '', fa('app-window', cls)).firstElementChild;
+  let currentEl = null;
+  const makeImg = (list) => {
+    const img = document.createElement('img');
+    img.className = 'ctx-fav';
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    let i = 0;
+    const next = () => {
+      if (++i < list.length) img.src = list[i];
+      else {
+        const f = makeFallback();
+        if (f && img.parentNode) img.replaceWith(f);
+        currentEl = f;
+      }
+    };
+    img.onerror = next;
+    img.onload = () => { if (!img.naturalWidth) next(); };
+    img.src = list[0];
+    return img;
   };
-  img.onerror = next;
-  img.onload = () => { if (!img.naturalWidth) next(); };
-  img.src = srcs[0];
-  return img;
+  currentEl = srcs.length ? makeImg(srcs) : makeFallback();
+  // When the browser omits favIconUrl, read <link rel*="icon"> directly from the live tab.
+  if (!initialFav && key && !NO_PAGE.test(tab.url) && !tabFavCache.has(key)) {
+    resolveTabFavIcon(tab).then((href) => {
+      if (!href) return;
+      if (tab && !tab.favIconUrl) tab.favIconUrl = href;
+      if (!currentEl?.isConnected) return;
+      if (currentEl.tagName !== 'IMG' || currentEl.src !== href) {
+        const fresh = makeImg([href, ...srcs.filter((s) => s !== href)]);
+        currentEl.replaceWith(fresh);
+        currentEl = fresh;
+      }
+    });
+  }
+  return currentEl;
 }
 function pickedChipParts(picked) {
   const kind = (picked.role && picked.role !== picked.tag ? picked.role : picked.tag) || '';
@@ -2982,7 +3051,7 @@ function makeTabPill(t) {
   rm.title = 'Remove';
   rm.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); };
   rm.onclick = (e) => { e.preventDefault(); e.stopPropagation(); removePillNode(pill); };
-  pill.append(tabIconNode(t.favIconUrl, t.url), name, rm);
+  pill.append(tabIconNode(t), name, rm);
   wirePillPointer(pill);
   pillData.set(pill, { type: 'tab', tab: t });
   return pill;
@@ -3158,7 +3227,7 @@ async function paintMention() {
     let host = '';
     try { host = new URL(t.url || '').hostname.replace(/^www\./, ''); } catch {}
     const o = el('div', 'slash-opt', `<b>${esc((t.title || 'Untitled').slice(0, 44))}</b><span>${esc(host || t.url || '')}</span>`);
-    o.prepend(tabIconNode(t.favIconUrl, t.url, ''));
+    o.prepend(tabIconNode(t, ''));
     o.id = `mention-opt-${k}`;
     o.setAttribute('role', 'option');
     o.onpointerdown = (e) => { e.preventDefault(); pickMention(t); };
@@ -3585,11 +3654,11 @@ async function refreshTab() {
     chip.classList.remove('flash'); void chip.offsetWidth; chip.classList.add('flash');
   }
   const img = $('#tabIcon');
-  const srcs = favIconCandidates(t?.favIconUrl, t?.url);
-  const key = srcs.join('|');
-  // Only when it changed: setting the same address again reloads the icon and
-  // restyles the composer row (its :has(img[src]) rule) on every round.
-  if (img.dataset.favKey !== key) {
+  const cachedFav = t?.id && t?.url ? tabFavCache.get(`${t.id}|${t.url}`) : '';
+  const applyTabFav = (fav) => {
+    const srcs = favIconCandidates(fav, t?.url);
+    const key = `${t?.id || ''}|${srcs.join('|')}`;
+    if (img.dataset.favKey === key) return;
     img.dataset.favKey = key;
     img.referrerPolicy = 'no-referrer';
     let i = 0;
@@ -3602,6 +3671,13 @@ async function refreshTab() {
     img.onload = () => { if (!img.naturalWidth) next(); };
     if (srcs.length) img.src = srcs[0];
     else img.removeAttribute('src');
+  };
+  applyTabFav(t?.favIconUrl || cachedFav);
+  if (t?.id && t?.url && !safeFavIcon(t.favIconUrl) && !cachedFav && !NO_PAGE.test(t.url)) {
+    const wantId = t.id, wantUrl = t.url;
+    resolveTabFavIcon(t).then((href) => {
+      if (href && (agent.lockedTabId ?? agent.tabId) === wantId && t.url === wantUrl) applyTabFav(href);
+    });
   }
   const inBg = isSingleTab() && activeTabId != null && activeTabId !== agent.lockedTabId;
   chip.title = inBg

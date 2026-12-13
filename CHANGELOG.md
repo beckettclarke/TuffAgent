@@ -2,6 +2,12 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.8 (2026-12-12)
+
+### Fixed
+- When `tab.favIconUrl` isn't provided, tab mention pills, the `@` tab picker, and the locked-tab chip now read each open tab's actual `<link rel*="icon">` URL via `chrome.scripting.executeScript` (cached per tab+URL) and also try `/favicon.svg`, so apps with hashed/CDN/custom icon paths (Discord, Instagram, Google Chat, Home Assistant, etc.) show their real favicons.
+- Truncated long tab titles cleanly inside the `@` mention dropdown so they no longer trigger a horizontal scrollbar.
+
 ## 1.34.7 (2026-12-12)
 
 ### Fixed
