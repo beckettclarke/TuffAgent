@@ -6,8 +6,8 @@
 
 // Settings that are about the provider connection, not preferences.
 const CONNECTION = ['keys', 'apiKey', 'bases'];
-// Kept out of a backup: the connection, and per-device state.
-const NOT_BACKED_UP = new Set([...CONNECTION, 'recent', 'v']);
+// Kept out of a backup: the connection, and per-device state (the sync switch is per device too).
+const NOT_BACKED_UP = new Set([...CONNECTION, 'recent', 'v', 'syncSettings']);
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const kindOf = (v) => (Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v);
@@ -63,7 +63,7 @@ export function importSettings(current, imported, defaults) {
   // Objects (the expert's settings, prices) are merged over their defaults, as at boot.
   for (const [k, v] of Object.entries(cleanSettings(imported, defaults))) next[k] = isObj(v) ? { ...next[k], ...v } : v;
   for (const k of CONNECTION) if (k in current) next[k] = current[k];
-  for (const k of ['recent', 'v']) if (k in current) next[k] = current[k];
+  for (const k of ['recent', 'v', 'syncSettings']) if (k in current) next[k] = current[k];
   const connected = (id) => !!current.keys?.[id] || (id === 'custom' && !!current.bases?.custom);
   if (!connected(next.backend)) { next.backend = current.backend; next.model = current.model; }
   return next;
@@ -83,5 +83,6 @@ export function resetSettings(current, defaults, { keepKeys = true } = {}) {
     next.bases = {};
   }
   if (Array.isArray(current.recent)) next.recent = current.recent;
+  if ('syncSettings' in current) next.syncSettings = current.syncSettings;
   return next;
 }

@@ -25,6 +25,8 @@ All of this lives in the extension's local storage (`chrome.storage.local` / `br
 | Lifetime usage totals (tokens by kind, cost, number of runs) | To show them under **Settings › Data**; deleting chat history keeps them |
 | Cached model lists (OpenRouter's, and each connected provider's) | So the model picker opens instantly |
 
+If you turn on **Settings › Data › Sync settings** (off by default), your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser's sync storage (`chrome.storage.sync` / `browser.storage.sync`), which your browser copies to your other browsers signed in to the same account. API keys, base URLs, the chosen provider and model, and the form-fill profile are never synced. Turning sync off stops new changes from going up.
+
 You can delete chats one at a time from **History**, or all at once from **Settings › Chat history › Delete all**. Disconnecting a provider under **Settings › Providers** removes its key. Removing the extension deletes everything it stored.
 
 ## What is sent, and to whom

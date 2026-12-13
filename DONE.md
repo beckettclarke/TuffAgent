@@ -289,6 +289,9 @@ Shipped in 1.27.0 unless noted.
   - History has full-text search, rename, star, cost and time on each row, and
     Undo after delete.
   - Settings backup can export, import and reset.
+  - D10: opt-in settings sync through `chrome.storage.sync` (Settings › Data),
+    one item per setting. Keys, the provider and model, the form-fill profile
+    and the panel mode stay per device ([settingsync.js](settingsync.js)).
   - `.xlsx` export and a Google Sheets site pack (1.33.0).
   - A form-fill profile (1.33.0).
   - `@` tab mentions and a page element picker (1.32.0).

@@ -30,6 +30,7 @@ import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, u
 import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, PROMPT_MAX } from './prompts.js';
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug, slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings } from './backup.js';
+import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced } from './settingsync.js';
 import { PROFILE_FIELDS, EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from './profile.js';
 import { COMMANDS as SLASH_COMMANDS } from './slash.js';
 
@@ -62,6 +63,8 @@ const DEFAULTS = {
   fallback: '',
   // Form-fill profile (profile.js): non-sensitive contact details shared when enabled.
   profile: { ...EMPTY_PROFILE },
+  // Settings › Data › Sync settings (settingsync.js): mirror preferences to chrome.storage.sync. Per device.
+  syncSettings: false,
 };
 // Settings › Agent › Cookie banners, as the engine and the prompt take it.
 const cookieChoice = () => (['reject', 'accept', 'off'].includes(S.cookies) ? S.cookies : 'reject');
@@ -175,7 +178,7 @@ let steerCall = null;
 let steerUrgent = false;
 let steerWake = null;
 
-const save = () => chrome.storage.local.set({ settings: S });
+const save = () => { queueSettingsSync(); return chrome.storage.local.set({ settings: S }); };
 // Step labels name elements as `[e12] button "Save"`. Unless technical details are on,
 // show just the quoted name (or the bare role when the element has none).
 const plainLabel = (t) => (S.technical || !t ? t : t.replace(/\[[a-z]*\d+\] ([\w-]+)(?: ("[^"]*"))?/g, (_, role, name) => name || role));
@@ -4566,6 +4569,7 @@ function openSettings() {
   $('#setDensity').value = S.density === 'verbose' ? 'verbose' : 'compact';
   $('#setMemSuggest').checked = !!S.memSuggest;
   $('#setShowChanges').checked = !!S.showChanges;
+  paintSync();
   $('#setTrusted').checked = S.trusted;
   $('#setCookies').value = cookieChoice();
   $('#setSearch').value = searchChoice();
@@ -5587,6 +5591,93 @@ $('#settingsReset').onclick = () => askBackup('Put every setting back to its def
   if (!anyConnected()) showOnboard();
 });
 
+// ── Settings › Data › Sync settings (D10): settingsync.js. ──
+// Preferences follow the user to their other browsers through chrome.storage.sync.
+// Keys, the provider and model, and the form-fill profile stay on this device.
+const SYNC = chrome.storage?.sync;
+// 's:<name>' → the JSON sync storage last had for it (written here or read from it).
+let syncSent = {};
+let syncTimer = 0;
+let syncTooBig = [];
+let syncFailed = '';
+function queueSettingsSync() {
+  if (!S.syncSettings || !SYNC) return;
+  clearTimeout(syncTimer);
+  // Typing in Custom instructions saves on every key: one write once it stops.
+  syncTimer = setTimeout(pushSettings, 1500);
+}
+async function pushSettings() {
+  syncTimer = 0;
+  if (!S.syncSettings || !SYNC) return;
+  const { items, tooBig } = syncItems(S, DEFAULTS);
+  const diff = changedItems(items, syncSent);
+  syncTooBig = tooBig;
+  if (Object.keys(diff).length) {
+    try {
+      await SYNC.set(diff);
+      for (const [k, v] of Object.entries(diff)) syncSent[k] = JSON.stringify(v);
+      syncFailed = '';
+    } catch (e) {
+      syncFailed = String(e?.message || e);
+    }
+  }
+  paintSync();
+}
+// Settings changed here that sync doesn't have yet: a sync arriving meanwhile leaves them alone.
+function unsentSettings() {
+  const { items } = syncItems(S, DEFAULTS);
+  return new Set(Object.keys(changedItems(items, syncSent)).map((k) => k.slice(SYNC_PREFIX.length)));
+}
+// Read what sync has and take it in. first: sync wins over everything here (at boot, or when
+// turning sync on); otherwise settings changed here and not yet sent win. Returns how many settings
+// sync had.
+async function pullSettings({ first = false, paint = true } = {}) {
+  if (!S.syncSettings || !SYNC) return 0;
+  const raw = await SYNC.get(null).catch(() => null);
+  if (!raw) return 0;
+  const skip = first ? new Set() : unsentSettings();
+  const synced = readSynced(raw, DEFAULTS);
+  for (const [k, v] of Object.entries(raw)) if (k.startsWith(SYNC_PREFIX)) syncSent[k] = JSON.stringify(v);
+  const { next, changed } = applySynced(S, synced, DEFAULTS, { skip });
+  if (changed.length) {
+    S = next;
+    chrome.storage.local.set({ settings: S }).catch(() => {});
+    if (paint) { paintTheme(); paintDensity(); paintLoader(); if (document.querySelector('#settings.show')) openSettings(); }
+  }
+  return Object.keys(synced).length;
+}
+function paintSync() {
+  const box = $('#setSync');
+  if (!box) return;
+  box.closest('.set-row').style.display = SYNC ? '' : 'none';
+  box.checked = !!S.syncSettings;
+  const note = $('#syncNote');
+  const names = { instructions: 'Custom instructions', siteRules: 'Site rules', prices: 'Model prices' };
+  const text = !S.syncSettings ? ''
+    : syncFailed ? `Couldn’t sync: ${syncFailed}`
+    : syncTooBig.length ? `Too long to sync, kept on this browser: ${syncTooBig.map((k) => names[k] || k).join(', ')}` : '';
+  note.textContent = text;
+  note.hidden = !text;
+}
+async function setSettingsSync(on) {
+  S.syncSettings = on;
+  chrome.storage.local.set({ settings: S }).catch(() => {});
+  clearTimeout(syncTimer); syncTimer = 0;
+  syncSent = {}; syncTooBig = []; syncFailed = '';
+  if (on) {
+    // Another browser already syncing: take its settings. Otherwise this one's go up.
+    const had = await pullSettings({ first: true });
+    await pushSettings();
+    toast(had ? 'Using the settings synced from your other browser' : 'Settings will sync to your other browsers', 2600);
+  }
+  paintSync();
+}
+$('#setSync').onchange = (e) => setSettingsSync(e.target.checked);
+chrome.storage.onChanged?.addListener((ch, area) => {
+  if (area !== 'sync' || !S.syncSettings || !Object.keys(ch).some((k) => k.startsWith(SYNC_PREFIX))) return;
+  pullSettings();
+});
+
 // ── Expert consult ──
 function paintConsult() {
   const c = S.consult;
@@ -5962,6 +6053,8 @@ $('#obForm').onsubmit = async (e) => {
   S.consult = { ...DEFAULTS.consult, ...(settings?.consult || {}) };
   S.profile = { ...EMPTY_PROFILE, ...(settings?.profile || {}) };
   if (!BACKENDS[S.backend]) S.backend = OPENROUTER;
+  // Another browser may have changed settings while this panel was closed (painted just below).
+  if (S.syncSettings) await pullSettings({ first: true, paint: false }).then(() => pushSettings()).catch(() => {});
   paintLoader();
   paintTheme();
   paintDensity();

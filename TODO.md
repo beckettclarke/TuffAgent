@@ -93,8 +93,6 @@ Sizes: S is hours, M is a day or two, L is a week or more.
   check X" needs `alarms` and a loop that survives the panel closing, which means
   an offscreen document. That stays inside the extension, but it works against
   the loop-in-the-panel design and its latency. Not proposed until decided. (L)
-- [ ] **D10 Settings sync.** Settings live only in `chrome.storage.local`, not
-  synced via `chrome.storage.sync`.
 - [ ] **D12 Recall of past chats (partly done).** Let the agent search earlier
   chats and reuse a path that worked on a site. The form-fill profile is done.
 - [ ] **D13 Voice input.** Not built, although the 1.32.0 changelog entry counts
