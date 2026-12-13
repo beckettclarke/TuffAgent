@@ -471,12 +471,16 @@ html[data-buttons="arrow"] { --btn-glyph: url("data:image/svg+xml,%3Csvg xmlns='
 :is(.btn, .link, .pill):has(> .m-arrow)::after { content: none; display: none; }
 .btn-row { display: flex; flex-wrap: wrap; gap: var(--s-3); align-items: center; }
 .section-head--center .btn-row { justify-content: center; }
+.btn-row:has(> .btn-col) { align-items: flex-start; }
+.btn-col { display: grid; justify-items: center; gap: var(--s-1, 4px); }
+.btn-sub { font-size: 0.8125rem; line-height: 1.3; color: var(--muted); }
 /* on the phone every button row stacks full width */
 @media (max-width: 639px) {
   .btn-row { flex-direction: column; align-items: stretch; width: 100%; justify-self: stretch; }
   /* full width, the second action is a text link at the button's height under the filled one (an
      outline across the whole screen reads as a rule, a pale fill as a switched-off button) */
-  .btn-row > .btn--secondary { background: none; border-color: transparent; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--line-strong); }
+  .btn-col { justify-items: stretch; text-align: center; }
+  .btn-row > .btn--secondary, .btn-row > .btn-col > .btn--secondary { background: none; border-color: transparent; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--line-strong); }
   .section-head--split > .btn { width: 100%; }
 }
 .link { display: inline-flex; align-items: center; gap: var(--s-2); font-weight: 500; color: var(--ink);
