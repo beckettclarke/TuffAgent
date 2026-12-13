@@ -130,12 +130,12 @@ p + .btn-row, .split .btn-row { margin-top: var(--s-6); }
 @media (max-width: 699px) { .release { grid-template-columns: minmax(0, 1fr); gap: var(--s-5); } }
 
 /* long-form text (privacy, terms) */
-.with-aside { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s-8); align-items: start; }
+main.ta-inner > section > .wrap.with-aside { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s-8); align-items: start; }
 .aside { position: sticky; top: calc(var(--nav) + var(--s-6)); display: grid; gap: var(--s-1); font-size: 14px; }
 .aside .k { margin-bottom: var(--s-3); font-size: 13px; font-weight: 500; color: var(--muted); }
 .aside a { padding: var(--s-1) 0; color: var(--muted); text-decoration: none; }
 .aside a:hover { color: var(--ink); }
-@media (max-width: 899px) { .with-aside { grid-template-columns: minmax(0, 1fr); } .aside { display: none; } }
+@media (max-width: 899px) { main.ta-inner > section > .wrap.with-aside { grid-template-columns: minmax(0, 1fr); } .aside { display: none; } }
 .prose { max-width: 720px; }
 .prose > :first-child { margin-top: 0; }
 .prose h2 { margin: var(--s-8) 0 var(--s-4); font-size: var(--t-h3); }
@@ -156,3 +156,10 @@ p + .btn-row, .split .btn-row { margin-top: var(--s-6); }
 .prose ul, .release ul { list-style: disc; }
 .prose li::marker, .release li::marker { color: var(--muted); }
 @media (max-width: 379px) { .nav__actions { display: none; } }
+
+/* the changelog read from CHANGELOG.md: paragraphs, nested lists and code inside a release */
+.release > div > p + p, .release > div > p + ul, .release > div > ul + p { margin-top: var(--s-3); }
+.release ul ul { margin-top: var(--s-2); list-style: circle; }
+.release a { color: var(--ink); }
+[data-changelog] + .fine { margin-top: var(--s-6); }
+#earlier { padding-top: var(--s-9) !important; }

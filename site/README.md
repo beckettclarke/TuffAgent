@@ -59,6 +59,10 @@ The pages use a design system copied into `assets/` (from the design-taste-front
 
 Don't edit the system's files; put changes in `brand.css`, `inner.css` or a page's own `<style>`. The palette sits in a `:root` block at the top of every page.
 
+## Changelog
+
+`changelog.html` reads `CHANGELOG.md` from GitHub when it opens (`assets/changelog.js`), so it stays current without republishing. It also ships a snapshot for readers without script; refresh it before publishing with `node scripts/site-changelog.mjs`. Releases before 1.8.2 are written by hand under Earlier releases.
+
 ## Editing
 
 The header and footer are repeated in each page, so a nav change means editing every file. Screenshots in `assets/img/` come from `branding/`; see `branding/README.md` to regenerate them. That also writes the smaller `-480` and `-1280` copies the pages use in `srcset`.

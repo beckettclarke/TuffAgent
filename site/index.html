@@ -78,11 +78,14 @@
   #steps .ta-shot img { display: block; width: 100%; height: auto; }
 
   /* Feature panels: each panel screenshot rises from the panel's foot */
-  #features .panel { --p-h: 336px; }
-  #features .ta-rise { left: 50%; top: var(--s-7); width: min(400px, calc(100% - 48px)); transform: translateX(-50%); border-radius: var(--r-md) var(--r-md) 0 0; overflow: hidden; box-shadow: 0 0 0 1px rgb(255 255 255 / .1); }
+  /* the four cards fill the band's two screens: two rows, the panels take what the words leave */
+  .ta-feature-grid { grid-template-rows: repeat(2, minmax(0, 1fr)); }
+  .ta-feature-grid > .card { display: flex; flex-direction: column; min-height: 0; }
+  .ta-feature-grid > .card > .panel { flex: 1 1 0; height: auto; min-height: 220px; }
+  #features .ta-rise { position: absolute; left: 0; right: 0; top: var(--s-7); width: min(400px, calc(100% - 48px)); margin-inline: auto; border-radius: var(--r-md) var(--r-md) 0 0; overflow: hidden; box-shadow: 0 0 0 1px rgb(255 255 255 / .1); }
   #features .ta-rise img { display: block; width: 100%; height: auto; }
-  @media (min-width: 1024px) and (max-width: 1279px) { #features .panel { --p-h: 280px; } }
-  @media (max-width: 639px) { #features .panel { --p-h: 168px; } #features .ta-rise { top: var(--s-5); } }
+  @media (max-width: 1023px) { .ta-feature-grid { grid-template-rows: none; } .ta-feature-grid > .card > .panel { flex: none; height: 320px; } }
+  @media (max-width: 639px) { .ta-feature-grid > .card > .panel { height: 200px; min-height: 0; } #features .ta-rise { top: var(--s-5); } }
 
   .close__word { line-height: 1.1; }
   @media (max-width: 639px) { #steps .ta-shot { top: var(--s-5); } }
@@ -99,6 +102,7 @@
   .ta-providers li { display: inline-flex; align-items: center; gap: var(--s-3); height: 48px; padding: 0 var(--s-4) 0 var(--s-3); border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--line); font-weight: 500; }
   @media (min-width: 640px) and (max-width: 1023px) { .ta-providers { margin-top: var(--s-9); gap: var(--s-4); } .ta-providers li { height: 56px; } }
   .ta-providers .ic { width: 24px; height: 24px; object-fit: contain; }
+  .ta-providers .ic-ink { filter: invert(1); }
 </style>
 </head>
 <body>
@@ -211,7 +215,7 @@
     </div>
   </section>
 
-  <section class="section" id="models" data-moment="letters-assemble" aria-labelledby="models-h">
+  <section class="section" id="models" data-moment="letters-assemble" data-moment-opts='{"from": 0.6, "to": 0.3}' aria-labelledby="models-h">
     <div class="wrap">
       <h2 id="models-h" class="mo-la__type ta-statement">Bring your own model</h2>
       <p class="mo-la__sub">One OpenRouter key opens 300+ models that call tools. Or connect a provider directly, or your own endpoint, and switch mid-chat. A cheap model can do the clicking and hand hard questions to a stronger one.</p>
@@ -228,35 +232,31 @@
     </div>
   </section>
 
-  <section class="section g2 ground-inverse" id="features" data-moment="iris-opens" data-moment-opts='{"from": "base"}' aria-labelledby="features-h">
+  <section class="section ground-inverse" id="features" style="--h: 2; --hm: 2" data-moment="iris-opens" data-moment-opts='{"from": "base"}' aria-labelledby="features-h">
     <div class="wrap">
-      <div class="group">
-        <div class="section-head">
+      <div class="section-head">
           <h2 id="features-h">Your whole browser is its toolbox. <span class="muted">Tabs, history, bookmarks and apps.</span></h2>
         </div>
-        <div class="grid">
-          <article class="card card--row span-6">
+      <div class="grid fill ta-feature-grid">
+        <article class="card card--row m-nolift span-6">
             <h3>Groups your open tabs</h3>
             <p>It lists every tab, reads their titles and files them into named tab groups.</p>
-            <div class="panel panel--flush"><div class="ta-rise" style="position:absolute"><img src="assets/img/panel-tabs-dark.webp" srcset="assets/img/panel-tabs-dark-480.webp 480w, assets/img/panel-tabs-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="Eight tabs grouped as Iberia trip, Reading and TuffAgent" width="800" height="1520" loading="lazy"></div></div>
+            <div class="panel panel--flush"><div class="ta-rise"><img src="assets/img/panel-tabs-dark.webp" srcset="assets/img/panel-tabs-dark-480.webp 480w, assets/img/panel-tabs-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="Eight tabs grouped as Iberia trip, Reading and TuffAgent" width="800" height="1520" loading="lazy"></div></div>
           </article>
-          <article class="card card--row span-6">
+        <article class="card card--row m-nolift span-6">
             <h3>Writes in Google Docs</h3>
             <p>A site pack sets headings, checklists, tables and comments, then reads the doc back.</p>
-            <div class="panel panel--flush"><div class="ta-rise" style="position:absolute"><img src="assets/img/panel-docs-dark.webp" srcset="assets/img/panel-docs-dark-480.webp 480w, assets/img/panel-docs-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="Meeting notes rewritten with a title, action items and a table of owners" width="800" height="1520" loading="lazy"></div></div>
+            <div class="panel panel--flush"><div class="ta-rise"><img src="assets/img/panel-docs-dark.webp" srcset="assets/img/panel-docs-dark-480.webp 480w, assets/img/panel-docs-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="Meeting notes rewritten with a title, action items and a table of owners" width="800" height="1520" loading="lazy"></div></div>
           </article>
-        </div>
-      </div>
-      <div class="grid">
-        <article class="card card--row span-6">
+        <article class="card card--row m-nolift span-6">
           <h3>Keeps every chat in your browser</h3>
           <p>Reopen any run from History, or export them all. Nothing goes to a TuffAgent server.</p>
-          <div class="panel panel--flush"><div class="ta-rise" style="position:absolute"><img src="assets/img/panel-history-dark.webp" srcset="assets/img/panel-history-dark-480.webp 480w, assets/img/panel-history-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="The history list, grouped by day, with each chat's model and step count" width="800" height="1520" loading="lazy"></div></div>
+          <div class="panel panel--flush"><div class="ta-rise"><img src="assets/img/panel-history-dark.webp" srcset="assets/img/panel-history-dark-480.webp 480w, assets/img/panel-history-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="The history list, grouped by day, with each chat's model and step count" width="800" height="1520" loading="lazy"></div></div>
         </article>
-        <article class="card card--row span-6">
+        <article class="card card--row m-nolift span-6">
           <h3>Routes around slow hosts</h3>
           <p>Send OpenRouter calls to the fastest host, or skip hosts that charge above the usual price.</p>
-          <div class="panel panel--flush"><div class="ta-rise" style="position:absolute"><img src="assets/img/panel-settings-dark.webp" srcset="assets/img/panel-settings-dark-480.webp 480w, assets/img/panel-settings-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="Settings for the model, reasoning, fastest providers and routing" width="800" height="1520" loading="lazy"></div></div>
+          <div class="panel panel--flush"><div class="ta-rise"><img src="assets/img/panel-settings-dark.webp" srcset="assets/img/panel-settings-dark-480.webp 480w, assets/img/panel-settings-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="Settings for the model, reasoning, fastest providers and routing" width="800" height="1520" loading="lazy"></div></div>
         </article>
       </div>
     </div>
