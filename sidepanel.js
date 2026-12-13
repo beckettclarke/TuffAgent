@@ -2909,16 +2909,37 @@ function closeMention() {
     input.removeAttribute('aria-activedescendant');
   }
 }
-const safeFavIcon = (u) => (typeof u === 'string' && /^(?:https?:|data:image\/)/i.test(u) ? u : '');
-function tabIconNode(url, cls = 'ctx-ic') {
+const safeFavIcon = (u) => (typeof u === 'string' && /^(?:https?:|data:image\/|blob:)/i.test(u) ? u : '');
+function favIconCandidates(favIconUrl, pageUrl) {
+  const list = [];
+  const push = (u) => { if (u && !list.includes(u)) list.push(u); };
+  push(safeFavIcon(favIconUrl));
+  try {
+    const u = new URL(pageUrl || '');
+    if (u.protocol === 'https:' || u.protocol === 'http:') {
+      push(`${u.origin}/favicon.ico`);
+      push(`${u.origin}/apple-touch-icon.png`);
+      push(`${u.origin}/favicon.png`);
+    }
+  } catch {}
+  return list;
+}
+function tabIconNode(favIconUrl, pageUrl = '', cls = 'ctx-ic') {
   const fallback = () => el('span', '', fa('app-window', cls)).firstElementChild;
-  const src = safeFavIcon(url);
-  if (!src) return fallback();
+  const srcs = favIconCandidates(favIconUrl, pageUrl);
+  if (!srcs.length) return fallback();
   const img = document.createElement('img');
   img.className = 'ctx-fav';
   img.alt = '';
-  img.src = src;
-  img.onerror = () => { const f = fallback(); if (f) img.replaceWith(f); };
+  img.referrerPolicy = 'no-referrer';
+  let i = 0;
+  const next = () => {
+    if (++i < srcs.length) img.src = srcs[i];
+    else { const f = fallback(); if (f) img.replaceWith(f); }
+  };
+  img.onerror = next;
+  img.onload = () => { if (!img.naturalWidth) next(); };
+  img.src = srcs[0];
   return img;
 }
 function pickedChipParts(picked) {
@@ -2961,7 +2982,7 @@ function makeTabPill(t) {
   rm.title = 'Remove';
   rm.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); };
   rm.onclick = (e) => { e.preventDefault(); e.stopPropagation(); removePillNode(pill); };
-  pill.append(tabIconNode(t.favIconUrl), name, rm);
+  pill.append(tabIconNode(t.favIconUrl, t.url), name, rm);
   wirePillPointer(pill);
   pillData.set(pill, { type: 'tab', tab: t });
   return pill;
@@ -3137,7 +3158,7 @@ async function paintMention() {
     let host = '';
     try { host = new URL(t.url || '').hostname.replace(/^www\./, ''); } catch {}
     const o = el('div', 'slash-opt', `<b>${esc((t.title || 'Untitled').slice(0, 44))}</b><span>${esc(host || t.url || '')}</span>`);
-    o.prepend(tabIconNode(t.favIconUrl, ''));
+    o.prepend(tabIconNode(t.favIconUrl, t.url, ''));
     o.id = `mention-opt-${k}`;
     o.setAttribute('role', 'option');
     o.onpointerdown = (e) => { e.preventDefault(); pickMention(t); };
@@ -3564,10 +3585,24 @@ async function refreshTab() {
     chip.classList.remove('flash'); void chip.offsetWidth; chip.classList.add('flash');
   }
   const img = $('#tabIcon');
-  const src = t?.favIconUrl && !t.favIconUrl.startsWith('chrome://') ? t.favIconUrl : '';
+  const srcs = favIconCandidates(t?.favIconUrl, t?.url);
+  const key = srcs.join('|');
   // Only when it changed: setting the same address again reloads the icon and
   // restyles the composer row (its :has(img[src]) rule) on every round.
-  if (img.getAttribute('src') !== (src || null)) { if (src) img.src = src; else img.removeAttribute('src'); }
+  if (img.dataset.favKey !== key) {
+    img.dataset.favKey = key;
+    img.referrerPolicy = 'no-referrer';
+    let i = 0;
+    const next = () => {
+      if (img.dataset.favKey !== key) return;
+      if (++i < srcs.length) img.src = srcs[i];
+      else img.removeAttribute('src');
+    };
+    img.onerror = next;
+    img.onload = () => { if (!img.naturalWidth) next(); };
+    if (srcs.length) img.src = srcs[0];
+    else img.removeAttribute('src');
+  }
   const inBg = isSingleTab() && activeTabId != null && activeTabId !== agent.lockedTabId;
   chip.title = inBg
     ? `Locked background tab — click to view\n${t?.url || ''}`.trim()

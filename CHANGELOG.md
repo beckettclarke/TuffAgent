@@ -2,6 +2,11 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.7 (2026-12-12)
+
+### Fixed
+- Mentioned tab pills, the `@` tab picker, and the locked-tab chip now fall back to the tab origin's `/favicon.ico`, `/apple-touch-icon.png`, and `/favicon.png` (with `no-referrer`) when `tab.favIconUrl` is absent or fails to load, instead of immediately falling back to the generic tab icon.
+
 ## 1.34.6 (2026-12-12)
 
 ### Changed
