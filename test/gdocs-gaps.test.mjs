@@ -651,3 +651,61 @@ test('schema and prompt: pages, audit, verify, share, dry_run, confirm_paragraph
   assert.match(gdocs.prompt, /canvas scroll, coordinate drag, and shift-click are blocked/);
   assert.match(gdocs.prompt, /put @mentions in a comment you intend to keep open/);
 });
+
+test('gdocs_mode: verifies toolbar mode against request, retries once, and fails on mismatch', async () => {
+  const h = harness({ handlers: { pageState: () => ({ saving: false, mode: 'Editing mode' }) } });
+  await assert.rejects(
+    () => gdocs.exec('gdocs_mode', { mode: 'suggesting' }, h.api),
+    /Tried to switch to suggesting mode, but the toolbar still shows "Editing mode"/,
+  );
+  // When the second shortcut switches the toolbar mode, it succeeds.
+  let checks = 0;
+  const h2 = harness({
+    handlers: {
+      pageState: () => (++checks === 1 ? { saving: false, mode: 'Editing mode' } : { saving: false, mode: 'Suggesting mode' }),
+    },
+  });
+  const ok = await gdocs.exec('gdocs_mode', { mode: 'suggesting' }, h2.api);
+  assert.match(ok.text, /Switched to suggesting mode \(toolbar shows "Suggesting mode"\)/);
+});
+
+test('gdocs_image: verifies Width box readback against requested width', async () => {
+  let widthShown = '4.0';
+  const h = harness({
+    cs: {
+      menuFind: (q) => {
+        if (q.label === 'Image options') return { x: 10, y: 10, exact: true, desc: 'button "Image options"' };
+        if (q.label === 'Width') return { x: 20, y: 20, exact: true, desc: `spinbutton "Width" value="${widthShown}"` };
+        if (q.label === 'Close side sheet') return { x: 30, y: 30, exact: true, desc: 'button "Close side sheet"' };
+        return null;
+      },
+    },
+  });
+  await assert.rejects(
+    () => gdocs.exec('gdocs_image', { width: 2.5 }, h.api),
+    /Set image width to 2\.5in, but the Width box still shows "4\.0"/,
+  );
+  widthShown = '2.5';
+  const ok = await gdocs.exec('gdocs_image', { width: 2.5 }, h.api);
+  assert.match(ok.text, /width 2\.5in \(box shows 2\.5\)/);
+});
+
+test('exportDoc: waits while document is still saving after an edit', async () => {
+  let stateChecks = 0, exportedAfterSaved = false;
+  const h = harness({
+    handlers: {
+      pageState: () => {
+        stateChecks++;
+        return { saving: stateChecks === 1, mode: 'Editing' };
+      },
+      pageExport: () => {
+        exportedAfterSaved = stateChecks >= 2;
+        return { body: 'Hello' };
+      },
+    },
+  });
+  await gdocs.exec('gdocs_write', { text: 'Hello' }, h.api);
+  stateChecks = 0;
+  await gdocs.exec('gdocs_read', { format: 'text' }, h.api);
+  assert.equal(exportedAfterSaved, true, 'exportDoc waited for saving:true to clear before exporting');
+});

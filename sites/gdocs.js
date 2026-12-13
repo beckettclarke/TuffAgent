@@ -2082,6 +2082,7 @@ const TABLE_COMMANDS = {
 };
 
 let lastEdit = 0;
+let editVer = 0, savedVer = 0;
 // Revision-scoped export cache keyed per agent instance (WeakMap so test harnesses stay
 // isolated). Cleared on every Docs edit (markEdited), whenever a core mutating tool bumps
 // agent.editSeq, when Docs is actively saving, or after EXPORT_CACHE_TTL_MS.
@@ -2099,6 +2100,7 @@ function invalidateExportCache(api) {
 }
 function markEdited(api) {
   lastEdit = Date.now();
+  editVer++;
   invalidateExportCache(api);
 }
 // Comments this panel posted: { tab, comment, text, occurrence }. A later reply or
@@ -2126,6 +2128,7 @@ const isTransientExportErr = (err) => /HTTP (?:429|5\d\d)|load failed|failed to 
 // Export the document, reusing a clean cached export when nothing changed and backing off
 // on HTTP 429 or transient network/server errors ("Load failed", 5xx).
 async function exportDoc(api, id, fmt, tries = 3) {
+  if (editVer > savedVer) await saved(api, id, 25);
   const cache = getExportCache(api);
   const editSeq = api?.agent?.editSeq || 0;
   const cacheKey = `${id}|${tabDocUrl.get(id) || ''}|${fmt}`;
@@ -2165,6 +2168,7 @@ async function exportDoc(api, id, fmt, tries = 3) {
 }
 // Recent edits reach Drive: a short beat for "Saving…" to show up, then wait it out.
 async function saved(api, id, polls = 40) {
+  const targetVer = editVer;
   const wait = 400 - (Date.now() - lastEdit);
   if (wait > 0) await sleep(wait);
   let st = null, sawSaving = false;
@@ -2174,6 +2178,7 @@ async function saved(api, id, polls = 40) {
     sawSaving = true;
     await sleep(120);
   }
+  if (!st?.saving) savedVer = Math.max(savedVer, targetVer);
   if (sawSaving) invalidateExportCache(api);
   return st;
 }
@@ -3120,6 +3125,11 @@ async function run(name, a, api) {
         await api.keys(id, 'Enter');
         await api.cs(id, 'quiet', 60, 500);
         const shown = ((await widthBox())?.desc || '').match(/value="([^"]*)"/)?.[1];
+        const wantW = +a.width;
+        const gotW = shown != null ? parseFloat(String(shown).replace(/,/g, '.')) : NaN;
+        if (Number.isFinite(gotW) && Math.abs(gotW - wantW) > Math.max(0.05, wantW * 0.03)) {
+          throw new Error(`Set image width to ${wantW}in, but the Width box still shows "${shown}".`);
+        }
         // Keep the side sheet open when alt text runs next so we don't drop image selection or re-open it.
         if (a.alt == null) {
           const close = await findLabel(api, id, 'Close side sheet', ['button'], { wait: 300 });
@@ -3822,12 +3832,23 @@ async function run(name, a, api) {
     }
 
     case 'gdocs_mode': {
-      const k = { editing: 'z', suggesting: 'x', viewing: 'c' }[String(a.mode).toLowerCase()];
+      const want = String(a.mode || '').toLowerCase();
+      const k = { editing: 'z', suggesting: 'x', viewing: 'c' }[want];
       if (!k) throw new Error('mode: editing, suggesting or viewing');
+      const matchesMode = (m) => !!m && String(m).toLowerCase().includes(want);
       await focusDoc(api, id);
       await api.keys(id, `${M}+Alt+Shift+${k}`);
       await sleep(250);
-      const st = await api.page(id, pageState);
+      let st = await api.page(id, pageState);
+      if (st?.mode && !matchesMode(st.mode)) {
+        await focusDoc(api, id);
+        await api.keys(id, `${M}+Alt+Shift+${k}`);
+        await sleep(300);
+        st = await api.page(id, pageState);
+      }
+      if (st?.mode && !matchesMode(st.mode)) {
+        throw new Error(`Tried to switch to ${want} mode, but the toolbar still shows "${st.mode}".`);
+      }
       return { text: `Switched to ${a.mode} mode${st?.mode ? ` (toolbar shows "${st.mode}")` : ''}.`, label: `${a.mode[0].toUpperCase()}${a.mode.slice(1)} mode` };
     }
 

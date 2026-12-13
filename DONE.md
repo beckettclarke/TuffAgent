@@ -10,7 +10,7 @@ The hard requirements behind all of this work are in [HANDOFF.md](HANDOFF.md).
 Its closing note says no implementation had been made when it was written, which
 was true on 2026-11-21 and is not true now.
 
-## Where things stand (1.34.11)
+## Where things stand (1.34.12)
 
 - Self-contained MV3 extension: trusted CDP input on Chrome, CDP-free fallbacks
   on Firefox, no build step, no npm dependencies.
@@ -47,9 +47,10 @@ All seven milestones of the handoff are in the code:
    setting. It has since been replaced by the classifier in item 10 of the next
    section.
 7. **Canva pack overhead.** `canva_read` leaves font names out unless
-   `fonts:true` is passed, `canva_set` verifies font changes itself, and
-   `clickAt` sends a single click. The optional batch operation for `canva_set`
-   and `canva_arrange` was not built (see TODO.md).
+   `fonts:true` is passed, `canva_set` verifies font changes itself, `clickAt`
+   sends a single click, and `design()` caches reads within one operation while
+   invalidating on every mutation (1.34.12). The optional batch operation for
+   `canva_set` and `canva_arrange` was not built.
 
 The benchmark comparison with crazyAgent that started this work is in
 `HANDOFF.md`.
@@ -177,19 +178,25 @@ Shipped in 1.13.2–1.16.0, with later additions noted.
     1.27.0.
 - **Phase 3, visual accuracy.**
   - Rulers are gone and the red-ring caption is in image pixels.
-  - SVG parts named by `<title>` or `<text>` are exposed, and a drag that adds a
-    connector counts as moved.
+  - SVG parts named by `<title>` or `<text>` are exposed, any large visible SVG
+    (`>= 100×100`, non-`aria-hidden`) counts as a surface without requiring
+    `role="img"` (1.34.12), and a drag that adds a connector counts as moved.
   - The expert has guidance for map and pin tasks.
   - Pixel evidence is compared with a full-frame baseline.
   - `space:"image"` clicks are not snapped to a nearby control.
   - Relative drags and click bursts are validated, and bursts stop on
     navigation.
   - A covered target is not clicked unless `force:true` is passed (1.23.0).
+  - `scroll(find)` centers inner scroll containers without calling
+    `scrollIntoView` on the outer page and routes "On screen now" through
+    snapshot deltas (1.34.12).
 - **Phase 4, site packs and recovery.** The final check re-arms after an edit.
-  Docs checklist toggles and `gdocs_command` effects are read back (1.27.0). The
-  Canva pack reports what it could not verify (1.32.0). Rich-editor typing
-  checks that the editor took focus and verifies the full typed text (1.34.11).
-  Auto reasoning rises at a new heading.
+  Docs checklist toggles and `gdocs_command` effects are read back (1.27.0);
+  `gdocs_image` width readback, `gdocs_mode` toolbar mode, and `exportDoc`
+  waiting while saving were added in 1.34.12. The Canva pack reports what it
+  could not verify (1.32.0) and caches `design()` reads per operation (1.34.12).
+  Rich-editor typing checks that the editor took focus and verifies the full
+  typed text (1.34.11). Auto reasoning rises at a new heading.
 - **Phase 5, tooling and hardening.** Prompt and tool examples are in alphabetical
   key order, with a test. Schemas were reordered for providers with strict
   grammars. Cross-origin iframes are read and used (1.23.0). Clipboard calls,
@@ -301,7 +308,9 @@ Shipped in 1.27.0 unless noted.
     and occurrence errors give the count and range.
   - A Google Sheets site pack (1.33.0).
   - YouTube transcripts (1.32.0).
-  - A stale-view click goes ahead when the area around the target is unchanged.
+  - A stale-view coordinate click, click burst, or coordinate drag goes ahead
+    when only the layout changed and the area around every target/endpoint is
+    unchanged (clicks 1.27.0; bursts and drags 1.34.12).
   - Clipboard calls, frozen tabs and PDF probes fail within a bound.
 - **Panel (G1–G10).**
   - Icons are bundled (Lucide) instead of loaded from a remote stylesheet.

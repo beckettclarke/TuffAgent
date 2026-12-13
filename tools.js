@@ -2336,9 +2336,7 @@ async function prepareDrag(id, a) {
   if (options.space === 'image' && !from && !to && !offset) throw visualError('INVALID_ARGUMENT', 'space:"image" requires a coordinate endpoint or offset.');
   const measured = from || to || (offset && options.space === 'image');
   if (!measured && options.view_id == null) return { a, options, baseline: views.latest(id, null, { full: true }), view: null };
-  try {
-    const meta = await cs(id, 'viewMeta');
-    const view = coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta });
+  const build = (view, meta) => {
     const mapped = { ...a };
     if (from) Object.assign(mapped, mapPoint(a, view, options.space, meta, ['start_x', 'start_y']));
     if (to) {
@@ -2351,7 +2349,27 @@ async function prepareDrag(id, a) {
       if (a.dy != null) mapped.dy = Math.round(+a.dy * view.scale.y * 10) / 10;
     }
     return { a: mapped, options, meta, view, baseline: view && !view.origin ? view : views.latest(id, meta, { full: true }) };
-  } catch (e) { return refuseWithView(id, e); }
+  };
+  let meta;
+  try {
+    meta = await cs(id, 'viewMeta');
+    return build(coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta }), meta);
+  } catch (e) {
+    const checkPts = [];
+    if (from) checkPts.push(() => mapPoint(a, e.view, options.space, meta, ['start_x', 'start_y']));
+    if (to) checkPts.push(() => mapPoint({ x: a.to_x, y: a.to_y }, e.view, options.space, meta, ['to_x', 'to_y']));
+    if (from && !to && offset && meta?.viewport) {
+      checkPts.push(() => {
+        const p = mapPoint(a, e.view, options.space, meta, ['start_x', 'start_y']);
+        const dx = options.space === 'image' && e.view?.scale?.x ? (+a.dx || 0) * e.view.scale.x : (+a.dx || 0);
+        const dy = options.space === 'image' && e.view?.scale?.y ? (+a.dy || 0) * e.view.scale.y : (+a.dy || 0);
+        return { x: Math.max(0, Math.min(meta.viewport.w, p.x + dx)), y: Math.max(0, Math.min(meta.viewport.h, p.y + dy)) };
+      });
+    }
+    const kept = checkPts.length ? await keepStaleView(id, e, meta, checkPts) : null;
+    if (!kept) return refuseWithView(id, e);
+    return { ...build(e.view, kept.meta), baseline: kept.baseline, kept: kept.note };
+  }
 }
 
 function inputBasis(prepared) {
@@ -2363,17 +2381,22 @@ async function clickBurst(id, a, burst, t0) {
   const tab = await chrome.tabs.get(id);
   if (packsForUrl(tab.url).some((p) => p.id === 'gdocs' || p.id === 'canva')) throw visualError('UNSUPPORTED_BURST', 'Semantic document/design editors require their dedicated tools; no input was sent.');
   if (agent.trusted) await ready(id);
-  let meta, view, points;
+  let meta, view, points, keptBaseline = null, keptNote = '';
   try {
     meta = await cs(id, 'viewMeta');
     view = coordinateView(views, { tabId: id, view_id: burst.view_id, space: burst.space, meta });
     points = burst.points.map((p) => mapPoint(p, view, burst.space, meta));
-  } catch (e) { return refuseWithView(id, e); }
+  } catch (e) {
+    const kept = await keepStaleView(id, e, meta, burst.points.map((p) => () => mapPoint(p, e.view, burst.space, meta)));
+    if (!kept) return refuseWithView(id, e);
+    view = e.view; meta = kept.meta; keptBaseline = kept.baseline; keptNote = kept.note;
+    points = burst.points.map((p) => mapPoint(p, view, burst.space, meta));
+  }
   const checked = await cs(id, 'burstPoints', { points });
   if (!checked) throw new Error('Page is navigating; no burst input was sent.');
   // Every point checked: with asking set to 'all', the burst waits for the user (once per site).
   await approveCanvas(id);
-  const baseline = view && !view.origin ? view : views.latest(id, meta, { full: true });
+  const baseline = keptBaseline || (view && !view.origin ? view : views.latest(id, meta, { full: true }));
   const clicks = Math.max(1, Math.min(3, +a.clicks || 1));
   let settleMs;
   if (agent.trusted) {
@@ -2389,7 +2412,7 @@ async function clickBurst(id, a, burst, t0) {
   }
   noteClick(id, meta?.url, meta?.scroll, checked);
   const state = { tabId: id };
-  let text = await afterAction(id, t0, `Clicked ${checked.length} independent canvas point${checked.length === 1 ? '' : 's'} in one burst (input basis ${burst.space}).`, state) + inputBasis({ view });
+  let text = await afterAction(id, t0, `Clicked ${checked.length} independent canvas point${checked.length === 1 ? '' : 's'} in one burst (input basis ${burst.space}).`, state) + inputBasis({ view, kept: keptNote });
   const finalId = state.tabId || id;
   const out = await finishView(finalId, { ...a, view: burst.view }, { spatial: true, surface: true, baseline, regions: checked, settleMs });
   const pixel = out.pixel?.changed ?? null;
@@ -2435,25 +2458,36 @@ async function dragPathBurst(id, a, burst, t0) {
   const tab = await chrome.tabs.get(id);
   if (packsForUrl(tab.url).some((p) => p.id === 'gdocs' || p.id === 'canva')) throw visualError('UNSUPPORTED_BURST', 'Semantic document/design editors require their dedicated tools; no input was sent.');
   if (agent.trusted) await ready(id);
-  let meta, view, paths;
+  let meta, view, paths, keptBaseline = null, keptNote = '';
+  const mapPaths = (v, m) => burst.paths.map((p) => {
+    const out = {};
+    if (p.ref != null) out.ref = p.ref;
+    else { const from = mapPoint(p, v, burst.space, m); out.x = from.x; out.y = from.y; }
+    if (p.to_ref != null) out.to_ref = p.to_ref;
+    else { const to = mapPoint({ x: p.to_x, y: p.to_y }, v, burst.space, m); out.to_x = to.x; out.to_y = to.y; }
+    return out;
+  });
   try {
     meta = await cs(id, 'viewMeta');
     const usesCoords = burst.paths.some((p) => p.x != null || p.to_x != null);
     view = usesCoords || burst.view_id != null || burst.space === 'image'
       ? coordinateView(views, { tabId: id, view_id: burst.view_id, space: burst.space, meta })
       : views.latest(id, meta);
-    paths = burst.paths.map((p) => {
-      const out = {};
-      if (p.ref != null) out.ref = p.ref;
-      else { const from = mapPoint(p, view, burst.space, meta); out.x = from.x; out.y = from.y; }
-      if (p.to_ref != null) out.to_ref = p.to_ref;
-      else { const to = mapPoint({ x: p.to_x, y: p.to_y }, view, burst.space, meta); out.to_x = to.x; out.to_y = to.y; }
-      return out;
-    });
-  } catch (e) { return refuseWithView(id, e); }
+    paths = mapPaths(view, meta);
+  } catch (e) {
+    const checkPts = [];
+    for (const p of burst.paths) {
+      if (p.ref == null) checkPts.push(() => mapPoint(p, e.view, burst.space, meta));
+      if (p.to_ref == null) checkPts.push(() => mapPoint({ x: p.to_x, y: p.to_y }, e.view, burst.space, meta));
+    }
+    const kept = checkPts.length ? await keepStaleView(id, e, meta, checkPts) : null;
+    if (!kept) return refuseWithView(id, e);
+    view = e.view; meta = kept.meta; keptBaseline = kept.baseline; keptNote = kept.note;
+    paths = mapPaths(view, meta);
+  }
   const checked = await cs(id, 'dragBurstPoints', { paths });
   if (!checked) throw new Error('Page is navigating; no drag-path input was sent.');
-  const baseline = view && !view.origin ? view : views.latest(id, meta, { full: true }), texts = [];
+  const baseline = keptBaseline || (view && !view.origin ? view : views.latest(id, meta, { full: true })), texts = [];
   let settleMs = 0;
   if (agent.trusted) {
     for (let i = 0; i < checked.length; i++) {
@@ -2471,7 +2505,7 @@ async function dragPathBurst(id, a, burst, t0) {
     texts.push(...r.texts); settleMs = r.settleMs;
   }
   const state = { tabId: id };
-  let text = await afterAction(id, t0, `Executed ${checked.length} independent surface drag path${checked.length === 1 ? '' : 's'} in one burst.\n${texts.join('\n')}`, state) + inputBasis({ view });
+  let text = await afterAction(id, t0, `Executed ${checked.length} independent surface drag path${checked.length === 1 ? '' : 's'} in one burst.\n${texts.join('\n')}`, state) + inputBasis({ view, kept: keptNote });
   const regions = checked.flatMap((p) => [{ x: p.x1, y: p.y1 }, { x: p.x2, y: p.y2 }]);
   const out = await finishView(state.tabId || id, { ...a, view: burst.view }, { spatial: true, surface: true, baseline, regions, settleMs });
   const pixel = out.pixel?.changed ?? null;
@@ -3772,6 +3806,12 @@ async function run(name, a, hooks = {}) {
           s.text += `\nSent a trusted wheel to the canvas at (${s.x}, ${s.y}); pixel evidence is diagnostic, not proof of scrolling.`;
         }
         settleMs = await cs(id, 'paintSettle', prepared.options.settle_ms);
+      }
+      if (s.snapshot) {
+        const viewKey = typeof at === 'object' ? `scroll:viewport:f${at.frameId}` : 'scroll:viewport';
+        const viewText = await deltaSnapshot(id, viewKey, s.snapshot, hooks.view || {});
+        const body = viewText.split('\n').slice(2).join('\n').trim() || viewText;
+        s.text = `${s.text}\n\nOn screen now:\n${body}`;
       }
       const spatial = a.x != null || s.surface;
       const out = await finishView(id, a, { spatial, surface: s.surface, baseline: prepared.baseline, settleMs });

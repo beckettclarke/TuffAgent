@@ -7,7 +7,7 @@ What has shipped is in [DONE.md](DONE.md), and the per-version detail is in
 
 Items keep the section numbers of the old plans (2.8, A4, D13), so notes and
 changelog entries that cite them still line up. The full text of each item is in
-git history. Checked against the code on 1.34.11 (2026-12-13): every item below
+git history. Checked against the code on 1.34.12 (2026-12-13): every item below
 was confirmed still open in the code.
 
 ## Verification
@@ -34,36 +34,20 @@ was confirmed still open in the code.
   without `clip` and `scale`. (Cached decoded thumbnails for `pixelEvidence`
   shipped in 1.34.11.) Also A/B the normal capture width (1440 now) against
   1280 on Count the shapes and Drop a pin.
-- [ ] **2.9 Scroll results (partly done).** Send the "On screen now" text of a
-  scroll result through snapshot deltas. It is still printed outside them, up to
-  5,000 characters, in `scrollFind` ([content.js](content.js)).
 - [ ] **2.9 Tool schemas.** Trim the descriptions that repeat the system prompt.
   At 1.16.0 the schema was 20,623 characters for 28 tools. See also B4 below.
 - [ ] **3.1 Capture scale.** Capture full frames at 1:1 CSS scale, so every
   coordinate is in one unit. This reverses an earlier Retina choice, so it needs
   an A/B first.
-- [ ] **3.2 SVG surfaces.** Treat any large visible SVG as a surface. Today it
-  still needs `role="img"` (`surfaceOf` in [content.js](content.js)).
 - [ ] **3.3 Fewer rounds on "Wire the flowchart".** Let `batch` take coordinate
   drags from one validated `view_id`, or re-enable `drag_paths` (it is still in
   `DISABLED_TOOLS` in [tools.js](tools.js)). Target: about 13 rounds down to 3–4.
   Gate on 115/115 across 3–5 runs.
 - [ ] **3.6 Duplicate labels.** A/B requiring `near` or `nth` when a risky
   control's label matches more than one element.
-- [ ] **3.8 Virtualized scroll centering.** `scrollFind` ([content.js](content.js))
-  still uses `best.scrollIntoView({ block: 'center', ... })`, which can move
-  the outer page and unmount a virtualized row.
-- [ ] **Phase 4, Docs verification.** `gdocs_image` prints the Width box value
-  and `gdocs_mode` prints the toolbar mode without comparing them against the
-  request ([sites/gdocs.js](sites/gdocs.js)). Also `exportDoc` itself and
-  `gdocs_table`'s `exported()` do not wait on `saved()` while the document is
-  still saving (most other callers call `saved()` first).
 - [ ] **Phase 5, CDP timeout live check.** `cdpCall` is now bounded at 10s
   (`CDP_TIMEOUT_MS` in [tools.js](tools.js), unit-tested in 1.34.11); still
   needs a live single-tab background test.
-- [ ] **Canva per-operation read cache (`HANDOFF.md`, milestone 7).** `design()`
-  in [sites/canva.js](sites/canva.js) still queries the page on every call
-  instead of caching within one operation and invalidating after every mutation.
 
 ## Speed and cost (`IMPROVEMENT-PLAN-2.md`)
 
@@ -124,9 +108,6 @@ Sizes: S is hours, M is a day or two, L is a week or more.
   (L each)
 - [ ] **F3 Scanned PDFs (partly done).** There is no OCR. A scanned PDF reports
   that it has no text and asks the user to paste it. (M)
-- [ ] **F4 Stale-view refusals (partly done).** A coordinate click refused only
-  because the layout changed now goes ahead when the area around the target is
-  unchanged. Click bursts and drags still refuse. (S–M)
 - [ ] **G3 Right-to-left layouts (partly done).** Panel sizes are all in `px`
   and right-to-left layouts are not handled. Live announcements, focus trapping,
   contrast and `dir="auto"` are done.

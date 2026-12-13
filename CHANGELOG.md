@@ -2,6 +2,20 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.12 (2026-12-13)
+
+More engine correctness and speed items from `TODO.md` (2.9, 3.2, 3.8, Phase 4 Docs, Canva read cache, F4). No live model runs were made.
+
+### Agent behaviour
+- **`scroll(find)` through snapshot deltas & container-only centering (`content.js`, `tools.js`):** `scrollFind` now returns its viewport snapshot separately to `tools.js` so "On screen now" goes through `deltaSnapshot` (`scroll:viewport`), avoiding repeated unchanged lines on follow-up scroll finds; when centering a match inside an inner scroll container, adjusts only that container's `scrollTop`/`scrollLeft` instead of calling `scrollIntoView` (which could shift the outer page and unmount virtualized rows).
+- **Large visible SVGs as surfaces (`content.js`):** `isSvgSurface` now recognizes any large (`>= 100×100`), visible, non-`aria-hidden` `<svg>` in `surfaceOf`, `snapshot`, `surfaceTarget`, and `dragEnds`, without requiring `role="img"`.
+- **Google Docs verification (`sites/gdocs.js`):** `gdocs_image` now compares the Width box readback against the requested width (throwing if off by more than `max(0.05in, 3%)`); `gdocs_mode` compares the toolbar mode against the requested mode, retrying once before throwing on mismatch; `exportDoc` tracks monotonic edit/saved versions (`editVer`/`savedVer`) and automatically waits on `saved()` when an edit occurred before exporting.
+- **Canva per-operation read cache (`sites/canva.js`):** `design()` now caches `pageDesign` within a single `canva.exec` call, invalidates on every click/key/input/mutating tool call, and clears in `finally` so stale state never crosses model turns.
+- **Stale-view tolerance for click bursts & coordinate drags (`tools.js`):** extended `keepStaleView` (`staleButUnchanged`) from single coordinate clicks to coordinate click bursts (`clickBurst`), coordinate drags (`prepareDrag`), and drag path bursts (`dragPathBurst`), checking the pixels around every target/endpoint before proceeding.
+
+### Fixed
+- **Tests (`test/engine-hardening.test.mjs`, `test/canva-pack.test.mjs`, `test/gdocs-gaps.test.mjs`):** added unit coverage for `scroll(find)` snapshot deltas, F4 stale-view bursts/drags, Canva per-operation read caching, `gdocs_mode` verification, `gdocs_image` width readback verification, and `exportDoc` waiting while saving.
+
 ## 1.34.11 (2026-12-13)
 
 Engine reliability, round-trip, and log-analyzer work from `TODO.md`. No live model runs were made.

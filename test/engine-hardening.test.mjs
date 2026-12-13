@@ -477,3 +477,112 @@ test('analyze-log: pairs by call_id across resumed partial streams, honors img_f
   assert.equal(chat.cachedTokens, 2200);
   assert.equal(chat.round1.rereads, 2);
 });
+
+test('scroll(find): routes "On screen now" snapshots through snapshot deltas', async () => {
+  const oldChrome = globalThis.chrome;
+  const rows = Array.from({ length: 16 }, (_, i) => `[e${i + 1}] button "Row ${i + 1}"`).join('\n');
+  let call = 0;
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 49, windowId: 1, active: true, title: 'List', url: 'https://list.test/' }) },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method] = args || [];
+        if (method === 'scroll') {
+          call++;
+          const extra = call === 1 ? '[e99] button "Item A"' : '[e100] button "Item B"';
+          return [{ result: { v: {
+            text: `Found "Item" in the page at scroll ${call * 100}/1000`,
+            snapshot: `List — https://list.test/\nviewport 800×600\n\n${rows}\n${extra}`,
+            moved: true,
+            surface: false,
+            settleMs: 12,
+          } } }];
+        }
+        return [{ result: { v: '' } }];
+      },
+    },
+  };
+  agent.tabId = 49; agent.trusted = false; agent.overlay = false;
+  resetSnapshots();
+  resetCallGuard();
+  try {
+    const first = await exec('scroll', { find: 'Item A' }, { view: { ordinal: 1, floor: 0 } });
+    assert.match(first.text, /On screen now:\n\[view #1\]\n\n\[e1\] button "Row 1"/);
+    assert.match(first.text, /\[e99\] button "Item A"/);
+    resetCallGuard();
+    const second = await exec('scroll', { find: 'Item B' }, { view: { ordinal: 2, floor: 0 } });
+    assert.match(second.text, /On screen now:/);
+    assert.match(second.text, /\[e100\] button "Item B"/);
+    assert.match(second.text, /16 lines unchanged/, 'second scroll(find) emits a snapshot delta instead of repeating all unchanged lines');
+    assert.doesNotMatch(second.text, /\[e1\] button "Row 1"/);
+  } finally {
+    globalThis.chrome = oldChrome;
+    agent.tabId = null;
+  }
+});
+
+test('F4 stale-view: click bursts and coordinate drags proceed when only layout changed and target pixels are unchanged, and refuse when pixels changed', async () => {
+  const oldChrome = globalThis.chrome;
+  let pixelVal = 120;
+  const stub = makeBitmapCanvasStub({ pixelFill: () => pixelVal });
+  const vp = { w: 800, h: 600, dpr: 1 };
+  let layout = 'l1';
+  const clicksSent = [];
+  const dragsSent = [];
+  globalThis.chrome = {
+    tabs: {
+      get: async () => ({ id: 50, windowId: 1, active: true, title: 'Board', url: 'https://board.test/' }),
+      captureVisibleTab: async () => 'data:image/jpeg;base64,AA==',
+    },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method, values] = args || [];
+        if (method === 'capturePrep') return [{ result: { v: { vp, scroll: { x: 0, y: 0 }, url: 'https://board.test/', documentId: 'd1', layout, legend: '' } } }];
+        if (method === 'viewMeta') return [{ result: { v: { viewport: vp, scroll: { x: 0, y: 0 }, url: 'https://board.test/', documentId: 'd1', layout } } }];
+        if (method === 'viewport') return [{ result: { v: vp } }];
+        if (method === 'burstPoints') return [{ result: { v: values[0].points } }];
+        if (method === 'clickBurst') { clicksSent.push(...values[0].points); return [{ result: { v: { settleMs: 10 } } }]; }
+        if (method === 'drag') { dragsSent.push(values[0]); return [{ result: { v: { text: 'Dragged', surface: true, settleMs: 10 } } }]; }
+        if (method === 'paintSettle') return [{ result: { v: 10 } }];
+        return [{ result: { v: true } }];
+      },
+    },
+  };
+  agent.tabId = 50; agent.trusted = false; agent.overlay = false;
+  try {
+    const base = await captureView(50, { detail: 'normal' });
+    // Layout shifts, pixels stay identical (120) -> burst and drag both proceed!
+    layout = 'l2';
+    resetCallGuard();
+    const burstOk = await exec('click', { points: [{ x: 100, y: 100 }, { x: 200, y: 200 }], view_id: base.view_id, space: 'css', view: 'none' });
+    assert.match(burstOk.text, /out of date only in page layout/);
+    assert.equal(clicksSent.length, 2);
+
+    resetCallGuard();
+    const dragOk = await exec('drag', { x: 100, y: 100, to_x: 300, to_y: 250, view_id: base.view_id, space: 'css', view: 'none' });
+    assert.match(dragOk.text, /out of date only in page layout/);
+    assert.equal(dragsSent.length, 1);
+
+    // Pixels actually changed (120 -> 220) -> both burst and drag must refuse with STALE_VIEW and send ZERO input!
+    pixelVal = 220;
+    clicksSent.length = 0;
+    dragsSent.length = 0;
+    resetCallGuard();
+    await assert.rejects(
+      () => exec('click', { points: [{ x: 100, y: 100 }, { x: 200, y: 200 }], view_id: base.view_id, space: 'css' }),
+      /STALE_VIEW/,
+    );
+    assert.equal(clicksSent.length, 0);
+
+    resetCallGuard();
+    await assert.rejects(
+      () => exec('drag', { x: 100, y: 100, to_x: 300, to_y: 250, view_id: base.view_id, space: 'css' }),
+      /STALE_VIEW/,
+    );
+    assert.equal(dragsSent.length, 0);
+  } finally {
+    stub.restore();
+    globalThis.chrome = oldChrome;
+    agent.tabId = null;
+  }
+});

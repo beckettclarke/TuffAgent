@@ -1190,12 +1190,10 @@
             const nm = nameOf(el, 'canvas');
             s = `[${refOf(el, 'canvas', nm)}] canvas${nm ? ` "${nm}"` : ''} (${Math.round(r.w)}×${Math.round(r.h)})`;
           }
-        } else if ((t === 'svg' || t === 'SVG') && role === 'img' && visible(el)) {
+        } else if ((t === 'svg' || t === 'SVG') && isSvgSurface(el)) {
           const r = rectOf(el);
-          if (r.w >= 100 && r.h >= 100) {
-            const nm = nameOf(el, 'img');
-            s = `[${refOf(el, 'svg', nm)}] svg${nm ? ` "${nm}"` : ''} (${Math.round(r.w)}×${Math.round(r.h)})`;
-          }
+          const nm = nameOf(el, role || 'img');
+          s = `[${refOf(el, 'svg', nm)}] svg${nm ? ` "${nm}"` : ''} (${Math.round(r.w)}×${Math.round(r.h)})`;
         } else if (el.namespaceURI === 'http://www.w3.org/2000/svg' && t !== 'svg' && t !== 'SVG' && visible(el)) {
           const nm = nameOf(el, role);
           if (nm) s = line(el, role || tag(el), nm);
@@ -2371,13 +2369,15 @@
     return `${MISSED}${describe(ctl)}${layer && layer !== ctl && !within(layer, st.el) ? `, part of ${describe(layer)},` : ''} instead: it came between the aim and the press, and it took the click.`;
   }
 
+  function isSvgSurface(el) {
+    if (tag(el) !== 'svg' || el.getAttribute('aria-hidden') === 'true' || !visible(el)) return false;
+    const r = el.getBoundingClientRect();
+    return r.width >= 100 && r.height >= 100;
+  }
   function surfaceOf(el) {
     for (let e = el, k = 0; e && e.nodeType === 1 && k < 12; e = e.parentElement || e.parentNode?.host, k++) {
       if (e.tagName === 'CANVAS' || e.getAttribute('role') === 'application' || e.hasAttribute('data-tuff-canvas')) return e;
-      if (tag(e) === 'svg' && e.getAttribute('role') === 'img') {
-        const r = e.getBoundingClientRect();
-        if (r.width >= 100 && r.height >= 100) return e;
-      }
+      if (isSvgSurface(e)) return e;
     }
     return null;
   }
@@ -2436,16 +2436,16 @@
     let el = t.x != null ? hitDeep(+t.x, +t.y).el : resolve(t);
     let surface = el && surfaceOf(el);
     if (!surface && !['ref', 'target', 'selector'].some((k) => t[k] != null)) {
-      const all = [...document.querySelectorAll('canvas,svg[role="img"]')].filter((e) => visible(e) && viewRect(e));
+      const all = [...document.querySelectorAll('canvas,svg')].filter((e) => visible(e) && viewRect(e) && (tag(e) !== 'svg' || isSvgSurface(e)));
       all.sort((a, b) => { const x = rectOf(a), y = rectOf(b); return y.w * y.h - x.w * x.h; });
       surface = all[0] || null;
     }
     if (surface && !['canvas', 'svg'].includes(tag(surface))) {
-      const nested = [...surface.querySelectorAll('canvas,svg[role="img"]')].filter((e) => visible(e) && viewRect(e));
+      const nested = [...surface.querySelectorAll('canvas,svg')].filter((e) => visible(e) && viewRect(e) && (tag(e) !== 'svg' || isSvgSurface(e)));
       nested.sort((a, b) => { const x = rectOf(a), y = rectOf(b); return y.w * y.h - x.w * x.h; });
       surface = nested[0] || surface;
     }
-    if (!surface || !viewRect(surface)) throw new Error('No visible canvas or labelled SVG surface. Aim with its ref, selector, or an x/y point on it.');
+    if (!surface || !viewRect(surface)) throw new Error('No visible canvas or SVG surface. Aim with its ref, selector, or an x/y point on it.');
     return surface;
   }
   function surfaceInfo(surface) {
@@ -3129,7 +3129,7 @@
 
   function dragEnds(t = {}) {
     if (!t.ref && !t.target && !t.selector && (t.x == null || t.y == null)) {
-      const surfaces = [...document.querySelectorAll('canvas,svg[role="img"]')].filter((e) => visible(e) && viewRect(e));
+      const surfaces = [...document.querySelectorAll('canvas,svg')].filter((e) => visible(e) && viewRect(e) && (tag(e) !== 'svg' || isSvgSurface(e)));
       surfaces.sort((a, b) => { const ra = rectOf(a), rb = rectOf(b); return rb.w * rb.h - ra.w * ra.h; });
       const s = surfaces[0];
       const sr = s && viewRect(s);
@@ -4217,15 +4217,34 @@
       best = n; bestLen = txt.length;
     }
     if (best) {
-      best.scrollIntoView({ block: 'center', inline: across ? 'center' : 'nearest', behavior: 'instant' });
+      if (page) {
+        best.scrollIntoView({ block: 'center', inline: across ? 'center' : 'nearest', behavior: 'instant' });
+      } else {
+        // Adjust only the inner scroller: scrollIntoView can also move the outer
+        // page and unmount a virtualized row.
+        const cr = hit.getBoundingClientRect();
+        const br = best.getBoundingClientRect();
+        const maxTop = Math.max(0, hit.scrollHeight - hit.clientHeight);
+        const nextTop = hit.scrollTop + (br.top - cr.top) - (hit.clientHeight - br.height) / 2;
+        hit.scrollTop = Math.max(0, Math.min(maxTop, Math.round(nextTop)));
+        if (across) {
+          const maxLeft = Math.max(0, hit.scrollWidth - hit.clientWidth);
+          const nextLeft = hit.scrollLeft + (br.left - cr.left) - (hit.clientWidth - br.width) / 2;
+          hit.scrollLeft = Math.max(0, Math.min(maxLeft, Math.round(nextLeft)));
+        }
+        hit.dispatchEvent(new Event('scroll', { bubbles: false }));
+      }
       await tickFrame();
       await new Promise((r) => setTimeout(r, 0));
     }
     const max = Math.max(0, hit.scrollHeight - hit.clientHeight);
     const view = await snapshot({ mode: 'all', viewportOnly: true, maxChars: 5000 });
     const side = across ? `, ${Math.round(hit.scrollLeft)}/${Math.round(Math.max(0, hit.scrollWidth - hit.clientWidth))} across` : '';
-    const text = `Found "${t.find}" in ${whereOf(hit)} at scroll ${Math.round(hit.scrollTop)}/${Math.round(max)}${side}\n\nOn screen now:\n${view.split('\n').slice(2).join('\n').trim()}`;
-    return t.wheelProbe ? { text, moved: true, surface: false, settleMs: Math.round(performance.now() - q0) } : text;
+    const head = `Found "${t.find}" in ${whereOf(hit)} at scroll ${Math.round(hit.scrollTop)}/${Math.round(max)}${side}`;
+    if (t.wheelProbe) {
+      return { text: head, snapshot: view, moved: true, surface: false, settleMs: Math.round(performance.now() - q0) };
+    }
+    return `${head}\n\nOn screen now:\n${view.split('\n').slice(2).join('\n').trim()}`;
   }
 
   async function scroll(t = {}) {

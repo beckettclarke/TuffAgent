@@ -215,11 +215,20 @@ function pageDesign() {
 }
 
 // ── Panel-side helpers ──
+// Per-operation cache for design() reads: invalidated on every mutation and
+// cleared when exec() returns, so stale design state never crosses model calls.
+let opDesignCache = null;
+function invalidateDesign() { if (opDesignCache) opDesignCache.clear(); }
+
 async function until(api, id, func, want, ms = 1500, args = []) {
+  if (func === pageDesign) invalidateDesign();
   const end = performance.now() + ms;
   for (;;) {
     const v = await api.page(id, func, args);
-    if (want(v)) return v;
+    if (want(v)) {
+      if (func === pageDesign && opDesignCache && v && !v.err) opDesignCache.set(id, v);
+      return v;
+    }
     if (performance.now() > end) return null;
     await sleep(60);
   }
@@ -272,9 +281,11 @@ async function setField(api, id, q, value, { enter = true, what = said(q), check
   }
 }
 
-async function design(api, id) {
+async function design(api, id, { fresh = false } = {}) {
+  if (!fresh && opDesignCache?.has(id)) return opDesignCache.get(id);
   const d = await api.page(id, pageDesign);
   if (!d || d.err) throw new Error(d?.err || 'Could not read the design.');
+  if (opDesignCache) opDesignCache.set(id, d);
   return d;
 }
 const num = (v) => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
@@ -768,9 +779,10 @@ export default {
     if (api.sleep) sleep = api.sleep;
     const prev = api.agent.trusted;
     api.agent.trusted = true;
+    opDesignCache = new Map();
     let edited = false;
     const reads = name === 'canva_read' || name === 'canva_select' || name === 'canva_download';
-    const mark = () => { if (!reads) edited = true; };
+    const mark = () => { invalidateDesign(); if (!reads) edited = true; };
     const EDIT_KEYS = /(?:^|\s)(?:Enter|Backspace|Delete|Tab)(?:\*\d+)?(?:\s|$)|(?:Meta|Control)\+(?:Shift\+|Alt\+)?[a-z\d]\b|Arrow\w+/i;
     const tracked = {
       ...api,
@@ -778,8 +790,9 @@ export default {
       exec: (n, ...x) => { if (!/^(read_page|get_text|find|screenshot|navigate|wait)$/.test(n)) mark(); return api.exec(n, ...x); },
       paste: (...x) => { mark(); return api.paste(...x); },
       click: (...x) => { mark(); return api.click(...x); },
+      mouseEv: (...x) => { if (x[1] !== 'mouseMoved') invalidateDesign(); return api.mouseEv?.(...x); },
       insertText: (...x) => { mark(); return api.insertText(...x); },
-      keys: (...x) => { if (EDIT_KEYS.test(String(x[1]))) mark(); return api.keys(...x); },
+      keys: (...x) => { invalidateDesign(); if (EDIT_KEYS.test(String(x[1]))) mark(); return api.keys(...x); },
     };
     try { return await run(name, a, tracked); }
     catch (e) {
@@ -787,6 +800,6 @@ export default {
         e.message += edited ? ' The design may be partly edited: canva_read it, then fix forward rather than redoing everything.' : ' Nothing was changed in the design.';
       }
       throw e;
-    } finally { api.agent.trusted = prev; }
+    } finally { opDesignCache = null; api.agent.trusted = prev; }
   },
 };
