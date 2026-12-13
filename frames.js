@@ -343,6 +343,23 @@ export function createFrames({ cs, sleep, move, onFrame }) {
     if (to !== from) throw new Error('A drag has to start and end in the same document: one end is in an embedded frame and the other is not. Nothing was done.');
     return from;
   }
+  // A list of refs (reorder.order), checked to be in one document.
+  function placeList(tabId, refs = []) {
+    if (!Array.isArray(refs) || !refs.length) return tabId;
+    let target = null, sawTop = false;
+    for (const raw of refs) {
+      const pre = refPrefix(raw);
+      if (pre) {
+        const f = handle(tabId, pre, String(raw).trim());
+        if (sawTop || (target && target !== f)) throw new Error('All items to reorder must be in the same document: some refs are in an embedded frame and others are not. Nothing was done.');
+        target = f;
+      } else {
+        if (target) throw new Error('All items to reorder must be in the same document: some refs are in an embedded frame and others are not. Nothing was done.');
+        sawTop = true;
+      }
+    }
+    return target || tabId;
+  }
   // The frame holding keyboard focus, when focus is inside one (keys with no ref).
   async function focused(tabId) {
     const reg = tabs.get(tabId);
@@ -494,7 +511,7 @@ export function createFrames({ cs, sleep, move, onFrame }) {
   }
 
   return {
-    expand, scan, label, place, placeBoth, focused, toTop, lands, rectToTop, dragToTop, watch, aroundReport, navigated, refsGone, gone, lost, handle,
+    expand, scan, label, place, placeBoth, placeList, focused, toTop, lands, rectToTop, dragToTop, watch, aroundReport, navigated, refsGone, gone, lost, handle,
     live: liveList,
     any: (tabId) => !!tabs.get(tabId)?.live.size,
     dropAround: (tabId) => { around.delete(tabId); },

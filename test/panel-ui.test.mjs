@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { md, mdBlocks } from '../md.js';
+import { slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary, MAX_SAVED_THUMBS } from '../chats.js';
 import { sortModels } from '../modelsort.js';
 import { endpointReport, probeEndpoint, toolSupport } from '../endpoint.js';
 
@@ -38,6 +39,36 @@ test('md: code blocks carry a language label and a copy button, escaped', () => 
   assert.match(h, /<pre><code data-lang="js">if \(a &lt; b\) x = &quot;y&quot;;<\/code><\/pre><\/div>$/);
   assert.match(md('```\nplain\n```'), /<span class="code-lang"><\/span>.*<pre><code>plain<\/code><\/pre>/);
   assert.ok(!md('```<img onerror=x>\nz\n```').includes('<img'));
+});
+
+test('md: safe images render with lazy loading and no-referrer; unsafe URLs stay escaped', () => {
+  const h = md('Chart: ![Sales](https://example.com/chart.png) done');
+  assert.equal(h, '<p>Chart: <img class="md-img" src="https://example.com/chart.png" alt="Sales" loading="lazy" referrerpolicy="no-referrer"> done</p>');
+  const dataImg = md('![dot](data:image/png;base64,iVBORw0KGgo=)');
+  assert.match(dataImg, /<img class="md-img" src="data:image\/png;base64,iVBORw0KGgo=" alt="dot"/);
+  // Reject javascript:, svg data URIs, and HTML injection in alt/URL.
+  assert.ok(!md('![x](javascript:alert(1))').includes('<img'));
+  assert.ok(!md('![x](data:image/svg+xml;base64,PHN2Zz4=)').includes('<img'));
+  const xss = md('![" onerror="alert(1)](https://example.com/a.png)');
+  assert.match(xss, /alt="&quot; onerror=&quot;alert\(1\)"/);
+});
+
+test('md: inline and display math render cleanly without breaking currency or code', () => {
+  const quad = md('$$\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n$$');
+  assert.match(quad, /^<div class="math-block"/);
+  assert.match(quad, /<span class="m-frac"><span class="m-num">−b ± <span class="m-sqrt"><span class="m-rad-sign">√<\/span><span class="m-rad">b<sup>2<\/sup> − 4ac<\/span><\/span><\/span><span class="m-den">2a<\/span><\/span>/);
+  assert.match(md('$$E = mc^2$$'), /^<div class="math-block"[^>]*>E = mc<sup>2<\/sup><\/div>$/);
+  assert.match(md('\\[\\sum_{i=1}^{n} \\alpha_i \\le \\infty\\]'), /∑<sub>i=1<\/sub><sup>n<\/sup> α<sub>i<\/sub> ≤ ∞/);
+  // Inline $...$ and \(...\) protect underscores from emphasis.
+  const inl = md('Compute $a_i + b_j$ and \\(\\sqrt[3]{x}\\)');
+  assert.match(inl, /<span class="math"[^>]*>a<sub>i<\/sub> \+ b<sub>j<\/sub><\/span>/);
+  assert.doesNotMatch(inl, /<em>/);
+  assert.match(inl, /<sup class="m-root">3<\/sup><span class="m-rad-sign">√<\/span><span class="m-rad">x<\/span>/);
+  // Currency amounts stay plain text, never math.
+  assert.equal(md('Costs $5 to $10, or $10-$20 ($3.50 each).'), '<p>Costs $5 to $10, or $10-$20 ($3.50 each).</p>');
+  assert.equal(md('Code `$x^2$` stays code.'), '<p>Code <code>$x^2$</code> stays code.</p>');
+  // HTML inside math is always escaped.
+  assert.ok(!md('$<script>x</script>$').includes('<script>'));
 });
 
 test('icons: every name the panel uses draws a bundled symbol', () => {
@@ -111,4 +142,45 @@ test('endpoint: probe explains failures, with the Ollama note where it fits', as
   assert.equal(asked, 'http://localhost:1234/v1/models');
   assert.equal(headers.Authorization, 'Bearer k');
   assert.equal(ok.models, 1);
+});
+
+test('chats: slimMessagesForStorage strips full screenshots while keeping capped recent step thumbnails', () => {
+  const thumb = (i) => `data:image/jpeg;base64,thumb${i}`;
+  const msgs = [
+    { role: 'user', content: 'Inspect page' },
+    { role: 'user', _img: true, content: [{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,HUGE' } }] },
+    { role: 'user', _img: true, _userImg: true, content: [{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,USER' } }] },
+    ...Array.from({ length: 5 }, (_, i) => ({ role: 'tool', tool_call_id: `t${i}`, content: 'ok', _thumb: thumb(i) })),
+  ];
+  const slim = slimMessagesForStorage(msgs, { maxThumbs: 3 });
+  assert.equal(slim[1].content, '[screenshot]', 'model screenshot turn is stripped');
+  assert.ok(Array.isArray(slim[2].content), 'user-attached image turn is preserved');
+  const kept = slim.filter((m) => m.role === 'tool').map((m) => m._thumb || null);
+  assert.deepEqual(kept, [null, null, thumb(2), thumb(3), thumb(4)]);
+  assert.equal(MAX_SAVED_THUMBS, 24);
+  // Original array and objects are not mutated.
+  assert.equal(msgs[3]._thumb, thumb(0));
+});
+
+test('chats: virtualized replay slices and windowing bound upfront DOM work for long chats', () => {
+  const msgs = [];
+  for (let u = 0; u < 20; u++) {
+    msgs.push({ role: 'user', content: `Prompt ${u}` });
+    msgs.push({ role: 'assistant', content: '', tool_calls: Array.from({ length: 4 }, (_, k) => ({ id: `${u}-${k}`, function: { name: 'click', arguments: '{}' } })) });
+    for (let k = 0; k < 4; k++) msgs.push({ role: 'tool', tool_call_id: `${u}-${k}`, content: 'done' });
+    msgs.push({ role: 'assistant', content: `Answer ${u}` });
+  }
+  const slices = replaySlices(msgs);
+  assert.equal(slices.length, 40, '20 user slices + 20 turn slices');
+  const start = replayWindowStart(slices, slices.length);
+  assert.ok(start > 0 && start < slices.length, `long chat starts windowed at ${start} of ${slices.length}`);
+  const summary = hiddenReplaySummary(slices, start);
+  assert.match(summary, /\d+ earlier messages? · \d+ steps?/);
+  // Stepping backward reaches 0 cleanly.
+  let cur = start, hops = 0;
+  while (cur > 0 && hops < 20) { const next = replayWindowStart(slices, cur); assert.ok(next < cur); cur = next; hops++; }
+  assert.equal(cur, 0);
+  // Short chats render completely upfront without a sentinel.
+  const short = replaySlices([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }]);
+  assert.equal(replayWindowStart(short, short.length), 0);
 });

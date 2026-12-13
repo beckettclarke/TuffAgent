@@ -84,6 +84,22 @@ export function makeDoc({ url, title, lines = [], kids = [], size = [400, 300], 
     },
     expectText: () => doc.text,
     waitFor: ({ text: t } = {}) => (doc.text.includes(t) ? `Found "${t}"` : `Timed out waiting for "${t}"`),
+    findFileInput: (t = {}) => { const r = aim(t); const l = lineOf(r); doc.uploadTarget = r; return { token: `tok-${r}`, label: l[1] }; },
+    assignFileInputSynthetic: ({ token, name, content } = {}) => { doc.uploaded = { token, name, content }; return { files: [{ name, size: String(content || '').length }], replaced: false }; },
+    verifyFileInput: ({ token } = {}) => { doc.verifiedUpload = token; return { files: [{ name: 'disk.txt', size: 12 }], replaced: false }; },
+    reorderPlan: ({ order = [] } = {}) => {
+      for (const r of order) aim({ ref: r });
+      doc.reordered = [...order];
+      return { operations: [{ ref: order[0], to_ref: order[1], to_position: 'top' }], before: `\n${order.join(' | ')}`, first_ref: order[0], parent_ref: order[0] };
+    },
+    reorderStatus: () => `\n${(doc.reordered || []).join(' | ')}`,
+    dragPoints: (t = {}) => {
+      const r1 = aim({ ref: t.ref, target: t.target }), r2 = aim({ ref: t.to_ref, target: t.to_target });
+      const l1 = lineOf(r1), l2 = lineOf(r2);
+      return { x1: l1[2]?.[0] ?? 10, y1: l1[2]?.[1] ?? 10, x2: l2[2]?.[0] ?? 20, y2: l2[2]?.[1] ?? 20, desc: `[${r1}] to [${r2}]`, surface: false, drawing: false };
+    },
+    dragDone: () => '',
+    drag: (t = {}) => ({ text: `Dragged ${t.ref} to ${t.to_ref}`, surface: false, settleMs: 1 }),
     guard: () => {}, unguard: () => {}, overlay: () => true, cursorTo: () => 0,
   };
   return doc;

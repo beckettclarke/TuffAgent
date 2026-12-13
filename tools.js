@@ -921,29 +921,52 @@ const openSince = (tabId, since) => { for (const r of inflight.get(tabId)?.value
 async function waitStable(id, a = {}) {
   const cap = Math.max(STABLE.quiet, Math.min(+a.timeout_ms || STABLE.timeout, WAIT_MAX));
   const t0 = performance.now();
-  let r, silent = 0, why = '', moved = false;
+  let ok = true, silent = 0, why = '', moved = false;
   for (;;) {
     const left = cap - (performance.now() - t0);
-    r = await cs(id, 'waitFor', { stable: true, quiet: STABLE.quiet, timeout: Math.round(Math.max(STABLE.quiet, left)) });
-    if (!r) throw new Error('Page is navigating; nothing was read. Wait again, or read the page.');
-    moved ||= r.moved;
-    if (!r.ok) break;
-    silent = r.moved ? r.quietMs : silent + r.ms;
-    // The page keeps its own clock: the last action's time, as this side counts it.
-    const acted = performance.now() - (Date.now() - r.actedAt);
-    why = r.busy || (openSince(id, acted - 100) ? 'a request started since your last action is still open' : '');
+    const opts = { stable: true, quiet: STABLE.quiet, timeout: Math.round(Math.max(STABLE.quiet, left)) };
+    const frames = FR.live(id);
+    const [topR, ...frameRs] = await Promise.all([
+      cs(id, 'waitFor', opts),
+      ...frames.map((f) => cs(f, 'waitFor', opts).catch(() => null)),
+    ]);
+    if (!topR) throw new Error('Page is navigating; nothing was read. Wait again, or read the page.');
+    const liveFrames = frames.map((f, i) => [f, frameRs[i]]).filter(([, fr]) => fr && typeof fr === 'object');
+    const anyMoved = !!topR.moved || liveFrames.some(([, fr]) => fr.moved);
+    moved ||= anyMoved;
+    ok = !!topR.ok && liveFrames.every(([, fr]) => fr.ok);
+    if (!ok) break;
+    if (anyMoved) {
+      const movedQuiets = [topR.moved ? topR.quietMs : Infinity, ...liveFrames.map(([, fr]) => (fr.moved ? fr.quietMs : Infinity))];
+      silent = Math.min(...movedQuiets);
+    } else {
+      silent += Math.max(topR.ms || 0, ...liveFrames.map(([, fr]) => fr.ms || 0));
+    }
+    // The page (or an embedded frame) keeps its own clock: the latest action's time, as this side counts it.
+    const actedAt = Math.max(topR.actedAt || 0, ...liveFrames.map(([, fr]) => fr.actedAt || 0));
+    const acted = performance.now() - (Date.now() - actedAt);
+    const frameBusy = liveFrames.find(([, fr]) => fr.busy);
+    why = topR.busy || (frameBusy ? `frame ${frameBusy[0].prefix}: ${frameBusy[1].busy}` : '') || (openSince(id, acted - 100) ? 'a request started since your last action is still open' : '');
     if (!why || silent >= STABLE.stall || cap - (performance.now() - t0) < STABLE.quiet) break;
   }
   const took = ((performance.now() - t0) / 1000).toFixed(1);
-  const news = await cs(id, 'arrived').catch(() => null);
-  const head = !r.ok ? `Timed out after ${took} s: text was still arriving.`
+  const [news, ...frameNews] = await Promise.all([
+    cs(id, 'arrived').catch(() => null),
+    ...FR.live(id).map(async (f) => ({ f, news: await cs(f, 'arrived').catch(() => null) })),
+  ]);
+  const frameHits = frameNews.filter((x) => (x.news?.blocks ?? 0) > 0);
+  const blocks = (news?.blocks ?? 0) + frameHits.reduce((n, x) => n + (x.news?.blocks || 0), 0);
+  const body = frameHits.length
+    ? [(news?.blocks ?? 0) > 0 ? news.text : '', ...frameHits.map(({ f, news: fn }) => `In frame ${f.prefix}:\n${fn.text}`)].filter(Boolean).join('\n\n')
+    : (news?.text || 'What arrived could not be read: use get_text.');
+  const head = !ok ? `Timed out after ${took} s: text was still arriving.`
     : why ? `No new text for ${Math.round(silent / 1000)} s, but the page still looks busy (${why}), so it may not be finished.`
       : moved ? `Text stopped arriving (waited ${took} s).`
         : `No text was arriving (watched for ${took} s).`;
   return {
-    text: `${head}\n${news?.text || 'What arrived could not be read: use get_text.'}`,
-    label: !r.ok ? 'Timed out: text still arriving' : why ? 'Text paused, page still busy' : 'Text stopped arriving',
-    metrics: { wait_ms: Math.round(performance.now() - t0), wait_blocks: news?.blocks ?? 0, ...(why ? { wait_busy: why } : {}), ...(!r.ok ? { wait_timeout: true } : {}) },
+    text: `${head}\n${body}`,
+    label: !ok ? 'Timed out: text still arriving' : why ? 'Text paused, page still busy' : 'Text stopped arriving',
+    metrics: { wait_ms: Math.round(performance.now() - t0), wait_blocks: blocks, ...(why ? { wait_busy: why } : {}), ...(!ok ? { wait_timeout: true } : {}) },
   };
 }
 
@@ -3600,19 +3623,20 @@ async function run(name, a, hooks = {}) {
 
     case 'reorder': {
       const id = await resolveTab(a);
+      const at = FR.placeList(id, a.order);
       if (agent.trusted) await ready(id);
-      const plan = await cs(id, 'reorderPlan', { order: a.order });
+      const plan = await cs(at, 'reorderPlan', { order: a.order });
       if (!plan) throw new Error('Page is navigating; no reorder input was sent.');
       if (!plan.operations.length) return { text: `List already matches the requested order.${plan.before}`, label: 'List order already correct' };
       let done = 0;
       for (const op of plan.operations) {
         try { await run('drag', { ...op, view: 'none', _reorder: true }); done++; }
         catch (e) {
-          const current = await cs(id, 'reorderStatus', plan.first_ref).catch(() => '');
+          const current = await cs(at, 'reorderStatus', plan.first_ref).catch(() => '');
           throw new Error(`Reorder stopped after ${done} of ${plan.operations.length} planned drags; completed work was not repeated. ${e.message}${current}`);
         }
       }
-      const current = await cs(id, 'reorderStatus', plan.first_ref);
+      const current = await cs(at, 'reorderStatus', plan.first_ref);
       return { text: `Reordered list with ${done} sequential drag${done === 1 ? '' : 's'}; verify this measured final order:${current}`, label: `Reordered ${a.order.length} items` };
     }
 
@@ -3894,6 +3918,7 @@ async function run(name, a, hooks = {}) {
 
     case 'upload': {
       const id = await resolveTab(a);
+      const at = await FR.place(id, a);
       // A file the agent made, or one the user attached, goes in as its contents
       // (no disk path, so Firefox takes it too).
       let synth = a.content != null ? { name: String(a.filename || 'upload.txt').trim() || 'upload.txt', content: String(a.content), mimeType: a.mime_type || 'text/plain' } : null;
@@ -3935,9 +3960,9 @@ async function run(name, a, hooks = {}) {
       if (!filePath && !hasSynthetic) {
         throw new Error('upload needs download_id (from download/downloads), output_file, user_file, or content + filename for synthetic text upload (or a local path, which the user must approve).');
       }
-      const targetInfo = await cs(id, 'findFileInput', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, index: a.index });
+      const targetInfo = await cs(at, 'findFileInput', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, index: a.index });
       if (!targetInfo) throw new Error('Page is navigating; no file was uploaded.');
-      const release = () => cs(id, 'verifyFileInput', { token: targetInfo.token }).catch(() => {});
+      const release = () => cs(at, 'verifyFileInput', { token: targetInfo.token }).catch(() => {});
       if (!hasSynthetic && CAN_DEBUG && askPath) {
         if (!agent.approve) { await release(); throw new Error(`Uploading a file from a disk path needs the user's approval, and there is no one to ask. Nothing was uploaded: use download_id, output_file, user_file or content.`); }
         try { await askUser(id, `Upload the file ${clip(filePath, 90)}`, `The user denied uploading ${clip(filePath, 90)}, so nothing was uploaded.`); }
@@ -3953,9 +3978,10 @@ async function run(name, a, hooks = {}) {
           throw new Error('Firefox has no DevTools protocol to read local disk paths directly. Pass content and filename for synthetic DataTransfer attachment, or use Chrome for local files.');
         }
         const name = synth.name;
-        const res = await cs(id, 'assignFileInputSynthetic', { token: targetInfo.token, ...synth });
+        await FR.watch(at);
+        const res = await cs(at, 'assignFileInputSynthetic', { token: targetInfo.token, ...synth });
         const f = res?.files?.[0];
-        const diff = await settleAfter(id, t0, 80, 700);
+        const diff = await settleAfter(at, t0, 80, 700);
         const note = res?.replaced
           ? `The page accepted and replaced/cleared the file input "${targetInfo.label}" after attaching "${name}".`
           : f ? `Attached "${f.name}" (${bytes(f.size)}) to file input "${targetInfo.label}".`
@@ -3985,17 +4011,39 @@ async function run(name, a, hooks = {}) {
         };
         return search(document);
       })()`;
-      const evaluated = await cdp(id, 'Runtime.evaluate', { expression: evalExpr, returnByValue: false });
-      const objectId = evaluated?.result?.objectId;
+      let objectId = null;
+      if (typeof at === 'object') {
+        const tree = await cdp(id, 'Page.getFrameTree', {}).catch(() => null);
+        const cdpFrames = [];
+        const walkTree = (node) => {
+          if (!node) return;
+          if (node.frame?.id) cdpFrames.push(node.frame);
+          for (const ch of node.childFrames || []) walkTree(ch);
+        };
+        walkTree(tree?.frameTree);
+        const matches = cdpFrames.filter((fr) => fr.url && at.url && fr.url === at.url);
+        for (const fr of matches.length ? matches : cdpFrames) {
+          const w = await cdp(id, 'Page.createIsolatedWorld', { frameId: fr.id, worldName: 'tuff-upload' }).catch(() => null);
+          if (!w?.executionContextId) continue;
+          const ev = await cdp(id, 'Runtime.evaluate', { contextId: w.executionContextId, expression: evalExpr, returnByValue: false }).catch(() => null);
+          if (ev?.result?.objectId) { objectId = ev.result.objectId; break; }
+        }
+      } else {
+        const evaluated = await cdp(id, 'Runtime.evaluate', { expression: evalExpr, returnByValue: false });
+        objectId = evaluated?.result?.objectId || null;
+      }
       if (!objectId) {
-        await cs(id, 'verifyFileInput', { token: targetInfo.token }).catch(() => {});
-        throw new Error(`File input "${targetInfo.label}" could not be resolved through DevTools (it may have been removed or is in a cross-origin iframe).`);
+        await release();
+        throw new Error(typeof at === 'object'
+          ? `File input "${targetInfo.label}" in cross-origin frame ${at.prefix} could not be resolved through DevTools for a local disk path. Use content+filename, output_file, or user_file to attach inside a cross-origin frame.`
+          : `File input "${targetInfo.label}" could not be resolved through DevTools (it may have been removed or is in a cross-origin iframe).`);
       }
       const { nodeId } = await cdp(id, 'DOM.requestNode', { objectId });
-      if (!nodeId) throw new Error(`Could not obtain DOM nodeId for file input "${targetInfo.label}".`);
+      if (!nodeId) { await release(); throw new Error(`Could not obtain DOM nodeId for file input "${targetInfo.label}".`); }
+      await FR.watch(at);
       await cdp(id, 'DOM.setFileInputFiles', { nodeId, files: [filePath] });
-      const ver = await cs(id, 'verifyFileInput', { token: targetInfo.token, dispatch: true });
-      const diff = await settleAfter(id, t0, 100, 900);
+      const ver = await cs(at, 'verifyFileInput', { token: targetInfo.token, dispatch: true });
+      const diff = await settleAfter(at, t0, 100, 900);
       const expectedName = filePath.split(/[\\/]/).pop() || filePath;
       let status;
       if (ver?.replaced) {

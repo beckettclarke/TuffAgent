@@ -32,6 +32,8 @@ export const MD_CORPUS = [
   'https://example.com/x, (https://example.com/y). [t](http://z.example/q?a=1&b=2)',
   '\n\n\n  leading blanks\n\n\n\ntrailing blanks\n\n\n',
   '1. a\n\n2. b\n\n   not a continuation\n   - nested looking',
+  'Inline $a_i + b^2$ and \\(\\frac{1}{2}\\) with ![pic](https://example.com/p.png).\n\n$$\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n$$\n\n$$E = mc^2$$\n\nCosts $5 to $10.',
+  'Unclosed math:\n$$\n\\sum_{i=1}^n x_i\n',
   '',
   '|',
   '`',
@@ -164,6 +166,8 @@ test('the panel streams through MdStream and builds step details on demand', () 
   const panel = fs.readFileSync(path.join(ROOT, 'sidepanel.js'), 'utf8');
   assert.match(panel, /new MdStream\(\)/);
   assert.match(panel, /stepBodyHtml\(/);
+  assert.match(panel, /replaySlices\(/);
+  assert.match(panel, /slimMessagesForStorage\(/);
   // A sibling rule with a bare tag on its left makes the browser restyle every
   // such tag under a parent whenever a child comes or goes, and a rule under
   // body[data-phase] that ends in a bare tag does it on every phase change.

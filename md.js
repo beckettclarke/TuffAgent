@@ -2,9 +2,180 @@
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+// Safe image URLs: http(s) or raster base64 data URIs (never svg or javascript:).
+const SAFE_IMG_URL = /^(?:https?:\/\/[^\s<>")]+|data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+)$/i;
+
+// ── Small dependency-free TeX math renderer (always HTML-escaped) ──
+const MATH_SYMS = {
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε',
+  zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ',
+  lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', varpi: 'ϖ', rho: 'ρ',
+  sigma: 'σ', varsigma: 'ς', tau: 'τ', upsilon: 'υ', phi: 'φ', varphi: 'ϕ',
+  chi: 'χ', psi: 'ψ', omega: 'ω',
+  Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π',
+  Sigma: 'Σ', Upsilon: 'Υ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+  infty: '∞', pm: '±', mp: '∓', times: '×', div: '÷', cdot: '·', ast: '∗',
+  star: '⋆', circ: '∘', bullet: '•', oplus: '⊕', otimes: '⊗',
+  le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠',
+  approx: '≈', equiv: '≡', sim: '∼', simeq: '≃', cong: '≅', propto: '∝',
+  ll: '≪', gg: '≫', to: '→', rightarrow: '→', leftarrow: '←',
+  leftrightarrow: '↔', Rightarrow: '⇒', Leftarrow: '⇐', Leftrightarrow: '⇔',
+  iff: '⇔', implies: '⇒', mapsto: '↦', uparrow: '↑', downarrow: '↓',
+  in: '∈', notin: '∉', ni: '∋', subset: '⊂', supset: '⊃',
+  subseteq: '⊆', supseteq: '⊇', cup: '∪', cap: '∩', setminus: '∖',
+  emptyset: '∅', varnothing: '∅', forall: '∀', exists: '∃', neg: '¬',
+  lnot: '¬', land: '∧', lor: '∨', wedge: '∧', vee: '∨',
+  nabla: '∇', partial: '∂', sum: '∑', prod: '∏', int: '∫', iint: '∬', oint: '∮',
+  ldots: '…', dots: '…', cdots: '⋯', vdots: '⋮', ddots: '⋱',
+  degree: '°', prime: '′', perp: '⊥', parallel: '∥', angle: '∠',
+  langle: '⟨', rangle: '⟩', lceil: '⌈', rceil: '⌉', lfloor: '⌊', rfloor: '⌋',
+  aleph: 'ℵ', hbar: 'ℏ', ell: 'ℓ', Re: 'ℜ', Im: 'ℑ',
+  '%': '%', '{': '{', '}': '}', '_': '_', '#': '#', '$': '$', '&': '&',
+  ',': '\u2009', ';': '\u2005', ':': '\u2005', ' ': '\u00a0', quad: '\u2001', qquad: '\u2001\u2001', '!': '',
+};
+const MATH_OPS = new Set([
+  'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'arcsin', 'arccos', 'arctan',
+  'sinh', 'cosh', 'tanh', 'log', 'ln', 'exp', 'lim', 'limsup', 'liminf',
+  'max', 'min', 'sup', 'inf', 'det', 'dim', 'ker', 'gcd', 'lcm', 'arg', 'mod', 'Pr',
+]);
+
+function readGroup(src, i) {
+  while (i < src.length && src[i] === ' ') i++;
+  if (i >= src.length) return { text: '', next: i };
+  if (src[i] === '{') {
+    let depth = 0, start = i + 1;
+    while (i < src.length) {
+      if (src[i] === '\\' && i + 1 < src.length) { i += 2; continue; }
+      if (src[i] === '{') depth++;
+      else if (src[i] === '}') { depth--; if (depth === 0) return { text: src.slice(start, i), next: i + 1 }; }
+      i++;
+    }
+    return { text: src.slice(start), next: src.length };
+  }
+  if (src[i] === '\\') {
+    const m = /^\\(?:[A-Za-z]+|.)/.exec(src.slice(i));
+    if (m) return { text: m[0], next: i + m[0].length };
+  }
+  return { text: src[i], next: i + 1 };
+}
+
+export function renderMath(tex, display = false, depth = 0) {
+  const src = String(tex ?? '').trim();
+  if (!src) return '';
+  if (depth > 8) return esc(src);
+  let out = '', i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '\\') {
+      if (src[i + 1] === '\\') { out += display ? '<br>' : ' '; i += 2; continue; }
+      const m = /^\\([A-Za-z]+|[^A-Za-z\s])/.exec(src.slice(i));
+      if (!m) { out += esc(ch); i++; continue; }
+      const cmd = m[1];
+      i += m[0].length;
+      if (cmd === 'left' || cmd === 'right' || cmd === 'big' || cmd === 'Big' || cmd === 'bigg' || cmd === 'Bigg') {
+        if (src[i] === '.') i++;
+        continue;
+      }
+      if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
+        const num = readGroup(src, i);
+        const den = readGroup(src, num.next);
+        i = den.next;
+        out += `<span class="m-frac"><span class="m-num">${renderMath(num.text, false, depth + 1)}</span><span class="m-den">${renderMath(den.text, false, depth + 1)}</span></span>`;
+        continue;
+      }
+      if (cmd === 'sqrt') {
+        let root = '';
+        while (i < src.length && src[i] === ' ') i++;
+        if (src[i] === '[') {
+          const end = src.indexOf(']', i + 1);
+          if (end > i) { root = `<sup class="m-root">${renderMath(src.slice(i + 1, end), false, depth + 1)}</sup>`; i = end + 1; }
+        }
+        const rad = readGroup(src, i);
+        i = rad.next;
+        out += `<span class="m-sqrt">${root}<span class="m-rad-sign">√</span><span class="m-rad">${renderMath(rad.text, false, depth + 1)}</span></span>`;
+        continue;
+      }
+      if (cmd === 'text' || cmd === 'textrm' || cmd === 'mathrm' || cmd === 'operatorname') {
+        const g = readGroup(src, i); i = g.next;
+        out += `<span class="m-rm">${esc(g.text)}</span>`;
+        continue;
+      }
+      if (cmd === 'mathbf' || cmd === 'textbf' || cmd === 'boldsymbol' || cmd === 'mathbb') {
+        const g = readGroup(src, i); i = g.next;
+        out += `<strong class="m-bf">${renderMath(g.text, false, depth + 1)}</strong>`;
+        continue;
+      }
+      if (cmd === 'mathit' || cmd === 'textit') {
+        const g = readGroup(src, i); i = g.next;
+        out += `<em>${renderMath(g.text, false, depth + 1)}</em>`;
+        continue;
+      }
+      if (cmd === 'overline' || cmd === 'bar') {
+        const g = readGroup(src, i); i = g.next;
+        out += `<span class="m-over">${renderMath(g.text, false, depth + 1)}</span>`;
+        continue;
+      }
+      if (cmd === 'hat') {
+        const g = readGroup(src, i); i = g.next;
+        out += `${renderMath(g.text, false, depth + 1)}\u0302`;
+        continue;
+      }
+      if (cmd === 'vec') {
+        const g = readGroup(src, i); i = g.next;
+        out += `${renderMath(g.text, false, depth + 1)}\u20d7`;
+        continue;
+      }
+      if (MATH_OPS.has(cmd)) { out += `<span class="m-op">${cmd}</span>`; continue; }
+      if (Object.hasOwn(MATH_SYMS, cmd)) { out += esc(MATH_SYMS[cmd]); continue; }
+      out += esc(cmd);
+      continue;
+    }
+    if (ch === '^' || ch === '_') {
+      const g = readGroup(src, i + 1);
+      i = g.next;
+      const tag = ch === '^' ? 'sup' : 'sub';
+      out += `<${tag}>${renderMath(g.text, false, depth + 1)}</${tag}>`;
+      continue;
+    }
+    if (ch === '{') {
+      const g = readGroup(src, i);
+      i = g.next;
+      out += renderMath(g.text, false, depth + 1);
+      continue;
+    }
+    if (ch === '}') { i++; continue; }
+    if (ch === '-') { out += '−'; i++; continue; }
+    if (ch === '\n') { out += ' '; i++; continue; }
+    out += esc(ch);
+    i++;
+  }
+  return out;
+}
+
+// Inline math matcher: $...$ (currency-safe: no space after opening $, no space
+// before closing $, not preceded by \ or word char, not followed by a digit) and \(...\).
+function extractInlineMath(s, stash) {
+  s = s.replace(/\\\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*?)\\\)/g, (_, tex) => {
+    const t = tex.trim();
+    return t ? stash(`<span class="math" data-tex="${esc(t)}">${renderMath(t, false)}</span>`) : _;
+  });
+  return s.replace(/(^|[^\\$\w])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/g, (m, pre, tex) => {
+    // Reject obvious currency ranges/sentences that slipped past the space checks.
+    if (/^\d+(?:[.,]\d+)?(?:\s|$)/.test(tex) && !/[\\^_=<>+\-*/()α-ωΑ-Ω]/.test(tex)) return m;
+    return `${pre}${stash(`<span class="math" data-tex="${esc(tex)}">${renderMath(tex, false)}</span>`)}`;
+  });
+}
+
 function inline(s) {
-  const codes = [];
-  s = s.replace(/`([^`\n]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
+  const slots = [];
+  const stash = (html) => `\u0000${slots.push(html) - 1}\u0000`;
+  s = s.replace(/`([^`\n]+)`/g, (_, c) => stash(`<code>${esc(c)}</code>`));
+  s = s.replace(/!\[([^\]]*)\]\(([^\s)]+)\)/g, (m, alt, url) => (
+    SAFE_IMG_URL.test(url)
+      ? stash(`<img class="md-img" src="${esc(url)}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer">`)
+      : m
+  ));
+  s = extractInlineMath(s, stash);
   s = esc(s)
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
     .replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?])/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
@@ -12,7 +183,7 @@ function inline(s) {
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>')
     .replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>')
     .replace(/~~([^~]+)~~/g, '<del>$1</del>');
-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => slots[i]);
 }
 
 const LI = /^(\s*)([-*+]|\d+[.)])\s+(.*)/;
@@ -84,6 +255,24 @@ function blocksFrom(lines, i, out, ends) {
       out.push(codeBlock(fence[1], buf.join('\n')));
       continue;
     }
+    const mathLine = l.match(/^\s*\$\$(.+?)\$\$\s*$/) || l.match(/^\s*\\\[(.+?)\\\]\s*$/);
+    if (mathLine) {
+      const tex = mathLine[1].trim();
+      out.push(`<div class="math-block" data-tex="${esc(tex)}">${renderMath(tex, true)}</div>`);
+      i++;
+      continue;
+    }
+    const mathFence = /^\s*\$\$\s*$/.test(l) ? '$$' : /^\s*\\\[\s*$/.test(l) ? '\\]' : '';
+    if (mathFence) {
+      const closeRe = mathFence === '$$' ? /^\s*\$\$\s*$/ : /^\s*\\\]\s*$/;
+      const buf = [];
+      i++;
+      while (i < lines.length && !closeRe.test(lines[i])) buf.push(lines[i++]);
+      i++;
+      const tex = buf.join('\n').trim();
+      out.push(`<div class="math-block" data-tex="${esc(tex)}">${renderMath(tex, true)}</div>`);
+      continue;
+    }
     const h = l.match(/^(#{1,4})\s+(.*)/);
     if (h) { out.push(`<h${h[1].length + 2}>${inline(h[2])}</h${h[1].length + 2}>`); i++; continue; }
     if (/^\s*([-*_])\1{2,}\s*$/.test(l)) { out.push('<hr>'); i++; continue; }
@@ -112,7 +301,7 @@ function blocksFrom(lines, i, out, ends) {
     if (!l.trim()) { i++; continue; }
     const buf = [l];
     i++;
-    while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,4}\s|>|[-*+]\s|\d+[.)]\s|\|)/.test(lines[i])) buf.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() && !/^\s*(```|\$\$|\\\[|#{1,4}\s|>|[-*+]\s|\d+[.)]\s|\|)/.test(lines[i])) buf.push(lines[i++]);
     out.push(`<p>${buf.map(inline).join('<br>')}</p>`);
   }
   if (ends && out.length > ends.length) ends.push(i);

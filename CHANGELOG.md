@@ -2,6 +2,23 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.35.0 (2026-12-13)
+
+Closed three engine known limits (shadow-root tooltips, frame refs for `upload`/`reorder`, and cross-origin `wait stable`) plus three panel items from `TODO.md` (A8, G4, G5). No live model runs were made.
+
+### Agent behaviour
+- **Shadow-root tooltips on hover (`content.js`):** `lateChanges()` now observes all known shadow roots via `observeAll` (and adopts newly added shadow roots) instead of only `document.documentElement`; `reveal()` resolves `aria-controls`/`aria-describedby` inside the element's shadow root and notices `aria-hidden`, `data-state`, `opacity: 0`, and tooltip class reveals; `plainText()` traverses shadow roots and slots; `titleTip()` crosses shadow host boundaries; and `toggle` listeners attach to live shadow roots during `begin()`.
+- **`upload` and `reorder` take frame refs (`frames.js`, `tools.js`):** added `FR.placeList` so `reorder` validates that all desired-order refs belong to one document/frame and routes `reorderPlan`/`reorderStatus` there; `upload` now routes through `FR.place`, supporting synthetic attachment (`content`+`filename`, `output_file`, `user_file`) in cross-origin frames and trying isolated-world DevTools resolution for Chrome disk-path uploads.
+- **`wait stable` across cross-origin frames (`tools.js`):** `waitStable` now watches live cross-origin frames alongside the top page when `FR.live(id)` is non-empty, merging streaming activity, busy signals, and `arrived()` output across frames (zero overhead on pages without cross-origin frames).
+
+### Added
+- **Math and images in answers (`md.js`, `sidepanel.css`, G4):** answers now render safe Markdown images (`http(s)` and raster base64 `data:image/*` with `loading="lazy"` and `referrerpolicy="no-referrer"`, rejecting `javascript:`/`svg`) and dependency-free inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`) TeX math (fractions, roots, superscripts/subscripts, Greek symbols, operators) with currency-safe heuristics and full `MdStream` streaming equivalence.
+- **Reopened chat thumbnails (`chats.js`, `sidepanel.js`, A8):** tool steps with screenshots asynchronously save a downscaled JPEG thumbnail (`<= 320px`, capped at `MAX_SAVED_THUMBS = 24` per chat in `slimMessagesForStorage`, stripped from exports and never sent to models) so reopened chats keep clickable previews inside step details.
+- **Virtualized long-chat replay (`chats.js`, `sidepanel.js`, `sidepanel.css`, G5):** `replay()` now mounts only the recent tail window (`replaySlices`/`replayWindowStart`) upfront and prepends earlier slices on scroll-near-top or "Show earlier" click while preserving scroll position.
+
+### Fixed
+- **Tests (`test/frames.test.mjs`, `test/panel-ui.test.mjs`, `test/panelperf.test.mjs`, `test/widgets.html`, `test/widgets-checks.js`):** added unit coverage for `upload`/`reorder` frame refs, cross-origin `wait stable`, markdown math/images + streaming equivalence, thumbnail storage slimming, and virtualized replay windowing, plus a shadow-root delayed tooltip fixture check.
+
 ## 1.34.12 (2026-12-13)
 
 More engine correctness and speed items from `TODO.md` (2.9, 3.2, 3.8, Phase 4 Docs, Canva read cache, F4). No live model runs were made.

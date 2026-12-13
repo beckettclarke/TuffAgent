@@ -7,7 +7,7 @@ What has shipped is in [DONE.md](DONE.md), and the per-version detail is in
 
 Items keep the section numbers of the old plans (2.8, A4, D13), so notes and
 changelog entries that cite them still line up. The full text of each item is in
-git history. Checked against the code on 1.34.12 (2026-12-13): every item below
+git history. Checked against the code on 1.35.0 (2026-12-13): every item below
 was confirmed still open in the code.
 
 ## Verification
@@ -78,9 +78,6 @@ was confirmed still open in the code.
 
 Sizes: S is hours, M is a day or two, L is a week or more.
 
-- [ ] **A8 Reopened chat thumbnails.** Saving a chat strips screenshots to
-  `'[screenshot]'` (`slim` in [sidepanel.js](sidepanel.js)); reopened chats do
-  not keep a small thumbnail per step.
 - [ ] **A9 Two panels at once.** Two windows can each open a panel. Both write
   the same chat keys and both may try to attach the debugger. Untested; it needs
   a test before anything else.
@@ -111,11 +108,6 @@ Sizes: S is hours, M is a day or two, L is a week or more.
 - [ ] **G3 Right-to-left layouts (partly done).** Panel sizes are all in `px`
   and right-to-left layouts are not handled. Live announcements, focus trapping,
   contrast and `dir="auto"` are done.
-- [ ] **G4 Math and images in answers (partly done).** Nested lists and
-  code-block copy are done. (S–M)
-- [ ] **G5 Virtualized long-chat replay.** `replay()` in
-  [sidepanel.js](sidepanel.js) still renders every message in the chat upfront
-  rather than building only visible steps.
 - [ ] **H2 Translations.** There is no `_locales` directory. (M)
 - [ ] **H3 Firefox gaps.** No trusted input, no site packs, no upload from a
   path. Firefox for Android has no sidebar, so the toolbar button would do
@@ -137,9 +129,6 @@ Recorded in the 1.23.0 changelog entry.
 
 - [ ] Cookie banners inside cross-origin frames (Sourcepoint, some TrustArc) are
   left to the model.
-- [ ] `wait stable` does not watch text streaming into a cross-origin frame.
-- [ ] `upload` and `reorder` do not take frame refs.
-- [ ] Tooltips rendered inside shadow roots are not noticed by hover.
 - [ ] Firefox gate (Zen 1.24.3b): an iframe inside a shadow tree gets a child
   number on the frame's side, and Gecko has no `<input type=month>`. Under heavy
   load one page-script timing check can also fail.

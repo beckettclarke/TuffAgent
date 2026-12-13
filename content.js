@@ -956,22 +956,22 @@
     return b || a ? b + t + a : t;
   }
 
-  // Visible text under root, minus what sits inside controls.
+  // Visible text under root (including open/known shadow roots), minus what sits inside controls.
   function plainText(root, max = 600) {
-    const w = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    const skip = new Map();
-    const blocked = (p) => {
-      if (!p || p === root) return false;
-      if (skip.has(p)) return skip.get(p);
-      const v = /^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName) || !shown(p) || isInteractive(p, roleOf(p)) || blocked(p.parentElement);
-      skip.set(p, v);
-      return v;
+    let s = '', i = 0;
+    const visit = (el) => {
+      for (const n of kidsOf(el)) {
+        if (s.length >= max || ++i > 3000) return;
+        if (n.nodeType === 3) {
+          if (n.data.trim()) s += ' ' + n.data;
+        } else if (n.nodeType === 1) {
+          if (n.tagName === 'SLOT') { visit(n); continue; }
+          if (/^(SCRIPT|STYLE|NOSCRIPT)$/.test(n.tagName) || !shown(n) || isInteractive(n, roleOf(n))) continue;
+          visit(n);
+        }
+      }
     };
-    let s = '';
-    for (let n = w.nextNode(), i = 0; n && s.length < max && i < 3000; n = w.nextNode(), i++) {
-      if (!n.data.trim() || blocked(n.parentElement)) continue;
-      s += ' ' + n.data;
-    }
+    visit(root);
     return clip(clean(s), max);
   }
 
@@ -1731,24 +1731,50 @@
     }
     return map;
   }
-  let watch = null, added = null, revealed = null, mo = null, majorChange = false, watchHeadings = null, headingsBefore = null, routeBefore = null, loadingBefore = null;
+  let watch = null, added = null, revealed = null, mo = null, toggleTargets = [], majorChange = false, watchHeadings = null, headingsBefore = null, routeBefore = null, loadingBefore = null;
   // Attributes that uncover what was already in the page: an accordion panel, a
-  // tab's panel, <details>, a <dialog>. Their text is as new to the reader as
-  // text that was just inserted, and used to be left out of the report.
-  const REVEAL_ATTRS = ['hidden', 'open', 'aria-expanded', 'aria-selected', 'style'];
+  // tab's panel, <details>, a <dialog>, a tooltip (including inside shadow roots).
+  // Their text is as new to the reader as text that was just inserted, and used to be left out of the report.
+  const REVEAL_ATTRS = ['hidden', 'open', 'aria-expanded', 'aria-selected', 'aria-describedby', 'aria-hidden', 'data-state', 'style', 'class'];
+  const TOOLTIP_CLASS = /(?:^|[\s_-])(?:tooltip|popover)(?:$|[\s_-])/i;
+  const byIdInRoot = (el, id) => {
+    if (!id) return null;
+    const root = el.getRootNode?.();
+    return (root && typeof root.getElementById === 'function' ? root.getElementById(id) : null) || el.ownerDocument?.getElementById(id) || null;
+  };
+  function registerShadowAncestors(el) {
+    for (let r = el?.getRootNode?.(); r && r.host; r = r.host.getRootNode?.()) roots.add(r);
+  }
   function reveal(m) {
     if (!revealed || revealed.size >= 40) return;
     const el = m.target, a = m.attributeName;
     if (a === 'hidden') { if (m.oldValue != null && !el.hasAttribute('hidden')) revealed.add(el); }
     else if (a === 'open') { if (m.oldValue == null && el.hasAttribute('open')) revealed.add(el); }
-    else if (a === 'style') { if (m.oldValue && /display:\s*none|visibility:\s*hidden/.test(m.oldValue)) revealed.add(el); }
+    else if (a === 'aria-hidden') { if (m.oldValue === 'true' && el.getAttribute('aria-hidden') !== 'true') revealed.add(el); }
+    else if (a === 'data-state') { if (m.oldValue !== el.getAttribute('data-state') && /^(?:open|delayed-open|instant-open|visible|shown)$/i.test(el.getAttribute('data-state') || '')) revealed.add(el); }
+    else if (a === 'style') { if (m.oldValue && /display:\s*none|visibility:\s*hidden|opacity:\s*0(?:\.0+)?(?:\s*;|\s*$)/.test(m.oldValue)) revealed.add(el); }
+    else if (a === 'class') {
+      if (el.getAttribute('role') === 'tooltip' || TOOLTIP_CLASS.test(typeof el.className === 'string' ? el.className : '')) revealed.add(el);
+    }
+    else if (a === 'aria-describedby') {
+      const prev = new Set((m.oldValue || '').split(/\s+/).filter(Boolean));
+      for (const id of (el.getAttribute('aria-describedby') || '').split(/\s+/)) {
+        if (!id || prev.has(id)) continue;
+        const c = byIdInRoot(el, id);
+        if (c) revealed.add(c);
+      }
+    }
     // A control that says it has expanded (or a tab that is now selected) names what it shows.
     else if (m.oldValue !== 'true' && el.getAttribute(a) === 'true') {
-      for (const id of (el.getAttribute('aria-controls') || '').split(/\s+/)) { const c = id && el.ownerDocument.getElementById(id); if (c) revealed.add(c); }
+      for (const id of (el.getAttribute('aria-controls') || '').split(/\s+/)) { const c = byIdInRoot(el, id); if (c) revealed.add(c); }
     }
   }
   // The popover API opens without touching an attribute; it says so with an event.
   const onToggle = (e) => { if (revealed && revealed.size < 40 && e.newState === 'open' && e.target?.nodeType === 1) revealed.add(e.target); };
+  function clearToggleListeners() {
+    for (const t of toggleTargets) t.removeEventListener('toggle', onToggle, true);
+    toggleTargets = [];
+  }
   function visibleHeadings() {
     const out = [];
     for (const h of deepAll('h1,h2,[role=heading][aria-level="1"],[role=heading][aria-level="2"]')) {
@@ -1771,9 +1797,11 @@
     revealed = new Set();
     majorChange = false;
     mo?.disconnect();
+    clearToggleListeners();
     mo = new MutationObserver((ms) => { record(ms); adopt(ms, mo, RECORD); });
     observeAll(mo, RECORD);
-    document.addEventListener('toggle', onToggle, true);
+    toggleTargets = [document, ...liveRoots()];
+    for (const t of toggleTargets) t.addEventListener('toggle', onToggle, true);
     tailStart('action');
     return true;
   }
@@ -1818,7 +1846,7 @@
     if (!mo) return '';
     record(mo.takeRecords());
     mo.disconnect(); mo = null;
-    document.removeEventListener('toggle', onToggle, true);
+    clearToggleListeners();
     const els = new Set();
     const host = document.getElementById(HOST_ID);
     for (const n of added) {
@@ -1842,11 +1870,17 @@
         if (addedControls.length >= 50) break;
       }
     }
+    const hasVisibleBox = (e) => {
+      if (viewRect(e)) return true;
+      const sr = shadowOf(e);
+      if (sr) for (const k of sr.children) if (shown(k) && viewRect(k)) return true;
+      return false;
+    };
     const out = [];
     let size = 0;
     for (const e of top) {
       if (out.length >= 12 || size > 1200) break;
-      if (!shown(e) || !viewRect(e) && !e.closest('[role=alert],[role=status],[aria-live]')) continue;
+      if (!shown(e) || !hasVisibleBox(e) && !e.closest('[role=alert],[role=status],[aria-live]')) continue;
       const s = plainText(e, 300);
       if (s.length < 2 || out.includes(s)) continue;
       out.push(s); size += s.length;
@@ -2127,13 +2161,19 @@
   async function lateChanges(cap = HOVER_WAIT_MS) {
     begin();
     const host = document.getElementById(HOST_ID);
+    const lateOpts = { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'open', 'style', 'class', 'aria-describedby', 'aria-expanded', 'aria-hidden', 'data-state'] };
     const came = await new Promise((res) => {
       const obs = new MutationObserver((ms) => {
-        if (ms.some((m) => !within(host, m.target) && (m.type === 'attributes' ? !trivial(m) : [...m.addedNodes].some((n) => n.nodeType === 1 && n.id !== HOST_ID)))) end(true);
+        adopt(ms, obs, lateOpts);
+        if (ms.some((m) => !within(host, m.target) && (
+          m.type === 'attributes' ? !trivial(m)
+            : m.type === 'characterData' ? !!m.target.data?.trim()
+              : [...m.addedNodes].some((n) => (n.nodeType === 1 && n.id !== HOST_ID) || (n.nodeType === 3 && !!n.data?.trim()))
+        ))) end(true);
       });
       const timer = setTimeout(() => end(false), cap);
       function end(v) { obs.disconnect(); clearTimeout(timer); res(v); }
-      obs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'open', 'style', 'class', 'aria-describedby', 'aria-expanded', 'data-state'] });
+      observeAll(obs, lateOpts);
     });
     if (came) return finish(80, 500);
     changes();
@@ -3018,6 +3058,7 @@
     let a = aim(t);
     if (!t.hover && !a.coordinate && isDisabled(a.el)) a = await enabledAgain(t, a);
     if (t.singleTab && !t.hover) keepInTab(a.el);
+    registerShadowAncestors(a.el);
     begin();
     if (!t.hover) fx.ripple(a.x, a.y);
     const r = roleOf(a.el);
@@ -3031,7 +3072,7 @@
   // The browser's own tooltip (a title attribute) is never in the page, so a
   // hover cannot find it there: hand its text over with the hover.
   function titleTip(el) {
-    for (let e = el, k = 0; e && e.nodeType === 1 && k < 3; e = e.parentElement, k++) {
+    for (let e = el, k = 0; e && e.nodeType === 1 && k < 3; e = e.parentElement || e.parentNode?.host, k++) {
       const tip = clean(e.getAttribute('title') || '');
       if (tip) return tip === nameOf(el, roleOf(el)) ? '' : `\nTooltip (title): “${clip(tip, 300)}”`;
     }
@@ -4323,6 +4364,7 @@
   }
   async function hover(t = {}) {
     const a = aim(t);
+    registerShadowAncestors(a.el);
     begin();
     const nextChain = ancestorsOf(a.el);
     const nextSet = new Set(nextChain);

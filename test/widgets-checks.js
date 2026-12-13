@@ -582,6 +582,10 @@ window.runWidgetChecks = async () => {
     const r = await act('hover', { target: 'Usage' });
     return tells(r, /Counts toward your monthly quota/, 'the hover result came back before the tooltip');
   });
+  await check('Tooltip inside a shadow root: hover notices it and returns its text', async () => {
+    const r = await act('hover', { target: 'Limits' });
+    return tells(r, /Up to 500 requests per hour/, 'the shadow-root tooltip was not noticed by hover');
+  });
   await check('Browser tooltip (title attribute): hover returns its text', async () => {
     const r = await act('hover', { target: 'Export' });
     return tells(r, /Exports the last 30 days as CSV/, 'a title tooltip is never in the DOM, and the result does not give it');

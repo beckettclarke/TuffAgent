@@ -585,6 +585,8 @@ main#scroll {
    implied, so nothing changes in what is painted over what (isolation: isolate
    would too, but gives each element a paint group of its own and half the layers back). */
 .turn { display: flex; flex-direction: column; gap: 9px; animation: rise .3s var(--out) both; }
+.replay-more { display: flex; justify-content: center; padding: 4px 0 8px; }
+.replay-more .btn { font-size: 11.5px; color: var(--fg-2); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; }
 .turn > :is(.steps, .think, .wait) + :is(.steps, .think, .wait) { margin-top: -6px; }
 
 .md { position: relative; z-index: 0; word-wrap: break-word; overflow-wrap: anywhere; animation: fade .25s ease backwards; color: var(--fg); }
@@ -644,6 +646,52 @@ main#scroll {
   border-left: 2px solid var(--line-3);
   color: var(--fg-2);
 }
+.md-img {
+  display: block;
+  max-width: 100%;
+  max-height: 280px;
+  width: auto;
+  height: auto;
+  margin: 8px 0;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  object-fit: contain;
+}
+.math, .math-block {
+  font-family: ui-serif, 'STIX Two Math', 'Cambria Math', Georgia, serif;
+  font-feature-settings: "kern" 1;
+}
+.math { padding: 0 1px; }
+.math-block {
+  margin: 0 0 11px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-x: auto;
+}
+.m-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 2px;
+  font-size: 0.9em;
+  line-height: 1.15;
+}
+.m-num { padding: 0 3px 1px; border-bottom: 1px solid currentColor; }
+.m-den { padding: 1px 3px 0; }
+.m-sqrt { display: inline-flex; align-items: baseline; }
+.m-root { font-size: 0.65em; margin-right: -2px; }
+.m-rad { border-top: 1px solid currentColor; padding: 0 2px; margin-left: 1px; }
+.m-over { border-top: 1px solid currentColor; padding-top: 1px; }
+.m-rm, .m-op { font-family: var(--font); font-style: normal; }
+.m-op { margin: 0 1px; }
+.m-bf { font-weight: 700; }
 .md hr { border: 0; border-top: 1px solid var(--line-2); margin: 16px 0; }
 .md .table {
   overflow-x: auto;

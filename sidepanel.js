@@ -28,7 +28,7 @@ import { explainLog } from './explain.js';
 import { setUserFiles } from './tools.js';
 import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
 import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, PROMPT_MAX } from './prompts.js';
-import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug } from './chats.js';
+import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug, slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings } from './backup.js';
 import { PROFILE_FIELDS, EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from './profile.js';
 import { COMMANDS as SLASH_COMMANDS } from './slash.js';
@@ -189,7 +189,8 @@ async function saveThread() {
   chatId ||= newId();
   chatCreated ||= Date.now();
   // Images the user attached stay (downscaled, at most a few): the chat shows them and can send them again.
-  const slim = messages.map((m) => (m._img && !m._userImg ? { ...m, content: '[screenshot]' } : m));
+  // Full model-turn screenshots are stripped, while up to MAX_SAVED_THUMBS small step thumbnails (_thumb) stay for reopened chats (A8).
+  const slim = slimMessagesForStorage(messages);
   const meta = {
     id: chatId, title: chatTitle(messages), created: chatCreated, updated: Date.now(), model: S.model,
     steps: messages.filter((m) => m.role === 'tool').length,
@@ -361,6 +362,7 @@ let stick = true;
 scroller.addEventListener('scroll', () => {
   stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
   $('#jump').classList.toggle('show', !stick);
+  if (replayCursor > 0 && !scrollQueued && !stick && scroller.scrollTop < 160) loadMoreReplay();
 }, { passive: true });
 let scrollQueued = false;
 function follow(force) {
@@ -401,7 +403,7 @@ document.addEventListener('click', async (e) => {
 });
 
 // msg: the stored message, for Edit and Run again (D4); images: [{ url, name }] sent with it.
-function userBubble(text, { msg = null, images = [] } = {}) {
+function userBubble(text, { msg = null, images = [], host = thread } = {}) {
   const w = el('div', 'msg-user');
   if (images.length) bubbleImages(w, images);
   const bubble = w.appendChild(el('div', 'bubble'));
@@ -410,9 +412,11 @@ function userBubble(text, { msg = null, images = [] } = {}) {
   const acts = w.appendChild(el('div', 'msg-acts'));
   acts.appendChild(copyBtn(text));
   if (msg) attachMsg(w, msg);
-  thread.appendChild(w);
-  markLastUser();
-  setEmpty();
+  host.appendChild(w);
+  if (host === thread) {
+    markLastUser();
+    setEmpty();
+  }
   return w;
 }
 // Edit and Run again on a bubble, once its message is stored.
@@ -664,10 +668,10 @@ const stepBodies = new WeakMap();
 // Turn.fold: a turn with FOLD_AT steps or more shows only its latest FOLD_KEEP.
 const FOLD_AT = 24, FOLD_KEEP = 8;
 class Turn {
-  constructor() {
-    this.root = thread.appendChild(el('div', 'turn'));
+  constructor(host = thread) {
+    this.root = host.appendChild(el('div', 'turn'));
     this.steps = null;
-    setEmpty();
+    if (host === thread) setEmpty();
   }
   stepsGroup() {
     const last = this.root.lastElementChild;
@@ -1126,32 +1130,105 @@ function errorHelp(status, text) {
   return { title: 'Something went wrong', actions: [] };
 }
 
-// Rebuild the transcript from saved messages.
+// Small JPEG thumbnail for a step screenshot (A8): stored locally on tool results
+// so reopened chats keep a visual preview without keeping multi-hundred-KB frames.
+const STEP_THUMB_MAX_W = 320, STEP_THUMB_QUALITY = 0.5, STEP_THUMB_MAX_CHARS = 24000;
+async function makeStepThumb(dataUrl) {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return '';
+  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return '';
+  try {
+    const blob = await (await fetch(dataUrl)).blob();
+    const bmp = await createImageBitmap(blob);
+    try {
+      const scale = bmp.width > STEP_THUMB_MAX_W ? STEP_THUMB_MAX_W / bmp.width : 1;
+      const w = Math.max(1, Math.round(bmp.width * scale));
+      const h = Math.max(1, Math.round(bmp.height * scale));
+      const cv = new OffscreenCanvas(w, h);
+      cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
+      const out = await cv.convertToBlob({ type: 'image/jpeg', quality: STEP_THUMB_QUALITY });
+      const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(out); });
+      return typeof url === 'string' && url.length <= STEP_THUMB_MAX_CHARS ? url : '';
+    } finally { bmp.close?.(); }
+  } catch { return ''; }
+}
+
+// Rebuild the transcript from saved messages, mounting only the tail upfront
+// for long chats and prepending earlier slices on demand (G5).
+let replayCursor = 0, replayState = null;
+function renderReplayRange(slices, from, to, results, { lastTyped, lastReply }) {
+  const frag = document.createDocumentFragment();
+  let turn = null, bubble = null;
+  for (let s = from; s < to; s++) {
+    const slice = slices[s];
+    if (slice.kind === 'user') {
+      turn = null;
+      for (const at of slice.indices) {
+        const m = messages[at];
+        if (typed(m)) bubble = userBubble(m._display ?? m.content, { msg: m._steer ? null : m, host: frag });
+        else if (m._userImg && bubble) bubbleImages(bubble, userImages(m));
+      }
+    } else {
+      turn = null;
+      for (const at of slice.indices) {
+        const m = messages[at];
+        if (m.role === 'assistant') turn = replayReply(m, turn, results, { open: at === lastReply && at > lastTyped && !running, host: frag });
+        if (m._error) {
+          turn ||= new Turn(frag);
+          turn.root.style.animation = 'none';
+          turn.error(m._error.text, at === messages.length - 1 && !running ? retryRun : null, m._error.status, { progress: m._error.progress });
+          turn.root.lastElementChild.style.animation = 'none';
+        }
+      }
+    }
+  }
+  return frag;
+}
+function updateReplayBar(bar, slices, cursor) {
+  const btn = bar.querySelector('button');
+  if (btn) btn.textContent = `Show earlier (${hiddenReplaySummary(slices, cursor)})`;
+}
+function loadMoreReplay() {
+  if (replayCursor <= 0 || !replayState) return;
+  stick = false;
+  const prevH = scroller.scrollHeight, prevTop = scroller.scrollTop;
+  const { slices, results, lastTyped, lastReply, bar } = replayState;
+  const nextStart = replayWindowStart(slices, replayCursor);
+  const frag = renderReplayRange(slices, nextStart, replayCursor, results, { lastTyped, lastReply });
+  replayCursor = nextStart;
+  if (bar?.parentNode === thread) {
+    bar.after(frag);
+    if (replayCursor <= 0) { bar.remove(); replayState.bar = null; }
+    else updateReplayBar(bar, slices, replayCursor);
+  }
+  markLastUser();
+  scroller.scrollTop = prevTop + (scroller.scrollHeight - prevH);
+}
 function replay() {
   thread.innerHTML = '';
+  replayCursor = 0;
+  replayState = null;
   const results = new Map(messages.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, m]));
   // Cards that still want an answer: only on the chat's last reply, with nothing typed after it.
   const lastTyped = messages.findLastIndex(typed), lastReply = messages.findLastIndex((m) => m.role === 'assistant');
-  let turn = null, bubble = null;
-  messages.forEach((m, at) => {
-    if (typed(m)) bubble = userBubble(m._display ?? m.content, { msg: m._steer ? null : m }), turn = null;
-    else if (m._userImg && bubble) bubbleImages(bubble, userImages(m));
-    else if (m.role === 'assistant') turn = replayReply(m, turn, results, { open: at === lastReply && at > lastTyped && !running });
-    // The error a run ended on, saved on the chat's last message at the time.
-    if (m._error) {
-      turn ||= new Turn();
-      turn.root.style.animation = 'none';
-      turn.error(m._error.text, at === messages.length - 1 && !running ? retryRun : null, m._error.status, { progress: m._error.progress });
-      turn.root.lastElementChild.style.animation = 'none';
-    }
-  });
+  const slices = replaySlices(messages);
+  const start = replayWindowStart(slices, slices.length);
+  if (start > 0) {
+    const bar = el('div', 'replay-more', '<button type="button" class="btn ghost sm"></button>');
+    updateReplayBar(bar, slices, start);
+    bar.querySelector('button').onclick = () => loadMoreReplay();
+    thread.appendChild(bar);
+    replayCursor = start;
+    replayState = { slices, results, lastTyped, lastReply, bar };
+  }
+  thread.appendChild(renderReplayRange(slices, start, slices.length, results, { lastTyped, lastReply }));
+  markLastUser();
   if (resumable && !running) resumeCard();
   setEmpty();
   paintTotals();
   follow(true);
 }
-function replayReply(m, turn, results, { open }) {
-  turn ||= new Turn();
+function replayReply(m, turn, results, { open, host = thread }) {
+  turn ||= new Turn(host);
   turn.root.style.animation = 'none';
   if (m._think) turn.thought(m._think);
   const text = (m.content || '').trim();
@@ -1164,7 +1241,7 @@ function replayReply(m, turn, results, { open }) {
     st.el.style.animation = 'none';
     const stepArgs = tc.function.name === 'output_file' && typeof args?.content === 'string' && args.content.length > 600
       ? { ...args, content: args.content.slice(0, 600) + `\n…(${args.content.length} chars)` } : args;
-    st.done(r?._ok !== false, { label: r?._label, args: stepArgs, result: r?.content, ms: r?._ms });
+    st.done(r?._ok !== false, { label: r?._label, args: stepArgs, result: r?.content, ms: r?._ms, image: r?._thumb });
   }
   if (m._wait) waitCard(turn, m._wait, { open, quiet: true });
   if (m._outputs?.length) turn.outputs(m._outputs, { silent: true });
@@ -1878,7 +1955,10 @@ async function run({ resume = false } = {}) {
           for (const im of multiImages) images.push({ url: im.url, text: im.text || `${name} returned a cropped image.`, view_id: im.view_id ?? metrics?.view_id });
         } else if (image) images.push({ url: image, text: imageText || `${name} returned a viewport image.`, view_id: metrics?.view_id });
         const keepCap = ok && name === 'gdocs_read' && !['text', 'html'].includes(String(args?.format || '').toLowerCase()) ? 8000 : 0;
-        results[k] = { role: 'tool', tool_call_id: tc.id, content: said, _label: label, _ok: ok, _ms: Math.round(ms), ...(ctxName ? { _ctx: ctxName } : {}), ...(keepCap ? { _keepCap: keepCap } : {}), ...(metrics?.consult_model ? { _model: metrics.consult_model } : {}) };
+        const toolMsg = { role: 'tool', tool_call_id: tc.id, content: said, _label: label, _ok: ok, _ms: Math.round(ms), ...(ctxName ? { _ctx: ctxName } : {}), ...(keepCap ? { _keepCap: keepCap } : {}), ...(metrics?.consult_model ? { _model: metrics.consult_model } : {}) };
+        results[k] = toolMsg;
+        const stepImg = (Array.isArray(multiImages) && multiImages[0]?.url) || image || '';
+        if (stepImg) makeStepThumb(stepImg).then((thumb) => { if (thumb) { toolMsg._thumb = thumb; saveSoon(); } }).catch(() => {});
         steps++;
       };
 
@@ -4442,9 +4522,13 @@ async function exportChats(ids) {
     chats: chats.map(({ messages: msgs, log: lg, ...meta }) => ({
       ...meta,
       log: lg || [],
-      messages: (msgs || []).map((m) => (m._outputs ? { ...m, _outputs: slimOutputsForExport(m._outputs) }
+      messages: (msgs || []).map((m) => {
+        if (m._outputs) return { ...m, _outputs: slimOutputsForExport(m._outputs) };
         // The user's own images: their names and sizes, not the pixels.
-        : m._userImg ? { ...m, content: `[${(m._names || []).length || 1} image(s) attached by the user: ${(m._names || []).join(', ')}]` } : m)),
+        if (m._userImg) return { ...m, content: `[${(m._names || []).length || 1} image(s) attached by the user: ${(m._names || []).join(', ')}]` };
+        if (m._thumb) { const { _thumb, ...rest } = m; return rest; }
+        return m;
+      }),
     })),
   });
   toast(ids.length === 1 ? 'Log exported' : `Exported ${chats.length} chats`);

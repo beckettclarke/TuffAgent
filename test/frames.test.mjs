@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeDoc, shop, net } from './frames-world.mjs';
 
-const { exec, agent, detachAll, resetCallGuard, resetSnapshots, _dialogs } = await import('../tools.js');
+const { exec, agent, detachAll, resetCallGuard, resetSnapshots, _dialogs, DISABLED_TOOLS } = await import('../tools.js');
 const { FRAMES, FRAME_LINE, matchFrames, frameBlock, frameBudget, refPrefix } = await import('../frames.js');
 
 const fire = (key, d) => (listeners[key] || []).forEach((f) => f(d));
@@ -373,3 +373,57 @@ test('frame lines: the pattern, the written block and its size', () => {
   assert.equal(refPrefix('e3'), null);
   assert.equal(refPrefix('Pay'), null);
 });
+
+test('upload takes frame refs for synthetic attachment and rejects stale frame refs before input', () => withWorld(shop, {}, async ({ w, top, pay }) => {
+  pay.lines.push([4, 'input "Receipt" type="file"', [30, 80]]);
+  await exec('read_page', {});
+  pay.changed = '\n\nNew text:\n· Receipt attached';
+  top.changed = '\n\nNew text:\n· Ready to submit';
+  w.reset();
+  const r = await exec('upload', { ref: 'f1e4', content: 'receipt-bytes', filename: 'receipt.txt' });
+  assert.equal(pay.uploadTarget, 'f1e4');
+  assert.deepEqual(pay.uploaded, { token: 'tok-f1e4', name: 'receipt.txt', content: 'receipt-bytes' });
+  assert.equal(w.did(0, 'findFileInput').length, 0, 'top frame is not searched for a frame ref');
+  assert.match(r.text, /Attached "receipt\.txt".*Receipt attached.*Outside frame f1:\nNew text:\n· Ready to submit/s);
+  await assert.rejects(exec('upload', { ref: 'f9e1', content: 'x', filename: 'x.txt' }), /stale or unknown: no frame f9/);
+}));
+
+test('reorder takes frame refs, routes plan/drag/status into the frame, and rejects mixed frames', () => withWorld(shop, {}, async ({ w, pay }) => {
+  await exec('read_page', {});
+  DISABLED_TOOLS.delete('reorder');
+  w.reset();
+  try {
+    const r = await exec('reorder', { order: ['f1e2', 'f1e1'] });
+    assert.deepEqual(pay.reordered, ['f1e2', 'f1e1']);
+    assert.equal(w.did(0, 'reorderPlan').length, 0, 'top frame is not asked for a frame reorder');
+    assert.equal(w.did(6, 'reorderPlan').length, 1);
+    assert.equal(w.did(6, 'dragPoints').length, 1);
+    assert.equal(w.did(6, 'reorderStatus').length, 1);
+    assert.match(r.text, /Reordered list with 1 sequential drag.*f1e2 \| f1e1/s);
+    await assert.rejects(exec('reorder', { order: ['f1e1', 'e2'] }), /same document/);
+    await assert.rejects(exec('reorder', { order: ['e2', 'f1e1'] }), /same document/);
+    await assert.rejects(exec('reorder', { order: ['f9e1', 'f9e2'] }), /stale or unknown: no frame f9/);
+  } finally {
+    DISABLED_TOOLS.add('reorder');
+  }
+}));
+
+test('wait stable watches text streaming into a cross-origin frame and reports what arrived there', () => withWorld(shop, {}, async ({ w, top, pay }) => {
+  await exec('read_page', {});
+  const now = Date.now();
+  top.api.waitFor = () => ({ ok: true, moved: false, ms: 1200, quietMs: 1200, busy: '', actedAt: now - 500 });
+  top.api.arrived = () => ({ text: 'Nothing new has appeared since your last action on this page.', blocks: 0 });
+  const frameScript = [
+    { ok: true, moved: false, ms: 1200, quietMs: 1200, busy: 'spinner', actedAt: now - 200 },
+    { ok: true, moved: true, ms: 2400, quietMs: 1200, busy: '', actedAt: now - 200 },
+  ];
+  pay.api.waitFor = () => frameScript.shift();
+  pay.api.arrived = () => ({ text: 'Arrived since your last action on this page:\nAuthorization approved: #8842', blocks: 1 });
+  w.reset();
+  const r = await exec('wait', { stable: true });
+  assert.equal(w.did(6, 'waitFor').length, 2, 'watched the frame again while it was busy');
+  assert.equal(w.did(6, 'arrived').length, 1);
+  assert.match(r.text, /^Text stopped arriving/);
+  assert.match(r.text, /In frame f1:\nArrived since your last action on this page:\nAuthorization approved: #8842/);
+  assert.equal(r.metrics.wait_blocks, 1);
+}));

@@ -10,7 +10,7 @@ The hard requirements behind all of this work are in [HANDOFF.md](HANDOFF.md).
 Its closing note says no implementation had been made when it was written, which
 was true on 2026-11-21 and is not true now.
 
-## Where things stand (1.34.12)
+## Where things stand (1.35.0)
 
 - Self-contained MV3 extension: trusted CDP input on Chrome, CDP-free fallbacks
   on Firefox, no build step, no npm dependencies.
@@ -312,13 +312,18 @@ Shipped in 1.27.0 unless noted.
     when only the layout changed and the area around every target/endpoint is
     unchanged (clicks 1.27.0; bursts and drags 1.34.12).
   - Clipboard calls, frozen tabs and PDF probes fail within a bound.
-- **Panel (G1–G10).**
+- **Panel (G1–G10, A8).**
   - Icons are bundled (Lucide) instead of loaded from a remote stylesheet.
   - "Waiting for you" is a card with a reply box.
   - Screen-reader announcements, error cards as alerts, sheets that trap and
     return focus, darker secondary text, and `dir="auto"` on messages.
-  - Nested lists render nested. Code blocks have copy and a language label.
-  - Earlier steps fold, and step screenshots open full size.
+  - Nested lists render nested, code blocks have copy and a language label, and
+    answers render safe images and inline/display TeX math (G4, 1.35.0).
+  - Earlier steps fold, step screenshots open full size, reopened chats keep up
+    to 24 downscaled step thumbnails (A8, 1.35.0), and long chats mount only the
+    tail window upfront with scroll/button loading for earlier slices (G5, 1.35.0).
+  - Cross-origin frame support also covers `upload`, `reorder`, and `wait stable`,
+    and hover detects delayed tooltips inside shadow roots (1.35.0).
   - The settings tab strip scrolls, and run details don't wrap at narrow widths.
   - Lifetime stats stay hidden until the first run. Page suggestions are greyed
     out where the agent can't act and adapt to the site (1.32.0). A what's-new

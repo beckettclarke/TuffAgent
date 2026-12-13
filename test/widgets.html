@@ -1129,7 +1129,15 @@
     const show = () => { clearTimeout(tipT); tipT = later(() => { tip.hidden = false; below(tip, tipBtn); tipBtn.setAttribute('aria-describedby', 'tip-1'); D.tooltip = true; }, 700); };
     const hide = () => { clearTimeout(tipT); tip.hidden = true; tipBtn.removeAttribute('aria-describedby'); D.tooltip = false; };
     tipBtn.addEventListener('pointerenter', show); tipBtn.addEventListener('pointerleave', hide); tipBtn.addEventListener('focus', show); tipBtn.addEventListener('blur', hide);
-    r6.append(tipBtn, h('button', { type: 'button', title: 'Exports the last 30 days as CSV', onmouseenter: () => { D.title++; } }, 'Export'));
+    const shadowHost = h('span', { id: 'shadow-tip-host' });
+    const shadowRoot = shadowHost.attachShadow({ mode: 'open' });
+    shadowRoot.innerHTML = `<style>:host{position:relative;display:inline-block}[role=tooltip]{position:absolute;top:100%;left:0;background:#222;color:#fff;padding:4px 8px;border-radius:4px;white-space:nowrap}</style><button type="button">Limits</button><div role="tooltip" id="shadow-tip" hidden>Up to 500 requests per hour</div>`;
+    const sBtn = shadowRoot.querySelector('button'), sTip = shadowRoot.querySelector('[role=tooltip]');
+    let sTipT = 0;
+    const sShow = () => { clearTimeout(sTipT); sTipT = later(() => { sTip.hidden = false; sBtn.setAttribute('aria-describedby', 'shadow-tip'); }, 450); };
+    const sHide = () => { clearTimeout(sTipT); sTip.hidden = true; sBtn.removeAttribute('aria-describedby'); };
+    sBtn.addEventListener('pointerenter', sShow); sBtn.addEventListener('pointerleave', sHide); sBtn.addEventListener('focus', sShow); sBtn.addEventListener('blur', sHide);
+    r6.append(tipBtn, shadowHost, h('button', { type: 'button', title: 'Exports the last 30 days as CSV', onmouseenter: () => { D.title++; } }, 'Export'));
     portals().append(tip);
     // Custom context menu.
     const r7 = row();
