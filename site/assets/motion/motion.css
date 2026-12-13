@@ -293,8 +293,11 @@ html:not([data-motion="off"]) .field :is(input, select, textarea):focus, .m-inpu
     :is([data-enter-media], .hero__bg, .hero__media, .hero__stage, .hero__art, .hero__window, .hero-visual, .ly-collage):not(img, picture, video, :has(> :is(img, picture, video, .frame__img))) { scale: .98; }
   html.m-enter:not([data-motion="off"]) .hero[data-enter]:not([data-enter="off"], .is-entered) { overflow: clip; }
 }
-/* while it runs: each word of the h1 in its own mask (the masks go when the h1 gets its own nodes back) */
-.hero[data-enter] .m-w { display: inline-block; overflow: clip; vertical-align: top; padding-bottom: .12em; margin-bottom: -.12em; }
+/* while it runs: each word of the h1 in its own mask (the masks go when the h1 gets its own nodes back).
+   Use clip-path rather than overflow: clip — overflow shifts an inline-block's baseline to its bottom edge,
+   forcing vertical-align: top, which in WebKit aligns the first line's masks to the text-box-trimmed top
+   edge so line 1 sits ~10px too low until the masks are removed. */
+.hero[data-enter] .m-w { display: inline-block; clip-path: inset(0 -.15em -.12em -.15em); }
 .hero[data-enter] .m-w__in { display: inline-block; }
 
 /* ---------------------------------------------------------------- reduced motion */
