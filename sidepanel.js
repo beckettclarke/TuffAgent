@@ -134,8 +134,9 @@ let sentReused = false;
 // Set for the rest of a run once a reply came back cut off with nothing in it:
 // the output limit went on reasoning, and the same request would end the same way.
 let moreOutput = false;
-// This build's version, stamped on every run's log and its line in the chat.
-const VERSION = chrome.runtime.getManifest().version;
+// This build's version, stamped on every run's log and its line in the chat. Builds between
+// releases carry a letter (1.35.0b) in version_name; "version" only takes numbers (AGENTS.md).
+const VERSION = chrome.runtime.getManifest().version_name || chrome.runtime.getManifest().version;
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);
 // Shortcut text for this platform: ⌘⇧O on macOS, Ctrl+Shift+O elsewhere.
 const keyCombo = (...k) => (MAC ? k.map((x) => ({ Mod: '⌘', Shift: '⇧', Alt: '⌥' })[x] || x).join('') : k.map((x) => (x === 'Mod' ? 'Ctrl' : x)).join('+'));
@@ -3480,7 +3481,7 @@ async function showWhatsNew() {
   const box = $('#whatsNew');
   $('#wnVer').textContent = 'v' + whatsNew.to;
   const home = chrome.runtime.getManifest().homepage_url || 'https://github.com/beckettclarke/TuffAgent';
-  $('#wnLink').href = `${home.replace(/\/$/, '')}/blob/main/CHANGELOG.md`;
+  $('#wnLink').href = `${home.replace(/\/$/, '')}/blob/live/CHANGELOG.md`;
   box.hidden = false;
   const done = () => { box.hidden = true; chrome.storage.local.remove('whatsNew').catch(() => {}); };
   $('#wnClose').onclick = () => { done(); input.focus(); };

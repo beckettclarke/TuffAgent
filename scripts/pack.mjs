@@ -12,6 +12,11 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
 const { version } = manifest;
+// Store uploads are public releases, which have a three-number version (AGENTS.md).
+if (version.split('.').length > 3 && !process.env.PACK_LETTERED) {
+  console.error(`manifest.json is a build between releases (${manifest.version_name || version}). Set a release version first (see AGENTS.md), or PACK_LETTERED=1 to pack it anyway.`);
+  process.exit(1);
+}
 
 // Everything the extension loads at runtime, and nothing else.
 const FILES = [
@@ -29,6 +34,7 @@ const TARGETS = {
   },
   firefox(m) {
     delete m.side_panel;
+    delete m.version_name;
     delete m.minimum_chrome_version;
     m.background = { scripts: m.background.scripts, type: m.background.type };
     if (!m.background.type) delete m.background.type;

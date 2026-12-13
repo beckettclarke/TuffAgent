@@ -129,7 +129,7 @@ function main() {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
   const record = {
     scenario: scenarioId,
-    version: run.version || manifest.version,
+    version: run.version || manifest.version_name || manifest.version,
     model: run.model,
     effort: run.effort,
     recordedAt: new Date().toISOString(),

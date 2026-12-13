@@ -33,6 +33,17 @@ const test = async (name, fn) => {
   }
 };
 
+// ── Version (AGENTS.md: numbers for releases, letters for builds in between) ──
+await test('manifest: version_name matches version', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { version, version_name } = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8'));
+  assert.match(version, /^\d+\.\d+\.\d+(\.\d+)?$/);
+  const [a, b, c, n] = version.split('.');
+  let letters = '';
+  for (let k = Number(n || 0); k > 0; k = Math.floor((k - 1) / 26)) letters = String.fromCharCode(97 + ((k - 1) % 26)) + letters;
+  assert.equal(version_name, `${a}.${b}.${c}${letters}`, `"version" ${version} should have "version_name" ${a}.${b}.${c}${letters}`);
+});
+
 // ── Tool arguments ──
 await test('parseArgs: plain JSON', () => assert.deepEqual(parseArgs('{"ref":"e1"}'), { ref: 'e1' }));
 await test('parseArgs: empty is no arguments', () => assert.deepEqual(parseArgs(''), {}));

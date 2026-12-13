@@ -2,34 +2,53 @@
 
 Instructions for any agent changing this repo. [`HANDOFF.md`](HANDOFF.md) has the architecture, hard requirements and test guidance; read it before larger work.
 
-## Versions: bump on every change
+## Versions: numbers for public releases, letters for builds in between
 
-Benchmark runs are compared across builds, so every build that runs has to say which one it is. The version lives only in `manifest.json` (`"version"`). The panel reads it from there. It shows on each run's line in the chat (`… / $0.013 / v1.8.2`) and is logged on the `run` and `end` entries of every exported chat.
+The version **number** changes only when a release goes public (store upload or GitHub release), and only when the user asks for one. Between releases, builds still have to be told apart, because benchmark runs are compared across builds. That's done with a **letter** after the last version: `1.35.0` → `1.35.0a` → `1.35.0b` → … → `1.35.0z` → `1.35.0aa`.
 
-- **Every change you hand back bumps the version once.** That includes prompt wording, tool descriptions, defaults, timeouts and CSS, because any of them can change how a run behaves. If you change something again after the user has had a chance to reload and run the previous build, bump again.
-- **Patch** (1.8.2 → 1.8.3): fixes, tuning, copy, styling, refactors.
-- **Minor** (1.8.x → 1.9.0): new features or tools, and anything that changes agent behaviour on purpose (system prompt rules, tool availability, reasoning or retry policy, defaults).
-- **Major**: only when the user asks for it.
-- Never reuse or lower a version, even for a change that was reverted. Revert in a new version.
-- Docs-only changes (`*.md`, `site/`) don't need a bump, because they never run.
+`manifest.json` holds both forms, because browsers only accept numbers in `"version"`:
 
-## Changelog: log every bump
+| Build | `"version"` | `"version_name"` |
+|---|---|---|
+| Public release | `1.35.0` | `1.35.0` |
+| 1st build after it | `1.35.0.1` | `1.35.0a` |
+| 2nd build after it | `1.35.0.2` | `1.35.0b` |
+| 27th build after it | `1.35.0.27` | `1.35.0aa` |
 
-Add an entry at the top of [`CHANGELOG.md`](CHANGELOG.md) in the same change as the bump:
+The fourth number is the letter's position (a = 1, z = 26, aa = 27). `node test/unit.mjs` fails if the two disagree. The panel shows `version_name` on each run's line in the chat (`… / $0.013 / v1.35.0b`) and logs it on the `run` and `end` entries of every exported chat.
+
+- **Each turn that hands back a runnable change moves to the next letter, once.** That includes prompt wording, tool descriptions, defaults, timeouts and CSS, because any of them can change how a run behaves. One letter per turn, not per commit: a turn with six bug fixes is six commits and one letter. Put the letter bump and its `BUILDS.md` entry in the turn's last commit.
+- Never reuse a letter, even for a change that was reverted. Revert in a new letter.
+- Docs-only changes (`*.md`, `site/`) don't move the letter, because they never run.
+
+### Public release (only when the user asks)
+
+1. Choose the next number from everything in `BUILDS.md` since the last release: **minor** (1.35.x → 1.36.0) if any of it added features or tools or changed agent behaviour on purpose (system prompt rules, tool availability, reasoning or retry policy, defaults); otherwise **patch** (1.35.0 → 1.35.1). **Major** only when the user asks for it.
+2. Set `"version"` and `"version_name"` to it, three numbers, no letter.
+3. Write **one** entry for it at the top of [`CHANGELOG.md`](CHANGELOG.md) (format below) that sums up every build since the previous release, in plain language for someone updating.
+4. Then follow [`STORE.md`](STORE.md) for the uploads (`node scripts/pack.mjs` refuses to pack a lettered build) and tag `v<version>` for the GitHub release. The site's changelog page reads `CHANGELOG.md` from the `live` branch, so it updates when the user runs `ship site`.
+
+## Build log: one entry per letter
+
+Add an entry at the top of [`BUILDS.md`](BUILDS.md) with each letter bump. This is the internal record; users never see it.
 
 ```md
-## 1.8.3 (2026-12-02)
+## 1.35.0b (2026-12-14)
 
 ### Agent behaviour
 - What changed in the prompt, tools, reasoning, retries or settling, and why. Name the setting or constant (e.g. `SLOW_FACTOR` 3 → 4).
 
 ### Added / Changed / Fixed
-- One line per user-visible change, plain language.
+- One line per change, plain language.
 ```
 
 - Put anything that can change benchmark speed or accuracy under **Agent behaviour**, first. That section is what gets checked when a run is slower than before.
 - Say what was measured, if anything. For example: "Medium: 01:10 → 01:05, 1 run".
 - Keep entries short and factual. Don't paste diffs.
+
+## Changelog: public releases only
+
+[`CHANGELOG.md`](CHANGELOG.md) is what users read (the site and the panel's "What's new" link both point at it). It gets an entry only at a public release, in the same `## 1.36.0 (2026-12-20)` heading format, with **Added / Changed / Fixed** sections written for users. Entries from 1.9.0 to 1.35.0 date from before letters were used; they are internal builds that stay as history.
 
 ## Reading a run log
 
