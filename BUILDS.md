@@ -2,6 +2,12 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.35.0c (2026-12-13)
+
+### Agent behaviour
+- `drag` tool description now says which way panning moves content (it follows the pointer: drag down to see what is above). A Medium run (1.35.0b, DeepSeek v4.1 Flash) dragged up twice at the map's bottom edge on "Drop a pin" and took 34s on that task.
+- When a drag starts on a canvas/SVG surface and nothing changes, the note no longer suggests "missed target". It says the view is probably at its edge in that direction, or the surface may not pan with a plain drag. The old hint led to a retry drag with no start point. Not benchmarked.
+
 ## 1.35.0b (2026-12-13)
 
 ### Agent behaviour

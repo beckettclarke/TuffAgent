@@ -2277,7 +2277,7 @@ async function pixelEvidence(before, after, regions, { anyLayout = false } = {})
   } catch { return null; }
 }
 
-async function finishView(id, a, { spatial = false, surface = false, baseline = null, regions = null, settleMs = 0 } = {}) {
+async function finishView(id, a, { spatial = false, surface = false, baseline = null, regions = null, settleMs = 0, unchangedHint = null } = {}) {
   const mode = a.view || 'auto';
   if (mode === 'none') {
     const skipped = skippedView(regions || []);
@@ -2287,7 +2287,7 @@ async function finishView(id, a, { spatial = false, surface = false, baseline = 
   const shot = await captureView(id, { detail: 'normal', labels: true });
   const pixel = await pixelEvidence(baseline, shot.view, regions);
   const diagnostic = pixel == null ? 'null (no compatible baseline)' : `${pixel.changed} (mean delta ${pixel.mean_delta}, changed fraction ${pixel.changed_fraction})`;
-  const unchangedNote = pixel?.changed === false ? '\nNote: pixel_changed=false — visual surface did not change (may have hit a pan/zoom limit or missed target).' : '';
+  const unchangedNote = pixel?.changed === false ? `\nNote: pixel_changed=false — ${unchangedHint || 'visual surface did not change (may have hit a pan/zoom limit or missed target).'}` : '';
   return {
     text: `${unchangedNote}\n\nFresh view:\n${shot.text}\npixel_changed: ${diagnostic}. Pixels are diagnostic only, not proof of application success.`,
     image: shot.image, imageText: shot.imageText, view_id: shot.view_id,
@@ -3615,8 +3615,11 @@ async function run(name, a, hooks = {}) {
       const state = { tabId: id };
       text = await afterAction(id, t0, text, state);
       const finalId = state.tabId || id;
+      // The drag is known to have started on the surface, so "missed target" is
+      // the wrong hint; an unmoved pan usually means the view is at its edge.
+      const unchangedHint = surface ? 'the drag started on the surface but nothing moved. If you were panning, the view is probably already at its edge in that direction, so there is nothing more that way. Otherwise this surface may not respond to a plain drag.' : null;
       const out = await finishView(finalId, a, { spatial: a.x != null || a.to_x != null || surface, surface, baseline: prepared.baseline,
-        regions: a.x != null && a.to_x != null ? [{ x: a.x, y: a.y }, { x: a.to_x, y: a.to_y }] : null, settleMs });
+        regions: a.x != null && a.to_x != null ? [{ x: a.x, y: a.y }, { x: a.to_x, y: a.to_y }] : null, settleMs, unchangedHint });
       return { text: text + inputBasis(prepared) + out.text + await selectionNote(finalId), image: out.image, imageText: out.imageText,
         metrics: { ...out.metrics, input_view_id: prepared.view?.view_id ?? null, input_scale: prepared.view?.scale || null }, label: firstLine(text) };
     }
