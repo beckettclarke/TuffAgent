@@ -404,12 +404,12 @@ python3 -m http.server
 > [!WARNING]
 > TuffAgent can click, type and run JavaScript on any site you're signed in to. Give it tasks you'd be comfortable doing yourself, and watch the first runs on sites that matter.
 
+## License
+
+TuffAgent is licensed under the [GNU General Public License v3.0](LICENSE). The bundled Lucide icons are under the ISC License.
+
 <br>
 
 <div align="center">
 <sub>Built by <a href="https://beckettclarke.ca">Beckett Clarke</a></sub>
 </div>
-
-## License
-
-TuffAgent is licensed under the [GNU General Public License v3.0](LICENSE). The bundled Lucide icons are under the ISC License.
