@@ -409,3 +409,7 @@ python3 -m http.server
 <div align="center">
 <sub>Built by <a href="https://beckettclarke.ca">Beckett Clarke</a></sub>
 </div>
+
+## License
+
+TuffAgent is licensed under the [GNU General Public License v3.0](LICENSE). The bundled Lucide icons are under the ISC License.
