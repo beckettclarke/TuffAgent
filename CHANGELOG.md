@@ -2,6 +2,11 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.10 (2026-12-12)
+
+### Changed
+- Extension and store icons now have rounded corners (22.5% radius, transparent outside).
+
 ## 1.34.9 (2026-12-12)
 
 ### Changed
