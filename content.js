@@ -3549,10 +3549,11 @@
     return el.closest('[inert]') ? 'is in a part of the page that is switched off right now (inert), usually behind an open dialog or panel: deal with that first.' : '';
   }
   // What a rich editor shows after typing, to check the text landed.
-  function editorText() {
+  function editorText(max = 4000) {
     const el = lastField;
     const host = el?.closest?.('[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"]') || el;
-    return host ? clean(host.innerText).slice(0, 4000) : '';
+    const cap = Math.max(4000, Math.min(+max || 4000, 20000));
+    return host ? clean(host.innerText).slice(0, cap) : '';
   }
   // Select the prepared field's whole text again, after the page's focus handlers
   // had their turn: some reformat the value on focus ("378 px" → "378"), which
@@ -3965,7 +3966,7 @@
       checked: on('aria-checked') || on('aria-selected') || on('aria-pressed'), exact: best.exact, names: popupNames };
   }
   function menuHas({ label } = {}) {
-    try { menuFind({ label, strict: true }); return true; } catch { return false; }
+    try { return menuFind({ label, strict: true }); } catch { return null; }
   }
 
   // ── Keys ──

@@ -57,38 +57,90 @@ const reasoningChars = (m) => (m.reasoning_content?.length || 0) +
 
 // The panel trims history the same way every round (see buildMessages in
 // sidepanel.js). Rebuild what one request carried, as character counts per source.
-export function requestComposition(messages, upTo, { squeeze = 0, imageTokens = 1100 } = {}) {
-  const typed = (m) => m.role === 'user' && !m._img && !m._hidden;
+export function requestComposition(messages, upTo, { squeeze = 0, imgFloor = 0, imageTokens = 1100 } = {}) {
+  const typed = (m) => m.role === 'user' && !m._img && !m._hidden && !m._steer;
   const msgs = messages.slice(0, upTo);
   let lastUser = -1;
   msgs.forEach((m, i) => { if (typed(m)) lastUser = i; });
   const toolOrd = new Map(), imgOrd = new Map();
-  msgs.forEach((m, i) => { if (m.role === 'tool') toolOrd.set(i, toolOrd.size); if (m._img) imgOrd.set(i, imgOrd.size); });
-  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze);
+  let lastPriorKeep = -1;
+  msgs.forEach((m, i) => {
+    if (m.role === 'tool') {
+      toolOrd.set(i, toolOrd.size);
+      if (m._keepCap > 0 && i < lastUser) lastPriorKeep = i;
+    }
+    if (m._img) imgOrd.set(i, imgOrd.size);
+  });
+  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, imgFloor);
   const reasonFrom = fullFrom ? [...toolOrd].find(([, n]) => n === fullFrom)[0] : 0;
   const chars = Object.fromEntries(SOURCES.map((s) => [s, 0]));
   let images = 0;
   msgs.forEach((m, i) => {
     if (m.role === 'tool') {
       const n = toolOrd.get(i);
-      const cap = i < lastUser || n < briefFrom ? 300 : n < fullFrom ? midCap : Infinity;
+      const baseCap = i < lastUser || n < briefFrom ? 300 : n < fullFrom ? midCap : Infinity;
+      const keepFloor = m._keepCap > 0 && (i >= lastUser || i === lastPriorKeep)
+        ? (squeeze === 0 ? m._keepCap : squeeze === 1 ? Math.round(m._keepCap / 2) : 0)
+        : 0;
+      const cap = Math.max(baseCap, keepFloor);
       const text = String(m.content ?? '');
       const kept = text.length > cap ? text.slice(0, cap) : text;
       const s = splitToolText(kept);
       chars.snapshot += len(s.snapshot); chars.changes += len(s.changes); chars.toolText += len(s.other);
     } else if (m._img) {
-      if (imgOrd.get(i) >= imgFrom) images++;
+      if (imgOrd.get(i) >= imgFrom || (m._userImg && i > lastUser)) images++;
     } else if (m.role === 'user') {
       const s = splitToolText(typeof m.content === 'string' ? m.content : (m.content || []).map((c) => c.text || '').join('\n'));
       chars.snapshot += len(s.snapshot); chars.changes += len(s.changes); chars.user += len(s.other);
     } else if (m.role === 'assistant') {
       chars.assistant += (m.content?.length || 0) + (m.tool_calls || []).reduce((n, tc) => n + tc.function.name.length + (tc.function.arguments?.length || 0), 0);
       // Plain reasoning is dropped before the trim cut-off; signed reasoning stays.
-      const keep = i >= reasonFrom || (m.reasoning_details || []).some((d) => d.signature || d.data || d.type === 'reasoning.encrypted');
+      const keep = (i >= lastUser && i >= reasonFrom) || (m.reasoning_details || []).some((d) => d.signature || d.data || d.type === 'reasoning.encrypted');
       if (keep) chars.reasoning += reasoningChars(m);
     }
   });
   return { chars, images, screenshotTokens: images * imageTokens };
+}
+
+const msgText = (m) => (typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map((p) => p?.text || '').join('\n') : '');
+const parseCallArgs = (raw) => { try { return JSON.parse(raw || '{}'); } catch { return {}; } };
+
+// C6: How often the very first round of a run re-reads the page it was already
+// supplied in the initial context (DOM snapshot or visual screenshot).
+export function round1Rereads(messages) {
+  let runs = 0, rereads = 0;
+  const byTool = { read_page: 0, get_text: 0, screenshot: 0 };
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (!(m.role === 'user' && !m._img && !m._hidden && !m._steer)) continue;
+    const text = msgText(m);
+    const hasDomInit = /Initial page context \(/.test(text);
+    let hasVisualInit = false;
+    let firstAssistant = null;
+    for (let j = i + 1; j < messages.length; j++) {
+      const n = messages[j];
+      if (n.role === 'user' && !n._img && !n._hidden && !n._steer) break;
+      if (n._img && /Initial visual page context/.test(msgText(n))) hasVisualInit = true;
+      if (n.role === 'assistant') { firstAssistant = n; break; }
+    }
+    if (!hasDomInit && !hasVisualInit) continue;
+    runs++;
+    if (!firstAssistant?.tool_calls?.length) continue;
+    const hitTools = new Set();
+    for (const tc of firstAssistant.tool_calls) {
+      const name = tc.function?.name;
+      const a = parseCallArgs(tc.function?.arguments);
+      if (a.tab_id != null) continue;
+      if (name === 'read_page' && hasDomInit && !a.selector && !a.frame) hitTools.add('read_page');
+      else if (name === 'get_text' && hasDomInit && !a.urls && !a.selector && !a.frame) hitTools.add('get_text');
+      else if (name === 'screenshot' && hasVisualInit && !a.region && !a.regions && a.scope !== 'full_page' && !a.save_as && !a.to_clipboard) hitTools.add('screenshot');
+    }
+    if (hitTools.size) {
+      rereads++;
+      for (const name of hitTools) byTool[name]++;
+    }
+  }
+  return { runs, rereads, rate: runs ? rereads / runs : 0, byTool };
 }
 
 // Snapshot lines seen again in the next view of the same page (same URL).
@@ -127,16 +179,30 @@ export async function analyzeExport(data, { imageTokens = 1100 } = {}) {
   const report = { chats: [] };
   for (const chat of data.chats || []) {
     const messages = chat.messages || [];
-    const llm = (chat.log || []).filter((e) => e.type === 'llm');
+    const logEntries = chat.log || [];
+    const llm = logEntries.filter((e) => e.type === 'llm');
+    const retries = logEntries.filter((e) => e.type === 'retry');
     const toolChars = await toolDefinitionChars(chat.packs || []);
+    const assistantByCallId = new Map();
     const assistantAt = [];
-    messages.forEach((m, i) => { if (m.role === 'assistant') assistantAt.push(i); });
+    messages.forEach((m, i) => {
+      if (m.role !== 'assistant') return;
+      if (m._callId) assistantByCallId.set(m._callId, i);
+      if (!m._partial) assistantAt.push(i);
+    });
     const totals = Object.fromEntries(SOURCES.map((s) => [s, 0]));
-    let reported = 0, cached = 0, rounds = 0;
-    llm.forEach((e, k) => {
-      const at = assistantAt[k];
+    let reported = 0, cached = 0, rounds = 0, fallbackIdx = 0, failedAttempts = 0, hasLoggedAttempts = false;
+    llm.forEach((e) => {
+      let at = null;
+      if (e.call_id) {
+        if (assistantByCallId.has(e.call_id)) at = assistantByCallId.get(e.call_id);
+        else if (Number.isInteger(e.msg_count)) at = Math.min(Math.max(0, e.msg_count), messages.length);
+      } else {
+        at = assistantAt[fallbackIdx++] ?? null;
+      }
+      if (e.failed_attempts != null) { failedAttempts += e.failed_attempts; hasLoggedAttempts = true; }
       if (at == null) return;
-      const { chars, screenshotTokens } = requestComposition(messages, at, { squeeze: e.squeeze || 0, imageTokens });
+      const { chars, screenshotTokens } = requestComposition(messages, at, { squeeze: e.squeeze || 0, imgFloor: e.img_floor || 0, imageTokens });
       chars.system = systemChars; chars.tools = toolChars;
       const est = Object.fromEntries(SOURCES.map((s) => [s, s === 'screenshots' ? screenshotTokens : chars[s] / CHARS_PER_TOKEN[s]]));
       const sum = Object.values(est).reduce((a, b) => a + b, 0) || 1;
@@ -146,33 +212,51 @@ export async function analyzeExport(data, { imageTokens = 1100 } = {}) {
       for (const s of SOURCES) totals[s] += est[s] * scale;
       reported += actual || sum; cached += e.usage?.cached_tokens || e.usage?.prompt_tokens_details?.cached_tokens || 0; rounds++;
     });
-    report.chats.push({ id: chat.id, model: chat.model, rounds, promptTokens: Math.round(reported), cachedTokens: cached,
-      bySource: Object.fromEntries(SOURCES.map((s) => [s, Math.round(totals[s])])), repeats: snapshotRepeats(messages) });
+    if (!hasLoggedAttempts) failedAttempts = retries.length;
+    report.chats.push({ id: chat.id, model: chat.model, rounds, failedAttempts, promptTokens: Math.round(reported), cachedTokens: cached,
+      bySource: Object.fromEntries(SOURCES.map((s) => [s, Math.round(totals[s])])), repeats: snapshotRepeats(messages), round1: round1Rereads(messages) });
   }
   return report;
 }
 
 function merge(reports) {
-  const all = { rounds: 0, promptTokens: 0, cachedTokens: 0, bySource: Object.fromEntries(SOURCES.map((s) => [s, 0])), repeats: { views: 0, lines: 0, repeated: 0, chars: 0, repeatedChars: 0 } };
+  const all = {
+    rounds: 0, failedAttempts: 0, promptTokens: 0, cachedTokens: 0,
+    bySource: Object.fromEntries(SOURCES.map((s) => [s, 0])),
+    repeats: { views: 0, lines: 0, repeated: 0, chars: 0, repeatedChars: 0 },
+    round1: { runs: 0, rereads: 0, rate: 0, byTool: { read_page: 0, get_text: 0, screenshot: 0 } },
+  };
   for (const r of reports) for (const c of r.chats) {
-    all.rounds += c.rounds; all.promptTokens += c.promptTokens; all.cachedTokens += c.cachedTokens;
+    all.rounds += c.rounds; all.failedAttempts += c.failedAttempts || 0; all.promptTokens += c.promptTokens; all.cachedTokens += c.cachedTokens;
     for (const s of SOURCES) all.bySource[s] += c.bySource[s];
     for (const k of Object.keys(all.repeats)) all.repeats[k] += c.repeats[k];
+    if (c.round1) {
+      all.round1.runs += c.round1.runs;
+      all.round1.rereads += c.round1.rereads;
+      for (const t of Object.keys(all.round1.byTool)) all.round1.byTool[t] += c.round1.byTool?.[t] || 0;
+    }
   }
   all.repeats.share = all.repeats.lines ? all.repeats.repeated / all.repeats.lines : 0;
+  all.round1.rate = all.round1.runs ? all.round1.rereads / all.round1.runs : 0;
   return all;
 }
 
 const pct = (a, b) => (b ? `${(100 * a / b).toFixed(1)}%` : '—');
 const num = (n) => Math.round(n).toLocaleString('en-US');
 function print(label, r) {
-  console.log(`\n${label}: ${r.rounds} model calls, ${num(r.promptTokens)} prompt tokens (${pct(r.cachedTokens, r.promptTokens)} read from cache)`);
+  const retryNote = r.failedAttempts ? `, ${r.failedAttempts} failed attempt${r.failedAttempts === 1 ? '' : 's'}` : '';
+  console.log(`\n${label}: ${r.rounds} model calls${retryNote}, ${num(r.promptTokens)} prompt tokens (${pct(r.cachedTokens, r.promptTokens)} read from cache)`);
   const width = Math.max(...SOURCES.map((s) => s.length));
   for (const s of [...SOURCES].sort((a, b) => r.bySource[b] - r.bySource[a])) {
     console.log(`  ${s.padEnd(width)}  ${num(r.bySource[s]).padStart(12)}  ${pct(r.bySource[s], r.promptTokens).padStart(6)}`);
   }
   const rp = r.repeats;
   console.log(`  snapshot views: ${rp.views}, lines: ${num(rp.lines)}, repeated from the previous view of the same page: ${num(rp.repeated)} (${pct(rp.repeated, rp.lines)} of lines, ${pct(rp.repeatedChars, rp.chars)} of characters)`);
+  if (r.round1?.runs) {
+    const r1 = r.round1;
+    const parts = Object.entries(r1.byTool).filter(([, n]) => n).map(([k, n]) => `${k}:${n}`).join(', ');
+    console.log(`  round-1 page re-reads: ${r1.rereads}/${r1.runs} runs (${pct(r1.rereads, r1.runs)})${parts ? ` [${parts}]` : ''}`);
+  }
 }
 
 async function main(argv) {

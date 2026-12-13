@@ -7,9 +7,8 @@ What has shipped is in [DONE.md](DONE.md), and the per-version detail is in
 
 Items keep the section numbers of the old plans (2.8, A4, D13), so notes and
 changelog entries that cite them still line up. The full text of each item is in
-git history. Checked against the code on 1.34.10 (2026-12-12): an item that names
-a file was confirmed still open there. An item with no file reference comes from a
-plan's own status line and was not re-checked.
+git history. Checked against the code on 1.34.11 (2026-12-13): every item below
+was confirmed still open in the code.
 
 ## Verification
 
@@ -29,20 +28,17 @@ plan's own status line and was not re-checked.
 
 ## Engine: correctness, speed, visual accuracy (`IMPROVEMENT-PLAN.md`)
 
-- [ ] **2.8 Screenshot pipeline.** A capture of the active tab still goes through
-  `captureVisibleTab`, then decode, resize and re-encode. `Page.captureScreenshot`
-  is used only for inactive tabs and as a fallback, without `clip` and `scale`.
-  Also keep a small decoded thumbnail per registry entry, so `pixelEvidence`
-  stops decoding two JPEGs per action. And A/B the normal capture width (1440
-  now) against 1280 on Count the shapes and Drop a pin.
+- [ ] **2.8 Screenshot pipeline (partly done).** A capture of the active tab
+  still goes through `captureVisibleTab`, then decode, resize and re-encode.
+  `Page.captureScreenshot` is used only for inactive tabs and as a fallback,
+  without `clip` and `scale`. (Cached decoded thumbnails for `pixelEvidence`
+  shipped in 1.34.11.) Also A/B the normal capture width (1440 now) against
+  1280 on Count the shapes and Drop a pin.
 - [ ] **2.9 Scroll results (partly done).** Send the "On screen now" text of a
   scroll result through snapshot deltas. It is still printed outside them, up to
   5,000 characters, in `scrollFind` ([content.js](content.js)).
 - [ ] **2.9 Tool schemas.** Trim the descriptions that repeat the system prompt.
   At 1.16.0 the schema was 20,623 characters for 28 tools. See also B4 below.
-- [ ] **2.7 Round trips (partly done).** Have `menuHas` return the found point
-  instead of running a second lookup, and replace the Docs pack's discarded
-  `settle` calls with `quiet`.
 - [ ] **3.1 Capture scale.** Capture full frames at 1:1 CSS scale, so every
   coordinate is in one unit. This reverses an earlier Retina choice, so it needs
   an A/B first.
@@ -54,21 +50,20 @@ plan's own status line and was not re-checked.
   Gate on 115/115 across 3–5 runs.
 - [ ] **3.6 Duplicate labels.** A/B requiring `near` or `nth` when a risky
   control's label matches more than one element.
-- [ ] **Phase 4, rich editors.** Verify the full typed content. Only the last
-  line is compared today (`typeRich` in [tools.js](tools.js)).
-- [ ] **Phase 5, log analyzer.** Log a stable call id and the actual request
-  composition (image floor, failed attempts). `scripts/analyze-log.mjs` pairs the
-  kth `llm` event with the kth assistant message, and a resumed stream shifts
-  everything after it.
-- [ ] **Phase 5, CDP timeouts.** Bound `cdp()` at about 10 seconds for clicks,
-  keys, typing and inactive-tab captures. Only cleanup calls are bounded today
-  (`cdpCall` in [tools.js](tools.js)). Needs a live single-tab background test.
-- [ ] **Phase 5, fallback capture.** Re-measure the viewport after attaching the
-  debugger for a fallback capture, because the debugging bar can change it.
-- [ ] **Phase 5, detach policy.** Detach the debugger after idle instead of at
-  the end of every run, so the next run does not pay for attaching again.
-- [ ] **Tests.** Add a test for the navigation epoch (plan 1.2) and one for
-  consult captures not taking view slots (plan 1.8). Neither was found by name.
+- [ ] **3.8 Virtualized scroll centering.** `scrollFind` ([content.js](content.js))
+  still uses `best.scrollIntoView({ block: 'center', ... })`, which can move
+  the outer page and unmount a virtualized row.
+- [ ] **Phase 4, Docs verification.** `gdocs_image` prints the Width box value
+  and `gdocs_mode` prints the toolbar mode without comparing them against the
+  request ([sites/gdocs.js](sites/gdocs.js)). Also `exportDoc` itself and
+  `gdocs_table`'s `exported()` do not wait on `saved()` while the document is
+  still saving (most other callers call `saved()` first).
+- [ ] **Phase 5, CDP timeout live check.** `cdpCall` is now bounded at 10s
+  (`CDP_TIMEOUT_MS` in [tools.js](tools.js), unit-tested in 1.34.11); still
+  needs a live single-tab background test.
+- [ ] **Canva per-operation read cache (`HANDOFF.md`, milestone 7).** `design()`
+  in [sites/canva.js](sites/canva.js) still queries the page on every call
+  instead of caching within one operation and invalidating after every mutation.
 
 ## Speed and cost (`IMPROVEMENT-PLAN-2.md`)
 
@@ -90,26 +85,35 @@ plan's own status line and was not re-checked.
   [content.js](content.js)), and watch accuracy on "find the fact on a long
   page" tasks.
 - [ ] **B7 Retries.** Lower `RETRIES` from 5 to 4 in [sidepanel.js](sidepanel.js).
-- [ ] **C6 Round 1.** Count how often the first round re-reads the page it was
-  already given. `scripts/analyze-log.mjs` can do this. Above about 10% of runs,
-  the first-round nudge needs to be stronger.
+- [ ] **C6 Round 1 (measurement ready).** `scripts/analyze-log.mjs` now counts
+  how often round 1 re-reads the page it was already given (`round1Rereads`,
+  1.34.11). Run it on recent exports: above about 10% of runs, tighten the
+  first-round nudge.
 
 ## Product gaps (`IMPROVEMENT-PLAN-3.md`)
 
 Sizes: S is hours, M is a day or two, L is a week or more.
 
+- [ ] **A8 Reopened chat thumbnails.** Saving a chat strips screenshots to
+  `'[screenshot]'` (`slim` in [sidepanel.js](sidepanel.js)); reopened chats do
+  not keep a small thumbnail per step.
 - [ ] **A9 Two panels at once.** Two windows can each open a panel. Both write
   the same chat keys and both may try to attach the debugger. Untested; it needs
   a test before anything else.
 - [ ] **B3 Cross-site data (partly done).** Ask before text read on one site is
   typed into or sent to another. Page text is already marked untrusted and
   flagged when it looks like an injection.
+- [ ] **B5 First-run site rule suggestion (partly done).** One-click suggested
+  banking (Blocked) and email (Read-only) rules are in Settings
+  (`SUGGESTED_SITE_RULES` in [safety.js](safety.js)), not prompted on first run.
 - [ ] **C1 Desktop notification (optional).** The toolbar badge is done. A
   desktop notification would need the `notifications` permission.
 - [ ] **C7 Decision: background runs, schedules and watches.** "Every morning
   check X" needs `alarms` and a loop that survives the panel closing, which means
   an offscreen document. That stays inside the extension, but it works against
   the loop-in-the-panel design and its latency. Not proposed until decided. (L)
+- [ ] **D10 Settings sync.** Settings live only in `chrome.storage.local`, not
+  synced via `chrome.storage.sync`.
 - [ ] **D12 Recall of past chats (partly done).** Let the agent search earlier
   chats and reuse a path that worked on a site. The form-fill profile is done.
 - [ ] **D13 Voice input.** Not built, although the 1.32.0 changelog entry counts
@@ -128,6 +132,9 @@ Sizes: S is hours, M is a day or two, L is a week or more.
   contrast and `dir="auto"` are done.
 - [ ] **G4 Math and images in answers (partly done).** Nested lists and
   code-block copy are done. (S–M)
+- [ ] **G5 Virtualized long-chat replay.** `replay()` in
+  [sidepanel.js](sidepanel.js) still renders every message in the chat upfront
+  rather than building only visible steps.
 - [ ] **H2 Translations.** There is no `_locales` directory. (M)
 - [ ] **H3 Firefox gaps.** No trusted input, no site packs, no upload from a
   path. Firefox for Android has no sidebar, so the toolbar button would do
@@ -155,28 +162,3 @@ Recorded in the 1.23.0 changelog entry.
 - [ ] Firefox gate (Zen 1.24.3b): an iframe inside a shadow tree gets a child
   number on the frame's side, and Gecko has no `<input type=month>`. Under heavy
   load one page-script timing check can also fail.
-
-## Check whether these are already done
-
-The changelog and a quick look at the code did not settle them either way.
-
-- [ ] Docs: image width and mode are compared with the request (plan 1, Phase 4).
-- [ ] Docs: an export waits while the document is still saving (plan 1, Phase 4).
-- [ ] `centerMatch` uses `scrollIntoView`, which can move the outer page and
-  unmount a virtualized row (plan 1, 3.8).
-- [ ] Canva: design reads are cached within one operation and invalidated after
-  every mutation ([HANDOFF.md](HANDOFF.md), milestone 7).
-- [ ] Banking and email sites are suggested as Blocked on first run (B5).
-- [ ] A reopened chat keeps a small thumbnail per step (A8).
-- [ ] "Test connection" checks that the model supports tools (E3).
-- [ ] Settings sync through `storage.sync` (D10).
-- [ ] Reopening a long chat builds only the visible steps (G5).
-
-## Housekeeping
-
-- [ ] [HANDOFF.md](HANDOFF.md) and [docs/STATUS.md](docs/STATUS.md) are out of
-  date. `HANDOFF.md` still says no implementation has been made, and
-  `docs/STATUS.md` gives the version as 1.33.0 (the manifest is 1.34.10). Fold
-  them into these two files, or update them.
-- [ ] Two links in [CHANGELOG.md](CHANGELOG.md) point at the removed
-  `TUFF>CRAZY.md`: in the 1.21.0 and 1.20.0 entries.

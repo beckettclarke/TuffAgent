@@ -282,4 +282,4 @@ If the benchmark harness or permission to spend model credits is unavailable, fi
 
 ## Handoff state
 
-At the time this file was written, no TuffAgent implementation changes had been made. The CrazyAgent clone at `/Users/beckett/Developer/crazyAgent` was clean and read-only. This file is the implementation brief for the next session, not evidence that any optimization has already landed.
+When this file was originally written (2026-11-21), no TuffAgent implementation changes had been made. All seven milestones above have since been implemented in TuffAgent (see [DONE.md](DONE.md) for what shipped and [TODO.md](TODO.md) for remaining follow-ups such as Canva per-operation read caching and live benchmark verification). The hard requirements and acceptance criteria above remain in force.

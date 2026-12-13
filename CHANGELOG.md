@@ -2,6 +2,23 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.11 (2026-12-13)
+
+Engine reliability, round-trip, and log-analyzer work from `TODO.md`. No live model runs were made.
+
+### Agent behaviour
+- **Menu round trips & Docs pack waits (`content.js`, `tools.js`, `sites/gdocs.js`):** `menuHas` now returns the located item point instead of a boolean so `menu` reuses it on the next step without a second `menuFind` call or extra wait; replaced 28 discarded `settle` calls in `sites/gdocs.js` with `quiet` to avoid building unused DOM change diffs.
+- **Rich-editor typing verification (`tools.js`, `content.js`):** `typeRich` now compares the full typed text (up to 18k chars via `editorText(max)`) instead of only the last line, catching dropped earlier lines.
+- **Cached thumbnails for pixel evidence (`tools.js`):** full-frame captures now keep a small decoded RGBA thumbnail (`<= 480px` wide) on the `ViewRegistry` entry so `pixelEvidence` compares pixels directly without decoding two JPEGs per spatial action.
+- **Bounded CDP commands (`tools.js`):** `cdpCall` now bounds normal DevTools commands (`CDP_TIMEOUT_MS = 10000`) instead of only cleanup calls, rejecting with a descriptive timeout error if a tab or renderer hangs.
+- **Fallback capture viewport re-measure (`tools.js`):** when `captureVisibleTab` fails and falls back to CDP `Page.captureScreenshot`, `captureView` now settles and re-measures `viewMeta` (updating viewport, scroll, layout, and crop bounds) if attaching the debugger just showed Chrome's debugging bar.
+- **Idle debugger detach (`tools.js`, `sidepanel.js`):** normal completed runs on Chrome now detach the debugger after `IDLE_DETACH_MS` (30s) via `scheduleIdleDetach` instead of immediately at the end of every run, avoiding repeated attach/infobar overhead on follow-up turns (`cancelIdleDetach` runs on new runs/CDP calls; Stop, disabling Trusted Input, and `pagehide` still detach immediately).
+
+### Fixed
+- **Log analyzer pairing & C6 metric (`sidepanel.js`, `scripts/analyze-log.mjs`):** `llm` and `retry` log events now record a stable `call_id`, `msg_count`, `img_floor`, and `failed_attempts`, and assistant messages stamp `_callId` (and `_partial` on dropped-stream partial commits). `scripts/analyze-log.mjs` pairs by `call_id` (falling back to `msg_count` for spliced final checks and index matching for older exports), honors `img_floor`, totals failed attempts, and reports C6 round-1 page re-reads.
+- **Tests (`test/engine-hardening.test.mjs`):** added unit coverage for the navigation epoch (plan 1.2), unregistered consult captures not consuming view slots (plan 1.8), `menuHas` point reuse, `typeRich` full-content verification, thumbnail-backed `pixelEvidence`, `CDP_TIMEOUT_MS` timeouts, fallback capture viewport re-measurement, idle detach scheduling/cancellation, and `analyze-log.mjs` pairing + C6 reporting.
+- **Docs (`TODO.md`, `DONE.md`, `HANDOFF.md`, `docs/STATUS.md`, `CHANGELOG.md`):** audited all 9 open-status checklist items against the code, updated stale version/status notes, and fixed broken links to the removed `TUFF>CRAZY.md`.
+
 ## 1.34.10 (2026-12-12)
 
 ### Changed
@@ -429,7 +446,7 @@ Speed pass, from the 20 exported runs on hand (Gauntlet Medium and Hard, Google 
 
 ## 1.21.0 (2026-12-08)
 
-Finishes the remaining portable items from [`TUFF>CRAZY.md`](TUFF>CRAZY.md): Docs `expect`, live Plan bar, Compact/Verbose activity toggle, opt-in routing suffixes and post-run memory suggestions, browser fixture checks for v1.20.0 tools, scenario eval harness, and `docs/STATUS.md`.
+Finishes the remaining portable items from `TUFF>CRAZY.md` (summarized in [`DONE.md`](DONE.md)): Docs `expect`, live Plan bar, Compact/Verbose activity toggle, opt-in routing suffixes and post-run memory suggestions, browser fixture checks for v1.20.0 tools, scenario eval harness, and `docs/STATUS.md`.
 
 ### Agent behaviour
 - **Google Docs postconditions (`expect`)** (`expect.js`, `sites/gdocs.js`): wired `expect.export_contains` (absent-to-present check on Docs text export) into `gdocs_write`, `gdocs_format`, and `gdocs_table`, plus `expect.toolbar_style` (`bold`, `italic`, `underline`, `font`, `font_size`, `paragraph_style`) into `gdocs_format`.
@@ -445,7 +462,7 @@ Finishes the remaining portable items from [`TUFF>CRAZY.md`](TUFF>CRAZY.md): Doc
 
 ## 1.20.0 (2026-12-08)
 
-Major capability and infrastructure port from [`TUFF>CRAZY.md`](TUFF>CRAZY.md) (all portable in-extension features, zero new dependencies, Chrome CDP + Firefox fallbacks preserved).
+Major capability and infrastructure port from `TUFF>CRAZY.md` (summarized in [`DONE.md`](DONE.md); all portable in-extension features, zero new dependencies, Chrome CDP + Firefox fallbacks preserved).
 
 ### Agent behaviour
 - **Hard loop guard & Google Docs failure circuit** (`guard.js`, `tools.js`): canonical JSON fingerprinting refuses the 4th identical mutating call (`LOOP_DETECTED`), allows up to 30 identical observation calls and 10 unmodified navigation keys (`Escape`, `Tab`, arrows, `Home`, `End`, `PageUp`, `PageDown`), resets mutation streaks on a different successful mutation, and trips `DOCS_FAILURE_CIRCUIT` after 3 consecutive failed `gdocs_*` edits (reset on `gdocs_read` or next run).

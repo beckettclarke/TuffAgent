@@ -264,6 +264,7 @@ export function resetCallGuard() { callGuard.reset(); }
 
 export function bindRun(signal) {
   runSignal = signal;
+  cancelIdleDetach();
   viewCtx = null; // the last run's final tool position means nothing to this one
   agent.gdocsSelectAllTab = null;
   callGuard.reset();
@@ -699,6 +700,7 @@ async function attach(tabId) {
 }
 // Commands that undo a half-done action (a held button or key), still sent after a stop.
 const releases = new Set(['mouseReleased', 'keyUp', 'dragCancel', 'touchEnd', 'touchCancel']);
+export const CDP_TIMEOUT_MS = 10000;
 async function cdp(tabId, method, params = {}) {
   if (!tracing) return cdpCall(tabId, method, params);
   const t0 = performance.now();
@@ -706,23 +708,29 @@ async function cdp(tabId, method, params = {}) {
 }
 async function cdpCall(tabId, method, params = {}) {
   if (halted() && !releases.has(params.type) && method !== 'Input.setInterceptDrags' && params.enabled !== false) throw stoppedError();
+  cancelIdleDetach();
   if (!dbg.has(tabId)) await attach(tabId);
   // Cleanup (a held button, drag interception) must still go out while a
   // dialog is open, or the page is left mid-drag; it is bounded instead.
   const cleanup = releases.has(params.type) || (method === 'Input.setInterceptDrags' && params.enabled === false);
-  const send = () => (method === 'Page.handleJavaScriptDialog' || method === 'Page.enable' ? chrome.debugger.sendCommand({ tabId }, method, params)
-    : cleanup && dialogs.has(tabId) ? within(chrome.debugger.sendCommand({ tabId }, method, params), 2000)
-      : raceDialog(tabId, chrome.debugger.sendCommand({ tabId }, method, params)));
+  const timeoutMs = cleanup && dialogs.has(tabId) ? 2000 : CDP_TIMEOUT_MS;
+  const raw = () => within(chrome.debugger.sendCommand({ tabId }, method, params), timeoutMs);
+  const send = () => (method === 'Page.handleJavaScriptDialog' || method === 'Page.enable' ? raw()
+    : cleanup && dialogs.has(tabId) ? raw()
+      : raceDialog(tabId, raw()));
+  const timedOut = () => new Error(`DevTools command ${method} did not respond in ${Math.round(timeoutMs / 1000)}s.`);
   try {
     return await send();
   } catch (e) {
     if (e.code === 'DIALOG_OPEN') throw e;
+    if (e.late) throw timedOut();
     // Detached behind our back (onDetach doesn't fire for our own detach calls): re-attach once.
     if (!/not attached/i.test(e.message)) throw e;
     dbg.delete(tabId);
     dbgFocus.delete(tabId);
     await attach(tabId);
-    return send();
+    try { return await send(); }
+    catch (e2) { if (e2.late) throw timedOut(); throw e2; }
   }
 }
 // Attach before measuring where to click: the first attach shows Chrome's
@@ -746,6 +754,7 @@ async function settleViewportAfterAttach(tabId) {
   }
 }
 async function ready(tabId) {
+  cancelIdleDetach();
   if (dbg.has(tabId)) { await ensureBackgroundFocus(tabId); return; }
   const first = !dbg.size;
   await attach(tabId);
@@ -984,7 +993,20 @@ async function settleAfter(at, t0, quiet = 80, cap = 700) {
   if (await netQuiet(tabId, t0)) await after(cs(at, 'quiet', 60, cap));
   return ((await after(cs(at, 'changeReport'))) || '') + await FR.aroundReport(tabId);
 }
+export const IDLE_DETACH_MS = 30000;
+let idleDetachTimer = null;
+export function cancelIdleDetach() {
+  if (idleDetachTimer != null) { clearTimeout(idleDetachTimer); idleDetachTimer = null; }
+}
+export function scheduleIdleDetach(ms = IDLE_DETACH_MS) {
+  cancelIdleDetach();
+  if (!CAN_DEBUG) return detachAll();
+  if (!dbg.size) return;
+  idleDetachTimer = setTimeout(() => { idleDetachTimer = null; detachAll().catch(() => {}); }, ms);
+  idleDetachTimer?.unref?.();
+}
 export async function detachAll() {
+  cancelIdleDetach();
   await Promise.all([...dbg].map(detach));
   if (CAN_DEBUG) return;
   const ids = [...guarded];
@@ -1398,14 +1420,14 @@ async function typeRich(id, f, s, a, at = id) {
     if (i) await cdpKeys(id, newline);
     if (parts[i]) await cdp(id, 'Input.insertText', { text: parts[i] });
   }
-  // The editor should now show the last line typed (editors may restyle text,
+  // The editor should now show all the text typed (editors may restyle text,
   // so only its words are compared).
   const words = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   // Only for a named editor: typing at the caret may go to a hidden input box
   // (Google Docs) whose text never shows there.
-  const last = f.own ? words(parts.filter(Boolean).at(-1) || '') : '';
-  const shown = last ? words((await after(cs(at, 'editorText'))) || '') : '';
-  const warn = last && !shown.includes(last) ? `\nWarning: the editor does not show the typed text afterwards (it shows “${clip(shown, 80)}”). Read it before going on.` : '';
+  const want = f.own ? words(s.slice(0, 18000)) : '';
+  const shown = want ? words((await after(cs(at, 'editorText', Math.max(4000, s.length + 500)))) || '') : '';
+  const warn = want && !shown.includes(want) ? `\nWarning: the editor does not show the typed text afterwards (it shows “${clip(shown, 80)}”). Read it before going on.` : '';
   if (a.submit) await cdpKeys(id, 'Enter');
   return `Typed "${clip(s, 60)}" into ${f.desc}${parts.length > 1 ? ` (${parts.length} lines, ${newline} between them)` : ''}${a.submit ? ' and pressed Enter' : ''}${warn}`;
 }
@@ -1888,7 +1910,7 @@ export async function captureView(tabId, a = {}) {
   if ((!tab.active || fullPage) && CAN_DEBUG) await ready(id);
   const prep = await cs(id, 'capturePrep', { labels: a.labels !== false && !fullPage });
   if (!prep) throw new Error('Page is navigating; no viewport capture was taken.');
-  const vp = prep.vp;
+  let vp = prep.vp;
 
   if (fullPage) {
     const sz = await cs(id, 'fullPageSize');
@@ -1963,23 +1985,26 @@ export async function captureView(tabId, a = {}) {
     };
   }
 
-  let crops = null;
-  if (Array.isArray(a.crops) && a.crops.length) {
-    crops = a.crops.map((c, idx) => {
-      const x = Math.max(0, +c.x || 0), y = Math.max(0, +c.y || 0);
-      const w = Math.min(+c.w || 0, vp.w - x), h = Math.min(+c.h || 0, vp.h - y);
-      if (!(w > 0 && h > 0)) throw visualError('OFF_SCREEN', `regions[${idx}] is outside the capturable ${vp.w}×${vp.h} viewport.`);
-      return { x, y, w, h };
-    });
-  }
-
-  let crop = null;
-  if (!crops && a.crop) {
-    const x = Math.max(0, +a.crop.x || 0), y = Math.max(0, +a.crop.y || 0);
-    const w = Math.min(+a.crop.w || 0, vp.w - x), h = Math.min(+a.crop.h || 0, vp.h - y);
-    if (!(w > 0 && h > 0)) throw new Error('The requested surface is outside the capturable viewport.');
-    crop = { x, y, w, h };
-  }
+  const clampRegions = (curVp) => {
+    let nextCrops = null;
+    if (Array.isArray(a.crops) && a.crops.length) {
+      nextCrops = a.crops.map((c, idx) => {
+        const x = Math.max(0, +c.x || 0), y = Math.max(0, +c.y || 0);
+        const w = Math.min(+c.w || 0, curVp.w - x), h = Math.min(+c.h || 0, curVp.h - y);
+        if (!(w > 0 && h > 0)) throw visualError('OFF_SCREEN', `regions[${idx}] is outside the capturable ${curVp.w}×${curVp.h} viewport.`);
+        return { x, y, w, h };
+      });
+    }
+    let nextCrop = null;
+    if (!nextCrops && a.crop) {
+      const x = Math.max(0, +a.crop.x || 0), y = Math.max(0, +a.crop.y || 0);
+      const w = Math.min(+a.crop.w || 0, curVp.w - x), h = Math.min(+a.crop.h || 0, curVp.h - y);
+      if (!(w > 0 && h > 0)) throw new Error('The requested surface is outside the capturable viewport.');
+      nextCrop = { x, y, w, h };
+    }
+    return { crops: nextCrops, crop: nextCrop };
+  };
+  let { crops, crop } = clampRegions(vp);
   const rawFormat = saveSpec || toClipboard ? (saveSpec?.format === 'jpeg' ? 'jpeg' : 'png') : 'jpeg';
   const rawQuality = saveSpec ? 95 : spec.quality;
   const capOpts = rawFormat === 'png' ? { format: 'png' } : { format: 'jpeg', quality: rawQuality };
@@ -1999,6 +2024,19 @@ export async function captureView(tabId, a = {}) {
       try { raw = await chrome.tabs.captureVisibleTab(tab.windowId, capOpts); }
       catch (e) {
         if (!CAN_DEBUG) throw e;
+        // Attaching the debugger for the fallback shows Chrome's debugging bar,
+        // which shrinks the viewport: settle and re-measure before capturing.
+        const neededAttach = !dbg.has(id);
+        await ready(id);
+        if (neededAttach) {
+          const freshMeta = await cs(id, 'viewMeta').catch(() => null);
+          if (freshMeta?.viewport?.w > 0 && freshMeta?.viewport?.h > 0) {
+            vp = freshMeta.viewport;
+            if (freshMeta.scroll) prep.scroll = freshMeta.scroll;
+            if (freshMeta.layout) prep.layout = freshMeta.layout;
+            ({ crops, crop } = clampRegions(vp));
+          }
+        }
         const shot = await cdp(id, 'Page.captureScreenshot', cdpOpts);
         raw = `data:image/${rawFormat};base64,${shot.data}`;
       }
@@ -2095,6 +2133,19 @@ export async function captureView(tabId, a = {}) {
   // register:false (the expert's attachments) leaves the agent's views, click
   // rings and snapshot deltas exactly as they were.
   const register = a.register !== false;
+  // Keep a small decoded thumbnail on full-frame entries so pixelEvidence compares
+  // RGBA buffers directly instead of decoding two JPEGs on every spatial action.
+  let thumb = null;
+  if (register && !crop) {
+    try {
+      const tw = Math.max(1, Math.min(w, 480));
+      const th = Math.max(1, Math.round(h * (tw / w)));
+      const tc = tw === w && th === h ? ctx : new OffscreenCanvas(tw, th).getContext('2d', { willReadFrequently: true });
+      if (tc && (tw !== w || th !== h)) tc.drawImage(canvas, 0, 0, tw, th);
+      const imgData = tc?.getImageData?.(0, 0, tw, th);
+      if (imgData?.data && imgData.data.length === tw * th * 4) thumb = { w: tw, h: th, data: imgData.data };
+    } catch {}
+  }
   const last = register && !saveSpec ? lastClicks.get(id) : null;
   const url = prep.url || tab.url || '';
   const points = last && last.url === url && Math.abs((last.scroll?.x || 0) - prep.scroll.x) < 1 && Math.abs((last.scroll?.y || 0) - prep.scroll.y) < 1 ? last.points : [];
@@ -2108,7 +2159,8 @@ export async function captureView(tabId, a = {}) {
   }
   const encodeMs = performance.now() - e0;
   const info = { tabId: id, url, documentId: prep.documentId, layout: prep.layout,
-    viewport: vp, scroll: prep.scroll, width: w, height: h, scale, origin: crop ? { x: origin.x, y: origin.y } : null };
+    viewport: vp, scroll: prep.scroll, width: w, height: h, scale, origin: crop ? { x: origin.x, y: origin.y } : null,
+    ...(thumb ? { thumb } : {}) };
   if (!register) return { image, view: info, metrics: { view_mode: detail, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) }, ...(outputFile ? { outputFile } : {}), ...(toClipboard ? { clipboardImage: agentClipboard.imageDataUrl } : {}) };
   const entry = views.add(info, clean);
   const cropText = crop ? ` Crop origin (${crop.x}, ${crop.y}), ${crop.w}×${crop.h} CSS pixels.` : '';
@@ -2165,17 +2217,21 @@ export async function initialView({ tabId, vision = true } = {}) {
 
 // anyLayout: compare across a layout-fingerprint change (staleButUnchanged).
 async function pixelEvidence(before, after, regions, { anyLayout = false } = {}) {
-  if (!before?.image || !after?.image || !(anyLayout ? sameViewExceptLayout : sameView)(before, after) || before.width !== after.width || before.height !== after.height) return null;
+  if ((!before?.image && !before?.thumb) || (!after?.image && !after?.thumb) || !(anyLayout ? sameViewExceptLayout : sameView)(before, after) || before.width !== after.width || before.height !== after.height) return null;
   try {
-    const [a, b] = await Promise.all([bitmap(before.image), bitmap(after.image)]);
     const w = Math.max(1, Math.min(after.width, 480));
     const h = Math.max(1, Math.round(after.height * (w / after.width)));
     const sx = w / after.width, sy = h / after.height;
-    const canvas = new OffscreenCanvas(w, h);
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(a, 0, 0, w, h); const old = ctx.getImageData(0, 0, w, h).data;
-    ctx.drawImage(b, 0, 0, w, h); const now = ctx.getImageData(0, 0, w, h).data;
-    a.close(); b.close();
+    let old = before.thumb?.w === w && before.thumb?.h === h ? before.thumb.data : null;
+    let now = after.thumb?.w === w && after.thumb?.h === h ? after.thumb.data : null;
+    if (!old || !now) {
+      const [a, b] = await Promise.all([old ? null : bitmap(before.image), now ? null : bitmap(after.image)]);
+      const canvas = new OffscreenCanvas(w, h);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!old && a) { ctx.drawImage(a, 0, 0, w, h); old = ctx.getImageData(0, 0, w, h).data; a.close(); }
+      if (!now && b) { ctx.drawImage(b, 0, 0, w, h); now = ctx.getImageData(0, 0, w, h).data; b.close(); }
+    }
+    if (!old || !now) return null;
     let boxes = regions?.length ? regions.map((p) => ({
       x: Math.max(0, Math.floor((p.x - 64) / after.scale.x * sx)), y: Math.max(0, Math.floor((p.y - 64) / after.scale.y * sy)),
       w: Math.min(w, Math.ceil(128 / after.scale.x * sx)), h: Math.min(h, Math.ceil(128 / after.scale.y * sy)),
@@ -4280,9 +4336,11 @@ async function run(name, a, hooks = {}) {
       await approveRisk(id, a, path.at(-1));
       let diff = '';
       const notes = [];
+      let prefetched = null;
       for (let i = 0; i < path.length; i++) {
-        let p;
-        try { p = await cs(id, 'menuFind', { label: path[i], strict: true }); }
+        let p = prefetched;
+        prefetched = null;
+        if (!p) try { p = await cs(id, 'menuFind', { label: path[i], strict: true }); }
         catch (e) {
           // If step 0 missed while a stray context/popup menu was left open, dismiss it and retry once.
           if (i === 0 && /Open menu has:/.test(e.message || '')) {
@@ -4311,24 +4369,29 @@ async function run(name, a, hooks = {}) {
         const used = p.desc.match(/ \(no exact match for .*\)$/);
         if (used) notes.push(used[0]);
         const last = i === path.length - 1;
+        let openedByHover = false;
         if (agent.trusted) {
           await mouseEv(id, 'mouseMoved', p.x, p.y, {});
-          let openedByHover = false;
           if (!last) {
             await cs(id, 'quiet', 50, 200);
-            openedByHover = !!(await cs(id, 'menuHas', { label: path[i + 1] }));
+            const next = await cs(id, 'menuHas', { label: path[i + 1] });
+            openedByHover = !!next;
+            if (next && typeof next === 'object' && next.x != null) prefetched = next;
           }
           if (!openedByHover) await cdpClick(id, p.x, p.y);
         } else {
-          let openedByHover = false;
           if (!last) {
             await cs(id, 'hover', { ref: p.ref, fast: true });
-            openedByHover = !!(await cs(id, 'menuHas', { label: path[i + 1] }));
+            const next = await cs(id, 'menuHas', { label: path[i + 1] });
+            openedByHover = !!next;
+            if (next && typeof next === 'object' && next.x != null) prefetched = next;
           }
           if (!openedByHover) await cs(id, 'click', { ref: p.ref });
         }
         // Submenus open on hover/click; wait until the DOM settles before the next label.
-        diff = last ? await settleAfter(id, t0, 60, 700) : (await cs(id, 'settle', 60, 450)) || '';
+        // If hover already found the next item, skip the extra quiet wait too.
+        if (last) diff = await settleAfter(id, t0, 60, 700);
+        else if (!openedByHover) await cs(id, 'quiet', 60, 450);
       }
       const text = `Clicked ${path.join(' › ')}${notes.length ? notes.join('') : ''}` + diff;
       return { text: await afterAction(id, t0, text), label: `Clicked ${clip(path.join(' › '), 70)}` };

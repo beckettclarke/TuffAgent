@@ -1,5 +1,5 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
-import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, TOOLS, initialView, pickElementOnTab, cancelPickOnTab } from './tools.js';
+import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, TOOLS, initialView, pickElementOnTab, cancelPickOnTab } from './tools.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
 import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, knownModel, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
@@ -126,6 +126,7 @@ let route = null;
 // model's context window, reset when a new run starts.
 let squeeze = 0;
 let imgFloor = 0;
+let llmCallSeq = 0;
 // What the last request's history looked like (buildHistory's state): where the
 // next one rewrites it is where a cache breakpoint is worth having.
 let sentShape = null;
@@ -1903,12 +1904,15 @@ async function run({ resume = false } = {}) {
         for (const note of admitted.notes) content.push({ type: 'text', text: note });
         return admitted.admitted.length ? { role: 'user', _img: true, content } : { role: 'user', _hidden: true, content: content.map((c) => c.text).join('\n\n') };
       };
+      const callId = `llm-${Date.now().toString(36)}-${++llmCallSeq}`;
       // A reply cut short after some of its actions ran: keep those calls, their
       // results and any screenshots they returned, as a finished reply would.
       const commitPartial = async (err) => {
         await chain;
         const partial = err?.partial || { role: 'assistant', content: '' };
         partial.tool_calls = calls.slice(0, started);
+        partial._partial = true;
+        partial._callId = callId;
         view.finish(partial);
         lastAssistant = partial;
         messages.push(partial, ...results.slice(0, started));
@@ -1921,7 +1925,7 @@ async function run({ resume = false } = {}) {
       // A reply that is far slower than usual to start is resent (twice at most,
       // waiting twice as long each time; the last try has no limit).
       // A zero-action transport failure gets one free retry without spending recoveries.
-      let slowResends = 0, lastSlowLimit = 0, lastImages = 0, freeTransportRetry = true, malformedRetries = 0;
+      let slowResends = 0, lastSlowLimit = 0, lastImages = 0, freeTransportRetry = true, malformedRetries = 0, failedAttempts = 0;
       for (let attempt = 0; ; attempt++) {
         let err = null, offline = false, fellBack = '';
         const call = steerCall = new AbortController();
@@ -2049,7 +2053,8 @@ async function run({ resume = false } = {}) {
         const tries = attempt - slowResends;
         const wait = anthropicCache || routed || noCapHost || err.overflow || err.slowStart || err.leaked || offline || fellBack ? 0
           : err.retryAfter ? Math.min(err.retryAfter * 1000, 30000) : Math.min(1000 * 2 ** tries, 16000) * (0.75 + Math.random() / 2);
-        log('retry', { round: i, attempt: attempt + 1, message: err.message, overflow: !!err.overflow, slow: !!err.slowStart, squeeze, wait: Math.round(wait), ...(offline ? { offline: true } : {}), ...(fellBack ? { fallback: runModel } : {}) });
+        failedAttempts++;
+        log('retry', { round: i, call_id: callId, attempt: attempt + 1, message: err.message, overflow: !!err.overflow, slow: !!err.slowStart, squeeze, img_floor: imgFloor, wait: Math.round(wait), ...(offline ? { offline: true } : {}), ...(fellBack ? { fallback: runModel } : {}) });
         view.discard();
         calls.length = 0;
         turn.waiting(err.overflow ? 'Trimming context' : err.slowStart ? 'Slow to start, resending' : offline ? 'Back online, sending again' : fellBack ? `Switching to ${modelName(runModel)}` : `Retrying (${tries + 1}/${RETRIES})`);
@@ -2060,10 +2065,11 @@ async function run({ resume = false } = {}) {
       }
       if (resumed) continue;
       const { msg, usage, finish, ttft, ms: llmMs, provider, genId, model: resolvedModel } = res;
+      msg._callId = callId;
       cutOff = finish === 'length';
       log('llm', {
-        round: i, backend: S.backend, requested_model: curModel(), model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze,
-        images: lastImages, slow_resends: slowResends || undefined, adjusted: res.adjusted,
+        round: i, call_id: callId, msg_count: messages.length, backend: S.backend, requested_model: curModel(), model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze, img_floor: imgFloor,
+        images: lastImages, failed_attempts: failedAttempts || undefined, slow_resends: slowResends || undefined, adjusted: res.adjusted,
         text: msg.content || '', toolCalls: (msg.tool_calls || []).map((tc) => tc.function.name),
       });
       // The final check found nothing to fix: the answer it checked is the
@@ -2285,7 +2291,7 @@ async function run({ resume = false } = {}) {
         });
       }
     }
-    await Promise.all([overlayOff(), detachAll()]).catch(() => {});
+    await Promise.all([overlayOff(), stopped || !S.trusted ? detachAll() : scheduleIdleDetach()]).catch(() => {});
     if (S.mode === 'tab') {
       const alive = agent.lockedTabId != null ? await chrome.tabs.get(agent.lockedTabId).catch(() => null) : null;
       if (!alive) {
@@ -4605,7 +4611,7 @@ $('#setTechnical').onchange = (e) => { S.technical = e.target.checked; save(); }
 $('#setDensity').onchange = (e) => { S.density = e.target.value; paintDensity(); save(); };
 $('#setMemSuggest').onchange = (e) => { S.memSuggest = e.target.checked; save(); };
 $('#setShowChanges').onchange = (e) => { S.showChanges = e.target.checked; save(); };
-$('#setTrusted').onchange = (e) => { S.trusted = e.target.checked; save(); };
+$('#setTrusted').onchange = (e) => { S.trusted = e.target.checked; if (!S.trusted) detachAll().catch(() => {}); save(); };
 $('#setCookies').onchange = (e) => { S.cookies = e.target.value; save(); };
 $('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); save(); };
 $('#setConfirm').onchange = (e) => { S.confirm = confirmMode(e.target.value); save(); };

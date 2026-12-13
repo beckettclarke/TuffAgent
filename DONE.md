@@ -10,7 +10,7 @@ The hard requirements behind all of this work are in [HANDOFF.md](HANDOFF.md).
 Its closing note says no implementation had been made when it was written, which
 was true on 2026-11-21 and is not true now.
 
-## Where things stand (1.34.10)
+## Where things stand (1.34.11)
 
 - Self-contained MV3 extension: trusted CDP input on Chrome, CDP-free fallbacks
   on Firefox, no build step, no npm dependencies.
@@ -188,15 +188,26 @@ Shipped in 1.13.2–1.16.0, with later additions noted.
 - **Phase 4, site packs and recovery.** The final check re-arms after an edit.
   Docs checklist toggles and `gdocs_command` effects are read back (1.27.0). The
   Canva pack reports what it could not verify (1.32.0). Rich-editor typing
-  checks that the editor took focus. Auto reasoning rises at a new heading.
-- **Phase 5, tooling.** Prompt and tool examples are in alphabetical key order,
-  with a test. Schemas were reordered for providers with strict grammars.
-  Cross-origin iframes are read and used (1.23.0). Clipboard calls, frozen tabs
-  and PDF probes are bounded (1.27.0).
+  checks that the editor took focus and verifies the full typed text (1.34.11).
+  Auto reasoning rises at a new heading.
+- **Phase 5, tooling and hardening.** Prompt and tool examples are in alphabetical
+  key order, with a test. Schemas were reordered for providers with strict
+  grammars. Cross-origin iframes are read and used (1.23.0). Clipboard calls,
+  frozen tabs and PDF probes are bounded (1.27.0). In 1.34.11: `menuHas`
+  returns the located point (avoiding a second lookup), discarded Docs `settle`
+  calls use `quiet`, `pixelEvidence` reuses cached RGBA thumbnails on full-frame
+  views, `cdpCall` bounds DevTools commands at 10s (`CDP_TIMEOUT_MS`), fallback
+  CDP captures re-measure the viewport after attaching the debugger, the
+  debugger detaches after idle (`IDLE_DETACH_MS`, 30s) instead of at the end of
+  every run, and `scripts/analyze-log.mjs` pairs by `call_id` with `img_floor`,
+  failed-attempt counts, and C6 round-1 page re-read reporting.
 - **Tests added.** Placeholder arguments, the stall watcher with unknown
   outcomes, `batch` with an open dialog, opener-only tab attribution, old
-  reasoning dropped from the history, the slow-start cut, and alphabetical key
-  order.
+  reasoning dropped from the history, the slow-start cut, alphabetical key
+  order, plus (1.34.11) navigation epoch, consult capture view-slot isolation,
+  `menuHas` point reuse, rich-editor full-content checks, thumbnail
+  `pixelEvidence`, CDP timeouts, fallback viewport re-measurement, idle detach,
+  and `analyze-log.mjs` pairing / C6 metrics (`test/engine-hardening.test.mjs`).
 
 ## Improvement plan 2: speed and cost (`IMPROVEMENT-PLAN-2.md`)
 
@@ -240,7 +251,9 @@ Shipped in 1.27.0 unless noted.
     result that looks like an injection gets a warning.
   - `get_text urls` sends no cookies to sites the run has not opened.
   - Site rules: a Blocked site can't be read or acted on. A Read-only site can
-    be read but not changed.
+    be read but not changed. One-click suggested banking (Blocked) and email
+    (Read-only) rules are offered in Settings (`SUGGESTED_SITE_RULES` in
+    `safety.js`).
   - Typing into password, card and one-time-code fields asks first.
   - Caps pause a run with Continue or Stop: $0.25 a run, 30 minutes of work and
     $2 a day.
@@ -276,7 +289,8 @@ Shipped in 1.27.0 unless noted.
   - A fallback model takes over mid-run on unsupported tools, an unavailable
     model or repeated 5xx errors.
   - Choosing a text-only model shows a warning.
-  - Custom endpoints have "Test connection", with an `OLLAMA_ORIGINS` note.
+  - Custom endpoints have "Test connection" (`endpoint.js`), reporting model
+    tool-calling support where advertised, with an `OLLAMA_ORIGINS` note.
   - A search engine setting.
 - **Reading and site packs (F1–F5).**
   - All nine Docs gaps from the 1.24.0 and 1.25.0 runs: the scroll area is

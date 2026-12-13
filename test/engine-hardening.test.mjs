@@ -1,0 +1,479 @@
+// Engine hardening tests: navigation epoch, consult capture view-slot isolation,
+// menuHas point reuse, rich-editor full-content verification, thumbnail pixelEvidence,
+// CDP command timeouts, fallback capture viewport re-measurement, idle debugger detach,
+// and log analyzer call_id / img_floor / failed_attempts / round-1 re-reads (C6).
+import { listeners } from './stub-chrome.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const {
+  exec, agent, bindRun, captureView, detachAll, scheduleIdleDetach, cancelIdleDetach,
+  resetCallGuard, resetSnapshots, CDP_TIMEOUT_MS,
+} = await import('../tools.js');
+const { analyzeExport, requestComposition, round1Rereads } = await import('../scripts/analyze-log.mjs');
+
+const fire = (ev, ...args) => (listeners[ev] || []).forEach((f) => f(...args));
+
+function makeBitmapCanvasStub({ pixelFill = () => 128 } = {}) {
+  const oldBitmap = globalThis.createImageBitmap;
+  const oldCanvas = globalThis.OffscreenCanvas;
+  const oldReader = globalThis.FileReader;
+  let bitmapCalls = 0;
+  let drawCount = 0;
+  globalThis.createImageBitmap = async () => {
+    bitmapCalls++;
+    return { width: 800, height: 600, close() {} };
+  };
+  globalThis.OffscreenCanvas = class {
+    constructor(w, h) {
+      this.width = w;
+      this.height = h;
+      this._fill = pixelFill(drawCount);
+    }
+    getContext() {
+      const c = this;
+      return {
+        drawImage() { drawCount++; c._fill = pixelFill(drawCount); },
+        getImageData(_x, _y, w, h) {
+          const data = new Uint8ClampedArray(w * h * 4);
+          const v = c._fill;
+          for (let i = 0; i < data.length; i += 4) {
+            data[i] = v; data[i + 1] = v; data[i + 2] = v; data[i + 3] = 255;
+          }
+          return { width: w, height: h, data };
+        },
+        save() {}, restore() {}, beginPath() {}, arc() {}, stroke() {}, moveTo() {}, lineTo() {},
+        fillRect() {}, fillText() {}, measureText: () => ({ width: 20 }),
+      };
+    }
+    async convertToBlob() { return new Blob([`img-${this.width}x${this.height}-${this._fill}`], { type: 'image/jpeg' }); }
+  };
+  globalThis.FileReader = class {
+    async readAsDataURL(blob) {
+      this.result = `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`;
+      this.onload();
+    }
+  };
+  return {
+    get bitmapCalls() { return bitmapCalls; },
+    restore() {
+      globalThis.createImageBitmap = oldBitmap;
+      globalThis.OffscreenCanvas = oldCanvas;
+      globalThis.FileReader = oldReader;
+    },
+  };
+}
+
+test('navigation epoch: navigation that completes inside a click settle still triggers Page navigated, while prerender and failed navigations do not', async () => {
+  const oldChrome = globalThis.chrome;
+  let tabUrl = 'https://app.test/list';
+  let tabTitle = 'List';
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 41, windowId: 1, active: true, title: tabTitle, url: tabUrl }) },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method] = args || [];
+        if (method === 'click') {
+          // A fast navigation starts and finishes DOMContentLoaded BEFORE click returns.
+          fire('webNavigation.onBeforeNavigate', { tabId: 41, frameId: 0, url: 'https://app.test/detail' });
+          tabUrl = 'https://app.test/detail';
+          tabTitle = 'Detail';
+          fire('webNavigation.onDOMContentLoaded', { tabId: 41, frameId: 0, url: tabUrl });
+          return [{ result: { v: 'Clicked [e1] link "Open"' } }];
+        }
+        if (method === 'snapshot') return [{ result: { v: `${tabTitle} — ${tabUrl}\nviewport 800×600\n\n[e1] heading "${tabTitle}"` } }];
+        if (method === 'consentScan' || method === 'uncover' || method === 'opening') return [{ result: { v: null } }];
+        return [{ result: { v: '' } }];
+      },
+    },
+  };
+  agent.tabId = 41; agent.trusted = false; agent.overlay = false;
+  resetCallGuard();
+  resetSnapshots();
+  try {
+    const r = await exec('click', { ref: 'e1' });
+    assert.match(r.text, /Page navigated → Detail — https:\/\/app\.test\/detail/);
+    assert.match(r.text, /heading "Detail"/);
+
+    // Prerender navigation must not count as the tab navigating.
+    resetCallGuard();
+    globalThis.chrome.scripting.executeScript = async ({ args }) => {
+      const [method] = args || [];
+      if (method === 'click') {
+        fire('webNavigation.onBeforeNavigate', { tabId: 41, frameId: 0, documentLifecycle: 'prerender', url: 'https://app.test/pre' });
+        return [{ result: { v: 'Clicked [e2] button "Stay"' } }];
+      }
+      return [{ result: { v: '' } }];
+    };
+    const stay = await exec('click', { ref: 'e2' });
+    assert.doesNotMatch(stay.text, /Page navigated/);
+
+    // Errored navigation (e.g. download / 204 abort) leaves the old page in place.
+    resetCallGuard();
+    globalThis.chrome.scripting.executeScript = async ({ args }) => {
+      const [method] = args || [];
+      if (method === 'click') {
+        fire('webNavigation.onBeforeNavigate', { tabId: 41, frameId: 0, url: 'https://app.test/file.zip' });
+        fire('webNavigation.onErrorOccurred', { tabId: 41, frameId: 0, error: 'net::ERR_ABORTED' });
+        return [{ result: { v: 'Clicked [e3] link "Export"' } }];
+      }
+      return [{ result: { v: '' } }];
+    };
+    const aborted = await exec('click', { ref: 'e3' });
+    assert.doesNotMatch(aborted.text, /Page navigated/);
+  } finally {
+    globalThis.chrome = oldChrome;
+    agent.tabId = null;
+  }
+});
+
+test('consult captures (register:false) do not consume view_id slots or displace registered views', async () => {
+  const oldChrome = globalThis.chrome;
+  const stub = makeBitmapCanvasStub();
+  const vp = { w: 800, h: 600, dpr: 1 };
+  globalThis.chrome = {
+    tabs: {
+      get: async () => ({ id: 42, windowId: 1, active: true, title: 'Canvas', url: 'https://canvas.test/' }),
+      captureVisibleTab: async () => 'data:image/jpeg;base64,AA==',
+    },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method] = args || [];
+        if (method === 'capturePrep') return [{ result: { v: { vp, scroll: { x: 0, y: 0 }, url: 'https://canvas.test/', documentId: 'd1', layout: 'l1', legend: '' } } }];
+        return [{ result: { v: true } }];
+      },
+    },
+  };
+  agent.tabId = 42; agent.trusted = false; agent.overlay = false;
+  try {
+    const first = await captureView(42, { detail: 'normal' });
+    assert.ok(Number.isInteger(first.view_id));
+    // Ten unregistered consult captures must neither increment view_id nor evict `first`.
+    for (let i = 0; i < 10; i++) {
+      const c = await captureView(42, { detail: 'high', labels: false, register: false });
+      assert.equal(c.view_id, undefined);
+      assert.ok(c.image);
+    }
+    const second = await captureView(42, { detail: 'normal' });
+    assert.equal(second.view_id, first.view_id + 1, 'unregistered captures must not consume view_id numbers');
+  } finally {
+    stub.restore();
+    globalThis.chrome = oldChrome;
+    agent.tabId = null;
+  }
+});
+
+test('menu: reuses point returned by menuHas without a second menuFind or extra wait', async () => {
+  const oldChrome = globalThis.chrome;
+  const calls = [];
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 43, windowId: 1, active: true, title: 'Menu', url: 'https://menu.test/' }) },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method, values] = args || [];
+        calls.push([method, values?.[0]]);
+        if (method === 'menuFind') return [{ result: { v: { x: 10, y: 20, ref: 'ref_' + values[0].label, desc: `menuitem "${values[0].label}"` } } }];
+        if (method === 'hover') return [{ result: { v: 'Hovered' } }];
+        if (method === 'menuHas') {
+          if (values[0].label === 'Preferences') return [{ result: { v: null } }];
+          if (values[0].label === 'Notifications') {
+            return [{ result: { v: { x: 80, y: 90, ref: 'ref_Notifications', desc: 'menuitem "Notifications"' } } }];
+          }
+        }
+        if (method === 'click' || method === 'quiet' || method === 'settle') return [{ result: { v: '' } }];
+        return [{ result: { v: '' } }];
+      },
+    },
+  };
+  agent.tabId = 43; agent.trusted = false; agent.overlay = false;
+  resetCallGuard();
+  try {
+    const r = await exec('menu', { path: ['More', 'Preferences', 'Notifications'] });
+    assert.match(r.text, /^Clicked More › Preferences › Notifications/);
+    const finds = calls.filter(([m]) => m === 'menuFind').map(([, a]) => a.label);
+    assert.deepEqual(finds, ['More', 'Preferences'], 'Notifications came from menuHas, skipping a second menuFind');
+    const quietAfterPref = calls.filter(([m]) => m === 'quiet');
+    assert.equal(quietAfterPref.length, 1, 'only the clicked intermediate step waits quiet');
+  } finally {
+    globalThis.chrome = oldChrome;
+    agent.tabId = null;
+  }
+});
+
+test('typeRich: verifies the full typed text, not only the last line', async () => {
+  const oldChrome = globalThis.chrome;
+  let editorShown = '';
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 44, windowId: 1, active: true, title: 'Doc', url: 'https://editor.test/' }) },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method] = args || [];
+        if (method === 'prepField') return [{ result: { v: { kind: 'rich', own: true, ref: 'e1', focused: true, replace: true, cleared: true, composer: false, desc: '[e1] textbox "Body"' } } }];
+        if (method === 'editorText') return [{ result: { v: editorShown } }];
+        if (method === 'viewport') return [{ result: { v: { w: 800, h: 600, dpr: 1 } } }];
+        return [{ result: { v: '' } }];
+      },
+    },
+    debugger: {
+      attach: async () => {},
+      detach: async () => {},
+      sendCommand: async () => ({}),
+    },
+  };
+  agent.tabId = 44; agent.trusted = true; agent.overlay = false;
+  try {
+    // Dropped first line, last line intact: must warn now!
+    resetCallGuard();
+    editorShown = 'Second line only';
+    const partial = await exec('type', { ref: 'e1', text: 'First line dropped\nSecond line only' });
+    assert.match(partial.text, /Warning: the editor does not show the typed text afterwards/);
+
+    // All lines present: no warning.
+    resetCallGuard();
+    editorShown = 'First line intact\nSecond line intact';
+    const full = await exec('type', { ref: 'e1', text: 'First line intact\nSecond line intact' });
+    assert.doesNotMatch(full.text, /Warning:/);
+  } finally {
+    await detachAll();
+    globalThis.chrome = oldChrome;
+    agent.trusted = false;
+    agent.tabId = null;
+  }
+});
+
+test('pixelEvidence: compares cached thumbnails without decoding JPEGs on follow-up spatial actions', async () => {
+  const oldChrome = globalThis.chrome;
+  // First capture paints 100, second capture paints 200 -> clear pixel change.
+  const stub = makeBitmapCanvasStub({ pixelFill: (n) => (n <= 2 ? 100 : 200) });
+  const vp = { w: 800, h: 600, dpr: 1 };
+  const page = { tabId: 45, url: 'https://canvas.test/paint', documentId: 'd1', layout: 'l1', viewport: vp, scroll: { x: 0, y: 0 } };
+  globalThis.chrome = {
+    tabs: {
+      get: async () => ({ id: 45, windowId: 1, active: true, title: 'Paint', url: page.url }),
+      captureVisibleTab: async () => 'data:image/jpeg;base64,AA==',
+    },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method] = args || [];
+        if (method === 'capturePrep') return [{ result: { v: { vp, scroll: page.scroll, url: page.url, documentId: page.documentId, layout: page.layout, legend: '' } } }];
+        if (method === 'viewMeta') return [{ result: { v: { viewport: vp, scroll: page.scroll, url: page.url, documentId: page.documentId, layout: page.layout } } }];
+        if (method === 'viewport') return [{ result: { v: vp } }];
+        if (method === 'point') return [{ result: { v: { x: 100, y: 100, surface: true, coordinate: true, desc: 'canvas (100, 100)' } } }];
+        if (method === 'surfaceAt') return [{ result: { v: { opaque: true } } }];
+        if (method === 'paintSettle') return [{ result: { v: 16 } }];
+        return [{ result: { v: true } }];
+      },
+    },
+    debugger: { attach: async () => {}, detach: async () => {}, sendCommand: async () => ({}) },
+  };
+  agent.tabId = 45; agent.trusted = true; agent.overlay = false;
+  resetCallGuard();
+  try {
+    const base = await captureView(45, { detail: 'normal' });
+    assert.ok(base.view.thumb, 'full-frame capture stores a decoded thumbnail');
+    const callsAfterBase = stub.bitmapCalls;
+    const clicked = await exec('click', { x: 100, y: 100, view_id: base.view_id, space: 'css' });
+    assert.equal(clicked.metrics.pixel_changed, true);
+    // Only 1 bitmap() call for decoding the new raw screenshot itself — 0 extra decodes inside pixelEvidence!
+    assert.equal(stub.bitmapCalls - callsAfterBase, 1, 'pixelEvidence reused cached thumbnails instead of decoding two JPEGs');
+  } finally {
+    await detachAll();
+    stub.restore();
+    globalThis.chrome = oldChrome;
+    agent.trusted = false;
+    agent.tabId = null;
+  }
+});
+
+test('cdpCall: bounds hung DevTools commands at CDP_TIMEOUT_MS', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  t.mock.method(performance, 'now', () => Date.now());
+  const oldChrome = globalThis.chrome;
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 46, windowId: 1, active: true, title: 'Hung', url: 'https://hung.test/' }) },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method] = args || [];
+        if (method === 'viewport') return [{ result: { v: { w: 800, h: 600, dpr: 1 } } }];
+        if (method === 'point') return [{ result: { v: { x: 10, y: 20, desc: '[e1] button "Go"' } } }];
+        return [{ result: { v: '' } }];
+      },
+    },
+    debugger: {
+      attach: async () => {},
+      detach: async () => {},
+      sendCommand: async (_src, method) => {
+        if (method === 'Input.dispatchMouseEvent') return new Promise(() => {}); // hangs forever
+        return {};
+      },
+    },
+  };
+  agent.tabId = 46; agent.trusted = true; agent.overlay = false;
+  resetCallGuard();
+  try {
+    let err = null;
+    const p = exec('click', { ref: 'e1' }).catch((e) => { err = e; });
+    for (let i = 0; i < 1500 && !err; i++) {
+      await new Promise(setImmediate);
+      t.mock.timers.tick(20);
+    }
+    await p;
+    assert.ok(err, 'hung click must reject');
+    assert.match(err.message, new RegExp(`DevTools command Input\\.dispatchMouseEvent did not respond in ${CDP_TIMEOUT_MS / 1000}s`));
+  } finally {
+    await detachAll();
+    globalThis.chrome = oldChrome;
+    agent.trusted = false;
+    agent.tabId = null;
+  }
+});
+
+test('fallback capture: re-measures viewport after attaching debugger on captureVisibleTab failure', async () => {
+  const oldChrome = globalThis.chrome;
+  const stub = makeBitmapCanvasStub();
+  let attached = false;
+  globalThis.chrome = {
+    tabs: {
+      get: async () => ({ id: 47, windowId: 1, active: true, title: 'Fallback', url: 'https://fb.test/' }),
+      captureVisibleTab: async () => { throw new Error('Tab is occluded'); },
+    },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method] = args || [];
+        // Before attach: 800x600; after attach (Chrome debugging bar shrinks viewport): 800x560.
+        const vp = attached ? { w: 800, h: 560, dpr: 1 } : { w: 800, h: 600, dpr: 1 };
+        if (method === 'capturePrep') return [{ result: { v: { vp, scroll: { x: 0, y: 0 }, url: 'https://fb.test/', documentId: 'd1', layout: 'l1', legend: '' } } }];
+        if (method === 'viewport') return [{ result: { v: vp } }];
+        if (method === 'viewMeta') return [{ result: { v: { viewport: vp, scroll: { x: 0, y: 12 }, layout: 'l2' } } }];
+        return [{ result: { v: true } }];
+      },
+    },
+    debugger: {
+      attach: async () => { attached = true; },
+      detach: async () => { attached = false; },
+      sendCommand: async (_src, method) => (method === 'Page.captureScreenshot' ? { data: 'AA==' } : {}),
+    },
+  };
+  agent.tabId = 47; agent.trusted = true; agent.overlay = false;
+  try {
+    const shot = await captureView(47, { detail: 'normal' });
+    assert.equal(attached, true);
+    assert.equal(shot.view.viewport.h, 560, 'viewport height reflects post-attach debugging bar');
+    assert.equal(shot.view.scroll.y, 12);
+    assert.equal(shot.view.layout, 'l2');
+    assert.match(shot.text, /800×560 CSS viewport/);
+  } finally {
+    await detachAll();
+    stub.restore();
+    globalThis.chrome = oldChrome;
+    agent.trusted = false;
+    agent.tabId = null;
+  }
+});
+
+test('idle detach policy: keeps debugger warm until idle timeout and cancels on new run', async (t) => {
+  const oldChrome = globalThis.chrome;
+  let attachCount = 0, detachCount = 0;
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 48, windowId: 1, active: true, title: 'Warm', url: 'https://warm.test/' }) },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method] = args || [];
+        if (method === 'viewport') return [{ result: { v: { w: 800, h: 600, dpr: 1 } } }];
+        if (method === 'point') return [{ result: { v: { x: 10, y: 20, desc: '[e1] button "Go"' } } }];
+        return [{ result: { v: '' } }];
+      },
+    },
+    debugger: {
+      attach: async () => { attachCount++; },
+      detach: async () => { detachCount++; },
+      sendCommand: async () => ({}),
+    },
+  };
+  agent.tabId = 48; agent.trusted = true; agent.overlay = false;
+  resetCallGuard();
+  try {
+    await exec('click', { ref: 'e1' });
+    assert.equal(attachCount, 1);
+    assert.equal(detachCount, 0);
+
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+    // Schedule idle detach, then start a new run before it fires -> must cancel detach.
+    scheduleIdleDetach(5000);
+    t.mock.timers.tick(2000);
+    assert.equal(detachCount, 0);
+    bindRun(new AbortController().signal);
+    t.mock.timers.tick(10000);
+    assert.equal(detachCount, 0, 'bindRun cancels pending idle detach');
+
+    // Now let idle timeout elapse -> detaches cleanly.
+    scheduleIdleDetach(5000);
+    t.mock.timers.tick(5000);
+    await new Promise(setImmediate);
+    assert.equal(detachCount, 1, 'idle timer detaches once elapsed');
+  } finally {
+    cancelIdleDetach();
+    await detachAll();
+    globalThis.chrome = oldChrome;
+    agent.trusted = false;
+    agent.tabId = null;
+  }
+});
+
+test('analyze-log: pairs by call_id across resumed partial streams, honors img_floor, counts failed attempts and C6 round-1 re-reads', async () => {
+  const messages = [
+    // Run 1: DOM initial context, round 1 redundantly calls read_page, then stream drops mid-round
+    { role: 'user', content: 'Find the price\n\nInitial page context (rendered text and controls):\nShop — https://shop.test\nviewport 800×600\n\n[e1] button "Buy"' },
+    { role: 'assistant', _partial: true, _callId: 'c1', content: '', tool_calls: [{ id: 't1', function: { name: 'read_page', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 't1', content: 'Shop — https://shop.test\nviewport 800×600\n\n[e1] button "Buy"' },
+    { role: 'user', _img: true, content: '[screenshot]' },
+    { role: 'assistant', _callId: 'c2', content: 'Price is $10' },
+    // Run 2: visual initial context, round 1 clicks directly (NOT a re-read)
+    { role: 'user', content: 'Click the red dot' },
+    { role: 'user', _img: true, content: [{ type: 'text', text: 'Initial visual page context of Canvas — view_id 1' }] },
+    { role: 'assistant', _callId: 'c3', content: '', tool_calls: [{ id: 't2', function: { name: 'click', arguments: '{"x":50,"y":60,"view_id":1,"space":"image"}' } }] },
+    { role: 'tool', tool_call_id: 't2', content: 'Clicked (50, 60)' },
+    // Run 3: visual initial context, round 1 redundantly calls plain screenshot
+    { role: 'user', content: 'Count the shapes' },
+    { role: 'user', _img: true, content: [{ type: 'text', text: 'Initial visual page context of Shapes — view_id 2' }] },
+    { role: 'assistant', _callId: 'c4', content: '', tool_calls: [{ id: 't3', function: { name: 'screenshot', arguments: '{}' } }] },
+  ];
+
+  // requestComposition honors imgFloor: with imgFloor=1, the first _img message is dropped.
+  const withoutFloor = requestComposition(messages, 4, { imgFloor: 0 });
+  const withFloor = requestComposition(messages, 4, { imgFloor: 1 });
+  assert.equal(withoutFloor.images, 1);
+  assert.equal(withFloor.images, 0);
+
+  // C6 round-1 re-reads: 2 out of 3 runs (Run 1 read_page, Run 3 screenshot; Run 2 did not re-read).
+  const r1 = round1Rereads(messages);
+  assert.equal(r1.runs, 3);
+  assert.equal(r1.rereads, 2);
+  assert.equal(r1.byTool.read_page, 1);
+  assert.equal(r1.byTool.screenshot, 1);
+  assert.equal(r1.byTool.get_text, 0);
+
+  const report = await analyzeExport({
+    app: 'TuffAgent',
+    systemPrompt: 'sys',
+    chats: [{
+      id: 'chat1',
+      model: 'test-model',
+      packs: [],
+      messages,
+      log: [
+        // Note: no llm event for _partial c1; c2, c3, c4 plus a spliced finalCheck c5!
+        { type: 'llm', call_id: 'c2', msg_count: 4, squeeze: 0, img_floor: 1, failed_attempts: 2, usage: { prompt_tokens: 1000, cached_tokens: 500 } },
+        { type: 'llm', call_id: 'c3', msg_count: 7, squeeze: 0, img_floor: 0, usage: { prompt_tokens: 1200, cached_tokens: 600 } },
+        { type: 'llm', call_id: 'c4', msg_count: 11, squeeze: 0, img_floor: 0, failed_attempts: 1, usage: { prompt_tokens: 1400, cached_tokens: 700 } },
+        { type: 'llm', call_id: 'c5-spliced', msg_count: 12, squeeze: 0, img_floor: 3, usage: { prompt_tokens: 500, cached_tokens: 400 } },
+      ],
+    }],
+  });
+  const chat = report.chats[0];
+  assert.equal(chat.rounds, 4, 'all 4 logged llm calls accounted for including spliced finalCheck');
+  assert.equal(chat.failedAttempts, 3);
+  assert.equal(chat.promptTokens, 4100);
+  assert.equal(chat.cachedTokens, 2200);
+  assert.equal(chat.round1.rereads, 2);
+});

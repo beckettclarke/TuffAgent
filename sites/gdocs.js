@@ -2521,7 +2521,7 @@ async function clickLabel(api, id, label, roles, opts) {
   const p = await findLabel(api, id, label, roles, { wait: 400, ...opts });
   if (!p) throw new Error(`Could not find "${label}" on screen.`);
   await clickFound(api, id, p);
-  await api.cs(id, 'settle', 60, 500);
+  await api.cs(id, 'quiet', 60, 500);
   return p;
 }
 // Like clickLabel, but expands Docs' "More" toolbar overflow first when a button is hidden on narrow viewports.
@@ -2530,13 +2530,13 @@ async function openToolbarOverflow(api, id) {
   if (more) {
     if (more.expanded) return false;
     await clickFound(api, id, more);
-    await api.cs(id, 'settle', 60, 450);
+    await api.cs(id, 'quiet', 60, 450);
     return true;
   }
   const btn = await findLabel(api, id, 'More', ['button'], { wait: 150, exact: true });
   if (!btn || btn.checked) return false;
   await clickFound(api, id, btn);
-  await api.cs(id, 'settle', 60, 450);
+  await api.cs(id, 'quiet', 60, 450);
   return true;
 }
 async function clickToolbar(api, id, label, roles, opts) {
@@ -2548,7 +2548,7 @@ async function clickToolbar(api, id, label, roles, opts) {
   }
   if (!p) throw new Error(`Could not find "${label}" on screen.`);
   await clickFound(api, id, p);
-  await api.cs(id, 'settle', 60, 500);
+  await api.cs(id, 'quiet', 60, 500);
   return p;
 }
 const normName = (s) => String(s || '').toLowerCase().replace(/[‘’'"“”►]/g, '').replace(/\s+/g, ' ').trim();
@@ -2578,7 +2578,7 @@ async function setFont(api, id, font) {
     const p = await findLabel(api, id, font, ITEM_ROLES, { wait: 300, exact: true, offscreen: true });
     if (!p) return false;
     await clickFound(api, id, p);
-    await api.cs(id, 'settle', 60, 500);
+    await api.cs(id, 'quiet', 60, 500);
     return true;
   };
   if (await fromMenu()) return 'font';
@@ -2594,7 +2594,7 @@ async function setFont(api, id, font) {
   const ok = (await findLabel(api, id, 'OK', ['button'], { wait: 600, exact: true })) || (await findLabel(api, id, 'Done', ['button'], { wait: 300, exact: true }));
   if (!ok) { await api.keys(id, 'Escape'); throw new Error('Could not confirm the More fonts dialog.'); }
   await clickFound(api, id, ok);
-  await api.cs(id, 'settle', 80, 700);
+  await api.cs(id, 'quiet', 80, 700);
   await focusDoc(api, id);
   if (await toolbarIs(api, id, 'Font', font)) return 'font (added from More fonts)';
   if (await fromMenu()) return 'font (added from More fonts)';
@@ -2610,7 +2610,7 @@ async function setSize(api, id, size) {
   if ((await api.page(id, pageFontSize, [true])) != null) {
     await api.insertText(id, want);
     await api.keys(id, 'Enter');
-    await api.cs(id, 'settle', 60, 400);
+    await api.cs(id, 'quiet', 60, 400);
     await closeMenus(api, id);
     if (await shows()) return;
   }
@@ -2623,7 +2623,7 @@ async function setSize(api, id, size) {
   await api.keys(id, `${M}+a`);
   await api.insertText(id, want);
   await api.keys(id, 'Enter');
-  await api.cs(id, 'settle', 60, 400);
+  await api.cs(id, 'quiet', 60, 400);
   await closeMenus(api, id);
   if (!(await shows())) throw new Error(`Size ${want} did not stick (the size box shows ${(await api.page(id, pageFontSize, [false])) ?? '?'}).`);
 }
@@ -2672,7 +2672,7 @@ async function setColor(api, id, button, value) {
   const sw = await until(api, id, pageSwatch, Boolean, 400, [SWATCH[hex] || '', hex]);
   if (sw) {
     await clickFound(api, id, sw);
-    await api.cs(id, 'settle', 60, 400);
+    await api.cs(id, 'quiet', 60, 400);
     await focusDoc(api, id);
     return SWATCH[hex] ? `${hex} (${SWATCH[hex]})` : hex;
   }
@@ -2685,7 +2685,7 @@ async function setColor(api, id, button, value) {
     throw new Error(`Could not find "Add a custom color" or "Custom" in the ${button} picker.`);
   }
   await clickFound(api, id, customBtn);
-  await api.cs(id, 'settle', 60, 500);
+  await api.cs(id, 'quiet', 60, 500);
   const box = (await findLabel(api, id, 'Hex color', ['textbox'], { wait: 800 }))
     || (await findLabel(api, id, 'Hex', ['textbox'], { wait: 250 }))
     || (await until(api, id, pageHexBox, Boolean, 600));
@@ -2707,7 +2707,7 @@ async function setColor(api, id, button, value) {
     throw new Error('Could not find OK or Save in the custom color dialog.');
   }
   await clickFound(api, id, confirm);
-  await api.cs(id, 'settle', 60, 500);
+  await api.cs(id, 'quiet', 60, 500);
   await focusDoc(api, id);
   return hex;
 }
@@ -3046,7 +3046,7 @@ async function run(name, a, api) {
         await closeMenus(api, id);
         await focusDoc(api, id);
         await api.exec('menu', { path: ['Insert', 'Page elements', which, which], tab_id: id });
-        await api.cs(id, 'settle', 60, 500);
+        await api.cs(id, 'quiet', 60, 500);
         // Inserting/re-opening a header/footer puts the caret in it; select all first so retries overwrite rather than append.
         await focusDoc(api, id);
         await api.keys(id, `${M}+a Backspace`);
@@ -3069,7 +3069,7 @@ async function run(name, a, api) {
         const pick = await findLabel(api, id, `Page number in ${pageNumWhere} starting on the first page`, ['menuitem', 'menuitemradio', 'option', 'button'], { wait: 1200 });
         if (!pick) { await closeMenus(api, id); throw new Error(`The page-number choices did not show (Insert › Page elements › Page numbers).${written.length ? ' Typed: ' + written.map(([w]) => w.toLowerCase()).join(', ') : ''}`); }
         await clickFound(api, id, pick);
-        await api.cs(id, 'settle', 60, 600);
+        await api.cs(id, 'quiet', 60, 600);
         await api.keys(id, 'Escape');
         markEdited(api);
       }
@@ -3101,7 +3101,7 @@ async function run(name, a, api) {
         await select(api, id, a.before, a.occurrence, 'start', { strict: true });
         await api.keys(id, 'ArrowLeft');
         await api.keys(id, 'Shift+ArrowLeft');
-        await api.cs(id, 'settle', 60, 400);
+        await api.cs(id, 'quiet', 60, 400);
       }
       const opts = await findLabel(api, id, 'Image options', ['button'], { wait: 600, exact: true });
       if (!opts) throw new Error(a.before ? `No image got selected right before "${clip(a.before, 40)}" (it may not be inline). Click the image once, then call gdocs_image without before.` : 'No image is selected. Click the image once (or pass before = the text right after it), then call gdocs_image.');
@@ -3109,7 +3109,7 @@ async function run(name, a, api) {
       if (a.width) {
         const widthBox = () => findLabel(api, id, 'Width', ['spinbutton', 'textbox'], { wait: 500, exact: true });
         await clickFound(api, id, opts);
-        await api.cs(id, 'settle', 60, 600);
+        await api.cs(id, 'quiet', 60, 600);
         sideSheetOpen = true;
         let box = await widthBox();
         if (!box) { await clickLabel(api, id, 'Size & rotation', ['button', 'tab', 'heading'], { offscreen: true }); box = await widthBox(); }
@@ -3118,12 +3118,12 @@ async function run(name, a, api) {
         await api.keys(id, `${M}+a`);
         await api.insertText(id, String(+a.width));
         await api.keys(id, 'Enter');
-        await api.cs(id, 'settle', 60, 500);
+        await api.cs(id, 'quiet', 60, 500);
         const shown = ((await widthBox())?.desc || '').match(/value="([^"]*)"/)?.[1];
         // Keep the side sheet open when alt text runs next so we don't drop image selection or re-open it.
         if (a.alt == null) {
           const close = await findLabel(api, id, 'Close side sheet', ['button'], { wait: 300 });
-          if (close) { await clickFound(api, id, close); await api.cs(id, 'settle', 60, 400); sideSheetOpen = false; }
+          if (close) { await clickFound(api, id, close); await api.cs(id, 'quiet', 60, 400); sideSheetOpen = false; }
         }
         out.push(`width ${a.width}in${shown ? ` (box shows ${shown})` : ''}`);
       }
@@ -3138,13 +3138,13 @@ async function run(name, a, api) {
             const o = await findLabel(api, id, 'Image options', ['button'], { wait: 300, exact: true });
             if (o && !(await findLabel(api, id, 'Alt text', ['button', 'tab', 'heading'], { wait: 250, offscreen: true }))) {
               await clickFound(api, id, o);
-              await api.cs(id, 'settle', 60, 600);
+              await api.cs(id, 'quiet', 60, 600);
               sideSheetOpen = true;
             }
           }
           box = await boxNow(250);
           const sec = !box && (await findLabel(api, id, 'Alt text', ['button', 'tab', 'heading'], { wait: 600, offscreen: true }));
-          if (sec) { await clickFound(api, id, sec); await api.cs(id, 'settle', 60, 500); box = await boxNow(1200); }
+          if (sec) { await clickFound(api, id, sec); await api.cs(id, 'quiet', 60, 500); box = await boxNow(1200); }
         }
         if (!box) {
           await focusDoc(api, id).catch(() => {});
@@ -3176,7 +3176,7 @@ async function run(name, a, api) {
         const ok = await findLabel(api, id, 'OK', ['button'], { wait: 250, exact: true });
         if (ok) await clickFound(api, id, ok);
         const close = await findLabel(api, id, 'Close side sheet', ['button'], { wait: 250 });
-        if (close) { await clickFound(api, id, close); await api.cs(id, 'settle', 60, 400); }
+        if (close) { await clickFound(api, id, close); await api.cs(id, 'quiet', 60, 400); }
         markEdited(api);
         // Checked in the export: an <img alt="…"> (Docs writes the alt text's description there).
         await saved(api, id);
@@ -3193,7 +3193,7 @@ async function run(name, a, api) {
             await select(api, id, a.before, a.occurrence, 'start', { strict: true });
             await api.keys(id, 'ArrowLeft');
             await api.keys(id, 'Shift+ArrowLeft');
-            await api.cs(id, 'settle', 60, 400);
+            await api.cs(id, 'quiet', 60, 400);
           }
         }
       }
@@ -3211,7 +3211,7 @@ async function run(name, a, api) {
           if (!item) {
             // Floating image toolbar can shift after closing the Image options side sheet
             // or lag on the first click; re-locate and try opening once more.
-            await api.cs(id, 'settle', 60, 400);
+            await api.cs(id, 'quiet', 60, 400);
             btn = await wrapBtn(600);
             if (btn && btn.expanded !== 'true') await clickFound(api, id, btn);
             item = btn ? await wrapItem(1200) : null;
@@ -3223,7 +3223,7 @@ async function run(name, a, api) {
         if (!item) { await closeMenus(api, id); throw new Error(`No "${label}" option in the wrap menu.${done()}`); }
         if (!item.checked) {
           await clickFound(api, id, item);
-          await api.cs(id, 'settle', 60, 500);
+          await api.cs(id, 'quiet', 60, 500);
           // Re-locate Wrap text options before confirming: switching wrap mode moves the
           // image and adds margin/position buttons to the floating toolbar.
           const btn2 = await wrapBtn(800);
@@ -3409,7 +3409,7 @@ async function run(name, a, api) {
         if (!r || r.err === 'no editor') throw new Error('Could not find the document\'s scroll area. Nothing was changed.');
         if (r.err === 'pageless') throw new Error('This document is pageless (no pages to go to): use page "top" / "bottom", or gdocs_select text to go to a passage. Nothing was changed.');
         if (r.err === 'past') throw new Error(`The document has about ${r.count} page${r.count === 1 ? '' : 's'}; there is no page ${target}. Nothing was changed.`);
-        await api.cs(id, 'settle', 80, 600);
+        await api.cs(id, 'quiet', 80, 600);
         const what = r.n ? `page ${r.n}${r.count ? ` of ~${r.count}` : ''}` : target === 'top' ? 'the top' : 'the bottom';
         return { text: `Scrolled the document to ${what} (scroll ${r.y}/${r.max}); the cursor did not move. A screenshot shows it; gdocs_read format "pages" reads what is on each page.`, label: `Showing ${what}` };
       }
@@ -3682,12 +3682,12 @@ async function run(name, a, api) {
         await closeMenus(api, id);
         const card = async () => { const c = await api.page(id, pageCard, [thread]); if (c?.err) throw new Error(c.err); return c; };
         // Docs only draws cards near the visible page: go to the anchored passage first when given.
-        if (!a.comment && a.text) { await select(api, id, a.text, a.occurrence, 'select', { map: false }); await api.cs(id, 'settle', 60, 400); }
+        if (!a.comment && a.text) { await select(api, id, a.text, a.occurrence, 'select', { map: false }); await api.cs(id, 'quiet', 60, 400); }
         else if (!a.comment) {
           // A thread this panel started: its passage is known, so go there (the text may have changed since).
           const known = anchorOf(id, thread);
           if (known && !(await api.page(id, pageCard, [thread]))?.head) {
-            try { await select(api, id, known.text, known.occurrence, 'select', { map: false }); await api.cs(id, 'settle', 60, 400); } catch {}
+            try { await select(api, id, known.text, known.occurrence, 'select', { map: false }); await api.cs(id, 'quiet', 60, 400); } catch {}
           }
         }
         let c = (a.comment ? await until(api, id, pageCard, (v) => v && !v.err, 1500, [thread]) : null) || await api.page(id, pageCard, [thread]);
@@ -3697,7 +3697,7 @@ async function run(name, a, api) {
         }
         // Clicking the card makes it the active thread, which shows its reply box and buttons.
         await clickFound(api, id, c.head);
-        await api.cs(id, 'settle', 60, 400);
+        await api.cs(id, 'quiet', 60, 400);
         if (a.reply) {
           c = await card();
           if (!c.box) throw new Error(`The reply box did not show on the card "${clip(c.text, 60)}".`);
@@ -4433,7 +4433,7 @@ async function run(name, a, api) {
         // The same item run from the keyboard (its result made active, then Enter): that route
         // inserted the table of contents the click had not.
         retried = await menuSearchEnter(api, id, label);
-        if (retried) { await api.cs(id, 'settle', 80, 700); markEdited(api); v = await verify(); }
+        if (retried) { await api.cs(id, 'quiet', 80, 700); markEdited(api); v = await verify(); }
       }
       const how = retried ? ' (the click did nothing; ran it again from the keyboard)' : '';
       if (v.ok === null) return { text: `${ranText} Not checked: the export could not be read to confirm it.`, label: `Ran “${clip(label, 40)}”` };
