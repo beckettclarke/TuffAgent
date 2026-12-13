@@ -2,6 +2,11 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.34.9 (2026-12-12)
+
+### Changed
+- Extension icons (`icons/16|32|48|128.png`) and the Chrome Web Store icon now use the current `favicon.png` artwork instead of the outdated mark.
+
 ## 1.34.8 (2026-12-12)
 
 ### Fixed
