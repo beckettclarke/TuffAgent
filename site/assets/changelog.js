@@ -4,7 +4,7 @@
 // Handles the subset CHANGELOG.md uses: ## version (date), ### headings, paragraphs, - lists (nested by two
 // spaces), **bold**, `code` and [links](url).
 
-export const SOURCE = 'https://raw.githubusercontent.com/beckettclarke/TuffAgent/main/CHANGELOG.md';
+export const SOURCE = 'https://raw.githubusercontent.com/beckettclarke/TuffAgent/live/CHANGELOG.md';
 const REPO = 'https://github.com/beckettclarke/TuffAgent/blob/main/';
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
