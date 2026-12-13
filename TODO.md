@@ -78,9 +78,12 @@ was confirmed still open in the code.
 
 Sizes: S is hours, M is a day or two, L is a week or more.
 
-- [ ] **A9 Two panels at once.** Two windows can each open a panel. Both write
-  the same chat keys and both may try to attach the debugger. Untested; it needs
-  a test before anything else.
+- [ ] **A9 Two panels at once (partly done).** Settings, site notes, saved
+  prompts, files, drafts, prompt recall and usage totals now follow the other
+  panel's writes (`shared.js`, checked live by `scripts/check-two-panels.mjs`).
+  Still open: the `chats` index is read then written, so two panels saving in
+  the same moment can drop one chat's row; and two panels running on the same
+  tab would both try to attach the debugger. Neither is tested live.
 - [ ] **B3 Cross-site data (partly done).** Ask before text read on one site is
   typed into or sent to another. Page text is already marked untrusted and
   flagged when it looks like an injection.

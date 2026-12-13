@@ -31,6 +31,7 @@ import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, m
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug, slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings } from './backup.js';
 import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced } from './settingsync.js';
+import { sharedWrites, mergeDrafts } from './shared.js';
 import { PROFILE_FIELDS, EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from './profile.js';
 import { COMMANDS as SLASH_COMMANDS } from './slash.js';
 
@@ -178,7 +179,11 @@ let steerCall = null;
 let steerUrgent = false;
 let steerWake = null;
 
-const save = () => { queueSettingsSync(); return chrome.storage.local.set({ settings: S }); };
+// Values this panel writes that another panel (another window) may write too (shared.js, A9).
+const ownWrites = sharedWrites();
+const putShared = (key, value) => { ownWrites.note(key, value); return chrome.storage.local.set({ [key]: value }).catch(() => {}); };
+const writeSettings = () => putShared('settings', S);
+const save = () => { queueSettingsSync(); return writeSettings(); };
 // Step labels name elements as `[e12] button "Save"`. Unless technical details are on,
 // show just the quoted name (or the bare role when the element has none).
 const plainLabel = (t) => (S.technical || !t ? t : t.replace(/\[[a-z]*\d+\] ([\w-]+)(?: ("[^"]*"))?/g, (_, role, name) => name || role));
@@ -567,7 +572,7 @@ async function loadStats() {
     // Totals from before the split by kind began: date them from the oldest chat.
     if (!stats.since) {
       stats.since = chats.reduce((m, c) => Math.min(m, c.created || c.updated || Date.now()), Date.now());
-      chrome.storage.local.set({ stats }).catch(() => {});
+      putShared('stats', stats);
     }
     paintStats();
     return;
@@ -607,7 +612,7 @@ async function loadStats() {
   }
   acc.since = chats.reduce((m, c) => Math.min(m, c.created || c.updated || Date.now()), Date.now());
   stats = acc;
-  chrome.storage.local.set({ stats }).catch(() => {});
+  putShared('stats', stats);
   paintStats();
 }
 function recordStats({ steps = 0, ms = 0, cost = 0, tokens = 0, consult, usage, perf }) {
@@ -629,7 +634,7 @@ function recordStats({ steps = 0, ms = 0, cost = 0, tokens = 0, consult, usage, 
     cost: (stats.cost || 0) + cost,
     tokens: (stats.tokens || 0) + tokens,
   };
-  chrome.storage.local.set({ stats }).catch(() => {});
+  putShared('stats', stats);
   paintStats();
 }
 
@@ -3389,7 +3394,7 @@ chrome.storage.local.get('prompts').then(({ prompts }) => { if (Array.isArray(pr
 function remember(text) {
   recall.list = [text, ...recall.list.filter((p) => p !== text)].slice(0, 50);
   recall.i = -1;
-  if (!isPrivateWindow) chrome.storage.local.set({ prompts: recall.list }).catch(() => {});
+  if (!isPrivateWindow) putShared('prompts', recall.list);
 }
 function stepRecall(dir) {
   const next = recall.i + dir;
@@ -4368,7 +4373,7 @@ async function deleteChat(id) {
     const { chats: now = [] } = await chrome.storage.local.get('chats');
     const list = [...now.filter((c) => c.id !== id), meta].sort((a, b) => (b.updated || 0) - (a.updated || 0));
     await chrome.storage.local.set({ chats: list, [key]: got[key], ...(got[userFilesKey(id)] ? { [userFilesKey(id)]: got[userFilesKey(id)] } : {}) });
-    if (draft) { drafts = setDraft(drafts, id, draft); chrome.storage.local.set({ drafts }).catch(() => {}); }
+    if (draft) { drafts = setDraft(drafts, id, draft); putShared('drafts', drafts); }
   };
 }
 
@@ -4858,7 +4863,7 @@ async function proposeMemoryNotes({ task, summary, hosts, be, turn }) {
 let memory = [];
 // What memory has given the current run: note ids and characters used.
 let runMemory = null;
-const saveMemory = () => chrome.storage.local.set({ memory }).catch(() => {});
+const saveMemory = () => putShared('memory', memory);
 async function loadMemory() {
   const { memory: saved } = await chrome.storage.local.get('memory');
   memory = Array.isArray(saved) ? saved : [];
@@ -4906,7 +4911,7 @@ function memoryNow(url) {
 // "contextFiles". context.js has the rules; this draws the paperclip menu, the
 // pills above the composer and the list in Settings › Memory.
 let contextFiles = [];
-const saveContextFiles = () => chrome.storage.local.set({ contextFiles }).catch(() => {});
+const saveContextFiles = () => putShared('contextFiles', contextFiles);
 async function loadContextFiles() {
   const { contextFiles: saved } = await chrome.storage.local.get('contextFiles');
   contextFiles = Array.isArray(saved) ? saved.filter((f) => f && f.id && f.name && typeof f.content === 'string').map(normalizeFile) : [];
@@ -5265,8 +5270,8 @@ function writeDraft() {
   drafts = setDraft(drafts, draftFor, getPlainDraftText());
   if (isPrivateWindow) return;
   // Not before the stored drafts are in, or they would be written over.
-  if (draftsLoaded) chrome.storage.local.set({ drafts }).catch(() => {});
-  else draftsReady.then(() => chrome.storage.local.set({ drafts }).catch(() => {}));
+  if (draftsLoaded) putShared('drafts', drafts);
+  else draftsReady.then(() => putShared('drafts', drafts));
 }
 function draftChanged() {
   draftDirty = true;
@@ -5301,7 +5306,7 @@ function forgetChatExtras(ids) {
     draftParts.delete(id || '');
     if (id in drafts) { delete drafts[id]; changed = true; }
   }
-  if (changed) chrome.storage.local.set({ drafts }).catch(() => {});
+  if (changed) putShared('drafts', drafts);
   chrome.storage.local.remove(ids.map(userFilesKey)).catch(() => {});
   const gone = filesOfChats(contextFiles, ids);
   if (gone.length) { contextFiles = contextFiles.filter((f) => !gone.includes(f)); saveContextFiles(); paintFiles(); }
@@ -5360,7 +5365,7 @@ function cutChat(msg) {
 // ── Saved prompts (D3): storage "savedPrompts", prompts.js ──
 let savedPrompts = [];
 const BUILTIN_NAMES = SLASH_COMMANDS.map((c) => c.id);
-const saveSavedPrompts = () => chrome.storage.local.set({ savedPrompts }).catch(() => {});
+const saveSavedPrompts = () => putShared('savedPrompts', savedPrompts);
 chrome.storage.local.get('savedPrompts').then(({ savedPrompts: p }) => { if (Array.isArray(p)) savedPrompts = p.filter((x) => x?.name && typeof x.text === 'string'); }).catch(() => {});
 const savedSlash = (q) => matchPrompts(savedPrompts, q);
 // While a saved prompt's slots are being filled, Tab moves between them and a send with one left asks once.
@@ -5641,7 +5646,7 @@ async function pullSettings({ first = false, paint = true } = {}) {
   const { next, changed } = applySynced(S, synced, DEFAULTS, { skip });
   if (changed.length) {
     S = next;
-    chrome.storage.local.set({ settings: S }).catch(() => {});
+    writeSettings();
     if (paint) { paintTheme(); paintDensity(); paintLoader(); if (document.querySelector('#settings.show')) openSettings(); }
   }
   return Object.keys(synced).length;
@@ -5661,7 +5666,7 @@ function paintSync() {
 }
 async function setSettingsSync(on) {
   S.syncSettings = on;
-  chrome.storage.local.set({ settings: S }).catch(() => {});
+  writeSettings();
   clearTimeout(syncTimer); syncTimer = 0;
   syncSent = {}; syncTooBig = []; syncFailed = '';
   if (on) {
@@ -5676,6 +5681,34 @@ $('#setSync').onchange = (e) => setSettingsSync(e.target.checked);
 chrome.storage.onChanged?.addListener((ch, area) => {
   if (area !== 'sync' || !S.syncSettings || !Object.keys(ch).some((k) => k.startsWith(SYNC_PREFIX))) return;
   pullSettings();
+});
+
+// ── Two panels at once (A9): shared.js. ──
+// A panel in another window wrote settings or a shared list: this panel takes it in, so its
+// next save doesn't put the old copy back. This window's mode (a locked tab) stays its own.
+chrome.storage.onChanged?.addListener((ch, area) => {
+  if (area !== 'local') return;
+  const theirs = (k) => k in ch && ownWrites.foreign(k, ch[k].newValue);
+  const nv = (k) => ch[k].newValue;
+  if (theirs('settings') && nv('settings') && typeof nv('settings') === 'object') {
+    S = { ...DEFAULTS, ...nv('settings'), mode: S.mode };
+    paintTheme(); paintDensity(); paintLoader(); paintModel(); paintKeys();
+    if (document.querySelector('#settings.show')) openSettings();
+  }
+  if (theirs('memory')) { memory = Array.isArray(nv('memory')) ? nv('memory') : []; paintMemory(); }
+  if (theirs('contextFiles')) {
+    const saved = nv('contextFiles');
+    contextFiles = Array.isArray(saved) ? saved.filter((f) => f && f.id && f.name && typeof f.content === 'string').map(normalizeFile) : [];
+    paintFiles();
+  }
+  if (theirs('savedPrompts')) {
+    const saved = nv('savedPrompts');
+    savedPrompts = Array.isArray(saved) ? saved.filter((x) => x?.name && typeof x.text === 'string') : [];
+    paintPrompts();
+  }
+  if (theirs('prompts') && Array.isArray(nv('prompts'))) recall.list = nv('prompts');
+  if (theirs('stats') && typeof nv('stats')?.tokens === 'number') { stats = { ...EMPTY_STATS, ...nv('stats') }; paintStats(); }
+  if (theirs('drafts')) drafts = mergeDrafts(nv('drafts'), drafts, chatId);
 });
 
 // ── Expert consult ──

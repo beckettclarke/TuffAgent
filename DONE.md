@@ -292,6 +292,9 @@ Shipped in 1.27.0 unless noted.
   - D10: opt-in settings sync through `chrome.storage.sync` (Settings › Data),
     one item per setting. Keys, the provider and model, the form-fill profile
     and the panel mode stay per device ([settingsync.js](settingsync.js)).
+  - A9 (partly): two panels in two windows take in each other's settings and
+    shared lists instead of writing an old copy back ([shared.js](shared.js),
+    `scripts/check-two-panels.mjs`).
   - `.xlsx` export and a Google Sheets site pack (1.33.0).
   - A form-fill profile (1.33.0).
   - `@` tab mentions and a page element picker (1.32.0).
