@@ -19,7 +19,7 @@ The goal is to approach CrazyAgent's benchmark latency while preserving TuffAgen
 - Pixel changes are diagnostic evidence, not proof of application success. Never turn them into blind retry/re-aim loops.
 - Validate complete bursts before the first side effect. Stale, ambiguous, off-screen, or unsupported coordinate actions must fail before input.
 - Preserve streaming tool starts, sequential mutation ordering, read-only parallelism, cache-friendly history, existing site-pack semantics, and `afterAction` navigation/new-tab handling.
-- Keep the no-build-step, dependency-free source layout and current coding style. Do not commit or push unless the user explicitly asks.
+- Keep the no-build-step, dependency-free source layout and current coding style. Commit and push as [`AGENTS.md`](AGENTS.md) says: one commit per change, as soon as it is done.
 - Never print, log, or expose API keys. Live model benchmarks require the user's harness and permission to spend model credits.
 
 ## Evidence from the existing benchmark

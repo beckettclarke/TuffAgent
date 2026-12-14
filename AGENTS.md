@@ -17,7 +17,7 @@ The version **number** changes only when a release goes public (store upload or 
 
 The fourth number is the letter's position (a = 1, z = 26, aa = 27). `node test/unit.mjs` fails if the two disagree. The panel shows `version_name` on each run's line in the chat (`… / $0.013 / v1.35.0b`) and logs it on the `run` and `end` entries of every exported chat.
 
-- **Each turn that hands back a runnable change moves to the next letter, once.** That includes prompt wording, tool descriptions, defaults, timeouts and CSS, because any of them can change how a run behaves. One letter per turn, not per commit: a turn with six bug fixes is six commits and one letter. Put the letter bump and its `BUILDS.md` entry in the turn's last commit.
+- **Each turn that hands back a runnable change moves to the next letter, once.** That includes prompt wording, tool descriptions, defaults, timeouts and CSS, because any of them can change how a run behaves. One letter per turn, not per commit: a turn with six bug fixes is six commits for the fixes, then one more commit for the letter. That last commit holds only the letter bump and its `BUILDS.md` entry. Never fold a change into it.
 - Never reuse a letter, even for a change that was reverted. Revert in a new letter.
 - Docs-only changes (`*.md`, `site/`) don't move the letter, because they never run.
 
