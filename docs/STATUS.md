@@ -1,8 +1,8 @@
 # TuffAgent Status
 
-- **Current version:** `1.34.12` ([`manifest.json`](../manifest.json))
+- **Current version:** `1.35.0e` ([`manifest.json`](../manifest.json))
 - **Architecture:** Self-contained MV3 extension (Chrome trusted CDP + Firefox CDP-free fallbacks, zero build step, zero npm dependencies).
-- **Standing core tool count:** `34` (with vision enabled, no site packs active; enforced by contract test in [`test/unit.mjs`](../test/unit.mjs)).
+- **Standing core tool count:** `34` (with vision enabled, no site packs active, no MCP servers added; enforced by contract test in [`test/unit.mjs`](../test/unit.mjs)). Tools from MCP servers the user adds join the run as `mcp_<server>__<tool>`.
 - **System prompt budget:** `18,500` characters for the heaviest setup (vision + expert + largest site pack + context files + ask-first; enforced by [`test/unit.mjs`](../test/unit.mjs)).
 
 ## Subsystem Invariants
@@ -36,5 +36,7 @@
 - `node test/unit.mjs` — unit + contract + reasoning classifier tests.
 - `node scripts/run-browser-checks.mjs [--chrome /path/to/chrome]` — headless Chrome fixture gate (`/test/fixture.html` + `/test/canva.html`).
 - `node scripts/model-eval.mjs --list` — independent scenario evaluation harness.
+- `node scripts/check-two-panels.mjs` — two panels sharing storage, the chats index lock and debugger claims (live, headless).
+- `node scripts/check-background-cdp.mjs [--headed]` — trusted input on a locked background tab stays bounded (live, headless).
 - `node scripts/bench-replay.mjs --scenario office-flow [--compare /path/to/older/build]` — engine replay: the real panel drives a real tab against a scripted mock model, and the page scores the result (`office-flow` is local; `gauntlet-medium` replays one seed of the Gauntlet). Measures the engine's own time and round count, not a model.
 - Live Medium benchmark (`115/115`, zero wrong submissions, zero skipped tasks) — run manually against Chrome + model credits.

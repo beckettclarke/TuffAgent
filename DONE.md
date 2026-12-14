@@ -340,6 +340,57 @@ Shipped in 1.27.0 unless noted.
 - **Platform (H1, H4).** A CI workflow runs the unit tests and browser checks.
   Error cards have "Copy diagnostics".
 
+### Closed in 1.35.0e (2026-12-13)
+
+No live model runs were made for any of these. Each has unit tests; the ones
+marked live were also checked in headless Chrome for Testing with the extension.
+
+- **A9 Two panels at once (rest).** Every read-then-write of the `chats` index
+  holds a Web Lock (`lockFor` in [shared.js](shared.js)), so two panels saving at
+  once keep both rows. A panel holds a lock per tab it has the debugger on
+  (`debuggerClaims`), so a second panel refuses that tab instead of detaching the
+  first one's session. Live: `scripts/check-two-panels.mjs` (40 of 40 rows kept).
+- **B3 Cross-site data.** Page text a run reads is kept by site
+  (`crossSiteTracker` in [safety.js](safety.js)). Typing, a script, an address
+  query or an MCP call that carries a verbatim run of 40+ characters read on
+  another site asks first, once per pair of sites a run ('risky' and 'all').
+  Text the user typed, and text the destination itself shows, never ask.
+- **B5 First-run site rules.** A one-time note above the empty chat offers the
+  suggested banking (Blocked) and email (Read-only) rules once a provider is
+  connected (`ruleOffered`). Live: shown, and Add rules stores 28 rules.
+- **C1 Desktop notification.** Optional `notifications` permission, asked for
+  when Settings › Misc › Notify when a run ends is turned on. Same moments as
+  the badge, only while the panel isn't focused (`runNotification` in
+  [runlife.js](runlife.js)).
+- **C6 Round 1.** `scripts/analyze-log.mjs` on every export in ~/Downloads
+  (33 runs with initial context, builds up to 1.35.0d): 0 round-1 re-reads of
+  the supplied page. Under the 10% threshold, so the nudge was left as it is.
+- **D12 Recall of past chats.** `history_search` with `source: "chats"` searches
+  saved chats (the one being run is left out) and returns what was asked, the
+  answer and the steps by site with ✓/✗ (`recallChats` in [chats.js](chats.js)).
+  No new tool: the standing tool count stays 34.
+- **D13 Voice input.** A mic button in the composer (where the browser has
+  speech recognition: Chrome, not Firefox). The first time, `mic.html` opens in a
+  tab to ask for the microphone, since a side panel can't. Live: interim text,
+  final text at the caret, and the permission tab.
+- **E5 MCP client.** [mcp.js](mcp.js): Streamable HTTP (JSON or event-stream
+  answers, session ids, bearer token). Servers are added in Settings › Agent and
+  listed once per panel session; their tools join the run as
+  `mcp_<server>__<tool>`. 'risky' asks once per tool unless it is marked
+  read-only or not destructive. Tokens are per device (never synced or backed
+  up). OAuth servers are not supported. Live: connected to a local server.
+- **F3 Scanned PDFs (attached files).** `pdfScans` in [pdftext.js](pdftext.js)
+  takes the largest picture on each scanned page (JPEG as stored, or 8-bit
+  grey/RGB samples); up to 6 pages go to the model as JPEGs at most 1600 px.
+  CCITT, JBIG2 and JPEG 2000 scans are named as not readable. PDFs in a tab
+  already said to take a screenshot. Live: a 2400×3000 scan came back 1280×1600.
+- **Phase 5 CDP live check.** `scripts/check-background-cdp.mjs`: type, click,
+  key, scroll and screenshot on a locked background tab, all under 250 ms
+  headless, with the user's tab left in front.
+- **Known limit: consent banners in cross-origin frames.** The panel scans the
+  page's readable frames for the banner (`consentInFrame` in tools.js) and clicks
+  inside the frame. Sourcepoint's message frame is recognised by its buttons.
+
 ## Evidence behind the plans
 
 ### Exports from real runs (`IMPROVEMENT-PLAN-3.md`)

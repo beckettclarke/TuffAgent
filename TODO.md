@@ -7,8 +7,10 @@ What has shipped is in [DONE.md](DONE.md), and the per-version detail is in
 
 Items keep the section numbers of the old plans (2.8, A4, D13), so notes and
 changelog entries that cite them still line up. The full text of each item is in
-git history. Checked against the code on 1.35.0 (2026-12-13): every item below
-was confirmed still open in the code.
+git history. Checked against the code on 1.35.0e (2026-12-13). Items closed in
+1.35.0e are listed in [DONE.md](DONE.md). Everything left needs a live model
+benchmark (the user's key and credits), a decision from the user, or a large
+piece of work that hasn't been started.
 
 ## Verification
 
@@ -45,9 +47,9 @@ was confirmed still open in the code.
   Gate on 115/115 across 3–5 runs.
 - [ ] **3.6 Duplicate labels.** A/B requiring `near` or `nth` when a risky
   control's label matches more than one element.
-- [ ] **Phase 5, CDP timeout live check.** `cdpCall` is now bounded at 10s
-  (`CDP_TIMEOUT_MS` in [tools.js](tools.js), unit-tested in 1.34.11); still
-  needs a live single-tab background test.
+- [ ] **Phase 5, CDP timeout in a real window.** Headless passes
+  (`scripts/check-background-cdp.mjs`, 1.35.0e). Run it once with `--headed`,
+  where background throttling is closer to a real window.
 
 ## Speed and cost (`IMPROVEMENT-PLAN-2.md`)
 
@@ -69,50 +71,28 @@ was confirmed still open in the code.
   [content.js](content.js)), and watch accuracy on "find the fact on a long
   page" tasks.
 - [ ] **B7 Retries.** Lower `RETRIES` from 5 to 4 in [sidepanel.js](sidepanel.js).
-- [ ] **C6 Round 1 (measurement ready).** `scripts/analyze-log.mjs` now counts
-  how often round 1 re-reads the page it was already given (`round1Rereads`,
-  1.34.11). Run it on recent exports: above about 10% of runs, tighten the
-  first-round nudge.
 
 ## Product gaps (`IMPROVEMENT-PLAN-3.md`)
 
 Sizes: S is hours, M is a day or two, L is a week or more.
 
-- [ ] **A9 Two panels at once (partly done).** Settings, site notes, saved
-  prompts, files, drafts, prompt recall and usage totals now follow the other
-  panel's writes (`shared.js`, checked live by `scripts/check-two-panels.mjs`).
-  Still open: the `chats` index is read then written, so two panels saving in
-  the same moment can drop one chat's row; and two panels running on the same
-  tab would both try to attach the debugger. Neither is tested live.
-- [ ] **B3 Cross-site data (partly done).** Ask before text read on one site is
-  typed into or sent to another. Page text is already marked untrusted and
-  flagged when it looks like an injection.
-- [ ] **B5 First-run site rule suggestion (partly done).** One-click suggested
-  banking (Blocked) and email (Read-only) rules are in Settings
-  (`SUGGESTED_SITE_RULES` in [safety.js](safety.js)), not prompted on first run.
-- [ ] **C1 Desktop notification (optional).** The toolbar badge is done. A
-  desktop notification would need the `notifications` permission.
 - [ ] **C7 Decision: background runs, schedules and watches.** "Every morning
   check X" needs `alarms` and a loop that survives the panel closing, which means
   an offscreen document. That stays inside the extension, but it works against
   the loop-in-the-panel design and its latency. Not proposed until decided. (L)
-- [ ] **D12 Recall of past chats (partly done).** Let the agent search earlier
-  chats and reuse a path that worked on a site. The form-fill profile is done.
-- [ ] **D13 Voice input.** Not built, although the 1.32.0 changelog entry counts
-  D13 as done. `@` tab mentions and the element picker are in.
-- [ ] **E5 MCP client.** A remote MCP server over HTTP is possible from the panel
-  with no companion app. OAuth servers would need the `identity` permission. (M–L)
+- [ ] **E5b MCP servers that sign in with OAuth.** Bearer tokens work (1.35.0e);
+  OAuth would need the `identity` permission. (M)
 - [ ] **F2 More site packs.** Gmail, Slides, GitHub and Notion. Sheets is done.
   (L each)
-- [ ] **F3 Scanned PDFs (partly done).** There is no OCR. A scanned PDF reports
-  that it has no text and asks the user to paste it. (M)
+- [ ] **F3b Scans in fax or JBIG2 coding.** Attached scans in JPEG or plain
+  grey/RGB now go to the model as pictures (1.35.0e). CCITT, JBIG2 and JPEG 2000
+  pages are named as unreadable; decoding them in the panel is a codec to write. (M)
 - [ ] **G3 Right-to-left layouts (partly done).** Panel sizes are all in `px`
   and right-to-left layouts are not handled. Live announcements, focus trapping,
   contrast and `dir="auto"` are done.
-- [ ] **H2 Translations.** There is no `_locales` directory. (M)
-- [ ] **H3 Firefox gaps.** No trusted input, no site packs, no upload from a
-  path. Firefox for Android has no sidebar, so the toolbar button would do
-  nothing there (untested).
+- [ ] **H2 Translations.** There is no `_locales` directory. Needs a choice of
+  languages and someone to review the translations. G3 (mirroring the panel)
+  only matters once a right-to-left translation exists. (M)
 - [ ] **H5 Disabled tools.** `surface_inspect`, `drag_paths` and `reorder` are
   off but still ship their schemas. Decide: a setting, or remove them.
 
@@ -123,13 +103,18 @@ Noted in the plans, with no change proposed:
   from cache, so the plan rates this low value.
 - **H6 API keys** are stored in plain text in `chrome.storage.local`. Normal for
   a bring-your-own-key extension.
+- **H3 Firefox gaps are the platform's.** Firefox has no DevTools protocol for
+  extensions (so no trusted input, and no site packs that need it) and no way to
+  hand a file path to a page. The manifest has no `gecko_android` entry, so the
+  extension isn't offered on Firefox for Android at all.
 
 ## Known limits
 
 Recorded in the 1.23.0 changelog entry.
 
-- [ ] Cookie banners inside cross-origin frames (Sourcepoint, some TrustArc) are
-  left to the model.
+- [ ] Cookie banners inside cross-origin frames: Sourcepoint is cleared inside
+  its frame (1.35.0e). TrustArc's settings frame, and unknown platforms whose
+  frame has no recognisable buttons, are still left to the model.
 - [ ] Firefox gate (Zen 1.24.3b): an iframe inside a shadow tree gets a child
   number on the frame's side, and Gecko has no `<input type=month>`. Under heavy
   load one page-script timing check can also fail.
