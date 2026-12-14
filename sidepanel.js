@@ -57,6 +57,8 @@ const DEFAULTS = {
   // Ask before acting (safety.js): 'off', 'risky' (pay, send, delete) or 'all'. Saved booleans are migrated at boot.
   // runJs: offer run_js. siteRules: [{ host, rule: 'blocked' | 'readonly' }].
   confirm: 'risky', runJs: true, siteRules: [],
+  // The one-time offer of the suggested site rules (B5) has been answered.
+  ruleOffered: false,
   trusted: true, mode: 'full', maxSteps: 100, unlimited: false, instructions: '', loader: 'line', theme: 'system', recent: [], v: 4,
   // Spending and time caps (runlife.js): a run that reaches one pauses with Continue / Stop. 0 is off.
   ...CAP_DEFAULTS,
@@ -3503,6 +3505,21 @@ async function showWhatsNew() {
   $('#wnClose').onclick = () => { done(); input.focus(); };
   $('#wnLink').addEventListener('click', done);
 }
+// Once, after a provider is connected: offer the suggested site rules (B5):
+// banks Blocked, webmail Read-only. Not shown to anyone who already has rules.
+function showRuleOffer() {
+  const box = $('#ruleOffer');
+  if (S.ruleOffered || siteRulesNow().length || !anyConnected()) { box.hidden = true; return; }
+  box.hidden = false;
+  const done = () => { box.hidden = true; S.ruleOffered = true; save(); input.focus(); };
+  $('#roAdd').onclick = () => {
+    const before = siteRulesNow();
+    S.siteRules = cleanSiteRules([...before, ...SUGGESTED_SITE_RULES]);
+    done();
+    toast(`Added ${S.siteRules.length - before.length} site rules`);
+  };
+  $('#roClose').onclick = done;
+}
 // Browser pages, a new tab and the extension stores can't be read or acted on, so
 // suggestions adapt to the active site (G7) and grey out page-bound items there.
 const NO_PAGE = /^(chrome|edge|brave|opera|vivaldi|about|chrome-extension|moz-extension|view-source|devtools|resource|chrome-search):|^https:\/\/(chrome\.google\.com\/webstore|chromewebstore\.google\.com|microsoftedge\.microsoft\.com\/addons|addons\.mozilla\.org)(\/|$)/i;
@@ -3838,6 +3855,7 @@ function closeSheets(silent) {
     const back = sheetOpener?.isConnected && !sheetOpener.closest('.sheet') && !sheetOpener.closest('[hidden]') ? sheetOpener : input;
     sheetOpener = null;
     if (fromProviders && !anyConnected()) showOnboard(); else back.focus();
+    if (fromProviders) showRuleOffer();
   }
 }
 scrim.onclick = () => closeSheets();
@@ -6078,7 +6096,7 @@ $('#obForm').onsubmit = async (e) => {
     const ob = $('#onboard');
     ob.style.transition = 'opacity .3s ease, transform .35s cubic-bezier(.2,.8,.2,1)';
     ob.style.opacity = '0'; ob.style.transform = 'scale(1.02)';
-    setTimeout(() => { ob.hidden = true; ob.style.cssText = ''; $('#obKey').value = ''; $('#obKey').type = 'password'; input.focus(); }, 320);
+    setTimeout(() => { ob.hidden = true; ob.style.cssText = ''; $('#obKey').value = ''; $('#obKey').type = 'password'; input.focus(); showRuleOffer(); }, 320);
   } catch (ex) {
     err.textContent = ex.message;
     card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
@@ -6143,6 +6161,7 @@ $('#obForm').onsubmit = async (e) => {
   loadContextFiles();
   loadModels();
   showWhatsNew();
+  showRuleOffer();
   if (!anyConnected()) showOnboard();
   else input.focus();
   updateSend();
