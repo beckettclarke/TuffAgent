@@ -5912,14 +5912,17 @@ function paintConsult() {
   warn.hidden = !warn.textContent;
   paintPrices();
 }
+// The expert is on but its provider isn't connected: move it to the strongest model
+// the connected providers can reach. Left as it is when none of them can.
+function fitConsult() {
+  if (!S.consult.enabled || isConnected(S.consult.backend)) return;
+  if (isConnected('anthropic')) S.consult = { ...S.consult, backend: 'anthropic', model: 'claude-sonnet-5-5' };
+  else if (isConnected(OPENROUTER)) S.consult = { ...S.consult, backend: OPENROUTER, model: 'anthropic/claude-sonnet-5.5' };
+}
 $('#setConsult').onchange = (e) => {
   S.consult = { ...S.consult, enabled: e.target.checked };
-  if (S.consult.enabled && !isConnected(S.consult.backend)) {
-    // Land on the strongest model the connected providers can reach.
-    if (isConnected('anthropic')) S.consult = { ...S.consult, backend: 'anthropic', model: 'claude-sonnet-5-5' };
-    else if (isConnected(OPENROUTER)) S.consult = { ...S.consult, backend: OPENROUTER, model: 'anthropic/claude-sonnet-5.5' };
-    else if (!anyConnected()) { S.consult = { ...S.consult, enabled: false }; toast('Connect a provider first'); openProviders(); }
-  }
+  if (S.consult.enabled && !anyConnected()) { S.consult = { ...S.consult, enabled: false }; toast('Connect a provider first'); openProviders(); }
+  fitConsult();
   save();
   paintConsult();
 };
@@ -6137,6 +6140,8 @@ function providerCard(id) {
       S.model = b.suggest?.[0] || '';
       pickMain = !S.model;
     }
+    // Expert turned on in onboarding before any provider was connected.
+    fitConsult();
     expandedProv = null;
     save();
     paintProviderSummary(); paintModel(); renderProviders();
@@ -6216,8 +6221,12 @@ function showOnboard() {
   // The debugging bar and the history/bookmarks prompt are Chrome's; Firefox has neither.
   $('#obChrome').hidden = FIREFOX || !CAN_DEBUG;
   $('#obErr').textContent = '';
+  $('#obExpert').checked = !!S.consult.enabled;
   setTimeout(() => $('#obKey').focus(), 50);
 }
+// The expert can be turned on here, before a provider is connected; connecting one
+// (here or in Providers) points it at a model that provider reaches (fitConsult).
+$('#obExpert').onchange = (e) => { S.consult = { ...S.consult, enabled: e.target.checked }; save(); };
 $('#obReveal').onclick = () => {
   const k = $('#obKey'), b = $('#obReveal'), show = k.type === 'password';
   k.type = show ? 'text' : 'password';
@@ -6241,6 +6250,7 @@ $('#obForm').onsubmit = async (e) => {
     await checkBackend(backendOf(OPENROUTER, { keys: { [OPENROUTER]: key } }));
     S.keys = { ...S.keys, [OPENROUTER]: key };
     if (S.backend !== OPENROUTER) { S.backend = OPENROUTER; S.model = DEFAULTS.model; }
+    fitConsult();
     save();
     paintModel();
     const ob = $('#onboard');

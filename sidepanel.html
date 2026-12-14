@@ -199,6 +199,10 @@
             <input id="obKey" type="password" placeholder="sk-or-v1-…" autocomplete="off" spellcheck="false" aria-label="OpenRouter API key">
             <button class="reveal" id="obReveal" type="button" title="Show key" aria-label="Show key" aria-pressed="false"><i class="ic" aria-hidden="true"><svg><use href="#i-eye"/></svg></i></button>
           </div>
+          <label class="ob-opt">
+            <div><b>Ask an expert on hard steps</b><small>The agent can ask Claude Sonnet 5.5 for help, up to 10 times a run. Those calls cost more. Change it in Settings › Expert.</small></div>
+            <input type="checkbox" class="switch" id="obExpert">
+          </label>
           <button class="btn primary" id="obGo" type="submit"><span>Connect</span><i class="go ic" aria-hidden="true"><svg><use href="#i-arrow-right"/></svg></i><i class="spin"></i></button>
           <p class="ob-err" id="obErr"></p>
         </form>

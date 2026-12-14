@@ -2116,6 +2116,11 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 }
 .reveal:hover { color: var(--fg-strong); background: var(--hover); }
 .reveal i { font-size: 12px; }
+.ob-opt { display: flex; align-items: center; gap: 12px; margin: 14px 0 8px; cursor: pointer; }
+.ob-opt > div { flex: 1; min-width: 0; }
+.ob-opt b { display: block; font: 550 12.5px var(--font); color: var(--fg-strong); }
+.ob-opt small { display: block; margin-top: 2px; font-size: 11px; line-height: 1.45; color: var(--fg-3); }
+.ob-opt .switch { flex: none; }
 .ob-fine { margin: 20px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 11px; line-height: 1.5; color: var(--fg-3); }
 
 /* ── Error card actions ── */
