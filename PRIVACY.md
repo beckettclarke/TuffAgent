@@ -18,14 +18,15 @@ All of this lives in the extension's local storage (`chrome.storage.local` / `br
 | Data | Why |
 | --- | --- |
 | Your API keys (OpenRouter and any other provider you connect), and any base URLs you set | To call the models you chose |
-| Settings (model, theme, reasoning effort, custom instructions and so on) | To remember your preferences |
+| Settings (model, theme, reasoning effort, custom instructions, site rules and so on) | To remember your preferences |
 | Chat history: your messages, the agent's replies, tool calls and results, timings, token counts and cost | So you can reopen or export a chat |
-| Your last 50 prompts | So ↑ in the composer can bring them back |
-| Memory notes you add for specific sites, and rules you pin to a chat | To give them to the agent when they apply |
+| Your last 50 prompts, saved prompts and unsent drafts | So ↑ in the composer, the / menu and a half-typed message bring them back |
+| Memory notes you add for specific sites, rules you pin to a chat, and files you attach | To give them to the agent when they apply |
+| Your form-fill profile, if you fill it in | So the agent can fill forms with your details when you ask |
 | Lifetime usage totals (tokens by kind, cost, number of runs) | To show them under **Settings › Data**; deleting chat history keeps them |
 | Cached model lists (OpenRouter's, and each connected provider's) | So the model picker opens instantly |
 
-If you turn on **Settings › Data › Sync settings** (off by default), your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser's sync storage (`chrome.storage.sync` / `browser.storage.sync`), which your browser copies to your other browsers signed in to the same account. API keys, base URLs, the chosen provider and model, and the form-fill profile are never synced. Turning sync off stops new changes from going up.
+If you turn on **Settings › Data › Sync settings** (off by default), your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser's sync storage (`chrome.storage.sync` / `browser.storage.sync`), which your browser copies to your other browsers signed in to the same account. API keys, base URLs, MCP servers and their tokens, the chosen provider and model, and the form-fill profile are never synced. Turning sync off stops new changes from going up.
 
 You can delete chats one at a time from **History**, or all at once from **Settings › Chat history › Delete all**. Disconnecting a provider under **Settings › Providers** removes its key. Removing the extension deletes everything it stored.
 
@@ -36,7 +37,9 @@ You can delete chats one at a time from **History**, or all at once from **Setti
 - your message and the conversation so far;
 - information the agent collects to do the task: text and structure of web pages it reads, screenshots of the visible tab when the model asks for one, the titles and URLs of your open tabs, and results from your bookmarks, history or downloads when the task calls for them;
 - your custom instructions, if you set any;
-- rules you pinned to the chat, and your memory notes for the site a run is on (only notes whose site matches the tab's address).
+- rules you pinned to the chat, and your memory notes for the site a run is on (only notes whose site matches the tab's address);
+- the names and first lines of files you attached, and a file's full text when the agent reads it (a scanned PDF as pictures of its pages);
+- your form-fill profile, if you turned on **Use profile for form filling**.
 
 OpenRouter forwards the request to the provider of the model you selected (for example Anthropic, OpenAI or Google). Their handling of that data is covered by [OpenRouter's privacy policy](https://openrouter.ai/privacy) and the provider's own terms. You can control which providers are used, and whether they may store or train on prompts, in your OpenRouter account settings.
 
@@ -53,6 +56,9 @@ TuffAgent also asks OpenRouter for the list of available models and checks your 
 **Voice input (only when you press the microphone button).** Speech is turned into text by your browser's own speech recognition, which in Chrome sends the audio to Google's speech service. TuffAgent receives only the text, which goes into the message box for you to read before sending. Nothing is recorded or kept. Firefox has no speech recognition, so the button is not shown there.
 
 **Websites you ask it to use.** When the agent clicks, types or navigates on a site, that site sees those actions the same way it would see yours, signed in as you.
+## Cookie banners
+
+By default TuffAgent declines optional cookies on banners that offer it, and never accepts on your behalf. **Settings › Agent › Cookie banners** changes this (Reject where possible, Accept, or Leave them alone). Nothing about this leaves your browser.
 
 ## Exports
 
@@ -73,7 +79,3 @@ If this policy changes, the new version will be published here with a new date.
 ## Contact
 
 Questions or requests: open an issue at [github.com/beckettclarke/TuffAgent](https://github.com/beckettclarke/TuffAgent/issues) or visit [beckettclarke.ca](https://beckettclarke.ca).
-
-## Cookie banners
-
-By default TuffAgent declines optional cookies on banners that offer it and never accepts on your behalf. Settings › Agent › Cookie banners changes this (Reject where possible, Accept, or Leave them alone). Nothing about this leaves your browser.
