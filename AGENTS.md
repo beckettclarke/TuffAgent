@@ -26,7 +26,7 @@ The fourth number is the letter's position (a = 1, z = 26, aa = 27). `node test/
 1. Choose the next number from everything in `BUILDS.md` since the last release: **minor** (1.35.x → 1.36.0) if any of it added features or tools or changed agent behaviour on purpose (system prompt rules, tool availability, reasoning or retry policy, defaults); otherwise **patch** (1.35.0 → 1.35.1). **Major** only when the user asks for it.
 2. Set `"version"` and `"version_name"` to it, three numbers, no letter.
 3. Write **one** entry for it at the top of [`CHANGELOG.md`](CHANGELOG.md) (format below) that sums up every build since the previous release, in plain language for someone updating.
-4. Then follow [`STORE.md`](STORE.md) for the uploads (`node scripts/pack.mjs` refuses to pack a lettered build) and tag `v<version>` for the GitHub release. The site's changelog page reads `CHANGELOG.md` from the `live` branch, so it updates when the user runs `ship site`.
+4. Then follow [`STORE.md`](STORE.md) for the uploads (`node scripts/pack.mjs` refuses to pack a lettered build) then tag `v<version>` and push the tag (`git push origin v<version>`). The Release workflow (`.github/workflows/release.yml`) turns the tag into a GitHub release with both zips and this version's changelog entry as the notes; it fails if the tag doesn't match `manifest.json` or the changelog has no entry for it. The site's changelog page reads `CHANGELOG.md` from the `live` branch, so it updates when the user runs `ship site`.
 
 ## Build log: one entry per letter
 
