@@ -132,6 +132,8 @@ On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the
 | **Vision** | automatic canvas views; structured canvas/SVG inspection; cropped surface captures; fast/normal/high screenshots with ref tags, view ids and image-to-CSS scale; fresh views from spatial actions |
 | **Scripting** | JavaScript in the page or any iframe, run through the DevTools protocol so strict CSP pages work (Chrome) |
 | **Browser data** | bookmarks (search, tree, create, remove), history search, downloads |
+| **Past chats** | `history_search` with `source: "chats"`: earlier chats' requests, answers and the steps that worked or failed on each site |
+| **MCP servers** | tools from remote MCP servers you add (Streamable HTTP, optional bearer token), as `mcp_<server>__<tool>` |
 | **Planning** | a requirements checklist for long tasks |
 | **Expert** | `consult`: ask a stronger model one or many questions in a single call, attaching cropped screenshots, the latest view or page text (optional, off by default) |
 
@@ -290,11 +292,16 @@ The clock button opens your chat history. Search by title or model, click a chat
 | Page highlight | On | Glow and cursor on pages the agent controls. |
 | Technical details | Off | Steps read `Clicked "Save"`; on, they show element refs and roles too (`Clicked [e12] button "Save"`). |
 | Trusted input | On | Real mouse and keyboard events through the DevTools protocol. Chrome shows a debugging bar while the agent acts. Hidden in Firefox, which doesn't have it. A leftover attachment of TuffAgent's own is replaced; DevTools or another extension attached to the tab gives a clear error. |
-| Ask before irreversible actions | Off | Before clicking a send, pay, submit or delete control (or such a menu item), the run waits on an Approve/Deny card. A denied click is refused. |
+| Ask before irreversible actions | Off | Before clicking a send, pay, submit or delete control (or such a menu item), the run waits on an Approve/Deny card. A denied click is refused. It also asks, once per pair of sites a run, before text read on one site is typed into or sent to another, and before a tool on an MCP server that isn't marked read-only. |
+| Site rules | — | Blocked or Read-only sites. After a provider is first connected, a one-time note offers to block banks and keep webmail read-only. |
+| MCP servers | — | Remote MCP servers (Settings › Agent). Their tools join the agent's when a run starts. Tokens stay on this device: never synced or backed up. |
+| Notify when a run ends | Off | A desktop notification when a run finishes, fails or needs you while the panel isn't in view. Asks for the `notifications` permission when turned on. |
 | Step limit | 100 | Model rounds per request. Can be turned off. |
 | Memory | — | **Everywhere**: custom instructions, added to the system prompt. **On specific sites**: notes (500 characters each) given when a run starts on a matching site, or moves to one; matched on the tab's address, never on page text, about 3,000 characters per run at most. Notes that look like secrets or attempts to override the agent's rules are refused. **Files**: Markdown or text files (up to 20, 100,000 characters each), such as a guide to how you write. On for every chat, or attached to one with the paperclip. Each message lists only their names and first lines; the agent reads one in full with `read_context` when the task needs it, and that text stays whole for the rest of the run. |
 | Chat history | — | How many chats are saved and how much space they use, with **Delete all**. |
 | Lifetime usage | — | Input, cached, output and reasoning tokens, cost and runs since counting began, with the expert's usage apart. Deleting chat history keeps it. |
+
+The microphone button in the composer (Chrome) turns speech into text with the browser's own speech recognition; the first time, a tab opens to allow the microphone. An attached PDF that is a scan comes to the model as page pictures (up to 6) when it reads the file.
 
 Settings also lists the keyboard shortcuts and links to the source, the privacy policy and the issue tracker.
 
@@ -353,6 +360,8 @@ node scripts/bench-replay.mjs --scenario office-flow                    # a loca
 node scripts/bench-replay.mjs --scenario office-flow --compare ../old   # turn about with an older build
 node scripts/bench-replay.mjs --scenario slow-host                      # the mock plays a slow provider host
 node scripts/run-browser-checks.mjs                                     # both fixture suites, headless
+node scripts/check-two-panels.mjs                                       # two panels sharing storage and a tab
+node scripts/check-background-cdp.mjs                                   # trusted input on a locked background tab
 ```
 
 Both need a Chromium that still takes `--load-extension` (Chrome for Testing, Chromium or Edge; set `CHROME_BIN` if it isn't found). A replay measures tool time, waits and round count. It says nothing about a model's speed or accuracy: that still takes a live run.
