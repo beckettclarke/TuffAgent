@@ -15,7 +15,7 @@ import { cleanSettings } from './backup.js';
 
 export const SYNC_PREFIX = 's:';
 // Stays on this device.
-export const LOCAL_ONLY = new Set(['keys', 'apiKey', 'bases', 'backend', 'model', 'fallback', 'consult', 'mode', 'recent', 'v', 'profile', 'syncSettings']);
+export const LOCAL_ONLY = new Set(['keys', 'apiKey', 'bases', 'mcp', 'backend', 'model', 'fallback', 'consult', 'mode', 'recent', 'v', 'profile', 'syncSettings']);
 // chrome.storage.sync limits: QUOTA_BYTES_PER_ITEM counts the key plus its value as JSON.
 export const ITEM_BYTES = 8192;
 export const TOTAL_BYTES = 102400;

@@ -5,7 +5,7 @@
 // writes chrome.storage.local.
 
 // Settings that are about the provider connection, not preferences.
-const CONNECTION = ['keys', 'apiKey', 'bases'];
+const CONNECTION = ['keys', 'apiKey', 'bases', 'mcp'];
 // Kept out of a backup: the connection, and per-device state (the sync switch is per device too).
 const NOT_BACKED_UP = new Set([...CONNECTION, 'recent', 'v', 'syncSettings']);
 

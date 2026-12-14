@@ -218,10 +218,12 @@ export function outgoingText(name, a = {}) {
   if (name === 'navigate' || name === 'tab_open') {
     try { const u = new URL(String(a.url)); return decodeURIComponent((u.search + ' ' + u.hash).replace(/\+/g, ' ')); } catch { return ''; }
   }
-  if (!mutates(name, a)) return '';
+  // A tool on an MCP server sends all of its arguments to that server.
+  const mcp = /^mcp_[a-z0-9_]+__/.test(String(name));
+  if (!mcp && !mutates(name, a)) return '';
   const out = [];
   const walk = (v, key) => {
-    if (AIMS.has(key) || out.length > 400) return;
+    if ((!mcp && AIMS.has(key)) || out.length > 400) return;
     if (typeof v === 'string') out.push(v);
     else if (Array.isArray(v)) v.forEach((x) => walk(x, ''));
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k);

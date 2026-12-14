@@ -26,6 +26,7 @@ setPdfExtractor(async (bytes, { signal }) => {
 import { createFrames, refPrefix } from './frames.js';
 import { debuggerClaims } from './shared.js';
 import { recallChats } from './chats.js';
+import { McpClient, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
 import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
 import { confirmMode, labelAsks, enterAsks, pressesEnter, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from './safety.js';
 
@@ -134,6 +135,7 @@ async function approveCrossSite(name, a) {
   const text = outgoingText(name, a);
   if (!text) return;
   const destUrl = name === 'navigate' || name === 'tab_open' ? toUrl(a.url)
+    : isMcpTool(name) ? mcpServerOf(name)?.url
     : (await chrome.tabs.get(agent.lockedTabId ?? (a.tab_id != null ? +a.tab_id : agent.tabId)).catch(() => null))?.url;
   const dest = siteOfUrl(destUrl);
   if (!dest) return;
@@ -303,6 +305,7 @@ export function bindRun(signal) {
   canvasOk.clear();
   crossSite.clear();
   crossOk.clear();
+  mcpOk.clear();
   runSites.clear();
   plan.beginTurn();
   signal.addEventListener('abort', () => { killJs(); }, { once: true });
@@ -1603,6 +1606,8 @@ function stripPlaceholders(name, a) {
 }
 export function normalize(name, a) {
   a = a && typeof a === 'object' ? { ...a } : {};
+  // An MCP server's tool takes its arguments exactly as its own schema says.
+  if (isMcpTool(name)) return [name, a];
   if (name === 'go_back') a.url = 'back';
   if (name === 'scroll_down' || name === 'scroll_up') a.direction ??= name.slice(7);
   name = ALIAS[name] || name;
@@ -2904,10 +2909,10 @@ export const contextTool = (names) => fn('read_context', 'Read a file the user a
 
 // Core tools, plus site packs (e.g. Google Docs) only when active.
 // runJs:false (Settings › Agent › Run JavaScript off) leaves run_js out.
-export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true } = {}) => {
+export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false } = {}) => {
   const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name) && (runJs || t.function.name !== 'run_js'));
   const core = vision ? enabled : enabled.filter((t) => t.function.name !== 'screenshot');
-  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => p.tools), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : [])];
+  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => p.tools), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(mcp ? mcpDefs : [])];
   if (!singleTab) return all;
   return all.filter((t) => !BROWSER_ONLY_TOOLS.has(t.function.name)).map(stripTabId);
 };
@@ -2957,7 +2962,11 @@ export function preLabel(name, a = {}) {
     case 'dialog': return a.action === 'dismiss' ? 'Dismissing dialog' : 'Accepting dialog';
     case 'consult': return 'Consulting expert';
     case 'read_context': return `Reading ${q(a.name)}`;
-    default: return packOf(name)?.preLabel?.(name, a) || name;
+    default: {
+      const m = mcpTools.get(name);
+      if (m) return `Calling ${m.tool.title || m.tool.name} (${m.server.name})`;
+      return packOf(name)?.preLabel?.(name, a) || name;
+    }
   }
 }
 
@@ -4639,9 +4648,57 @@ async function run(name, a, hooks = {}) {
       return { text: `Waited ${ms}ms`, label: `Waited ${ms}ms` };
     }
   }
+  if (isMcpTool(name)) return runMcp(name, a);
   const pack = packOf(name);
   if (pack) return pack.exec(name, a, API);
   throw new Error(`Unknown tool ${name}`);
+}
+
+// ── MCP servers (E5, mcp.js) ──
+// Clients by server (URL and token), kept for the panel session; the tools
+// found when a run starts, and their definitions in the order the servers are.
+const mcpClients = new Map();
+const mcpTools = new Map();
+let mcpDefs = [];
+const mcpOk = new Set();
+const clientFor = (server) => {
+  const key = `${server.url}\n${server.token}`;
+  if (!mcpClients.has(key)) mcpClients.set(key, new McpClient({ url: server.url, token: server.token }));
+  return mcpClients.get(key);
+};
+// Connects the enabled servers and lists their tools (each server once a panel
+// session unless `fresh`). Returns per server: { name, tools } or { name, error }.
+export async function loadMcp(servers = [], { fresh = false, signal } = {}) {
+  const on = servers.filter((s) => s.enabled !== false);
+  if (fresh) for (const s of on) mcpClients.delete(`${s.url}\n${s.token}`);
+  const results = await Promise.all(on.map(async (server) => {
+    const client = clientFor(server);
+    try {
+      if (fresh || !client.tools) client.tools = await client.listTools(signal);
+      return { server, client, tools: client.tools };
+    } catch (e) { return { server, error: e.message }; }
+  }));
+  mcpTools.clear();
+  mcpDefs = [];
+  for (const r of results) {
+    if (!r.tools) continue;
+    const defs = mcpToolDefs(r.server, r.tools);
+    defs.forEach((d, i) => { if (!mcpTools.has(d.function.name)) { mcpTools.set(d.function.name, { server: r.server, client: r.client, tool: r.tools[i] }); mcpDefs.push(d); } });
+  }
+  return results.map((r) => (r.error ? { name: r.server.name, error: r.error } : { name: r.server.name, tools: r.tools.map((t) => t.name) }));
+}
+export const mcpServerOf = (name) => mcpTools.get(name)?.server || null;
+async function runMcp(name, a) {
+  const m = mcpTools.get(name);
+  if (!m) throw new Error(`${name} is not available: its MCP server is off, removed, or did not answer when this run started.`);
+  const mode = askMode();
+  if (mode && !mcpOk.has(name) && mcpAsks(m.tool.annotations, mode)) {
+    await askUser(m.server.url, `Use “${m.tool.title || m.tool.name}” on the MCP server ${m.server.name} (asked once per tool this run)`, `The user denied using ${m.tool.name} on ${m.server.name}, so it did not run.`);
+    mcpOk.add(name);
+  }
+  const r = mcpResult(await m.client.callTool(m.tool.name, a, runSignal));
+  if (r.error) throw new Error(`${m.server.name} › ${m.tool.name} failed: ${r.text}`);
+  return { text: r.text, label: `${m.tool.title || m.tool.name} (${m.server.name})`, ...(r.image ? { image: r.image } : {}) };
 }
 
 // What site packs get to work with.

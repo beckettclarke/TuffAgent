@@ -1,0 +1,153 @@
+// MCP client (E5): tools from remote MCP servers the user adds in Settings ›
+// Agent › MCP servers, over the Streamable HTTP transport (JSON-RPC 2.0 by POST;
+// the answer comes back as JSON or as a server-sent event stream). It runs in
+// the panel: no companion app, no local process. Servers that need OAuth are
+// not supported; a bearer token can be given instead.
+//
+// Each server's tools join the agent's list as mcp_<server>__<tool>, fetched
+// once when a run starts and kept for the panel session, so the tool list (and
+// the prompt cache) stays the same from round to round.
+
+export const MCP_PROTOCOL = '2025-06-18';
+const TIMEOUT_MS = 30000;
+const MAX_TOOLS = 40;
+
+const slug = (s, n) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, n) || 'x';
+export const serverSlug = (name) => slug(name, 16);
+// Tool names: [a-zA-Z0-9_-], at most 64 characters (the strictest provider's limit).
+export function mcpToolName(server, tool) {
+  const s = serverSlug(server);
+  return `mcp_${s}__${String(tool ?? '').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 64 - s.length - 6) || 'tool'}`;
+}
+export const isMcpTool = (name) => /^mcp_[a-z0-9_]+__/.test(String(name || ''));
+
+// Servers as the settings keep them, checked: a name, an http(s) URL, an
+// optional token, on or off. Names are unique by their slug.
+export function cleanServers(list) {
+  const out = [];
+  for (const r of Array.isArray(list) ? list : []) {
+    const name = String(r?.name ?? '').trim().slice(0, 40);
+    let url;
+    try { url = new URL(String(r?.url ?? '').trim()); } catch { continue; }
+    if (!name || !/^https?:$/.test(url.protocol) || out.some((x) => serverSlug(x.name) === serverSlug(name))) continue;
+    out.push({ name, url: url.href, token: String(r?.token ?? '').trim(), enabled: r?.enabled !== false });
+  }
+  return out;
+}
+
+// The JSON-RPC message answering `id` in a response body: plain JSON (one
+// message or a batch), or an event stream whose `data:` lines carry messages.
+export function rpcAnswer(body, contentType, id) {
+  const pick = (m) => (Array.isArray(m) ? m.find((x) => x?.id === id) : m?.id === id ? m : null);
+  if (/text\/event-stream/i.test(contentType || '')) {
+    for (const event of String(body).split(/\r?\n\r?\n/)) {
+      const data = event.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).replace(/^ /, '')).join('\n');
+      if (!data) continue;
+      try { const hit = pick(JSON.parse(data)); if (hit) return hit; } catch {}
+    }
+    return null;
+  }
+  try { return pick(JSON.parse(body)); } catch { return null; }
+}
+
+export class McpClient {
+  constructor({ url, token = '', fetch: f = globalThis.fetch?.bind(globalThis), timeoutMs = TIMEOUT_MS } = {}) {
+    this.url = url; this.token = token; this.fetch = f; this.timeoutMs = timeoutMs;
+    this.session = ''; this.seq = 0; this.ready = null; this.info = null;
+  }
+  async post(msg, signal) {
+    const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': MCP_PROTOCOL };
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    if (this.session) headers['Mcp-Session-Id'] = this.session;
+    const ctl = new AbortController();
+    const stop = () => ctl.abort();
+    signal?.addEventListener('abort', stop, { once: true });
+    const t = setTimeout(stop, this.timeoutMs);
+    try {
+      const res = await this.fetch(this.url, { method: 'POST', headers, body: JSON.stringify(msg), signal: ctl.signal });
+      const sid = res.headers?.get?.('mcp-session-id');
+      if (sid) this.session = sid;
+      const body = await res.text();
+      if (res.status === 401 || res.status === 403) throw new Error(`The server refused the request (${res.status}): it needs a token${this.token ? ', and the one given was not accepted' : ''}. Servers that sign in with OAuth aren't supported.`);
+      if (res.status === 404 && this.session) { this.session = ''; this.ready = null; throw Object.assign(new Error('The server ended the session; it will be opened again.'), { retry: true }); }
+      if (!res.ok && res.status !== 202) throw new Error(`The server answered ${res.status}${body ? `: ${body.slice(0, 200)}` : ''}`);
+      return { body, type: res.headers?.get?.('content-type') || '' };
+    } catch (e) {
+      if (ctl.signal.aborted && !signal?.aborted) throw new Error(`The server did not answer within ${Math.round(this.timeoutMs / 1000)}s.`);
+      throw e;
+    } finally { clearTimeout(t); signal?.removeEventListener('abort', stop); }
+  }
+  async request(method, params = {}, signal) {
+    const id = ++this.seq;
+    const { body, type } = await this.post({ jsonrpc: '2.0', id, method, params }, signal);
+    const answer = rpcAnswer(body, type, id);
+    if (!answer) throw new Error(`No answer to ${method} from the server.`);
+    if (answer.error) throw new Error(`${method}: ${answer.error.message || 'error'}${answer.error.code != null ? ` (${answer.error.code})` : ''}`);
+    return answer.result;
+  }
+  init(signal) {
+    this.ready ||= (async () => {
+      this.info = await this.request('initialize', { protocolVersion: MCP_PROTOCOL, capabilities: {}, clientInfo: { name: 'TuffAgent', version: '1' } }, signal);
+      await this.post({ jsonrpc: '2.0', method: 'notifications/initialized' }, signal).catch(() => {});
+      return this.info;
+    })().catch((e) => { this.ready = null; throw e; });
+    return this.ready;
+  }
+  async call(method, params, signal) {
+    await this.init(signal);
+    try { return await this.request(method, params, signal); }
+    catch (e) { if (!e.retry) throw e; await this.init(signal); return this.request(method, params, signal); }
+  }
+  async listTools(signal) {
+    const tools = [];
+    let cursor;
+    for (let page = 0; page < 5; page++) {
+      const r = await this.call('tools/list', cursor ? { cursor } : {}, signal);
+      tools.push(...(r?.tools || []));
+      cursor = r?.nextCursor;
+      if (!cursor || tools.length >= MAX_TOOLS) break;
+    }
+    return tools.slice(0, MAX_TOOLS);
+  }
+  callTool(name, args, signal) { return this.call('tools/call', { name, arguments: args || {} }, signal); }
+}
+
+// One server's tools as the agent's function definitions.
+export function mcpToolDefs(server, tools) {
+  return (tools || []).filter((t) => t?.name).map((t) => {
+    const schema = t.inputSchema && typeof t.inputSchema === 'object' ? { ...t.inputSchema } : {};
+    if (schema.type !== 'object') { schema.type = 'object'; schema.properties ||= {}; }
+    const desc = String(t.description || t.title || t.annotations?.title || '').replace(/\s+/g, ' ').trim();
+    return {
+      type: 'function',
+      function: { name: mcpToolName(server.name, t.name), description: `[MCP server "${server.name}"] ${desc.length > 600 ? desc.slice(0, 599) + '…' : desc}`.trim(), parameters: schema },
+    };
+  });
+}
+
+// A tools/call result as a tool result: its text, the first image, and an
+// error flag (isError means the tool ran and reported a failure).
+export function mcpResult(r) {
+  const parts = [];
+  let image = null;
+  for (const c of r?.content || []) {
+    if (c?.type === 'text') parts.push(c.text);
+    else if (c?.type === 'image' && c.data) { if (!image) image = `data:${c.mimeType || 'image/png'};base64,${c.data}`; else parts.push('[another image]'); }
+    else if (c?.type === 'resource') parts.push(c.resource?.text ?? `[resource ${c.resource?.uri || ''}]`);
+    else if (c?.type === 'resource_link') parts.push(`[link ${c.name || ''} ${c.uri || ''}]`.trim());
+    else if (c?.type === 'audio') parts.push('[audio]');
+  }
+  if (!parts.length && r?.structuredContent) parts.push(JSON.stringify(r.structuredContent));
+  let text = parts.join('\n').trim() || (r?.isError ? 'The tool failed and said nothing more.' : 'Done (the tool returned nothing).');
+  if (text.length > 40000) text = text.slice(0, 40000) + `\n…[${text.length - 40000} more characters]`;
+  return { text, image, error: !!r?.isError };
+}
+
+// When asking before acting is on, which calls to a server's tool wait for the
+// user: 'all' asks for anything not marked read-only; 'risky' for tools that
+// say (or by MCP's default, imply) they can destroy something.
+export function mcpAsks(annotations = {}, mode = 'risky') {
+  if (mode === 'off' || annotations?.readOnlyHint === true) return false;
+  if (mode === 'all') return true;
+  return annotations?.destructiveHint !== false;
+}

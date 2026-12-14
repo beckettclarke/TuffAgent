@@ -1,0 +1,102 @@
+// MCP client (mcp.js, E5): JSON-RPC over Streamable HTTP against a fake server
+// that answers in JSON or as an event stream, and the tools joining the agent's.
+import './stub-chrome.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { McpClient, mcpToolName, isMcpTool, cleanServers, rpcAnswer, mcpToolDefs, mcpResult, mcpAsks } from '../mcp.js';
+
+// A server with two tools. sse: answer as an event stream. Records each request.
+function fakeServer({ sse = false, token = '' } = {}) {
+  const seen = [];
+  const tools = [
+    { name: 'search_issues', description: 'Search issues', inputSchema: { type: 'object', properties: { query: { type: 'string' } } }, annotations: { readOnlyHint: true } },
+    { name: 'create-issue', title: 'Create issue', inputSchema: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] } },
+  ];
+  const fetch = async (url, { headers, body }) => {
+    const msg = JSON.parse(body);
+    seen.push({ method: msg.method, session: headers['Mcp-Session-Id'] || '', auth: headers.Authorization || '' });
+    const h = new Map([['content-type', sse ? 'text/event-stream' : 'application/json']]);
+    if (token && headers.Authorization !== `Bearer ${token}`) return { status: 401, ok: false, headers: h, text: async () => 'unauthorized' };
+    if (msg.method === 'initialize') h.set('mcp-session-id', 'S1');
+    if (msg.id == null) return { status: 202, ok: true, headers: h, text: async () => '' };
+    const result = msg.method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake' } }
+      : msg.method === 'tools/list' ? { tools }
+        : msg.method === 'tools/call' ? (msg.params.name === 'create-issue'
+          ? { content: [{ type: 'text', text: `Created “${msg.params.arguments.title}” as ISS-9` }] }
+          : { content: [{ type: 'text', text: 'No issues match.' }], isError: msg.params.arguments.query === 'boom' })
+          : null;
+    const reply = { jsonrpc: '2.0', id: msg.id, ...(result ? { result } : { error: { code: -32601, message: 'Method not found' } }) };
+    const text = sse ? `event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{}}\n\nevent: message\ndata: ${JSON.stringify(reply)}\n\n` : JSON.stringify(reply);
+    return { status: 200, ok: true, headers: { get: (k) => h.get(k.toLowerCase()) ?? null }, text: async () => text };
+  };
+  return { fetch: (u, o) => fetch(u, o).then((r) => ({ ...r, headers: r.headers.get ? r.headers : { get: (k) => r.headers.get(k.toLowerCase()) ?? null } })), seen };
+}
+
+for (const sse of [false, true]) {
+  test(`mcp: initialize, list and call tools over ${sse ? 'an event stream' : 'JSON'}, keeping the session`, async () => {
+    const srv = fakeServer({ sse });
+    const c = new McpClient({ url: 'https://mcp.test/mcp', fetch: srv.fetch });
+    const tools = await c.listTools();
+    assert.deepEqual(tools.map((t) => t.name), ['search_issues', 'create-issue']);
+    const r = await c.callTool('create-issue', { title: 'Fix login' });
+    assert.equal(mcpResult(r).text, 'Created “Fix login” as ISS-9');
+    assert.deepEqual(srv.seen.map((x) => x.method), ['initialize', 'notifications/initialized', 'tools/list', 'tools/call']);
+    assert.deepEqual(srv.seen.slice(1).map((x) => x.session), ['S1', 'S1', 'S1']);
+  });
+}
+
+test('mcp: a token goes as a bearer token; a refusal explains itself', async () => {
+  const srv = fakeServer({ token: 'tok' });
+  await assert.rejects(new McpClient({ url: 'https://mcp.test/', fetch: srv.fetch }).listTools(), /refused the request \(401\): it needs a token/);
+  const tools = await new McpClient({ url: 'https://mcp.test/', token: 'tok', fetch: srv.fetch }).listTools();
+  assert.equal(tools.length, 2);
+  assert.equal(srv.seen.at(-1).auth, 'Bearer tok');
+});
+
+test('mcp: names, servers, definitions, results and when to ask', () => {
+  assert.equal(mcpToolName('My Linear!', 'create-issue'), 'mcp_my_linear__create-issue');
+  assert.ok(mcpToolName('x'.repeat(40), 'y'.repeat(80)).length <= 64);
+  assert.ok(isMcpTool('mcp_linear__search') && !isMcpTool('read_page') && !isMcpTool('mcp_'));
+  assert.deepEqual(cleanServers([{ name: 'A', url: 'https://a.test/mcp', token: ' t ' }, { name: 'a', url: 'https://b.test' }, { name: 'B', url: 'ftp://x' }, { name: '', url: 'https://c.test' }, { name: 'D', url: 'https://d.test', enabled: false }]),
+    [{ name: 'A', url: 'https://a.test/mcp', token: 't', enabled: true }, { name: 'D', url: 'https://d.test/', token: '', enabled: false }]);
+  assert.deepEqual(rpcAnswer('[{"id":1,"result":1},{"id":2,"result":2}]', 'application/json', 2), { id: 2, result: 2 });
+  assert.equal(rpcAnswer('not json', 'application/json', 1), null);
+  const [def] = mcpToolDefs({ name: 'Linear' }, [{ name: 'q', description: 'Find', inputSchema: { properties: {} } }]);
+  assert.equal(def.function.name, 'mcp_linear__q');
+  assert.equal(def.function.description, '[MCP server "Linear"] Find');
+  assert.equal(def.function.parameters.type, 'object');
+  const img = mcpResult({ content: [{ type: 'image', data: 'AAA', mimeType: 'image/jpeg' }, { type: 'resource', resource: { uri: 'x', text: 'body' } }] });
+  assert.equal(img.image, 'data:image/jpeg;base64,AAA');
+  assert.equal(img.text, 'body');
+  assert.equal(mcpResult({ structuredContent: { n: 1 } }).text, '{"n":1}');
+  assert.equal(mcpAsks({ readOnlyHint: true }, 'all'), false);
+  assert.equal(mcpAsks({}, 'risky'), true);
+  assert.equal(mcpAsks({ destructiveHint: false }, 'risky'), false);
+  assert.equal(mcpAsks({ destructiveHint: false }, 'all'), true);
+  assert.equal(mcpAsks({}, 'off'), false);
+});
+
+test('mcp: server tools join the agent’s for a run, ask once per tool, and report failures', async () => {
+  const { exec, agent, toolsFor, loadMcp, bindRun } = await import('../tools.js');
+  const srv = fakeServer();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (url, o) => (String(url).includes('down.test') ? Promise.reject(new TypeError('Failed to fetch')) : srv.fetch(url, o));
+  const keep = { approve: agent.approve, confirm: agent.confirm };
+  try {
+    const status = await loadMcp([{ name: 'Tracker', url: 'https://mcp.test/', token: '', enabled: true }, { name: 'Down', url: 'https://down.test/', token: '', enabled: true }], { fresh: true });
+    assert.deepEqual(status, [{ name: 'Tracker', tools: ['search_issues', 'create-issue'] }, { name: 'Down', error: 'Failed to fetch' }]);
+    const names = toolsFor(true, [], { mcp: true }).map((t) => t.function.name);
+    assert.ok(names.includes('mcp_tracker__search_issues') && names.includes('mcp_tracker__create-issue'));
+    assert.ok(!toolsFor(true).some((t) => isMcpTool(t.function.name)), 'only when asked for');
+    const asked = [];
+    Object.assign(agent, { confirm: 'risky', approve: async (r) => { asked.push(r.action); return true; } });
+    bindRun(new AbortController().signal);
+    const r1 = await exec('mcp_tracker__create-issue', { title: 'Fix login' });
+    assert.equal(r1.text, 'Created “Fix login” as ISS-9');
+    await exec('mcp_tracker__create-issue', { title: 'Again' });
+    await exec('mcp_tracker__search_issues', { query: 'login' });
+    assert.deepEqual(asked, ['Use “Create issue” on the MCP server Tracker (asked once per tool this run)']);
+    await assert.rejects(exec('mcp_tracker__search_issues', { query: 'boom' }), /Tracker › search_issues failed: No issues match\./);
+    await assert.rejects(exec('mcp_gone__x', {}), /is not available: its MCP server is off/);
+  } finally { globalThis.fetch = realFetch; Object.assign(agent, keep); }
+});

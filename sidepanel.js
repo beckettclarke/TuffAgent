@@ -1,5 +1,6 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
-import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, TOOLS, initialView, pickElementOnTab, cancelPickOnTab } from './tools.js';
+import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp } from './tools.js';
+import { cleanServers, serverSlug } from './mcp.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
 import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, knownModel, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
@@ -61,6 +62,8 @@ const DEFAULTS = {
   ruleOffered: false,
   // A desktop notification when a run ends while the panel isn't in view (C1).
   notify: false,
+  // Remote MCP servers (E5): [{ name, url, token, enabled }]. Per device, never backed up.
+  mcp: [],
   trusted: true, mode: 'full', maxSteps: 100, unlimited: false, instructions: '', loader: 'line', theme: 'system', recent: [], v: 4,
   // Spending and time caps (runlife.js): a run that reaches one pauses with Continue / Stop. 0 is off.
   ...CAP_DEFAULTS,
@@ -1403,7 +1406,7 @@ function requestBody(effort = S.reasoning) {
   const body = {
     model: applyRoutingSuffix(be.id, curModel(), S.routing),
     messages: buildMessages(),
-    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false }),
+    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
     max_tokens: outputCap(info, moreOutput),
@@ -1698,6 +1701,9 @@ async function run({ resume = false } = {}) {
   // on every later request, on any site. A run that returns to the site gets
   // them back within a round (packsForUrl, at the top of each round).
   chatPacks = new Set(packsForUrl((await currentTabInfo())?.url).map((p) => p.id));
+  // MCP servers' tools (E5): listed while the opening view is read, then fixed for the run.
+  const mcpServers = cleanServers(S.mcp).filter((x) => x.enabled);
+  const mcpLoad = mcpServers.length ? loadMcp(mcpServers, { signal }).catch((e) => [{ name: 'MCP', error: e.message }]) : Promise.resolve([]);
   let initial = { visual: false, text: '' };
   try {
     initial = await Promise.race([
@@ -1705,6 +1711,10 @@ async function run({ resume = false } = {}) {
       new Promise((_, j) => signal.addEventListener('abort', () => j(new DOMException('Stopped', 'AbortError')), { once: true })),
     ]);
   } catch (e) { initial = { visual: false, text: signal.aborted ? '' : `Initial page context unavailable: ${e.message}` }; }
+  const mcpStatus = await mcpLoad;
+  agent.mcpOn = mcpStatus.some((x) => x.tools?.length);
+  if (mcpStatus.length) log('mcp', { servers: mcpStatus.map((x) => (x.error ? { name: x.name, error: x.error } : { name: x.name, tools: x.tools.length })) });
+  for (const x of mcpStatus) if (x.error) toast(`MCP server ${x.name} is unavailable this run: ${x.error}`, 4200);
   const typedMessage = messages.findLast(typed);
   if (initial.visual && initial.image) messages.push(initialTurnMessages(task, '', initial)[1]);
   else if (typedMessage && initial.text) typedMessage.content += `\n\n${initial.text}`;
@@ -4697,6 +4707,7 @@ function openSettings() {
   $('#setConfirm').value = confirmChoice();
   $('#setRunJs').checked = S.runJs !== false;
   paintSiteRules();
+  paintMcp();
   $('#setTrusted').closest('.set-row').style.display = CAN_DEBUG ? '' : 'none';
   $('#setSteps').value = S.maxSteps;
   $('#setUnlimited').checked = S.unlimited;
@@ -4838,6 +4849,45 @@ $('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); sav
 $('#setConfirm').onchange = (e) => { S.confirm = confirmMode(e.target.value); save(); };
 $('#setRunJs').onchange = (e) => { S.runJs = e.target.checked; save(); };
 // Settings › Agent › Site rules: one row per host, Blocked or Read-only (safety.js).
+// ── Settings › Agent › MCP servers (E5) ──
+const mcpNow = () => cleanServers(S.mcp);
+function paintMcp(status = paintMcp.status || {}) {
+  paintMcp.status = status;
+  const box = $('#mcpList');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const srv of mcpNow()) {
+    const row = el('div', 'mem' + (srv.enabled ? '' : ' off'), `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div></div>
+      <input type="checkbox" class="switch" aria-label="Use this server"><button type="button" class="mem-del" title="Remove server" aria-label="Remove server">${fa('trash-can')}</button>`);
+    row.querySelector('.mem-sites').textContent = `${srv.name} · ${srv.url}`;
+    const st = status[serverSlug(srv.name)];
+    row.querySelector('.mem-text').textContent = !st ? (srv.token ? 'Token set' : '') : st.error ? `Unavailable: ${st.error}` : `${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}: ${st.tools.slice(0, 8).join(', ')}${st.tools.length > 8 ? '…' : ''}`;
+    const sw = row.querySelector('.switch');
+    sw.checked = srv.enabled;
+    sw.onchange = () => { S.mcp = mcpNow().map((x) => (x.name === srv.name ? { ...x, enabled: sw.checked } : x)); save(); paintMcp(); };
+    row.querySelector('.mem-del').onclick = () => { S.mcp = mcpNow().filter((x) => x.name !== srv.name); save(); paintMcp(); };
+    box.appendChild(row);
+  }
+}
+$('#mcpForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const err = $('#mcpErr'), btn = $('#mcpAdd');
+  const [added] = cleanServers([{ name: $('#mcpName').value, url: $('#mcpUrl').value, token: $('#mcpToken').value }]);
+  const fail = (t) => { err.textContent = t; err.hidden = !t; };
+  if (!added) return fail('Give it a name and an http(s) address, like https://example.com/mcp.');
+  if (mcpNow().some((x) => serverSlug(x.name) === serverSlug(added.name))) return fail('There is already a server with that name.');
+  fail('');
+  btn.disabled = true; $('#mcpNote').textContent = 'Connecting…';
+  try {
+    const [st] = await loadMcp([added], { fresh: true });
+    if (st?.error) return fail(`Couldn’t connect: ${st.error}`);
+    S.mcp = [...mcpNow(), added];
+    save();
+    paintMcp({ ...paintMcp.status, [serverSlug(added.name)]: st });
+    for (const id of ['#mcpName', '#mcpUrl', '#mcpToken']) $(id).value = '';
+    toast(`Connected ${added.name}: ${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}`);
+  } finally { btn.disabled = false; $('#mcpNote').textContent = ''; }
+};
 function paintSiteRules() {
   const box = $('#ruleList');
   if (!box) return;
