@@ -107,6 +107,12 @@ window.runGdocsForensicsChecks = async () => {
     const p = matchPlaces(EXPORT({ header: 'Draft' }), 'measurement passes.');
     return (p.length === 1 && p[0].label === '¶10 Normal') || { detail: JSON.stringify(p) };
   });
+  await check('places: a match says whether it opens or closes its paragraph', () => {
+    const end = matchPlaces(EXPORT({ header: 'Draft' }), 'measurement passes.')[0];
+    const mid = matchPlaces(EXPORT({ header: 'Draft' }), 'two measurement')[0];
+    const start = matchPlaces(EXPORT({ header: 'Draft' }), 'The table below')[0];
+    return both(end.last === true && end.first === false || { detail: JSON.stringify(end) }, mid.last === false && mid.first === false || { detail: JSON.stringify(mid) }, start.first === true || { detail: JSON.stringify(start) });
+  });
   await check('places: text that is also in the header gives no map (its place in the find order is unknown)', () => matchPlaces(EXPORT(), 'Feature Test Document') === null || { detail: 'expected null' });
   await check('places: nothing found is an empty list, not null', () => { const p = matchPlaces(EXPORT(), 'zebra'); return (Array.isArray(p) && !p.length) || { detail: JSON.stringify(p) }; });
   await check('places: the kinds are the ones the tools offer', () => {

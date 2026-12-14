@@ -11,7 +11,7 @@ import { pagesPdf } from './pdf/make.mjs';
 import { openPdf } from '../pdftext.js';
 
 globalThis.chrome = { tabs: { get: async () => ({ id: 7, url: 'https://docs.google.com/document/d/abc123/edit?tab=t.0#heading=h.x' }) } };
-const { default: gdocs, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck, parseClaimString, parseShareSnapshot } = await import('../sites/gdocs.js');
+const { default: gdocs, ownParagraphKeys, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck, parseClaimString, parseShareSnapshot } = await import('../sites/gdocs.js');
 
 // Lines of one PDF page, top down.
 const page = (...lines) => lines.map((l, i) => `BT /F1 12 Tf 72 ${740 - i * 20} Td (${l}) Tj ET`).join('\n');
@@ -507,6 +507,21 @@ test('gdocs_write reports font at caret after pasting HTML', async () => {
   h.api.paste = async () => 'Pasted';
   const r = await gdocs.exec('gdocs_write', { html: '<p>Hello</p>' }, h.api);
   assert.match(r.text, /\(font at caret: Figtree\)/);
+});
+
+test('ownParagraphKeys: block HTML at a paragraph edge gets a paragraph of its own', () => {
+  const html = '<p style="font-size:12pt"><a href="https://x">Tape</a> - $12.99</p><p>Lines</p>';
+  const last = { kind: 'body', first: false, last: true }, first = { kind: 'body', first: true, last: false }, mid = { kind: 'body', first: false, last: false };
+  // The logged run: after "24GB memory", the end of its line.
+  assert.deepEqual(ownParagraphKeys({ html, after: true, place: last }), ['Enter']);
+  assert.deepEqual(ownParagraphKeys({ html: `<html><body><meta charset="utf-8">${html}</body></html>`, after: true, place: last }), ['Enter']);
+  assert.deepEqual(ownParagraphKeys({ html: '<h2>Next</h2>', after: false, place: first }), ['Enter', 'ArrowUp']);
+  // Mid-paragraph, inline HTML, a list, or no idea where the match is: as before.
+  assert.deepEqual(ownParagraphKeys({ html, after: true, place: mid }), []);
+  assert.deepEqual(ownParagraphKeys({ html, after: false, place: last }), []);
+  assert.deepEqual(ownParagraphKeys({ html: '<b>bold</b> words', after: true, place: last }), []);
+  assert.deepEqual(ownParagraphKeys({ html, after: true, place: { ...last, kind: 'list' } }), []);
+  assert.deepEqual(ownParagraphKeys({ html, after: true, place: null }), []);
 });
 
 test('gdocs_rename version_name: opens Name current version dialog, reports rename, and verifies close', async () => {

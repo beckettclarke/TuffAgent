@@ -1504,7 +1504,9 @@ export function matchPlacesDetailed(html, q) {
       // Words around the match, when the block is more than the match itself.
       const a = Math.max(0, i - 18), b = Math.min(text.length, i + needle.length + 18);
       const ctx = text.length > needle.length + 6 ? `${a ? '…' : ''}${text.slice(a, b)}${b < text.length ? '…' : ''}` : '';
-      out.push({ n: out.length + 1, kind, label, ctx, fullText: text, exact: text.length === needle.length });
+      // edge: the match opens or closes its paragraph, so a block pasted after or
+      // before it can go in as a paragraph of its own (gdocs_write).
+      out.push({ n: out.length + 1, kind, label, ctx, fullText: text, exact: text.length === needle.length, first: i === 0, last: i + needle.length >= text.length });
     }
   };
   for (const el of doc.body.children) {
@@ -1536,6 +1538,19 @@ export function matchPlacesDetailed(html, q) {
     }
   }
   return { places: out, headerHits, footerHits, footnoteHits };
+}
+// Docs joins the first pasted paragraph onto the one the caret is in, and what
+// follows the caret onto the last pasted one. So HTML that opens with a block,
+// pasted right after a paragraph's last words, would land on the end of that line
+// (one run's wishlist entry did, and took two more rounds to split off). The keys
+// that first open an empty paragraph to paste into: Enter after the paragraph, or
+// Enter and back up before it. None mid-paragraph, where the split is the caller's,
+// and none in a list, where Enter would start another bullet.
+const OPENS_WITH_BLOCK = /^(?:\s|<!--[\s\S]*?-->|<\/?(?:html|body|head)\b[^>]*>|<meta\b[^>]*>|<style\b[\s\S]*?<\/style>)*<(?:p|h[1-6]|ul|ol|li|blockquote|pre|div)\b/i;
+export function ownParagraphKeys({ html, after = true, place = null } = {}) {
+  if (!place || place.kind === 'list' || html == null || !OPENS_WITH_BLOCK.test(String(html))) return [];
+  if (after) return place.last ? ['Enter'] : [];
+  return place.first ? ['Enter', 'ArrowUp'] : [];
 }
 export function matchPlaces(html, q) {
   const d = matchPlacesDetailed(html, q);
@@ -2115,6 +2130,8 @@ const anchorOf = (tab, thread) => {
 // (set by the api wrapper in exec), so a failure can say what state it left.
 let edited = false;
 let finding = false;
+// The paragraph place (matchPlacesDetailed) the last select landed on, when it was mapped.
+let lastPlace = null;
 async function until(api, id, func, want, ms = 1500, args = []) {
   const end = now() + ms;
   for (;;) {
@@ -2297,6 +2314,7 @@ async function closeMenus(api, id) {
 // opt.map: false skips looking up where the matches are (callers that computed n themselves).
 async function select(api, id, text, n, cursor = 'select', opt = {}) {
   finding = true;
+  lastPlace = null;
   try { return await selectMatch(api, id, text, n, cursor, opt); } finally { finding = false; }
 }
 async function selectMatch(api, id, text, n, cursor, { where = null, strict = false, map = true, disambiguate = null, paragraphOp = '', confirmParagraph = false } = {}) {
@@ -2505,6 +2523,7 @@ async function selectMatch(api, id, text, n, cursor, { where = null, strict = fa
   else if (cursor === 'end') await api.keys(id, 'ArrowRight');
   if (!(c?.total > 0)) return 'match';
   const at = headingShiftCheck ? headingShiftCheck.chosen : places?.[c.cur - 1];
+  lastPlace = at || null;
   const rest = places ? places.filter((p) => p !== at && p.n !== c.cur) : [];
   return `match ${c.cur} of ${c.total}${autoNote ? ` (auto: ${autoNote})` : ''}${at ? ` — ${placeText(at)}${rest.length ? `; the other${rest.length === 1 ? '' : 's'}: ${placeList(rest)}` : ''}` : ''}`;
 }
@@ -3322,6 +3341,16 @@ async function run(name, a, api) {
       const lost = dropped.map((b) => `${clip(b.src, 80)} → ${b.err}`).join(', ');
       // Only the image was asked for: nothing is left to paste.
       if (dropped.length && !/<(?:img|hr|table)\b/i.test(html) && !html.replace(/<[^>]*>|&nbsp;/g, '').trim()) throw new Error(`The image URL did not load (${lost}), so nothing was pasted. Use a working public image URL.`);
+      // Block HTML after a paragraph's last words (or before its first) goes in as
+      // paragraphs of its own, not joined onto that paragraph (ownParagraphKeys).
+      let ownNote = '';
+      if (html != null && !a.replace && (a.after || a.before)) {
+        let place = lastPlace;
+        if (!place) { const ps = await placesOf(api, id, a.after || a.before); if (ps?.length === 1) place = ps[0]; }
+        const ks = ownParagraphKeys({ html, after: !!a.after, place });
+        for (const k of ks) await api.keys(id, k);
+        if (ks.length) ownNote = ' as new paragraphs';
+      }
       const chunks = html != null ? html.split(/<!--\s*pagebreak\s*-->/i) : String(a.text).split(/^\s*\\pagebreak\s*$/m);
       // A banner from an earlier paste stays up until closed; one run read an old
       // "problem retrieving the image" as the new image failing, tried again and
@@ -3405,7 +3434,7 @@ async function run(name, a, api) {
       const caretFont = html != null ? await api.page(id, pageToolbar, ['Font']).catch(() => null) : null;
       const fontNote = caretFont ? ` (font at caret: ${caretFont})` : '';
       const blockNote = html != null && blockCount >= 2 && !dropped.length ? ` (${blockCount} blocks)` : '';
-      return attachExpect({ text: `${verb} ${where}${parts.length ? ': ' + parts.join(', ') : ''}${via}${fontNote}.${warn}${blockNote}`, label: `Wrote ${where}` });
+      return attachExpect({ text: `${verb}${ownNote} ${where}${parts.length ? ': ' + parts.join(', ') : ''}${via}${fontNote}.${warn}${blockNote}`, label: `Wrote ${where}` });
     }
 
     case 'gdocs_select': {
