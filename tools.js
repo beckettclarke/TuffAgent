@@ -26,7 +26,7 @@ setPdfExtractor(async (bytes, { signal }) => {
 import { createFrames, refPrefix } from './frames.js';
 import { debuggerClaims } from './shared.js';
 import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
-import { confirmMode, labelAsks, enterAsks, pressesEnter, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote } from './safety.js';
+import { confirmMode, labelAsks, enterAsks, pressesEnter, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from './safety.js';
 
 export const agent = {
   tabId: null,
@@ -120,6 +120,36 @@ async function approveCanvas(at) {
   if (canvasOk.has(site)) return;
   await askUser(at, 'Click on the drawing surface (asked once per site this run)', 'The user denied clicks on this drawing surface, so nothing was clicked.');
   canvasOk.add(site);
+}
+
+// Text read on one site, put into another (B3): asked once per pair of sites a
+// run, in 'risky' and 'all'. The tracker keeps what each site's pages showed.
+const crossSite = crossSiteTracker();
+const crossOk = new Set();
+const siteOfUrl = (url) => { try { return siteOf(new URL(String(url)).hostname); } catch { return ''; } };
+async function approveCrossSite(name, a) {
+  const mode = askMode();
+  if (!mode || mode === 'off') return;
+  const text = outgoingText(name, a);
+  if (!text) return;
+  const destUrl = name === 'navigate' || name === 'tab_open' ? toUrl(a.url)
+    : (await chrome.tabs.get(agent.lockedTabId ?? (a.tab_id != null ? +a.tab_id : agent.tabId)).catch(() => null))?.url;
+  const dest = siteOfUrl(destUrl);
+  if (!dest) return;
+  const from = crossSite.source(text, dest, userText());
+  if (!from || crossOk.has(`${from}>${dest}`)) return;
+  await askUser(destUrl, `Put text read on ${from} into ${dest} (asked once for these two sites this run)`,
+    `The user denied putting text read on ${from} into ${dest}, so nothing was done.`);
+  crossOk.add(`${from}>${dest}`);
+}
+// After a call: the page text it brought back, under the site it came from.
+const NO_PAGE_TEXT = new Set(['checklist', 'output_file', 'read_context', 'request_help', 'tabs_list', 'downloads', 'history_search', 'bookmarks', 'consult', 'tab_close', 'tab_group', 'clipboard']);
+async function noteRead(name, a, r) {
+  if (NO_PAGE_TEXT.has(name) || typeof r?.text !== 'string' || r.text.length < 40) return;
+  if (name === 'get_text' && Array.isArray(a.urls)) { for (const u of a.urls) crossSite.remember(siteOfUrl(toUrl(u)), r.text); return; }
+  const id = a.tab_id != null ? +a.tab_id : agent.tabId;
+  if (id == null) return;
+  crossSite.remember(siteOfUrl((await chrome.tabs.get(id).catch(() => null))?.url), r.text);
 }
 
 // Before a click on a send / pay / delete control (and, in 'all', submit, save,
@@ -270,6 +300,8 @@ export function bindRun(signal) {
   agent.gdocsSelectAllTab = null;
   callGuard.reset();
   canvasOk.clear();
+  crossSite.clear();
+  crossOk.clear();
   runSites.clear();
   plan.beginTurn();
   signal.addEventListener('abort', () => { killJs(); }, { once: true });
@@ -2216,6 +2248,11 @@ export async function captureView(tabId, a = {}) {
 
 export async function initialView({ tabId, vision = true } = {}) {
   const id = tabId ?? await resolveTab();
+  const r = await openingContext(id, vision);
+  if (!r.visual) await noteRead('initial', { tab_id: id }, r).catch(() => {});
+  return r;
+}
+async function openingContext(id, vision) {
   // A site the user blocked is not read, not even for the opening view.
   if (agent.siteRules?.length) {
     const rule = siteRuleFor(agent.siteRules, (await chrome.tabs.get(id).catch(() => null))?.url);
@@ -2936,6 +2973,7 @@ export async function exec(name, a = {}, hooks = {}) {
   let r;
   const tr = agent.trace && guarded ? (tracing = []) : null;
   try {
+    if (guarded) await approveCrossSite(name, a);
     r = await Promise.race([run(name, a, hooks), whenStopped(runSignal)]);
     // An explicit view:"none"/"compact" asked for no image.
     if (AUTO_SHOT_TOOLS.has(name) && a.view !== 'none' && a.view !== 'compact') await surfaceShot(r);
@@ -2959,6 +2997,7 @@ export async function exec(name, a = {}, hooks = {}) {
     // Page text that addresses AI agents gets one line saying it isn't the user.
     const warn = injectionNote(name, r?.text);
     if (warn) r.text += warn;
+    await noteRead(name, a, r).catch(() => {});
   }
   return r;
 }

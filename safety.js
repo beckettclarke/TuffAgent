@@ -173,3 +173,59 @@ export function injectionNote(name, text) {
   if (OWN_TEXT.has(name) || typeof text !== 'string' || !text) return '';
   return looksInjected(text) ? INJECTION_NOTE : '';
 }
+
+// ── Cross-site data (B3) ──
+// Page text the run has read, by site, so text read on one site and typed into
+// (or sent to) another can be asked about first. Only verbatim runs of at least
+// `minRun` characters count: the model's own summary of a page, a short label
+// or a word in common is not data carried across. Text the user typed in the
+// chat, and text the destination site itself shows, never ask.
+export function crossSiteTracker({ maxChars = 400_000, minRun = 40, maxChunks = 60 } = {}) {
+  const bySite = new Map();
+  const norm = (t) => String(t ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+  return {
+    clear() { bySite.clear(); },
+    remember(site, text) {
+      const t = norm(text);
+      if (!site || t.length < minRun) return;
+      const all = (bySite.get(site) || '') + '\n' + t;
+      bySite.set(site, all.length > maxChars ? all.slice(-maxChars) : all);
+    },
+    // The other site the text was read on, or null.
+    source(text, dest, userText = '') {
+      const t = norm(text);
+      if (t.length < minRun || !bySite.size) return null;
+      const u = norm(userText), own = bySite.get(dest) || '';
+      const step = Math.max(Math.floor(minRun / 2), Math.ceil((t.length - minRun) / maxChunks));
+      const starts = [];
+      for (let i = 0; i + minRun <= t.length; i += step) starts.push(i);
+      if (starts.at(-1) !== t.length - minRun) starts.push(t.length - minRun);
+      for (const i of starts) {
+        const chunk = t.slice(i, i + minRun);
+        if (u.includes(chunk) || own.includes(chunk)) continue;
+        for (const [site, hay] of bySite) if (site !== dest && hay.includes(chunk)) return site;
+      }
+      return null;
+    },
+  };
+}
+
+// What a call would put into a page or send to a site: typed text and other
+// values of an action, a script, or the query of an address it opens. Labels
+// that only aim the action (target, near, selector…) are left out.
+const AIMS = new Set(['ref', 'target', 'near', 'nth', 'selector', 'frame', 'tab_id', 'view', 'view_id', 'space', 'action', 'tool', 'op', 'name', 'keys', 'expect', 'detail', 'url']);
+export function outgoingText(name, a = {}) {
+  if (name === 'navigate' || name === 'tab_open') {
+    try { const u = new URL(String(a.url)); return decodeURIComponent((u.search + ' ' + u.hash).replace(/\+/g, ' ')); } catch { return ''; }
+  }
+  if (!mutates(name, a)) return '';
+  const out = [];
+  const walk = (v, key) => {
+    if (AIMS.has(key) || out.length > 400) return;
+    if (typeof v === 'string') out.push(v);
+    else if (Array.isArray(v)) v.forEach((x) => walk(x, ''));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k);
+  };
+  walk(a, '');
+  return out.join('\n');
+}
