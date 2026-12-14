@@ -1522,6 +1522,23 @@ await test('firstTokenLimit: each request class has its own baseline, and screen
   assert.equal(firstTokenLimit(withImg, { images: 2, effort: 'medium' }), 21000, 'floor 15 s + 3 s per image');
   assert.equal(firstTokenLimit(withImg, { images: 2, effort: 'medium' }) > firstTokenLimit(withImg, { images: 0, effort: 'minimal' }), true);
 });
+await test('firstTokenLimit: after the reasoning level changes, honest waits at the old level stand in', async () => {
+  const { requestClass, honestWait } = await import('../llm.js');
+  const low = requestClass({ images: 1, effort: 'low' }), med = requestClass({ images: 1, effort: 'medium' });
+  const lows = [1263, 1003, 991, 889, 1286].map((ms) => ({ ms, cls: low, honest: true }));
+  // The logged run: one medium call in, the next waited 23 s with no limit at all.
+  assert.equal(firstTokenLimit([...lows, { ms: 3929, cls: med, honest: true }], { images: 1, effort: 'medium' }), 10000);
+  // Waits that may hide thinking say nothing about another level.
+  assert.equal(firstTokenLimit(lows.map((v) => ({ ...v, honest: false })), { images: 1, effort: 'medium' }), 0);
+  // Text-only waits never stand in for a request with a screenshot.
+  assert.equal(firstTokenLimit(lows.map((v) => ({ ...v, cls: requestClass({ images: 0, effort: 'low' }) })), { images: 1, effort: 'medium' }), 0);
+  // A reply reporting 1 reasoning token that never streamed did not think out of sight.
+  assert.equal(honestWait({ streamed: false, thought: 1 }), true);
+  assert.equal(honestWait({ streamed: false, thought: 0 }), true);
+  assert.equal(honestWait({ streamed: false, thought: 400 }), false);
+  assert.equal(honestWait({ streamed: false }), false);
+  assert.equal(honestWait({ streamed: true, thought: 1223 }), true);
+});
 await test('firstTokenLimit: no limit until the run has a baseline, then 3× the median within bounds', () => {
   assert.equal(firstTokenLimit([]), 0);
   assert.equal(firstTokenLimit([500, 600]), 0);

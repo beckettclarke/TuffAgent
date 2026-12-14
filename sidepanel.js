@@ -2,7 +2,7 @@ import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp } from './tools.js';
 import { cleanServers, serverSlug } from './mcp.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
-import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
+import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
 import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, knownModel, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
 import { HostRouter, nextBase } from './routing.js';
 import { DEFAULT_MAX_CALLS } from './consult.js';
@@ -2084,7 +2084,7 @@ async function run({ resume = false } = {}) {
             // Known only when it shows: reasoning that streamed, or a count of zero. A
             // provider that reports neither may have been thinking, so it isn't assumed.
             const thought = u.completion_tokens_details?.reasoning_tokens ?? u.reasoning_tokens;
-            const honest = !!res.reasoning || thought === 0;
+            const honest = honestWait({ streamed: !!res.reasoning, thought });
             if (res.ttft > 0) ttfts.push({ ms: res.ttft, cls: requestClass(reqClass), honest });
             const moved = route?.note({ provider: res.provider, ttft: res.ttft, promptTokens: u.prompt_tokens, images: reqClass.images, honest });
             if (moved) {

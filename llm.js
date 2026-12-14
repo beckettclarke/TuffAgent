@@ -24,6 +24,13 @@ const SLOW_IMAGE_FLOOR_MS = 15000, SLOW_PER_IMAGE_MS = 3000;
 // sight, so the floors can sit closer to what a healthy host takes (first
 // tokens within 0.3–3.5 s in the runs this was set from).
 const HONEST_FLOOR_MS = 4000, HONEST_IMAGE_FLOOR_MS = 8000, HONEST_PER_IMAGE_MS = 2000;
+// Reasoning counts this small that never streamed are no thinking worth the name:
+// providers report 1 for a reply with none, and one such reply in the window kept a
+// run's limit at the 18 s floor, so a 13 s stall went uncut.
+export const HIDDEN_THOUGHT_MAX = 16;
+// Was a reply's first-token wait the host's own? Yes when its reasoning streamed,
+// or it reported (next to) none. A provider that reports nothing may have been thinking.
+export const honestWait = ({ streamed = false, thought } = {}) => !!streamed || (thought != null && +thought <= HIDDEN_THOUGHT_MAX);
 
 // Which first-token times a request is compared with: one with screenshots, or
 // at a higher effort, starts slower than a text-only Minimal call, so a baseline
@@ -39,8 +46,17 @@ export const requestClass = ({ images = 0, effort = '' } = {}) => `${images > 0 
  */
 export function firstTokenLimit(samples = [], req = null) {
   const cls = req ? requestClass(req) : null;
-  const mine = samples.map((v) => (typeof v === 'number' ? { ms: v, cls: null } : v))
-    .filter((v) => v.ms > 0 && (!cls || v.cls === cls)).slice(-SLOW_WINDOW);
+  const all = samples.map((v) => (typeof v === 'number' ? { ms: v, cls: null } : v)).filter((v) => v.ms > 0);
+  let mine = all.filter((v) => !cls || v.cls === cls).slice(-SLOW_WINDOW);
+  // Too few of its own class (the reasoning level just changed): the same kind of
+  // request at other levels stands in, if each of those waits was the host's own,
+  // since then the level never showed in the wait. One run's first medium call
+  // after eight low ones waited 23 s for a host that usually took 1 s.
+  if (mine.length < SLOW_MIN_SAMPLES && cls) {
+    const kind = cls.split(':')[0];
+    const near = all.filter((v) => String(v.cls || '').split(':')[0] === kind).slice(-SLOW_WINDOW);
+    if (near.length >= SLOW_MIN_SAMPLES && near.every((v) => v.honest === true)) mine = near;
+  }
   if (mine.length < SLOW_MIN_SAMPLES) return 0;
   const recent = mine.map((v) => v.ms).sort((a, b) => a - b);
   const mid = recent.length >> 1;
