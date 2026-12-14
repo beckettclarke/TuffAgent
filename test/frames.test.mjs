@@ -5,7 +5,7 @@
 import { listeners } from './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeDoc, shop, net } from './frames-world.mjs';
+import { makeDoc, makeWorld, shop, net } from './frames-world.mjs';
 
 const { exec, agent, detachAll, resetCallGuard, resetSnapshots, _dialogs, DISABLED_TOOLS } = await import('../tools.js');
 const { FRAMES, FRAME_LINE, matchFrames, frameBlock, frameBudget, refPrefix } = await import('../frames.js');
@@ -426,4 +426,28 @@ test('wait stable watches text streaming into a cross-origin frame and reports w
   assert.match(r.text, /^Text stopped arriving/);
   assert.match(r.text, /In frame f1:\nArrived since your last action on this page:\nAuthorization approved: #8842/);
   assert.equal(r.metrics.wait_blocks, 1);
+}));
+
+test('a cookie banner in a frame from another site is cleared inside that frame', () => withWorld(() => {
+  const w = makeWorld();
+  const top = w.add(0, -1, makeDoc({
+    url: 'https://news.test/', title: 'News', size: [1200, 800],
+    lines: [[1, 'h1 "Today"']],
+    kids: [{ n: 7, index: 0, host: 'cdn.privacy-mgmt.test', src: 'https://cdn.privacy-mgmt.test/msg', box: [0, 0] }],
+    text: 'Today',
+  }));
+  const sp = w.add(6, 0, makeDoc({ url: 'https://cdn.privacy-mgmt.test/msg', title: 'SP Consent Message', lines: [[1, 'button "Accept"'], [2, 'button "Reject all"']] }), 0);
+  top.api.opening = () => ({ consentMs: 1, watched: 0, consent: { id: 'sourcepoint', name: 'Sourcepoint', frame: `[${top.prefix}e7] iframe "SP Consent Message"` }, snapshot: top.api.snapshot() });
+  sp.api.consentScan = () => ({ id: 'sourcepointframe', name: 'Sourcepoint', pick: 'reject', ref: `${sp.prefix}e2`, label: 'Reject all' });
+  sp.api.consentNext = () => ({ gone: true });
+  return { w, top, sp };
+}, { trusted: false }, async ({ w, sp }) => {
+  const { initialView } = await import('../tools.js');
+  const keep = agent.consent;
+  agent.consent = 'reject';
+  try {
+    const r = await initialView({ tabId: w.tabId, vision: false });
+    assert.equal(sp.clicked, `${sp.prefix}e2`);
+    assert.match(r.text, /^Cookie banner \(Sourcepoint, in a frame\) dismissed: clicked “Reject all”\./);
+  } finally { agent.consent = keep; }
 }));

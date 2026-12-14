@@ -399,6 +399,10 @@ window.runObstacleChecks = async (only = '') => {
       <div class="cc-compliance cc-highlight"><a role="button" tabindex="0" class="cc-btn cc-deny">Decline</a><a role="button" tabindex="0" class="cc-btn cc-allow">Allow cookies</a></div></div>`,
   { '.cc-deny': choose('cc:deny'), '.cc-allow': choose('cc:allow') }, 'Cookie Consent (open-source banner): Decline', ['Decline', 'cc:deny']);
 
+  // What the panel finds when it scans inside that frame (frames.js runs the page runtime there).
+  await simple('sourcepointframe', `<div class="message type-modal"><div class="message-component"><p>We and our partners store and access information on your device, such as cookies.</p></div>
+      <div class="message-row"><button class="message-component message-button no-children focusable sp_choice_type_12" title="Options">Options</button><button class="message-component message-button no-children focusable sp_choice_type_11" title="Accept">Accept</button><button class="message-component message-button no-children focusable sp_choice_type_13" title="Reject all">Reject all</button></div></div>`,
+  { '.sp_choice_type_13': choose('sp:reject'), '.sp_choice_type_11': choose('sp:accept') }, 'Sourcepoint, inside its frame: Reject all', ['Reject all', 'sp:reject']);
   await check('Sourcepoint: a banner in a frame from another origin is found, reported as out of reach, and nothing is clicked', async () => {
     mount('<div id="sp_message_container_1234" class="sp_message_container"><iframe id="sp_message_iframe_1234" sandbox srcdoc="<button class=sp_choice_type_13>Reject all</button>" title="SP Consent Message"></iframe></div>');
     await sleep(60);

@@ -179,6 +179,10 @@ globalThis.TuffObstacles ??= (() => {
       root: '.klaro .cookie-notice, .klaro .cookie-modal', reject: '.klaro .cn-decline, .klaro .cm-btn-decline', accept: '.klaro .cookie-notice .cm-btn-success, .klaro .cm-btn-accept-all', manage: null },
     { id: 'sourcepoint', name: 'Sourcepoint', mark: 'div[id^="sp_message_container_"], script[src*="privacy-mgmt.com"]', answered: /(?:^|; )consentUUID=/,
       root: 'div[id^="sp_message_container_"]', frame: 'iframe[id^="sp_message_iframe_"]' },
+    // Inside that frame (the panel scans it through frames.js): its buttons carry
+    // choice-type classes. Options opens yet another frame, so it isn't followed.
+    { id: 'sourcepointframe', name: 'Sourcepoint', mark: 'button.sp_choice_type_11, button.sp_choice_type_13',
+      reject: 'button.sp_choice_type_13', accept: 'button.sp_choice_type_11', manage: null },
     { id: 'cookieconsent', name: 'Cookie Consent', mark: '.cc-window', answered: /(?:^|; )cookieconsent_status=/,
       root: '.cc-window:not(.cc-invisible)', reject: '.cc-deny', accept: '.cc-allow', ack: '.cc-dismiss', manage: null },
     { id: 'vanillacc', name: 'CookieConsent', mark: '#cc-main, #cc--main', answered: /(?:^|; )cc_cookie=/,

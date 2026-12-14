@@ -1779,14 +1779,25 @@ function toUrl(s) {
 const consentWaited = new Set();
 let consentBusy = false;
 const quoted = (list) => list.map((l) => `“${l}”`).join(', then ');
+// A banner that is a frame from another site (Sourcepoint): the page runtime
+// runs inside the page's readable frames (frames.js), so each is scanned for
+// the banner's buttons; their refs carry the frame's name, so the clicks below
+// go to that frame through the same path a model's click on such a ref takes.
+async function consentInFrame(id, policy) {
+  const frames = await FR.scan(id).catch(() => []);
+  for (const f of frames) {
+    const c = await cs(f, 'consentScan', { policy, watch: false }).catch(() => null);
+    if (c?.id && !c.frame) return { c, at: f };
+  }
+  return null;
+}
 async function clearConsent(id, c, policy) {
-  const what = c.name ? ` (${c.name})` : '';
+  let what = c.name ? ` (${c.name})` : '', at = id;
   if (c.frame) {
-    // HOOK(frames): the banner is a cross-origin iframe (Sourcepoint, TrustArc's
-    // settings). Its reject button is reachable once content scripts run per
-    // frame: scan that frame with consentScan and click the ref it returns
-    // through the frame-qualified click, then drop this note.
-    return `A cookie banner${what} is open in a frame from another site (${c.frame}) and was left as it is: the engine cannot reach its buttons. If it blocks the task, take a screenshot and click its ${policy === 'accept' ? 'accept' : 'reject'} button by x/y.`;
+    const inner = await consentInFrame(id, policy);
+    if (!inner) return `A cookie banner${what} is open in a frame from another site (${c.frame}) and was left as it is: its buttons could not be found in that frame. If it blocks the task, take a screenshot and click its ${policy === 'accept' ? 'accept' : 'reject'} button by x/y.`;
+    ({ c, at } = inner);
+    what = c.name ? ` (${c.name}, in a frame)` : ' (in a frame)';
   }
   if (c.left) {
     const offers = (c.offers || []).map((o) => `[${o.ref}] “${o.label}”`).join(', ');
@@ -1807,8 +1818,9 @@ async function clearConsent(id, c, policy) {
       clicked.push(step.label);
       // The settings had no way to refuse everything at once: closed again, banner left.
       if (step.pick === 'close2') { backedOut = true; break; }
-      // null: the page navigated (a consent page moved on to the site).
-      const n = await cs(id, 'consentNext', { id: c.id, after: step.pick });
+      // null: the page navigated (a consent page moved on to the site). A
+      // banner frame that went away with its answer is gone too.
+      const n = await cs(at, 'consentNext', { id: c.id, after: step.pick }).catch((e) => { if (at === id) throw e; return { gone: true }; });
       if (!n || n.gone) { done = true; break; }
       step = n.stuck ? null : n;
     }
