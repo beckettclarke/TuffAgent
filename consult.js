@@ -11,7 +11,7 @@ export const MAX_QUESTIONS = 40;
 export const MAX_SHOTS = 6;
 export const MAX_CONTEXT = 20000;
 export const MAX_PAGE_TEXT = 12000;
-export const DEFAULT_MAX_CALLS = 6;
+export const DEFAULT_MAX_CALLS = 10;
 // The run waits on the expert, so one call can't hold it without end: a call at
 // High that was still going after four and a half minutes was only ended by the
 // user stopping the run. Answers that were used took under two minutes.
