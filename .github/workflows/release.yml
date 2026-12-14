@@ -1,0 +1,51 @@
+name: Release
+
+# Turns a pushed version tag (v1.36.0) into a GitHub release: the Chrome and
+# Firefox zips from scripts/pack.mjs, with that version's CHANGELOG.md entry as
+# the notes. Runs only on tags, never on ordinary pushes.
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to release, e.g. v1.36.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the tag matches manifest.json
+        run: |
+          v=$(node -p "require('./manifest.json').version")
+          [ "v$v" = "$TAG" ] || { echo "Tag $TAG but manifest.json says $v"; exit 1; }
+      - name: Pack
+        run: node scripts/pack.mjs
+      - name: Notes from CHANGELOG.md
+        run: |
+          v=${TAG#v}
+          awk -v h="## $v " 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "No CHANGELOG.md entry for $v"; exit 1; }
+      - name: Create or update the release
+        run: |
+          v=${TAG#v}
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/tuffagent-$v-*.zip --clobber
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" dist/tuffagent-$v-*.zip --title "TuffAgent $v" --notes-file notes.md --verify-tag
+          fi
