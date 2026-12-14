@@ -5,16 +5,16 @@ import assert from 'node:assert/strict';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, dayKey, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, redact } from '../runlife.js';
 import { apiError } from '../llm.js';
 
-test('caps: the defaults stop the $0.455 runaway and none of the normal runs', () => {
+test('caps: the defaults stop the $0.455 runaway (on time) and none of the normal runs', () => {
   const limits = capLimits(CAP_DEFAULTS);
   // Every finished run in the exports: $0.015–$0.147, at most 19 minutes.
   for (const [cost, min] of [[0.015, 1.3], [0.022, 3.1], [0.089, 19.1], [0.147, 11.2]]) {
     assert.equal(capReached({ cost, ms: min * 60_000 }, limits), null, `$${cost} in ${min} min`);
   }
-  const hit = capReached({ cost: 0.26, ms: 20 * 60_000 }, limits);
-  assert.equal(hit.kind, 'cost');
-  assert.equal(capReached({ cost: 0.05, ms: 31 * 60_000 }, limits).kind, 'time');
-  assert.equal(capReached({ cost: 0.05, ms: 60_000, today: 1.96 }, limits).kind, 'day');
+  // The runaway: $0.455 over 105 minutes, past the time cap long before its last cent.
+  assert.equal(capReached({ cost: 0.13, ms: 31 * 60_000 }, limits).kind, 'time');
+  assert.equal(capReached({ cost: 0.51, ms: 20 * 60_000 }, limits).kind, 'cost');
+  assert.equal(capReached({ cost: 0.05, ms: 60_000, today: 4.96 }, limits).kind, 'day');
 });
 
 test('caps: 0 or nonsense turns a cap off', () => {
@@ -26,16 +26,16 @@ test('caps: 0 or nonsense turns a cap off', () => {
 test('caps: Continue raises the hit cap by its own size; the day cap is lifted for the run', () => {
   const base = capLimits(CAP_DEFAULTS);
   let limits = base;
-  const hit = capReached({ cost: 0.3 }, limits);
+  const hit = capReached({ cost: 0.6 }, limits);
   limits = liftCap(limits, hit, base);
-  assert.equal(limits.runCost, 0.3 + 0.25);
-  assert.equal(capReached({ cost: 0.5 }, limits), null);
-  assert.equal(capReached({ cost: 0.56 }, limits).kind, 'cost');
+  assert.equal(limits.runCost, 0.6 + 0.5);
+  assert.equal(capReached({ cost: 1 }, limits), null);
+  assert.equal(capReached({ cost: 1.11 }, limits).kind, 'cost');
   const t = capReached({ ms: 31 * 60_000 }, base);
   assert.equal(liftCap(base, t, base).runMs, 61 * 60_000);
-  const d = capReached({ cost: 0.1, today: 2 }, base);
+  const d = capReached({ cost: 0.1, today: 5 }, base);
   assert.equal(liftCap(base, d, base).dayCost, 0);
-  assert.match(capText(hit).detail, /\$0\.30.*\$0\.25/);
+  assert.match(capText(hit).detail, /\$0\.60.*\$0\.50/);
   assert.match(capText(t).detail, /31 minutes.*30 minutes/);
   assert.match(capText(d).title, /Daily/);
 });

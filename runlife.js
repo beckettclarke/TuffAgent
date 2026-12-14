@@ -6,8 +6,9 @@
 // ── Caps (Settings › Agent) ──
 // A run that reaches one pauses with Continue / Stop. Defaults: every finished
 // run in the exports cost $0.015–$0.147 and took 1–19 minutes; the runaway
-// Docs run on 1.25.0 cost $0.455 over 105 minutes. 0 turns a cap off.
-export const CAP_DEFAULTS = { capRunCost: 0.25, capRunMinutes: 30, capDayCost: 2 };
+// Docs run on 1.25.0 cost $0.455 over 105 minutes (the time cap stops that one).
+// 0 turns a cap off.
+export const CAP_DEFAULTS = { capRunCost: 0.5, capRunMinutes: 30, capDayCost: 5 };
 
 const positive = (v) => (Number.isFinite(+v) && +v > 0 ? +v : 0);
 // The limits a run starts with, from the settings.
