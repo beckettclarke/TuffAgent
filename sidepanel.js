@@ -1598,6 +1598,8 @@ async function run({ resume = false } = {}) {
   agent.confirm = confirmChoice();
   agent.siteRules = siteRulesNow();
   agent.runJs = S.runJs !== false;
+  // The chat being run, left out of history_search source:"chats" (it is saved as it goes).
+  agent.chatId = () => chatId;
   agent.userText = () => messages.filter((m) => m.role === 'user' && typeof m._display === 'string').map((m) => m._display).join('\n');
   agent.approve = async (req) => {
     watch.hold();

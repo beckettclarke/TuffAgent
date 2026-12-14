@@ -184,3 +184,28 @@ test('chats: virtualized replay slices and windowing bound upfront DOM work for 
   const short = replaySlices([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }]);
   assert.equal(replayWindowStart(short, short.length), 0);
 });
+
+test('chats: recall finds earlier chats by most of the query, with the answer and steps by site', async () => {
+  const { recallChats } = await import('../chats.js');
+  const chats = [
+    { id: 'a', title: 'Book a table at Luigi', updated: Date.UTC(2026, 11, 1), messages: [
+      { role: 'user', content: 'Book a table at Luigi for 2 at 7pm', _display: 'Book a table at Luigi for 2 at 7pm' },
+      { role: 'assistant', content: 'Booked for 7pm, confirmation LX-22.' },
+    ], log: [
+      { type: 'tool', name: 'initial_view', auto: true, ok: true },
+      { type: 'tool', name: 'navigate', ok: true, label: 'Opened opentable.com', url: 'https://www.opentable.com/' },
+      { type: 'tool', name: 'click', ok: false, label: 'Clicked “Find a table”', url: 'https://www.opentable.com/r/luigi' },
+      { type: 'tool', name: 'batch', ok: true, label: 'Picked 2 people, 7:00 PM', url: 'https://www.opentable.com/r/luigi' },
+    ] },
+    { id: 'b', title: 'Summarize the news', updated: Date.UTC(2026, 11, 5), messages: [{ role: 'user', content: 'Summarize the news' }], log: [] },
+  ];
+  const [hit, ...rest] = recallChats(chats, 'how did I book the table at Luigi’s');
+  assert.equal(rest.length, 0);
+  assert.match(hit, /^• "Book a table at Luigi" \(2026-12-01\)/);
+  assert.match(hit, /Answer: Booked for 7pm, confirmation LX-22\./);
+  assert.match(hit, /Steps on opentable\.com:\n {4}✓ navigate: Opened opentable\.com\n {4}✗ click: Clicked “Find a table”\n {4}✓ batch: Picked 2 people, 7:00 PM/);
+  assert.doesNotMatch(hit, /initial_view/);
+  // An empty query lists the most recent.
+  assert.match(recallChats(chats, '')[0], /Summarize the news/);
+  assert.deepEqual(recallChats(chats, 'quantum chromodynamics'), []);
+});

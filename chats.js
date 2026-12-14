@@ -161,3 +161,45 @@ export function hiddenReplaySummary(slices = [], cursor = 0) {
   if (steps) parts.push(`${steps} step${steps === 1 ? '' : 's'}`);
   return parts.length ? parts.join(' · ') : `${cursor} earlier block${cursor === 1 ? '' : 's'}`;
 }
+
+// ── Recall of past chats (D12) ──
+// history_search with source "chats": the agent looks up earlier chats, to pick
+// up what was decided or reuse a way through a site that worked. A chat matches
+// on at least half the query's words (in its title or text). Each match shows
+// what was asked, the start of the last answer, and the steps its runs took,
+// by site, from the run log (✓ worked, ✗ failed). Newest first.
+const STOP = new Set(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'with', 'my', 'me', 'i', 'it', 'is', 'that', 'this', 'how', 'what', 'did', 'do']);
+export function recallChats(chats, query, { max = 5, steps = 12 } = {}) {
+  const words = String(query || '').toLowerCase().split(/[^\p{L}\p{N}.@-]+/u).filter((w) => w.length > 1 && !STOP.has(w));
+  const need = Math.max(1, Math.ceil(words.length / 2));
+  const hits = [];
+  for (const c of chats || []) {
+    const hay = `${c?.name || ''} ${c?.title || ''} ${chatText(c?.messages)}`.toLowerCase();
+    const n = words.filter((w) => hay.includes(w)).length;
+    if (words.length && n < need) continue;
+    hits.push({ c, n });
+  }
+  hits.sort((a, b) => b.n - a.n || (b.c.updated || 0) - (a.c.updated || 0));
+  const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
+  const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+  return hits.slice(0, max).map(({ c }) => {
+    const asked = (c.messages || []).filter((m) => m.role === 'user' && !m._img && !m._hidden).map((m) => brief(m._display ?? m.content, 160)).slice(-3);
+    const answer = [...(c.messages || [])].reverse().find((m) => m.role === 'assistant' && typeof m.content === 'string' && m.content.trim());
+    const bySite = new Map();
+    for (const e of c.log || []) {
+      if (e?.type !== 'tool' || e.auto || !e.name) continue;
+      const site = host(e.url) || '(no page)';
+      const list = bySite.get(site) || [];
+      list.push(`${e.ok === false ? '✗' : '✓'} ${e.name}${e.label ? `: ${brief(e.label, 80)}` : ''}`);
+      bySite.set(site, list);
+    }
+    const lines = [`• "${brief(shownTitle(c), 90)}" (${day(c.updated || c.created)})`];
+    for (const a of asked) lines.push(`  Asked: ${a}`);
+    if (answer) lines.push(`  Answer: ${brief(answer.content, 300)}`);
+    for (const [site, list] of bySite) {
+      const shown = list.length > steps ? [...list.slice(0, steps - 1), `… ${list.length - steps + 1} more`] : list;
+      lines.push(`  Steps on ${site}:`, ...shown.map((s) => `    ${s}`));
+    }
+    return lines.join('\n');
+  });
+}

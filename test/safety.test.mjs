@@ -312,3 +312,21 @@ test('cross-site: typing text read on another site asks once for that pair of si
     assert.equal(none.length, 0);
   });
 });
+
+test('history_search source chats: reads saved chats, leaves out the one being run', async () => {
+  const store = {
+    chats: [{ id: 'now', title: 'Book a flight', updated: 3 }, { id: 'old', title: 'Book a flight to Lisbon', updated: 2 }],
+    'chat:now': { messages: [{ role: 'user', content: 'Book a flight' }], log: [] },
+    'chat:old': { messages: [{ role: 'user', content: 'Book a flight to Lisbon' }, { role: 'assistant', content: 'Booked TP 1351.' }], log: [] },
+  };
+  const old = globalThis.chrome, keep = agent.chatId;
+  globalThis.chrome = { storage: { local: { get: async (k) => (Array.isArray(k) ? Object.fromEntries(k.map((x) => [x, store[x]])) : { [k]: store[k] }) } } };
+  agent.chatId = () => 'now';
+  try {
+    const r = await exec('history_search', { source: 'chats', query: 'flight Lisbon', days: 100000 });
+    assert.match(r.text, /^Earlier chats \(not this one\)/);
+    assert.match(r.text, /Book a flight to Lisbon[\s\S]*Booked TP 1351/);
+    assert.equal((r.text.match(/^• /gm) || []).length, 1);
+    assert.equal(r.label, 'Found 1 past chat');
+  } finally { globalThis.chrome = old; agent.chatId = keep; }
+});

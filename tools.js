@@ -25,6 +25,7 @@ setPdfExtractor(async (bytes, { signal }) => {
 });
 import { createFrames, refPrefix } from './frames.js';
 import { debuggerClaims } from './shared.js';
+import { recallChats } from './chats.js';
 import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
 import { confirmMode, labelAsks, enterAsks, pressesEnter, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from './safety.js';
 
@@ -2830,9 +2831,10 @@ export const TOOLS = [
   fn('downloads', 'Recent downloads, newest first: file name, type, size, state and when. Use it to confirm a download happened, and how many times.', {
     limit: { type: 'integer', description: 'How many (default 10)' },
   }),
-  fn('history_search', 'Search browsing history.', {
+  fn('history_search', 'Search browsing history, or with source "chats" the user\'s earlier TuffAgent chats: what was asked, the answer, and the steps that worked or failed on each site.', {
     query: { type: 'string', description: 'Empty for recent' }, days: { type: 'integer', description: 'Look back (default 30)' },
     max_results: { type: 'integer' },
+    source: { type: 'string', enum: ['browser', 'chats'], description: 'Default browser' },
   }),
   fn('checklist', 'Track a multi-part task\'s plan with revisions. set once at the start, then mark ids in_progress/done/failed/blocked (blocked requires reason). Pass expected_revision to prevent stale overwrites, acknowledge_open_removal:true + reason to drop open items, or user_input_needed:true to pause honestly for the user.', {
     acknowledge_open_removal: { type: 'boolean', description: 'Required with reason when set drops open items while expected_revision is set' },
@@ -2946,7 +2948,7 @@ export function preLabel(name, a = {}) {
     case 'surface_inspect': return `Inspecting ${a.operation || 'surface'}`;
     case 'run_js': return 'Running JavaScript';
     case 'bookmarks': return { search: `Searching bookmarks ${q(a.query)}`, recent: 'Recent bookmarks', tree: 'Reading bookmarks', create: `Bookmarking ${q(a.title)}`, remove: 'Removing bookmark' }[a.action] || 'Bookmarks';
-    case 'history_search': return a.query ? `Searching history ${q(a.query)}` : 'Recent history';
+    case 'history_search': return a.source === 'chats' ? (a.query ? `Searching past chats ${q(a.query)}` : 'Recent chats') : a.query ? `Searching history ${q(a.query)}` : 'Recent history';
     case 'downloads': return 'Checking downloads';
     case 'wait': return a.stable ? 'Waiting for text to stop arriving' : a.url ? `Waiting for URL ${q(a.url)}` : a.idle ? 'Waiting for page idle' : a.text || a.selector ? `Waiting for ${q(a.text || a.selector)}` : `Waiting ${a.ms || 500}ms`;
     case 'paste': return 'Pasting';
@@ -4446,6 +4448,15 @@ async function run(name, a, hooks = {}) {
     }
 
     case 'history_search': {
+      if (a.source === 'chats') {
+        const { chats: index = [] } = await chrome.storage.local.get('chats');
+        const since = Date.now() - (a.days || 365) * 864e5;
+        const current = typeof agent.chatId === 'function' ? agent.chatId() : agent.chatId;
+        const metas = index.filter((c) => c.id !== current && (c.updated || c.created || 0) >= since).slice(0, 200);
+        const got = metas.length ? await chrome.storage.local.get(metas.map((c) => 'chat:' + c.id)) : {};
+        const found = recallChats(metas.map((c) => ({ ...c, ...(got['chat:' + c.id] || {}) })), a.query, { max: Math.max(1, Math.min(+a.max_results || 5, 10)) });
+        return { text: found.length ? `Earlier chats (not this one), best match first:\n${found.join('\n')}` : 'No earlier chat matches.', label: `Found ${found.length} past chat${found.length === 1 ? '' : 's'}` };
+      }
       const res = await chrome.history.search({
         text: a.query || '', maxResults: Math.min(a.max_results || 30, 100),
         startTime: Date.now() - (a.days || 30) * 864e5,
