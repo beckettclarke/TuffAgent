@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.36.1a (2026-12-14)
+
+### Agent behaviour
+- New prompt rule: the user's name for a thing may not be the site's. Once a result covers what they described, the agent uses it instead of hunting for their exact words, and picks between several fits at once (one consult when the expert is on), naming the alternative. A Nanoleaf "placement adhesive" run had every variant at 64 s and then spent about 125 s on sitemaps, product feeds and other search engines before consulting.
+- New prompt rule: tracking parameters a site adds to a URL change nothing, so don't reload a tab to strip them. The same run lost about 10 s reloading two product tabs to drop `?_su_rec=`.
+- Slow-start resends now cover the first calls after the reasoning level changes: `firstTokenLimit` borrows the same kind of request (with or without screenshots) at other levels when its own level has under 3 samples, if all those waits were the host's own. A reply that reports up to `HIDDEN_THOUGHT_MAX` (16) reasoning tokens without streaming them now counts as the host's own wait (`honestWait`); providers report 1 for no reasoning, and one such reply had kept the limit at the 18 s floor. Replayed on the same run: the 23 s and 13 s stalls would both have been cut at 10 s, and no healthy reply would have been.
+- `gdocs_write` with `after`/`before` and HTML that opens with a block (`<p>`, a heading, a list) now pastes it as new paragraphs when the match ends (or starts) its paragraph, instead of joining the first block onto that paragraph. Not in lists or mid-paragraph. The same run's first wishlist entry landed on the end of the line above it and took two more rounds to fix.
+- Not benchmarked. System prompt budget 18,500 → 18,800.
+
 ## 1.36.0b (2026-12-14)
 
 ### Agent behaviour
