@@ -1,9 +1,9 @@
-// Builds the store uploads: dist/tuffagent-<version>-chrome.zip and -firefox.zip.
+// Builds the store uploads: dist/tuffagent-<version>-chrome.zip, -edge.zip and -firefox.zip.
 // The source is what ships (no bundling or minifying). Each zip gets a manifest
 // trimmed for its browser, so neither store warns about the other's keys.
 //
-//   node scripts/pack.mjs            both
-//   node scripts/pack.mjs chrome     one
+//   node scripts/pack.mjs            all three
+//   node scripts/pack.mjs edge       one
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -31,6 +31,12 @@ const TARGETS = {
     m.background = { service_worker: m.background.service_worker, type: m.background.type };
     if (!m.background.type) delete m.background.type;
     return m;
+  },
+  // Edge is Chromium and takes the Chrome package as-is (side panel, debugger
+  // and minimum_chrome_version included, since Edge versions track Chromium's).
+  // It gets its own zip so each store's upload is named for it.
+  edge(m) {
+    return TARGETS.chrome(m);
   },
   firefox(m) {
     delete m.side_panel;

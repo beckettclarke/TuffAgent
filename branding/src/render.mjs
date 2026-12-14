@@ -192,6 +192,7 @@ const COMPOSE = [
     [`social/github-1280x640-${t}.png`, `tile=github&theme=${t}`, 1280, 640, 1],
   ]),
   ['chrome-web-store/icon-128.png', 'icon=store', 128, 128, 1],
+  ['edge-add-ons/logo-300.png', 'icon=store', 300, 300, 1],
   ['logo/mark-1024.png', 'icon=mark', 1024, 1024, 1],
   ['logo/mark-512.png', 'icon=mark', 512, 512, 1],
   ['logo/mark-inverse-512.png', 'icon=mark-inverse', 512, 512, 1],

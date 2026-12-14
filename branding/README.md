@@ -15,6 +15,10 @@ Everything here is rendered from the real side panel (`sidepanel.html` with demo
 
 All store images are 24-bit PNG with no alpha, as the store asks. Pick one theme and use it for every slot; dark stands out more on the store's white page.
 
+### Microsoft Edge Add-ons
+
+Same as the Chrome Web Store, except the extension logo: `edge-add-ons/logo-300.png` (the store icon at Edge's recommended 300×300). Edge accepts up to 10 screenshots.
+
 ### Firefox Add-ons (AMO)
 
 AMO takes the icon from the zip. Use the same `screenshot-*-1280x800.png` files; it accepts up to 10.

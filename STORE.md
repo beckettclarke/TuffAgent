@@ -1,6 +1,6 @@
 # Store submission kit
 
-Everything needed to submit TuffAgent to the Chrome Web Store and addons.mozilla.org (AMO): the uploads, the listing copy, permission justifications, the privacy answers, and the review risks to expect.
+Everything needed to submit TuffAgent to the Chrome Web Store, Microsoft Edge Add-ons and addons.mozilla.org (AMO): the uploads, the listing copy, permission justifications, the privacy answers, and the review risks to expect.
 
 ## 1. Build the uploads
 
@@ -8,14 +8,16 @@ Everything needed to submit TuffAgent to the Chrome Web Store and addons.mozilla
 node scripts/pack.mjs
 ```
 
-This writes `dist/tuffagent-<version>-chrome.zip` and `dist/tuffagent-<version>-firefox.zip`. Each has the source as-is (no bundling or minifying, so AMO doesn't need a separate source upload) and a manifest trimmed for its browser:
+This writes `dist/tuffagent-<version>-chrome.zip`, `-edge.zip` and `-firefox.zip` (`node scripts/pack.mjs edge` builds just one). Each has the source as-is (no bundling or minifying, so AMO doesn't need a separate source upload) and a manifest trimmed for its browser:
 
-| | Chrome zip | Firefox zip |
+| | Chrome and Edge zips | Firefox zip |
 | --- | --- | --- |
 | Removed keys | `browser_specific_settings`, `sidebar_action`, `background.scripts` | `side_panel`, `minimum_chrome_version`, `background.service_worker` |
 | Removed permissions | none | `sidePanel`, `debugger` (Firefox has neither; the code checks before using them) |
 
-Bump `version` in `manifest.json` before each upload. Both stores reject a version they've already seen.
+The Edge zip is identical to the Chrome one: Edge is Chromium, supports the side panel and `debugger`, and its version numbers track Chromium's, so `minimum_chrome_version` 121 means Edge 121. It's a separate file only so each upload is named for its store.
+
+Bump `version` in `manifest.json` before each upload. Every store rejects a version it has already seen.
 
 ## 2. Listing copy
 
@@ -25,7 +27,9 @@ Bump `version` in `manifest.json` before each upload. Both stores reject a versi
 
 > A fast browser agent in your sidebar. It reads pages, clicks, types and works your tabs, with any model on OpenRouter.
 
-**Category:** Chrome: Productivity › Tools. AMO: Other (or Tabs).
+**Category:** Chrome: Productivity › Tools. Edge: Productivity. AMO: Other (or Tabs).
+
+**Search terms** (Edge only: up to 7 terms, 30 characters each, 21 words in all): `browser agent`, `AI assistant`, `automation`, `side panel`, `tab manager`, `form filler`, `OpenRouter`
 
 **Description:**
 
@@ -48,7 +52,7 @@ Don't list model or company names in the description. The Chrome Web Store rejec
 > PRIVATE BY DESIGN
 > No account, no servers, no analytics. Your key and chats stay in your browser. Page content goes only to the model you chose, and only while a task is running.
 >
-> Works in Chrome 121+ and Firefox 128+. Requires an API key from OpenRouter or a supported model provider; you pay them directly for what you use.
+> Works in Chrome 121+, Edge 121+ and Firefox 128+. Requires an API key from OpenRouter or a supported model provider; you pay them directly for what you use.
 
 **Homepage:** https://github.com/beckettclarke/TuffAgent
 **Support:** https://github.com/beckettclarke/TuffAgent/issues
@@ -64,6 +68,15 @@ All of these are in [`branding/`](branding) (see its README for regenerating the
 | Screenshots | `branding/chrome-web-store/dark/screenshot-{1..5}-1280x800.png` (640×400 copies alongside; light set in `light/`) | The same 1280×800 files |
 | Small promo tile | `branding/chrome-web-store/dark/promo-small-440x280.png` (**required**) | — |
 | Marquee | `branding/chrome-web-store/dark/promo-marquee-1400x560.png` (optional) | — |
+
+**Edge** uses the same images as Chrome, except the logo:
+
+| Edge slot | File |
+| --- | --- |
+| Extension logo (1:1, 300×300 recommended) | `branding/edge-add-ons/logo-300.png` |
+| Small promotional tile (440×280, optional) | `branding/chrome-web-store/dark/promo-small-440x280.png` |
+| Large promotional tile (1400×560, optional) | `branding/chrome-web-store/dark/promo-marquee-1400x560.png` |
+| Screenshots (up to 10, 1280×800 or 640×400) | `branding/chrome-web-store/dark/screenshot-{1..5}-1280x800.png` |
 
 ## 4. Single purpose (Chrome)
 
@@ -120,7 +133,21 @@ These are the things most likely to slow review or draw questions. None needs ch
 4. **Icons are bundled.** The panel's icons are Lucide (ISC License) inline SVG symbols in `iconset.js`; nothing is loaded from outside the package. (Earlier builds loaded a remote Font Awesome Pro stylesheet.)
 5. **Firefox minimum version.** `strict_min_version` is 128, but tab groups need 138, and `data_collection_permissions` is only read from 140. The linter notes both; neither blocks submission. Raising it to `140.0` silences them.
 
-## 8. Lint before submitting
+## 8. Edge Add-ons (Partner Center)
+
+Submit at https://partner.microsoft.com/dashboard/microsoftedge (free developer account). The form, in order:
+
+1. **Packages:** upload `dist/tuffagent-<version>-edge.zip`.
+2. **Availability:** Public, all markets.
+3. **Properties:** category Productivity; privacy policy URL, website and support contact from section 2. Answer yes to "does it access or transmit personal information" (page content and the user's requests go to the chosen model).
+4. **Store listings:** English; description, logo, tiles, screenshots and search terms from sections 2 and 3.
+5. **Submit**, with these **Notes for certification** (testers can't use the extension without a key):
+
+> TuffAgent needs the user's own API key from OpenRouter or a model provider; it has no account or server of its own. To test: click the toolbar icon to open the side panel, paste the key below in onboarding, then type a task such as "summarize this page" on any site. Key for testing (spending-capped, revoked after review): `<key>`. `debugger` is used only for trusted mouse and keyboard input on the tab the agent is working on during a task, and can be turned off in Settings › Trusted input. `run_js` runs model-written JavaScript in the web page (not the extension) to read or act on it for the user's task; no extension code is loaded remotely.
+
+Make a separate OpenRouter key with a small credit limit for this and revoke it once the listing is approved. Review usually takes up to 7 business days. Updates go through the same page: upload the new zip on **Packages** and submit.
+
+## 9. Lint before submitting
 
 ```bash
 node scripts/pack.mjs firefox
