@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "TuffAgent",
-  "version": "1.35.0.4",
-  "version_name": "1.35.0d",
+  "version": "1.35.0.5",
+  "version_name": "1.35.0e",
   "homepage_url": "https://github.com/beckettclarke/TuffAgent",
   "description": "A fast browser agent in your sidebar. Bring any model: OpenRouter, Claude, OpenAI, Kimi, Qwen and more.",
   "minimum_chrome_version": "121",

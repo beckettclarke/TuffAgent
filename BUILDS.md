@@ -2,6 +2,27 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.35.0e (2026-12-13)
+
+### Agent behaviour
+- `history_search` takes `source: "chats"` (D12): earlier chats' requests, answers and steps by site. Its description grew by about 150 characters; still 34 standing tools.
+- New asks in 'risky' and 'all' (B3): typing, a script, an address query or an MCP call carrying 40+ verbatim characters read on another site waits for approval, once per pair of sites a run. Off never asks.
+- Tools from MCP servers the user adds join the run (E5); none are sent unless a server is added. 'risky' asks once per MCP tool unless it is read-only or not destructive.
+- An attached scanned PDF comes back from `read_context` with up to 6 page pictures (F3), instead of telling the model to ask the user to paste it.
+- A Sourcepoint cookie banner in a cross-origin frame is now rejected inside the frame before the first view, instead of being left with a note.
+- Not benchmarked. Round-1 re-reads (C6) measured on 33 exported runs: 0, so the first-round nudge is unchanged.
+
+### Added
+- Voice input in the composer, where the browser has speech recognition (D13); `mic.html` asks for the microphone once.
+- MCP servers in Settings › Agent, over Streamable HTTP with an optional bearer token (E5).
+- Optional desktop notification when a run ends or needs the user (C1, `notifications` as an optional permission).
+- One-time offer of the suggested site rules after a provider is connected (B5).
+- `scripts/check-background-cdp.mjs`: trusted input on a locked background tab (Phase 5), passes headless.
+
+### Fixed
+- Two panels saving at once no longer drop a chat's row, and a second panel no longer takes over a tab the first is driving (A9).
+- `scripts/check-two-panels.mjs` finds the extension by its id instead of the first service worker.
+
 ## 1.35.0d (2026-12-13)
 
 ### Agent behaviour
