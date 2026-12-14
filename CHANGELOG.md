@@ -2,6 +2,17 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.36.1 (2026-12-14)
+
+### Added
+- Setup has a switch to let the agent ask an expert model on hard steps.
+
+### Changed
+- New defaults for new installs: no step limit (turn it on in Settings and 300 is already filled in), spending caps of $0.50 a run and $5 a day, up to 10 expert calls a run, and Sync settings on. If you already use TuffAgent, your settings stay as they are.
+
+### Fixed
+- Changing a setting, like clicking a number's arrows or flipping a switch, no longer scrolls Settings back to the top.
+
 ## 1.36.0 (2026-12-14)
 
 ### Added
