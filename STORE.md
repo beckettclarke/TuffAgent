@@ -141,11 +141,11 @@ Submit at https://partner.microsoft.com/dashboard/microsoftedge (free developer 
 2. **Availability:** Public, all markets.
 3. **Properties:** category Productivity; privacy policy URL, website and support contact from section 2. Answer yes to "does it access or transmit personal information" (page content and the user's requests go to the chosen model).
 4. **Store listings:** English; description, logo, tiles, screenshots and search terms from sections 2 and 3.
-5. **Submit**, with these **Notes for certification** (testers can't use the extension without a key):
+5. **Submit**, with these **Notes for certification** (the same approach the Chrome review accepted):
 
-> TuffAgent needs the user's own API key from OpenRouter or a model provider; it has no account or server of its own. To test: click the toolbar icon to open the side panel, paste the key below in onboarding, then type a task such as "summarize this page" on any site. Key for testing (spending-capped, revoked after review): `<key>`. `debugger` is used only for trusted mouse and keyboard input on the tab the agent is working on during a task, and can be turned off in Settings › Trusted input. `run_js` runs model-written JavaScript in the web page (not the extension) to read or act on it for the user's task; no extension code is loaded remotely.
+> TuffAgent needs an API key from OpenRouter or a model provider; it has no account or server of its own. To test: create a free key at https://openrouter.ai/keys (no payment needed), click the toolbar icon to open the side panel, paste the key in onboarding, and pick a free model in the composer's model picker (for example Muse Ember 1.1 free). Then type a task such as "summarize this page" on any site. `debugger` is used only for trusted mouse and keyboard input on the tab the agent is working on during a task, and can be turned off in Settings › Trusted input. `run_js` runs model-written JavaScript in the web page (not the extension) to read or act on it for the user's task; no extension code is loaded remotely.
 
-Make a separate OpenRouter key with a small credit limit for this and revoke it once the listing is approved. Review usually takes up to 7 business days. Updates go through the same page: upload the new zip on **Packages** and submit.
+Review usually takes up to 7 business days. Updates go through the same page: upload the new zip on **Packages** and submit.
 
 ## 9. Lint before submitting
 
