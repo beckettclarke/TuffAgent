@@ -72,7 +72,7 @@ const DEFAULTS = {
   // Form-fill profile (profile.js): non-sensitive contact details shared when enabled.
   profile: { ...EMPTY_PROFILE },
   // Settings › Data › Sync settings (settingsync.js): mirror preferences to chrome.storage.sync. Per device.
-  syncSettings: false,
+  syncSettings: true,
 };
 // Settings › Agent › Cookie banners, as the engine and the prompt take it.
 const cookieChoice = () => (['reject', 'accept', 'off'].includes(S.cookies) ? S.cookies : 'reject');
