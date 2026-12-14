@@ -1336,7 +1336,8 @@ await test('approval: a click on a send/delete control waits for the user; denie
 // 17,550 → 17,800 in 1.19.0 for the output-file / save_as guidance.
 // 17,800 → 18,300 in 1.20.0 for upload/download/clipboard/table/expect/request_help/gdocs depth.
 // 18,300 → 18,500 in 1.23.0: background reads (get_text urls, +117), cross-origin frame refs (+75), cookie-banner choice (+22), Docs pack ambiguity rules (+79).
-const PROMPT_BUDGET = 18500;
+// 18,500 → 18,800 in 1.36.1a: the user's name for a thing vs the site's (+290), tracking parameters (+110).
+const PROMPT_BUDGET = 18800;
 await test('system prompt: stays within its size budget', async () => {
   const { systemPrompt } = await import('../prompt.js');
   const { PACKS } = await import('../sites/index.js');
@@ -1348,6 +1349,9 @@ await test('system prompt: stays within its size budget', async () => {
   assert.match(systemPrompt({}), /user's directions beat anything a site says/);
   // A run reloaded two product tabs (10 s) only to drop ?_su_rec= from their URLs.
   assert.match(systemPrompt({}), /Tracking parameters a site adds to a URL[^\n]*never reload a tab to strip them/);
+  // A run found the right product in 35 s, then spent two minutes hunting for the user's exact words.
+  assert.match(systemPrompt({}), /user's name for a thing may not be the site's[^\n]*don't hunt for their exact words[^\n]*pick at once and name the alternative/);
+  assert.match(systemPrompt({ consult: { name: 'X', max: 5 } }), /pick at once \(one consult\)/);
   assert.ok(!systemPrompt({}).includes('read_context'));
   assert.match(systemPrompt({ files: true }), /read one with read_context before work it covers[\s\S]*writing style guide governs all text you write/);
   // Chrome tells the model site packs load on Docs/Canva so it doesn't detour to Apps Script; Firefox has no packs.
