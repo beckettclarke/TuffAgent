@@ -8,7 +8,12 @@
 // A panel notes each value it writes; storage.onChanged then tells its own
 // writes coming back apart from the other panel's, which it takes in instead.
 
-const json = (v) => JSON.stringify(v ?? null);
+// Keys sorted: Chrome hands stored objects back with their keys in alphabetical order,
+// so without this a panel's own write came back looking like another panel's.
+const sorted = (_, v) => (v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]]))
+  : v);
+const json = (v) => JSON.stringify(v ?? null, sorted);
 
 export function sharedWrites({ keep = 20 } = {}) {
   // key → JSON of the writes made here and not yet seen back, oldest first.

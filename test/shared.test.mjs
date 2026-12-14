@@ -13,6 +13,14 @@ test('shared: this panel’s own writes coming back are not taken for another pa
   assert.equal(w.foreign('settings', { theme: 'dark' }), true, 'nothing written here yet');
 });
 
+test('shared: own writes come back as ours even with their keys reordered', () => {
+  // Chrome returns stored objects with keys sorted, so the settings came back looking like
+  // another panel's and every change re-opened Settings at the top.
+  const w = sharedWrites();
+  w.note('settings', { theme: 'dark', capRunCost: 2, pick: { zeta: 1, alpha: [{ y: 1, b: 2 }] } });
+  assert.equal(w.foreign('settings', { capRunCost: 2, pick: { alpha: [{ b: 2, y: 1 }], zeta: 1 }, theme: 'dark' }), false);
+});
+
 test('shared: quick writes come back in order, and seeing a later one clears the earlier', () => {
   const w = sharedWrites();
   w.note('settings', { instructions: 'a' });
