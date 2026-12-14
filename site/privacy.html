@@ -91,7 +91,7 @@
   <div class="wrap">
     <h1>Privacy policy</h1>
     <p class="lede">What TuffAgent handles, where it goes, and what stays on your device.</p>
-    <p class="updated">Last updated November 4, 2026</p>
+    <p class="updated">Last updated December 14, 2026</p>
   </div>
 </section>
 
@@ -137,6 +137,10 @@
       <p>TuffAgent only sends this while it is working on a task you started. It does not read or send anything in the background. It also asks OpenRouter for the list of available models, and checks your key when you connect it.</p>
       <h3>Icon stylesheet</h3>
       <p>The side panel loads its icon font stylesheet from <code>beckettclarke.ca</code>. That request carries nothing about you or your tasks, but like any web request it shows that server your IP address and browser.</p>
+      <h3>MCP servers you add</h3>
+      <p>None are added by default. If you add a remote MCP server under <strong>Settings › Agent › MCP servers</strong>, TuffAgent asks it for its list of tools when a run starts, and sends it the arguments of each of its tools the agent calls, which can include text from pages the agent read. A token you give for a server is stored only on your device, sent only to that server, and never synced or put in a backup. That server’s own privacy policy applies.</p>
+      <h3>Voice input</h3>
+      <p>Only when you press the microphone button. Your speech is turned into text by your browser’s own speech recognition, which in Chrome sends the audio to Google’s speech service. TuffAgent receives only the text, which goes into the message box for you to read before sending. Nothing is recorded or kept. Firefox has no speech recognition, so the button isn’t shown there.</p>
       <h3>Websites you ask it to use</h3>
       <p>When the agent clicks, types or navigates on a site, that site sees those actions the same way it would see yours, signed in as you.</p>
 
@@ -147,7 +151,7 @@
       <p>TuffAgent asks for broad permissions because it acts as a general browser assistant. It uses them only to carry out tasks you give it.</p>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Permission</th><th>What it’s used for</th></tr></thead>
-        <tbody><tr><td>All sites</td><td>Read and act on whichever page you ask it to work on. It only touches pages while a task is running.</td></tr><tr><td>Tabs, tab groups</td><td>Read tab titles and URLs, and open, switch, close and group tabs when a task needs it.</td></tr><tr><td>Bookmarks</td><td>Search, read and create bookmarks when your task involves them.</td></tr><tr><td>History</td><td>Search your browsing history when your task asks for it, such as finding an article you read yesterday.</td></tr><tr><td>Downloads</td><td>List recent downloads, so it can confirm a file it was asked to download arrived, and only once.</td></tr><tr><td>Scripting</td><td>Add the code that reads pages and performs clicks, typing and scrolling.</td></tr><tr><td>Web navigation, web requests</td><td>Know when a page it opened has finished loading, and wait for requests an action started. Requests are only observed, never blocked or changed.</td></tr><tr><td>Debugger (Chrome only)</td><td>Send real mouse and keyboard input on sites that ignore simulated input, answer page dialogs, and drive Google Docs and Canva. Attached only to the tab the agent is working in, during a task, and can be turned off in Settings.</td></tr><tr><td>Storage</td><td>Keep your settings and chat history on your device.</td></tr><tr><td>Clipboard (Firefox, optional)</td><td>Paste formatted text into editors that ignore paste events. Requested once, with your first message.</td></tr></tbody>
+        <tbody><tr><td>All sites</td><td>Read and act on whichever page you ask it to work on. It only touches pages while a task is running.</td></tr><tr><td>Tabs, tab groups</td><td>Read tab titles and URLs, and open, switch, close and group tabs when a task needs it.</td></tr><tr><td>Bookmarks</td><td>Search, read and create bookmarks when your task involves them.</td></tr><tr><td>History</td><td>Search your browsing history when your task asks for it, such as finding an article you read yesterday.</td></tr><tr><td>Downloads</td><td>List recent downloads, so it can confirm a file it was asked to download arrived, and only once.</td></tr><tr><td>Scripting</td><td>Add the code that reads pages and performs clicks, typing and scrolling.</td></tr><tr><td>Web navigation, web requests</td><td>Know when a page it opened has finished loading, and wait for requests an action started. Requests are only observed, never blocked or changed.</td></tr><tr><td>Debugger (Chrome only)</td><td>Send real mouse and keyboard input on sites that ignore simulated input, answer page dialogs, and drive Google Docs and Canva. Attached only to the tab the agent is working in, during a task, and can be turned off in Settings.</td></tr><tr><td>Storage</td><td>Keep your settings and chat history on your device.</td></tr><tr><td>Clipboard (Firefox, optional)</td><td>Paste formatted text into editors that ignore paste events. Requested once, with your first message.</td></tr><tr><td>Notifications (optional)</td><td>Off by default. If you turn on <strong>Settings › Misc › Notify when a run ends</strong>, a desktop notification says a run finished, failed or needs you, only while the panel isn’t in view. Requested when you turn the switch on.</td></tr></tbody>
       </table></div>
 
       <h2 id="children">Children</h2>

@@ -1,6 +1,6 @@
 # TuffAgent privacy policy
 
-_Last updated: November 4, 2026_
+_Last updated: December 14, 2026_
 
 TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose, through OpenRouter or directly from the provider you connect (Claude, OpenAI, Kimi, Qwen Cloud, DeepSeek, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.
 
