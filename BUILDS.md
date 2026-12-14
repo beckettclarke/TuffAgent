@@ -2,6 +2,12 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.36.0a (2026-12-14)
+
+### Fixed
+- Changing a setting (a number's arrows, a switch) no longer scrolls Settings back to the top. Chrome returns stored objects with their keys sorted, so the panel took its own settings write for another window's and re-opened the sheet; `sharedWrites` now compares with sorted keys. No change to how runs behave.
+- When another window or sync really does change settings, the open sheet repaints in place instead of resetting its tab, search and scroll.
+
 ## 1.35.0f (2026-12-14)
 
 ### Changed
