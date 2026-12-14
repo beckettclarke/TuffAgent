@@ -2,6 +2,25 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.36.0 (2026-12-14)
+
+### Added
+- Talk to TuffAgent: a microphone button in the message box, where the browser supports speech recognition.
+- Connect MCP servers in Settings › Agent, and the agent can use their tools.
+- TuffAgent can search your earlier chats, not just your browsing history.
+- An optional notification when a task finishes or needs you.
+- Sync settings (off by default): your preferences follow you to your other browsers. Keys and models stay on each device.
+- After you connect a provider, TuffAgent offers its suggested site rules once.
+
+### Changed
+- When the agent is about to type or send text it read on one site into another site, it asks first (in the "Risky" and "All" approval modes).
+- Scanned PDFs you attach can now be read: the agent sees their pages as pictures.
+- Dragging a map or canvas works better: the agent knows which way the view moves.
+- Cookie banners shown inside a frame from another site are dismissed automatically.
+
+### Fixed
+- Two TuffAgent panels open in two windows no longer overwrite each other's settings or chats, or fight over the same tab.
+
 ## 1.35.0 (2026-12-13)
 
 Closed three engine known limits (shadow-root tooltips, frame refs for `upload`/`reorder`, and cross-origin `wait stable`) plus three panel items from `TODO.md` (A8, G4, G5). No live model runs were made.
