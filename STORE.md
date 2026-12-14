@@ -29,10 +29,12 @@ Bump `version` in `manifest.json` before each upload. Both stores reject a versi
 
 **Description:**
 
+Don't list model or company names in the description. The Chrome Web Store rejected 1.35.0 for keyword spam ("Yellow Argon") over "Claude, GPT, Gemini, Grok, Qwen, Kimi".
+
 > TuffAgent is a browser agent that lives in your sidebar. Tell it what to do in plain words and it does the clicking, typing and tab-juggling for you: fill out forms, compare products across tabs, summarize a page, clean up your tabs into groups, pull a table into a list, or work through a long multi-step task while you watch.
 >
-> BRING ANY MODEL
-> Connect one OpenRouter key and pick from 300+ models: Claude, GPT, Gemini, Grok, Qwen, Kimi and more. Switch models from the composer at any time.
+> BRING YOUR OWN MODEL
+> Connect an OpenRouter key to choose from hundreds of models, or connect a key from a model provider directly. Switch models from the composer at any time.
 >
 > SEES PAGES LIKE YOU DO
 > TuffAgent reads pages in order, finds buttons by their labels, works inside pop-ups, frames and shadow DOM, and checks that every action actually did something.
@@ -46,7 +48,7 @@ Bump `version` in `manifest.json` before each upload. Both stores reject a versi
 > PRIVATE BY DESIGN
 > No account, no servers, no analytics. Your key and chats stay in your browser. Page content goes only to the model you chose, and only while a task is running.
 >
-> Works in Chrome 121+ and Firefox 128+. Requires an OpenRouter account (openrouter.ai); you pay OpenRouter directly for what you use.
+> Works in Chrome 121+ and Firefox 128+. Requires an API key from OpenRouter or a supported model provider; you pay them directly for what you use.
 
 **Homepage:** https://github.com/beckettclarke/TuffAgent
 **Support:** https://github.com/beckettclarke/TuffAgent/issues
