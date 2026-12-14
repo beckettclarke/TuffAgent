@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.36.0b (2026-12-14)
+
+### Agent behaviour
+- New defaults (new installs only; saved settings keep their values): step limit off (`unlimited` true), with `maxSteps` 100 → 300 ready in the field; `CAP_DEFAULTS` run cap $0.25 → $0.50 and day cap $2 → $5 (time cap stays 30 minutes, which still stops the $0.455 runaway); expert `DEFAULT_MAX_CALLS` 6 → 10. Not benchmarked.
+
+### Added
+- Onboarding has an "Ask an expert on hard steps" switch. Connecting a provider afterwards points the expert at a model that provider reaches (`fitConsult`).
+
+### Changed
+- Sync settings is on by default for new installs.
+
 ## 1.36.0a (2026-12-14)
 
 ### Fixed
