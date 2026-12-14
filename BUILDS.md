@@ -2,6 +2,11 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.35.0f (2026-12-14)
+
+### Changed
+- The manifest description no longer lists provider names; the Chrome Web Store rejected 1.35.0 for keyword spam over the store description's model list. No change to how runs behave.
+
 ## 1.35.0e (2026-12-13)
 
 ### Agent behaviour
