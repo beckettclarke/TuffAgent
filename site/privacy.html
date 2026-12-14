@@ -97,33 +97,37 @@
 
 <section class="sec">
   <div class="wrap with-aside">
-    <nav class="aside" aria-label="Sections"><span class="k">On this page</span><a href="#short">The short version</a><a href="#stored">Stored on your device</a><a href="#sent">What is sent, and to whom</a><a href="#exports">Exports</a><a href="#permissions">Permissions</a><a href="#children">Children</a><a href="#changes">Changes</a><a href="#contact">Contact</a></nav>
+    <nav class="aside" aria-label="Sections"><span class="k">On this page</span><a href="#short">The short version</a><a href="#stored">Stored on your device</a><a href="#sent">What is sent, and to whom</a><a href="#cookies">Cookie banners</a><a href="#exports">Exports</a><a href="#permissions">Permissions</a><a href="#children">Children</a><a href="#changes">Changes</a><a href="#contact">Contact</a></nav>
     <div class="prose">
       <div class="ta-summary" id="short">
         <h2>The short version</h2>
         <ul>
           <li>TuffAgent has no servers, accounts, analytics or tracking. The developer never receives your data.</li>
-          <li>Your OpenRouter key, settings and chats are stored only in your browser.</li>
-          <li>While the agent works on a task you gave it, the content it needs (your request, page text, screenshots, tab titles and URLs) is sent to OpenRouter, which passes it to the model provider you picked.</li>
+          <li>Your API keys, settings and chats are stored only in your browser.</li>
+          <li>While the agent works on a task you gave it, the content it needs (your request, page text, screenshots, tab titles and URLs) is sent to the provider you picked: directly, or through OpenRouter, which passes it on to the model’s provider.</li>
           <li>Nothing is sold, shared for advertising, or used for anything other than doing the task you asked for.</li>
         </ul>
       </div>
 
-      <p>TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose through OpenRouter. This policy explains what data it handles, where that data goes, and what stays on your device.</p>
+      <p>TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose, through OpenRouter or directly from the provider you connect (Claude, OpenAI, Kimi, Qwen Cloud, DeepSeek, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.</p>
 
       <h2 id="stored">What is stored on your device</h2>
       <p>All of this lives in the extension’s local storage and never leaves your browser unless you export it.</p>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Data</th><th>Why</th></tr></thead>
         <tbody>
-          <tr><td>Your OpenRouter API key</td><td>To call the model you chose</td></tr>
-          <tr><td>Settings</td><td>To remember your preferences: model, theme, reasoning effort, custom instructions and so on</td></tr>
+          <tr><td>API keys</td><td>Your keys for OpenRouter and any other provider you connect, and any base URLs you set, to call the models you chose</td></tr>
+          <tr><td>Settings</td><td>To remember your preferences: model, theme, reasoning effort, custom instructions, site rules and so on</td></tr>
           <tr><td>Chat history</td><td>Your messages, the agent’s replies, tool calls and results, timings, token counts and cost, so you can reopen or export a chat</td></tr>
-          <tr><td>Your last 50 prompts</td><td>So <kbd>↑</kbd> in the composer can bring them back</td></tr>
-          <tr><td>A list of OpenRouter models</td><td>So the model picker opens instantly</td></tr>
+          <tr><td>Prompts and drafts</td><td>Your last 50 prompts, saved prompts and unsent drafts, so <kbd>↑</kbd> in the composer, the <kbd>/</kbd> menu and a half-typed message bring them back</td></tr>
+          <tr><td>Notes, rules, files</td><td>Memory notes you add for specific sites, rules you pin to a chat, and files you attach, to give them to the agent when they apply</td></tr>
+          <tr><td>Form-fill profile</td><td>If you fill it in, so the agent can fill forms with your details when you ask</td></tr>
+          <tr><td>Usage totals</td><td>Tokens by kind, cost and number of runs, shown under <strong>Settings › Data</strong>; deleting chat history keeps them</td></tr>
+          <tr><td>Model lists</td><td>OpenRouter’s and each connected provider’s, cached so the model picker opens instantly</td></tr>
         </tbody>
       </table></div>
-      <p>You can delete chats one at a time from <strong>History</strong>, or all at once from <strong>Settings › Chat history › Delete all</strong>. Disconnecting your key in Settings removes it. Removing the extension deletes everything it stored.</p>
+      <p>If you turn on <strong>Settings › Data › Sync settings</strong> (off by default), your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser’s sync storage, which your browser copies to your other browsers signed in to the same account. API keys, base URLs, MCP servers and their tokens, the chosen provider and model, and the form-fill profile are never synced. Turning sync off stops new changes from going up.</p>
+      <p>You can delete chats one at a time from <strong>History</strong>, or all at once from <strong>Settings › Chat history › Delete all</strong>. Disconnecting a provider under <strong>Settings › Providers</strong> removes its key. Removing the extension deletes everything it stored.</p>
 
       <h2 id="sent">What is sent, and to whom</h2>
       <h3>OpenRouter</h3>
@@ -131,18 +135,26 @@
       <ul>
         <li>your message and the conversation so far;</li>
         <li>information the agent collects to do the task: the text and structure of pages it reads, screenshots of the visible tab when the model asks for one, the titles and URLs of your open tabs, and results from your bookmarks, history or downloads when the task calls for them;</li>
-        <li>your custom instructions, if you set any.</li>
+        <li>your custom instructions, if you set any;</li>
+        <li>rules you pinned to the chat, and your memory notes for the site a run is on (only notes whose site matches the tab’s address);</li>
+        <li>the names and first lines of files you attached, and a file’s full text when the agent reads it (a scanned PDF as pictures of its pages);</li>
+        <li>your form-fill profile, if you turned on <strong>Use profile for form filling</strong>.</li>
       </ul>
       <p>OpenRouter forwards the request to the provider of the model you selected, for example Anthropic, OpenAI or Google. Their handling of that data is covered by <a href="https://openrouter.ai/privacy">OpenRouter’s privacy policy</a> and the provider’s own terms. In your OpenRouter account settings you can control which providers are used, and whether they may store or train on prompts.</p>
       <p>TuffAgent only sends this while it is working on a task you started. It does not read or send anything in the background. It also asks OpenRouter for the list of available models, and checks your key when you connect it.</p>
-      <h3>Icon stylesheet</h3>
-      <p>The side panel loads its icon font stylesheet from <code>beckettclarke.ca</code>. That request carries nothing about you or your tasks, but like any web request it shows that server your IP address and browser.</p>
+      <h3>Other providers you connect</h3>
+      <p>If you connect Claude (api.anthropic.com), OpenAI, Kimi (api.moonshot.ai), Qwen Cloud (dashscope-intl.aliyuncs.com, or the region you set), DeepSeek, SubQ (api.subq.ai), xAI, Mistral or a custom endpoint, requests for that model go straight to that provider with the same content as above, using your key for that provider. Each provider’s own privacy policy and terms apply. TuffAgent also asks the provider for its model list and uses it to check your key.</p>
+      <h3>Expert consult</h3>
+      <p>Off by default. If you turn it on, the main model can ask a second, stronger model a question. That model’s provider receives only what the main model attaches to the question: the question text, any extra context, and optionally cropped or full screenshots, the latest screenshot it already received, and page text. It is sent to the provider you chose for the expert, which can differ from the main model’s. Page text is passed as data and the expert has no tools, so it cannot act on your browser.</p>
       <h3>MCP servers you add</h3>
       <p>None are added by default. If you add a remote MCP server under <strong>Settings › Agent › MCP servers</strong>, TuffAgent asks it for its list of tools when a run starts, and sends it the arguments of each of its tools the agent calls, which can include text from pages the agent read. A token you give for a server is stored only on your device, sent only to that server, and never synced or put in a backup. That server’s own privacy policy applies.</p>
       <h3>Voice input</h3>
       <p>Only when you press the microphone button. Your speech is turned into text by your browser’s own speech recognition, which in Chrome sends the audio to Google’s speech service. TuffAgent receives only the text, which goes into the message box for you to read before sending. Nothing is recorded or kept. Firefox has no speech recognition, so the button isn’t shown there.</p>
       <h3>Websites you ask it to use</h3>
       <p>When the agent clicks, types or navigates on a site, that site sees those actions the same way it would see yours, signed in as you.</p>
+
+      <h2 id="cookies">Cookie banners</h2>
+      <p>By default TuffAgent declines optional cookies on banners that offer it, and never accepts on your behalf. <strong>Settings › Agent › Cookie banners</strong> changes this (Reject where possible, Accept, or Leave them alone). Nothing about this leaves your browser.</p>
 
       <h2 id="exports">Exports</h2>
       <p><strong>Export</strong> in History saves a JSON file of a chat’s messages, tool calls, results and timings to your computer. API keys are never included. What you do with that file is up to you.</p>
@@ -151,7 +163,7 @@
       <p>TuffAgent asks for broad permissions because it acts as a general browser assistant. It uses them only to carry out tasks you give it.</p>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Permission</th><th>What it’s used for</th></tr></thead>
-        <tbody><tr><td>All sites</td><td>Read and act on whichever page you ask it to work on. It only touches pages while a task is running.</td></tr><tr><td>Tabs, tab groups</td><td>Read tab titles and URLs, and open, switch, close and group tabs when a task needs it.</td></tr><tr><td>Bookmarks</td><td>Search, read and create bookmarks when your task involves them.</td></tr><tr><td>History</td><td>Search your browsing history when your task asks for it, such as finding an article you read yesterday.</td></tr><tr><td>Downloads</td><td>List recent downloads, so it can confirm a file it was asked to download arrived, and only once.</td></tr><tr><td>Scripting</td><td>Add the code that reads pages and performs clicks, typing and scrolling.</td></tr><tr><td>Web navigation, web requests</td><td>Know when a page it opened has finished loading, and wait for requests an action started. Requests are only observed, never blocked or changed.</td></tr><tr><td>Debugger (Chrome only)</td><td>Send real mouse and keyboard input on sites that ignore simulated input, answer page dialogs, and drive Google Docs and Canva. Attached only to the tab the agent is working in, during a task, and can be turned off in Settings.</td></tr><tr><td>Storage</td><td>Keep your settings and chat history on your device.</td></tr><tr><td>Clipboard (Firefox, optional)</td><td>Paste formatted text into editors that ignore paste events. Requested once, with your first message.</td></tr><tr><td>Notifications (optional)</td><td>Off by default. If you turn on <strong>Settings › Misc › Notify when a run ends</strong>, a desktop notification says a run finished, failed or needs you, only while the panel isn’t in view. Requested when you turn the switch on.</td></tr></tbody>
+        <tbody><tr><td>All sites</td><td>Read and act on whichever page you ask it to work on. It only touches pages while a task is running.</td></tr><tr><td>Side panel</td><td>Show TuffAgent next to the page it works on.</td></tr><tr><td>Tabs, tab groups</td><td>Read tab titles and URLs, and open, switch, close and group tabs when a task needs it.</td></tr><tr><td>Bookmarks</td><td>Search, read and create bookmarks when your task involves them.</td></tr><tr><td>History</td><td>Search your browsing history when your task asks for it, such as finding an article you read yesterday.</td></tr><tr><td>Downloads</td><td>List recent downloads, so it can confirm a file it was asked to download arrived, and only once.</td></tr><tr><td>Scripting</td><td>Add the code that reads pages and performs clicks, typing and scrolling.</td></tr><tr><td>Web navigation, web requests</td><td>Know when a page it opened has finished loading, and wait for requests an action started. Requests are only observed, never blocked or changed.</td></tr><tr><td>Debugger (Chrome only)</td><td>Send real mouse and keyboard input on sites that ignore simulated input, answer page dialogs, and drive Google Docs and Canva. Attached only to the tab the agent is working in, during a task, and can be turned off in Settings.</td></tr><tr><td>Context menus</td><td>Add “Ask TuffAgent about this selection, link, image or page” to the right-click menu. What you clicked goes into the message box; nothing is sent until you press send.</td></tr><tr><td>Storage</td><td>Keep your settings and chat history on your device.</td></tr><tr><td>Clipboard (Firefox, optional)</td><td>Paste formatted text into editors that ignore paste events. Requested once, with your first message.</td></tr><tr><td>Notifications (optional)</td><td>Off by default. If you turn on <strong>Settings › Misc › Notify when a run ends</strong>, a desktop notification says a run finished, failed or needs you, only while the panel isn’t in view. Requested when you turn the switch on.</td></tr></tbody>
       </table></div>
 
       <h2 id="children">Children</h2>
