@@ -31,7 +31,7 @@ import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, m
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug, slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings } from './backup.js';
 import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced } from './settingsync.js';
-import { sharedWrites, mergeDrafts } from './shared.js';
+import { sharedWrites, mergeDrafts, lockFor } from './shared.js';
 import { PROFILE_FIELDS, EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from './profile.js';
 import { COMMANDS as SLASH_COMMANDS } from './slash.js';
 
@@ -193,6 +193,9 @@ const typed = (m) => m.role === 'user' && !m._img && !m._hidden;
 const firstUser = (msgs) => msgs.find(typed);
 const chatTitle = (msgs) => { const u = firstUser(msgs); return String(u?._display ?? u?.content ?? 'New chat').replace(/\s+/g, ' ').slice(0, 90); };
 
+// Every read-then-write of the `chats` index, one panel at a time (A9).
+const withLock = lockFor();
+const chatsLocked = (fn) => withLock('tuff-chats', fn);
 async function saveThread() {
   if (!messages.length || isPrivateWindow) return;
   chatId ||= newId();
@@ -206,14 +209,17 @@ async function saveThread() {
     // History: a name given with Rename, a star, and what the runs cost and took.
     ...(chatMeta.name ? { name: chatMeta.name } : {}), ...(chatMeta.starred ? { starred: true } : {}), ...chatTotals(chatLog),
   };
+  const id = chatId;
+  await chatsLocked(async () => {
   const { chats = [] } = await chrome.storage.local.get('chats');
   await chrome.storage.local.set({
-    chats: [meta, ...chats.filter((c) => c.id !== chatId)],
+    chats: [meta, ...chats.filter((c) => c.id !== id)],
     // live: saved while a run works on it. A chat opened with it still set was cut
     // off (the panel closed, the browser quit) and offers Resume.
-    ['chat:' + chatId]: { ...meta, messages: slim, log: chatLog, packs: [...chatPacks], rules: chatRules, files: chatFiles, live: running || starting || undefined },
-    currentChat: chatId,
+    ['chat:' + id]: { ...meta, messages: slim, log: chatLog, packs: [...chatPacks], rules: chatRules, files: chatFiles, live: running || starting || undefined },
+    currentChat: id,
   }).catch(() => {});
+  });
 }
 // Saved after every round of a run, so closing the panel loses at most one. The
 // write waits for idle time (the next request is already out), one at a time; a
@@ -4315,16 +4321,18 @@ function renameRow(row, c) {
 async function patchChat(id, patch) {
   if (id === chatId) Object.assign(chatMeta, patch);
   const key = 'chat:' + id;
-  const got = await chrome.storage.local.get(['chats', key]);
   const apply = (o) => {
     const n = { ...o, ...patch };
     for (const [k, v] of Object.entries(patch)) if (v === '' || v === false || v == null) delete n[k];
     return n;
   };
-  await chrome.storage.local.set({
-    chats: (got.chats || []).map((c) => (c.id === id ? apply(c) : c)),
-    ...(got[key] ? { [key]: apply(got[key]) } : {}),
-  }).catch(() => {});
+  await chatsLocked(async () => {
+    const got = await chrome.storage.local.get(['chats', key]);
+    await chrome.storage.local.set({
+      chats: (got.chats || []).map((c) => (c.id === id ? apply(c) : c)),
+      ...(got[key] ? { [key]: apply(got[key]) } : {}),
+    }).catch(() => {});
+  });
 }
 // "Deleted … Undo" for a few seconds after a chat is deleted.
 let undoT;
@@ -4361,20 +4369,24 @@ async function deleteChat(id) {
   // The run's own last save would otherwise write the deleted chat back.
   if (id === chatId) { await halt(); await savesDone(); }
   const key = 'chat:' + id;
-  const got = await chrome.storage.local.get(['chats', key, userFilesKey(id)]);
-  const chats = got.chats || [];
-  const meta = chats.find((c) => c.id === id);
   const draft = drafts[id];
-  await chrome.storage.local.set({ chats: chats.filter((c) => c.id !== id) });
-  await chrome.storage.local.remove(key);
+  const { got, meta } = await chatsLocked(async () => {
+    const got = await chrome.storage.local.get(['chats', key, userFilesKey(id)]);
+    const chats = got.chats || [];
+    await chrome.storage.local.set({ chats: chats.filter((c) => c.id !== id) });
+    await chrome.storage.local.remove(key);
+    return { got, meta: chats.find((c) => c.id === id) };
+  });
   const files = forgetChatExtras([id]);
   if (id === chatId) newChat({ ask: false });
   if (!meta || !got[key]) return null;
   return async () => {
     if (files.length) { contextFiles = [...contextFiles, ...files.filter((f) => !contextFiles.some((x) => x.id === f.id))]; saveContextFiles(); paintFiles(); }
-    const { chats: now = [] } = await chrome.storage.local.get('chats');
-    const list = [...now.filter((c) => c.id !== id), meta].sort((a, b) => (b.updated || 0) - (a.updated || 0));
-    await chrome.storage.local.set({ chats: list, [key]: got[key], ...(got[userFilesKey(id)] ? { [userFilesKey(id)]: got[userFilesKey(id)] } : {}) });
+    await chatsLocked(async () => {
+      const { chats: now = [] } = await chrome.storage.local.get('chats');
+      const list = [...now.filter((c) => c.id !== id), meta].sort((a, b) => (b.updated || 0) - (a.updated || 0));
+      await chrome.storage.local.set({ chats: list, [key]: got[key], ...(got[userFilesKey(id)] ? { [userFilesKey(id)]: got[userFilesKey(id)] } : {}) });
+    });
     if (draft) { drafts = setDraft(drafts, id, draft); putShared('drafts', drafts); }
   };
 }
@@ -5987,9 +5999,12 @@ clearBtn.onclick = async () => {
   }
   clearBtn.classList.remove('confirm'); clearBtn.textContent = 'Delete all';
   await halt();
-  const { chats = [] } = await chrome.storage.local.get('chats');
   // Chats only: the prompt history (↑ in the composer) is kept, as the button says.
-  await chrome.storage.local.remove(['chats', ...chats.map((c) => 'chat:' + c.id)]);
+  const chats = await chatsLocked(async () => {
+    const { chats = [] } = await chrome.storage.local.get('chats');
+    await chrome.storage.local.remove(['chats', ...chats.map((c) => 'chat:' + c.id)]);
+    return chats;
+  });
   // With their drafts and the files picked for them.
   forgetChatExtras(chats.map((c) => c.id));
   recall.i = -1;

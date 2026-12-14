@@ -49,3 +49,41 @@ export function mergeDrafts(theirs, mine, current) {
   if (mine && key in mine) next[key] = mine[key];
   return next;
 }
+
+// A read-then-write of a key every panel changes (the `chats` index): one panel
+// at a time, or two saving in the same moment each write a list missing the
+// other's row. Web Locks are shared by every page of the extension; without
+// them (an old browser) this still runs this panel's own calls one at a time.
+export function lockFor(locks = globalThis.navigator?.locks) {
+  let chain = Promise.resolve();
+  return (name, fn) => {
+    if (locks?.request) return locks.request(name, () => fn());
+    const run = chain.then(() => fn());
+    chain = run.catch(() => {});
+    return run;
+  };
+}
+
+// Which tabs this panel has the debugger on, held as Web Locks named after the
+// tab, so another panel can tell its own leftover attachment (the panel
+// reloaded: no lock held) from one a live panel is using (lock held).
+export function debuggerClaims(locks = globalThis.navigator?.locks) {
+  const mine = new Map();
+  const name = (tabId) => `tuff-debugger-${tabId}`;
+  return {
+    hold(tabId) {
+      if (mine.has(tabId) || !locks?.request) return;
+      let release;
+      const until = new Promise((r) => { release = r; });
+      mine.set(tabId, release);
+      locks.request(name(tabId), { ifAvailable: true }, (lock) => (lock ? until : null)).catch(() => {});
+    },
+    drop(tabId) { mine.get(tabId)?.(); mine.delete(tabId); },
+    // True when another panel holds this tab.
+    async othersHold(tabId) {
+      if (mine.has(tabId) || !locks?.query) return false;
+      const { held = [] } = await locks.query().catch(() => ({}));
+      return held.some((l) => l.name === name(tabId));
+    },
+  };
+}

@@ -24,6 +24,7 @@ setPdfExtractor(async (bytes, { signal }) => {
   return { text, title: info.title || undefined, pages: info.pages };
 });
 import { createFrames, refPrefix } from './frames.js';
+import { debuggerClaims } from './shared.js';
 import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
 import { confirmMode, labelAsks, enterAsks, pressesEnter, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote } from './safety.js';
 
@@ -540,7 +541,10 @@ const dbg = new Set();
 const dbgFocus = new Set();
 // XHR/fetch requests in flight per attached tab: requestId → { at, key }.
 const inflight = new Map();
-chrome.debugger?.onDetach.addListener((s) => { dbg.delete(s.tabId); dbgFocus.delete(s.tabId); inflight.delete(s.tabId); dialogs?.delete(s.tabId); });
+// Two panels (two windows) must not both drive one tab: each holds a claim on
+// the tabs it has the debugger on (A9).
+const claims = debuggerClaims();
+chrome.debugger?.onDetach.addListener((s) => { claims.drop(s.tabId); dbg.delete(s.tabId); dbgFocus.delete(s.tabId); inflight.delete(s.tabId); dialogs?.delete(s.tabId); });
 
 // Things the page did on its own (dialogs it showed), reported with the next tool result.
 const notes = [];
@@ -678,6 +682,7 @@ async function ensureBackgroundFocus(tabId) {
     .then(() => { dbgFocus.add(tabId); }, () => {});
 }
 const otherDebugger = () => new Error('Another debugger is attached to this tab (DevTools open on it, or another extension), so TuffAgent can\'t send trusted input here. Close DevTools for this tab or turn off the other extension, then try again. Nothing was done.');
+const otherPanel = () => new Error('TuffAgent\'s panel in another window is working on this tab, so this one can\'t send input to it too. Stop that run or use a different tab. Nothing was done.');
 async function attach(tabId) {
   if (!CAN_DEBUG) throw new Error('This needs the DevTools protocol, which only Chrome has. Try the plain click/type/key tools instead.');
   await chrome.debugger.attach({ tabId }, '1.3').catch(async (e) => {
@@ -688,10 +693,13 @@ async function attach(tabId) {
     const targets = chrome.debugger.getTargets ? await chrome.debugger.getTargets().catch(() => []) : [];
     const t = (targets || []).find((x) => x.tabId === tabId && x.attached);
     if (t && t.extensionId !== chrome.runtime?.id) throw otherDebugger();
+    // Ours, but held by a live panel in another window: taking it would cut that run off.
+    if (await claims.othersHold(tabId)) throw otherPanel();
     await chrome.debugger.detach({ tabId }).catch(() => {});
     await chrome.debugger.attach({ tabId }, '1.3').catch((e2) => { throw /already attached/i.test(e2.message) ? otherDebugger() : e2; });
   });
   dbg.add(tabId);
+  claims.hold(tabId);
   inflight.set(tabId, new Map());
   // Page events answer dialogs as they open; network events let actions wait for
   // the requests they started.
@@ -763,6 +771,7 @@ async function ready(tabId) {
 async function detach(tabId) {
   const hadFocus = dbgFocus.delete(tabId);
   dbg.delete(tabId);
+  claims.drop(tabId);
   inflight.delete(tabId);
   if (hadFocus) await chrome.debugger?.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
   await chrome.debugger?.detach({ tabId }).catch(() => {});

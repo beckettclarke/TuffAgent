@@ -2,7 +2,7 @@
 // back apart from another window's panel, and takes the other panel's in.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sharedWrites, mergeDrafts } from '../shared.js';
+import { sharedWrites, mergeDrafts, lockFor, debuggerClaims } from '../shared.js';
 
 test('shared: this panel’s own writes coming back are not taken for another panel’s', () => {
   const w = sharedWrites();
@@ -49,4 +49,49 @@ test('shared: another panel’s drafts come in, except the one this composer is 
   // A new chat has no id: its draft is under ''.
   assert.deepEqual(mergeDrafts({ '': 'theirs' }, { '': 'mine' }, null), { '': 'mine' });
   assert.deepEqual(mergeDrafts(undefined, { x: 'mine' }, 'y'), {});
+});
+
+// A stand-in for navigator.locks: exclusive, named, with ifAvailable and query.
+function fakeLocks() {
+  const queues = new Map(), held = new Set();
+  const request = (name, opts, fn) => {
+    if (typeof opts === 'function') { fn = opts; opts = {}; }
+    if (opts.ifAvailable && held.has(name)) return Promise.resolve(fn(null));
+    const prev = queues.get(name) || Promise.resolve();
+    const run = prev.then(async () => { held.add(name); try { return await fn({ name }); } finally { held.delete(name); } });
+    queues.set(name, run.catch(() => {}));
+    return run;
+  };
+  return { request, query: async () => ({ held: [...held].map((name) => ({ name })) }) };
+}
+
+for (const [label, locks] of [['Web Locks', fakeLocks()], ['no Web Locks', null]]) {
+  test(`shared: locked read-then-writes of the chats index keep every row (${label})`, async () => {
+    const withLock = lockFor(locks);
+    let store = [];
+    const tick = () => new Promise((r) => setTimeout(r, Math.random() * 3));
+    const save = (id) => withLock('tuff-chats', async () => { const now = store; await tick(); store = [{ id }, ...now.filter((c) => c.id !== id)]; });
+    await Promise.all(Array.from({ length: 20 }, (_, i) => save('c' + i)));
+    assert.equal(store.length, 20);
+  });
+}
+
+test('shared: lockFor keeps going after a call throws', async () => {
+  const withLock = lockFor(null);
+  await assert.rejects(withLock('k', async () => { throw new Error('x'); }));
+  assert.equal(await withLock('k', async () => 7), 7);
+});
+
+test('shared: a debugger claim held by another panel is seen; one\'s own and a dropped one are not', async () => {
+  const locks = fakeLocks();
+  const a = debuggerClaims(locks), b = debuggerClaims(locks);
+  a.hold(5);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(await b.othersHold(5), true);
+  assert.equal(await a.othersHold(5), false);
+  assert.equal(await b.othersHold(6), false);
+  a.drop(5);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(await b.othersHold(5), false);
+  assert.equal(await debuggerClaims(null).othersHold(5), false);
 });
