@@ -87,6 +87,7 @@ Paste these into the Chrome developer dashboard's Privacy tab. AMO reviewers rea
 | `downloads` | List recent downloads so the agent can confirm a file it was asked to download arrived (and didn't download twice). |
 | Host permission `<all_urls>` | The user can ask the agent to work on any site, so it needs to read and act on whichever page is open. It only touches pages while a task is running. |
 | Optional `clipboardRead`, `clipboardWrite` (Firefox) | Fallback for pasting formatted text into editors that ignore paste events. Requested once, at the user's first message. |
+| Optional `notifications` | Off by default. When the user turns on Settings › Misc › Notify when a run ends, a desktop notification says a run finished, failed or is waiting for an answer, only while the panel isn't in view. Requested when the switch is turned on. |
 
 **Remote code:** No. All extension code is in the package. (See the `run_js` note under review risks.)
 

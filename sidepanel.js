@@ -23,7 +23,7 @@ import { confirmMode, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from '.
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
 import { reasoningEffort, escalateReasoning, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, buildHistory, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
 import { wantedUrls } from './reader.js';
-import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, diagnostics } from './runlife.js';
+import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics } from './runlife.js';
 import { explainLog } from './explain.js';
 import { setUserFiles } from './tools.js';
 import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
@@ -59,6 +59,8 @@ const DEFAULTS = {
   confirm: 'risky', runJs: true, siteRules: [],
   // The one-time offer of the suggested site rules (B5) has been answered.
   ruleOffered: false,
+  // A desktop notification when a run ends while the panel isn't in view (C1).
+  notify: false,
   trusted: true, mode: 'full', maxSteps: 100, unlimited: false, instructions: '', loader: 'line', theme: 'system', recent: [], v: 4,
   // Spending and time caps (runlife.js): a run that reaches one pauses with Continue / Stop. 0 is off.
   ...CAP_DEFAULTS,
@@ -1101,6 +1103,7 @@ function diagnosticsText(error, status) {
 // isn't in the composer (the user may be typing a steer message).
 function attention(card, text, { focus = true } = {}) {
   badge('wait');
+  notifyRun('wait', text);
   announce(text);
   // The first button is always the safe one (Deny, Stop).
   if (focus && document.activeElement !== input) card.querySelector('.ap-acts button')?.focus();
@@ -1124,6 +1127,24 @@ function badge(kind) {
     if (b) a.setBadgeBackgroundColor?.({ color: b.color })?.catch?.(() => {});
   } catch {}
 }
+// The same moments as a desktop notification (C1), when the setting is on and
+// the browser gave the permission. Only while the panel isn't being looked at.
+let noteId = '';
+function notifyRun(kind, detail = '') {
+  const n = globalThis.chrome?.notifications;
+  if (!S.notify || !n?.create || document.hasFocus()) return;
+  const opts = runNotification(kind, { about: messages.length ? chatTitle(messages) : '', detail });
+  if (!opts) return;
+  if (noteId) n.clear(noteId)?.catch?.(() => {});
+  noteId = `tuff-run-${Date.now()}`;
+  try { n.create(noteId, opts)?.catch?.(() => {}); } catch {}
+}
+// Clicking it brings this panel's window forward.
+globalThis.chrome?.notifications?.onClicked?.addListener((id) => {
+  if (id !== noteId) return;
+  if (agent.windowId != null) chrome.windows.update(agent.windowId, { focused: true }).catch(() => {});
+  chrome.notifications.clear(id)?.catch?.(() => {});
+});
 addEventListener('focus', () => { if (badgeOn && badgeOn !== 'wait') badge(''); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && badgeOn && badgeOn !== 'wait') badge(''); });
 
@@ -2375,7 +2396,10 @@ async function run({ resume = false } = {}) {
     if (lastAssistant) lastAssistant._meta = meta;
     paintPlan();
     // Toolbar badge: "!" when it ended waiting on the user, "×" on an error, "✓" done.
-    badge(errored ? 'fail' : stopped ? '' : hitLimit || badgeOn === 'wait' ? 'wait' : 'done');
+    const ending = errored ? 'fail' : stopped ? '' : hitLimit || badgeOn === 'wait' ? 'wait' : 'done';
+    // Already notified for a card still waiting on the user: not again.
+    if (ending && !(ending === 'wait' && badgeOn === 'wait')) notifyRun(ending, ending === 'done' ? lastAssistant?.content : '');
+    badge(ending);
     runModel = '';
     await savesDone();
     await saveThread();
@@ -4606,6 +4630,7 @@ function openSettings() {
   $('#setDensity').value = S.density === 'verbose' ? 'verbose' : 'compact';
   $('#setMemSuggest').checked = !!S.memSuggest;
   $('#setShowChanges').checked = !!S.showChanges;
+  $('#setNotify').checked = !!S.notify;
   paintSync();
   $('#setTrusted').checked = S.trusted;
   $('#setCookies').value = cookieChoice();
@@ -4737,6 +4762,17 @@ $('#setTechnical').onchange = (e) => { S.technical = e.target.checked; save(); }
 $('#setDensity').onchange = (e) => { S.density = e.target.value; paintDensity(); save(); };
 $('#setMemSuggest').onchange = (e) => { S.memSuggest = e.target.checked; save(); };
 $('#setShowChanges').onchange = (e) => { S.showChanges = e.target.checked; save(); };
+// Notifications are an optional permission, asked for when the switch goes on
+// (a click is the user gesture the request needs). Refused: the switch goes back off.
+$('#setNotify').onchange = async (e) => {
+  const on = e.target.checked;
+  if (on) {
+    const ok = await chrome.permissions.request({ permissions: ['notifications'] }).catch(() => false);
+    if (!ok) { e.target.checked = false; toast('Notifications weren’t allowed'); return; }
+  }
+  S.notify = on;
+  save();
+};
 $('#setTrusted').onchange = (e) => { S.trusted = e.target.checked; if (!S.trusted) detachAll().catch(() => {}); save(); };
 $('#setCookies').onchange = (e) => { S.cookies = e.target.value; save(); };
 $('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); save(); };

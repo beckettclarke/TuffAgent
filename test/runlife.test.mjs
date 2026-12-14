@@ -2,7 +2,7 @@
 // model, what changed, progress on an early end, Resume, diagnostics.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, dayKey, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, diagnostics, redact } from '../runlife.js';
+import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, dayKey, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, redact } from '../runlife.js';
 import { apiError } from '../llm.js';
 
 test('caps: the defaults stop the $0.455 runaway and none of the normal runs', () => {
@@ -155,4 +155,16 @@ test('diagnostics: version, model, error and the last log entries; never keys or
   assert.ok(!d.includes('hunter2'), 'no typed text');
   assert.ok(!d.includes('my secret task'), 'no prompt');
   assert.equal(redact('Bearer abcdefghijklmnop1234'), '[key]');
+});
+
+test('runlife: a run notification says what happened, briefly, and nothing for an unknown kind', () => {
+  const done = runNotification('done', { about: 'Book a table', detail: 'Booked for 7pm at  Luigi’s.\n\nDetails below.' });
+  assert.equal(done.title, 'TuffAgent finished');
+  assert.equal(done.message, 'Booked for 7pm at Luigi’s. Details below.');
+  assert.equal(done.contextMessage, 'Book a table');
+  assert.equal(done.iconUrl, 'icons/128.png');
+  assert.equal(runNotification('wait', {}).message, 'A step is waiting for your answer.');
+  assert.equal(runNotification('fail', { about: 'Fill the form' }).message, 'Fill the form');
+  assert.ok(runNotification('done', { detail: 'x'.repeat(500) }).message.length <= 180);
+  assert.equal(runNotification('', {}), null);
 });

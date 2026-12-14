@@ -135,6 +135,17 @@ export const BADGE = {
   fail: { text: '×', color: '#dc2626' },
 };
 
+// ── Desktop notification (C1, optional) ──
+// The same three moments as the badge, for someone in another app. `about` is
+// the chat's title; `detail` the start of the answer, or what the card asks.
+const NOTE_TITLE = { wait: 'TuffAgent needs you', done: 'TuffAgent finished', fail: 'TuffAgent stopped with an error' };
+export function runNotification(kind, { about = '', detail = '' } = {}) {
+  if (!NOTE_TITLE[kind]) return null;
+  const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+  const message = clip(detail, 180) || clip(about, 180) || (kind === 'wait' ? 'A step is waiting for your answer.' : 'Open the panel to see the result.');
+  return { type: 'basic', iconUrl: 'icons/128.png', title: NOTE_TITLE[kind], message, ...(about && detail ? { contextMessage: clip(about, 80) } : {}) };
+}
+
 // ── Diagnostics for a bug report ──
 // No keys, and none of the user's own text: tool arguments and results are left
 // out, except the first line of a failure (what went wrong).
