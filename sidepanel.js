@@ -4689,7 +4689,9 @@ $('#exportAll').onclick = async () => {
 };
 
 // Settings
-function openSettings() {
+// Fills every field from S. Also run while the sheet is open, when settings change
+// underneath it (another window, sync), so it leaves the tab, search and scroll alone.
+function paintSettings() {
   $('#setFast').checked = S.fast;
   $('#setCapPrice').checked = S.capPrice;
   $('#setRouting').value = ['default', 'nitro', 'floor'].includes(S.routing) ? S.routing : 'default';
@@ -4724,6 +4726,9 @@ function openSettings() {
   paintStorage();
   paintProviderSummary();
   paintModel();
+}
+function openSettings() {
+  paintSettings();
   let cat = 'model';
   try { cat = sessionStorage.getItem('setCat') || cat; } catch {}
   if ($('#setQ')) $('#setQ').value = '';
@@ -5734,7 +5739,7 @@ function backupError(text) { const e = $('#backupErr'); e.textContent = text; e.
 function repaintAll() {
   paintTheme(); paintDensity(); paintLoader(); paintModel();
   setMode(S.mode, { silent: true });
-  if (document.querySelector('#settings.show')) openSettings();
+  if (document.querySelector('#settings.show')) paintSettings();
 }
 $('#backupExport').onclick = async () => {
   await draftsReady;
@@ -5824,7 +5829,7 @@ async function pullSettings({ first = false, paint = true } = {}) {
   if (changed.length) {
     S = next;
     writeSettings();
-    if (paint) { paintTheme(); paintDensity(); paintLoader(); if (document.querySelector('#settings.show')) openSettings(); }
+    if (paint) { paintTheme(); paintDensity(); paintLoader(); if (document.querySelector('#settings.show')) paintSettings(); }
   }
   return Object.keys(synced).length;
 }
@@ -5870,7 +5875,7 @@ chrome.storage.onChanged?.addListener((ch, area) => {
   if (theirs('settings') && nv('settings') && typeof nv('settings') === 'object') {
     S = { ...DEFAULTS, ...nv('settings'), mode: S.mode };
     paintTheme(); paintDensity(); paintLoader(); paintModel(); paintKeys();
-    if (document.querySelector('#settings.show')) openSettings();
+    if (document.querySelector('#settings.show')) paintSettings();
   }
   if (theirs('memory')) { memory = Array.isArray(nv('memory')) ? nv('memory') : []; paintMemory(); }
   if (theirs('contextFiles')) {
