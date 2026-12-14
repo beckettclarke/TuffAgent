@@ -14,7 +14,7 @@ import { PlanStore, PLAN_LIMITS } from './plan.js';
 import { searchUrl } from './prompt.js';
 import { readUrls, wantedUrls, READ, setPdfExtractor, pageBody } from './reader.js';
 import { youtubeVideoId, fetchYouTubeTranscript } from './youtube.js';
-import { pdfText } from './pdftext.js';
+import { pdfText, pdfScans } from './pdftext.js';
 import { readableKind } from './inputs.js';
 import { isPdfTab, pdfGetText, pdfView, resetPdfCache } from './pdftab.js';
 // get_text urls reads PDFs with the same extractor as PDF tabs, page-marked the same way.
@@ -252,10 +252,60 @@ export async function userFileText(name, signal) {
   catch (e) { if (e?.name === 'AbortError') throw e; throw new Error(`Couldn't read the PDF "${f.name}": ${e.message} Ask the user to paste its text instead.`); }
   const { pages, info, warnings } = got;
   const body = pages.map((t, i) => `[page ${i + 1} of ${info.pages}]\n${t.trim() || '(no text on this page)'}`).join('\n\n');
-  // A file in the panel can't be screenshotted: point the agent at the user instead.
+  // A file in the panel can't be screenshotted: its scanned pages come with this
+  // result as pictures instead (F3), as many as fit, and the rest are named.
   const notes = warnings.map((w) => w.replace(/[:.]?\s*take a screenshot to read (?:it|them)\.?/gi, '.').replace(/\.\.$/, '.'));
-  if (!info.textPages) notes.push('There is no text to read in this file: ask the user to paste its text, or attach the pages as images.');
-  return capped(body, notes);
+  const scans = info.imagePages?.length ? await scanPictures(bytes, info.imagePages, signal) : { images: [], note: '' };
+  if (scans.note) notes.push(scans.note);
+  if (!info.textPages && !scans.images.length) notes.push('There is no text to read in this file: ask the user to paste its text, or attach the pages as images.');
+  const text = capped(body, notes);
+  return scans.images.length ? { text, images: scans.images } : text;
+}
+
+// Pages of a scanned PDF as JPEG data URLs, at most SCAN_PAGES of them and
+// SCAN_EDGE pixels on the long side (a 300 dpi scan is ~3300 px: too many
+// tokens, and no easier to read). Without OffscreenCanvas (a test runner) a
+// JPEG goes as stored when it is small enough, and drawn samples are skipped.
+const SCAN_PAGES = 6, SCAN_EDGE = 1600, SCAN_RAW_MAX = 1_500_000;
+async function scanPictures(bytes, pages, signal) {
+  const want = pages.slice(0, SCAN_PAGES);
+  const got = await pdfScans(bytes, { pages: want, signal }).catch((e) => { if (e?.name === 'AbortError') throw e; return []; });
+  const images = [], failed = [];
+  for (const s of got) {
+    try {
+      const url = await scanUrl(s);
+      if (url) images.push({ url, text: `Page ${s.page}: scanned image (${s.width}×${s.height}). Read it from this picture.` });
+      else failed.push(s.page);
+    } catch { failed.push(s.page); }
+  }
+  const parts = [];
+  if (images.length) parts.push(`Page${images.length > 1 ? 's' : ''} ${images.map((i) => i.text.match(/\d+/)[0]).join(', ')} come with this result as pictures: read their text from them.`);
+  if (failed.length) parts.push(`Page${failed.length > 1 ? 's' : ''} ${failed.join(', ')} could not be turned into pictures.`);
+  if (pages.length > want.length) parts.push(`Scanned pages after page ${want.at(-1)} were not included (${pages.length - want.length} more): ask the user for them if they matter.`);
+  return { images, note: parts.join(' ') };
+}
+const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+async function scanUrl(s) {
+  if (s.error) return null;
+  const Canvas = globalThis.OffscreenCanvas;
+  if (!Canvas || typeof createImageBitmap !== 'function') return s.jpeg && s.jpeg.length <= SCAN_RAW_MAX ? `data:image/jpeg;base64,${b64(s.jpeg)}` : null;
+  let src;
+  if (s.jpeg) src = await createImageBitmap(new Blob([s.jpeg], { type: 'image/jpeg' }));
+  else {
+    const rgba = new Uint8ClampedArray(s.width * s.height * 4);
+    for (let i = 0, j = 0; i < rgba.length; i += 4, j += s.comps) {
+      rgba[i] = s.samples[j]; rgba[i + 1] = s.samples[j + (s.comps === 3 ? 1 : 0)]; rgba[i + 2] = s.samples[j + (s.comps === 3 ? 2 : 0)]; rgba[i + 3] = 255;
+    }
+    src = new ImageData(rgba, s.width, s.height);
+  }
+  const k = Math.min(1, SCAN_EDGE / Math.max(s.width, s.height));
+  const w = Math.max(1, Math.round(s.width * k)), h = Math.max(1, Math.round(s.height * k));
+  const c = new Canvas(w, h), g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  if (src instanceof ImageData) { const t = new Canvas(s.width, s.height); t.getContext('2d').putImageData(src, 0, 0); g.drawImage(t, 0, 0, w, h); }
+  else { g.drawImage(src, 0, 0, w, h); src.close?.(); }
+  const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.82 });
+  return `data:image/jpeg;base64,${b64(new Uint8Array(await blob.arrayBuffer()))}`;
 }
 
 // Files output_file made, by name (newest wins), for upload output_file.
@@ -4595,9 +4645,16 @@ async function run(name, a, hooks = {}) {
       // Still in full further up this run (the panel never trims these mid-run).
       if (agent.contextRead.has(f.id)) return { text: `"${f.name}" was already read in this run and is unchanged: its full text is in the earlier read_context result. Use that.`, label: `Already read ${f.name}` };
       // A picked file (PDF or text): its text is pulled out the first time it is read this run.
-      if (f.user && f.content == null) f.content = await userFileText(f.name, runSignal);
+      // A scanned PDF's pages come back as pictures too (they aren't kept with the file).
+      let scans = null;
+      if (f.user && f.content == null) {
+        const got = await userFileText(f.name, runSignal);
+        if (typeof got === 'string') f.content = got;
+        else { f.content = got.text; scans = got.images; }
+      }
       agent.contextRead.add(f.id);
-      return { text: readText(f), label: `Read ${f.name}`, context: f.name };
+      return { text: readText(f), label: `Read ${f.name}`, context: f.name,
+        ...(scans?.length ? { image: scans[0].url, imageText: scans[0].text, images: scans } : {}) };
     }
 
     case 'checklist': {

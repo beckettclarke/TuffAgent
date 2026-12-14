@@ -774,8 +774,10 @@ class Doc {
     return new Lexer(os.data, os.first + os.index[i + 1]).obj();
   }
 
-  // A stream's bytes, decrypted and decoded.
-  async data(s, cap = PDF_LIMITS.stream) {
+  // A stream's bytes, decrypted and decoded. image: an image stream instead,
+  // stopping at its image filter: { jpeg } for a JPEG (DCTDecode), else the
+  // decoded samples; other image codings (JPEG 2000, fax, JBIG2) throw UNSUPPORTED.
+  async data(s, cap = PDF_LIMITS.stream, { image = false } = {}) {
     aborted(this.signal);
     const dict = s.dict;
     let d = this.buf.subarray(s.start, s.end);
@@ -797,10 +799,11 @@ class Doc {
         case 'ASCIIHexDecode': case 'AHx': d = asciiHex(d); break;
         case 'RunLengthDecode': case 'RL': d = runLength(d); break;
         case 'Crypt': break;
-        default: throw new PdfError('UNSUPPORTED', `A stream uses the ${names[i]} filter, which holds an image, not text.`);
+        case 'DCTDecode': case 'DCT': if (image) return { jpeg: d }; // falls through
+        default: throw new PdfError('UNSUPPORTED', image ? `the page image uses ${names[i]}, which can't be decoded here` : `A stream uses the ${names[i]} filter, which holds an image, not text.`);
       }
     }
-    return d;
+    return image ? { samples: d } : d;
   }
 
   // Every "n g obj" in the file, later ones over earlier ones: what a reader
@@ -1430,7 +1433,12 @@ async function interpret(doc, data, resRef, ctm, st, depth) {
         const xo = res.xobj.has(name) ? await doc.get(res.xobj.get(name)) : null;
         if (!(xo instanceof Stream)) break;
         const kind = nameOf(await doc.get(xo.dict.get('Subtype')));
-        if (kind === 'Image') { st.images++; st.imageArea = Math.max(st.imageArea, Math.abs(gs.ctm[0] * gs.ctm[3] - gs.ctm[1] * gs.ctm[2])); break; }
+        if (kind === 'Image') {
+          st.images++;
+          const area = Math.abs(gs.ctm[0] * gs.ctm[3] - gs.ctm[1] * gs.ctm[2]);
+          if (area > st.imageArea) { st.imageArea = area; st.scan = xo; }
+          break;
+        }
         if (kind !== 'Form' || depth >= PDF_LIMITS.depth || st.active.has(xo)) break;
         let body;
         try { body = await doc.data(xo); } catch (e) { if (isAbort(e) || e.code === 'TOO_LARGE') throw e; break; }
@@ -1546,7 +1554,22 @@ async function readPage(doc, pg) {
   }
   // A picture over most of the page and next to no text: a scan with a stamp or a page number on it.
   const sparse = state === 'text' && solid < 250 && st.imageArea > 0.5 * (R - L) * (T - B);
-  return { text, state, sparse, glyphs: st.glyphs, missing: st.bad, images: st.images, cut: st.cut };
+  return { text, state, sparse, glyphs: st.glyphs, missing: st.bad, images: st.images, cut: st.cut, scan: st.scan || null };
+}
+
+// The largest picture on a page, as bytes a browser can show: a JPEG as it is
+// stored, or 8-bit grey/RGB samples to be drawn ({ samples, width, height, comps }).
+async function scanImage(doc, xo) {
+  const d = xo.dict;
+  const width = int(await doc.get(d.get('Width'))), height = int(await doc.get(d.get('Height')));
+  const out = await doc.data(xo, PDF_LIMITS.stream * 4, { image: true });
+  if (out.jpeg) return { jpeg: out.jpeg, width, height };
+  let cs = await doc.get(d.get('ColorSpace'));
+  if (Array.isArray(cs) && nameOf(cs[0]) === 'ICCBased') { const icc = await doc.get(cs[1]); cs = icc instanceof Stream && int(await doc.get(icc.dict.get('N'))) === 1 ? new Name('DeviceGray') : new Name('DeviceRGB'); }
+  const comps = { DeviceGray: 1, G: 1, DeviceRGB: 3, RGB: 3 }[nameOf(cs)];
+  const bpc = int(await doc.get(d.get('BitsPerComponent')), 8);
+  if (!comps || bpc !== 8 || out.samples.length < width * height * comps) throw new PdfError('UNSUPPORTED', 'the page image is in a colour format that can\'t be drawn here');
+  return { samples: out.samples, width, height, comps };
 }
 
 // ── Public API ──
@@ -1581,6 +1604,7 @@ export async function openPdf(bytes, { signal, maxBytes = PDF_LIMITS.bytes } = {
   return {
     pageCount: doc.pages.length, info,
     setSignal(s) { doc.signal = s; },
+    image(xo) { return scanImage(doc, xo); },
     async page(i) {
       const pg = doc.pages[i];
       if (!pg) throw new RangeError(`This PDF has ${doc.pages.length} pages; there is no page ${i + 1}.`);
@@ -1619,6 +1643,24 @@ export function pageWarnings(info, pages, firstPage = 1) {
   if (broken.length) w.push(`Page${broken.length > 1 ? 's' : ''} ${pageList(broken)} could not be read (damaged).`);
   if (pages.some((p) => p.cut && p.state !== 'damaged')) w.push('Part of a page was left out (a damaged or oversized content stream).');
   return w;
+}
+
+/**
+ * The scanned pictures of some pages (1-based numbers), for a reader that can
+ * see: [{ page, jpeg?, samples?, width, height, comps?, error? }].
+ */
+export async function pdfScans(bytes, { pages = [], signal, maxBytes } = {}) {
+  const pdf = await openPdf(bytes, { signal, maxBytes });
+  const out = [];
+  for (const n of pages) {
+    if (n < 1 || n > pdf.pageCount) continue;
+    try {
+      const p = await pdf.page(n - 1);
+      if (!p.scan) { out.push({ page: n, error: 'no picture on this page' }); continue; }
+      out.push({ page: n, ...(await pdf.image(p.scan)) });
+    } catch (e) { if (isAbort(e)) throw e; out.push({ page: n, error: String(e?.message || e) }); }
+  }
+  return out;
 }
 
 /**

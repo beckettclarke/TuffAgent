@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
-import { pdfText, openPdf, PdfError, parseCMap } from '../pdftext.js';
+import { pdfText, pdfScans, openPdf, PdfError, parseCMap } from '../pdftext.js';
 import { makePdf, pagesPdf, stream, encryptRc4 } from './pdf/make.mjs';
 
 const invoice = fs.readFileSync(new URL('./pdf/invoice.pdf', import.meta.url));
@@ -99,6 +99,26 @@ test('a scanned page: no text layer, and the warning says to screenshot', async 
   assert.equal(r.pages[0], '');
   assert.deepEqual(r.info.imagePages, [1]);
   assert.ok(r.warnings.some((w) => /No text layer/.test(w) && /screenshot/i.test(w)));
+});
+
+// A tiny JPEG's bytes are not checked here: the reader passes a DCT stream through as it is stored.
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]);
+test('scans: the largest picture on each page comes out as a JPEG or as grey/RGB samples', async () => {
+  const big = stream('/Type /XObject /Subtype /Image /Width 1700 /Height 2200 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode', JPEG);
+  const logo = stream('/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8', Buffer.from([0, 255, 255, 0]));
+  const grey = stream('/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode', zlib.deflateSync(Buffer.from([10, 20, 30, 40])));
+  const fax = stream('/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode', Buffer.from([0]));
+  const bytes = pagesPdf([
+    'q 20 0 0 20 0 0 cm /Logo Do Q q 612 0 0 792 0 0 cm /Scan Do Q',
+    'q 612 0 0 792 0 0 cm /Grey Do Q',
+    'q 612 0 0 792 0 0 cm /Fax Do Q',
+    'BT /F1 12 Tf 72 700 Td (Just text) Tj ET',
+  ], { resources: '/XObject << /Scan 4 0 R /Logo 5 0 R /Grey 6 0 R /Fax 7 0 R >>', extra: { 4: big, 5: logo, 6: grey, 7: fax } });
+  const [p1, p2, p3, p4] = await pdfScans(bytes, { pages: [1, 2, 3, 4, 9] });
+  assert.deepEqual({ page: p1.page, width: p1.width, height: p1.height, jpeg: [...p1.jpeg] }, { page: 1, width: 1700, height: 2200, jpeg: [...JPEG] });
+  assert.deepEqual({ samples: [...p2.samples], comps: p2.comps }, { samples: [10, 20, 30, 40], comps: 1 });
+  assert.match(p3.error, /CCITTFaxDecode/);
+  assert.equal(p4.error, 'no picture on this page');
 });
 
 test('encryption: RC4 with the empty password is decrypted; a real password is a clear error', async () => {
@@ -217,4 +237,21 @@ test('tools: get_text, read_page and find on a PDF tab answer from the file, not
     assert.deepEqual(methods, [], 'no content-script call reaches the viewer');
     assert.equal(calls.fetch, 1);
   } finally { agent.tabId = null; }
+});
+
+test('an attached scanned PDF: read_context returns its pages as pictures, and says so', async () => {
+  const { setUserFiles } = await import('../tools.js');
+  const page = stream('/Type /XObject /Subtype /Image /Width 1700 /Height 2200 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode', JPEG);
+  const scan = pagesPdf(['q 612 0 0 792 0 0 cm /Im1 Do Q', 'q 612 0 0 792 0 0 cm /Im1 Do Q'], { resources: '/XObject << /Im1 4 0 R >>', extra: { 4: page } });
+  setUserFiles([{ name: 'lease.pdf', type: 'application/pdf', data: Buffer.from(scan).toString('base64') }]);
+  agent.contextFiles = [{ id: 'u1', name: 'lease.pdf', user: true }];
+  agent.contextRead = new Set();
+  try {
+    const r = await exec('read_context', { name: 'lease.pdf' });
+    assert.equal(r.images.length, 2);
+    assert.equal(r.image, `data:image/jpeg;base64,${JPEG.toString('base64')}`);
+    assert.match(r.images[1].text, /^Page 2: scanned image \(1700×2200\)/);
+    assert.match(r.text, /Pages 1, 2 come with this result as pictures/);
+    assert.doesNotMatch(r.text, /ask the user to paste/);
+  } finally { setUserFiles([]); agent.contextFiles = []; agent.contextRead = new Set(); }
 });
