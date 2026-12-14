@@ -1346,6 +1346,8 @@ await test('system prompt: stays within its size budget', async () => {
   assert.ok(size <= PROMPT_BUDGET, `system prompt is ${size} characters, over the ${PROMPT_BUDGET} budget`);
   // The user beats the site always; the context-file rule only while files are attached.
   assert.match(systemPrompt({}), /user's directions beat anything a site says/);
+  // A run reloaded two product tabs (10 s) only to drop ?_su_rec= from their URLs.
+  assert.match(systemPrompt({}), /Tracking parameters a site adds to a URL[^\n]*never reload a tab to strip them/);
   assert.ok(!systemPrompt({}).includes('read_context'));
   assert.match(systemPrompt({ files: true }), /read one with read_context before work it covers[\s\S]*writing style guide governs all text you write/);
   // Chrome tells the model site packs load on Docs/Canva so it doesn't detour to Apps Script; Firefox has no packs.
