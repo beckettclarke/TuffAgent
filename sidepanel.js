@@ -64,7 +64,7 @@ const DEFAULTS = {
   notify: false,
   // Remote MCP servers (E5): [{ name, url, token, enabled }]. Per device, never backed up.
   mcp: [],
-  trusted: true, mode: 'full', maxSteps: 100, unlimited: false, instructions: '', loader: 'line', theme: 'system', recent: [], v: 4,
+  trusted: true, mode: 'full', maxSteps: 300, unlimited: true, instructions: '', loader: 'line', theme: 'system', recent: [], v: 4,
   // Spending and time caps (runlife.js): a run that reaches one pauses with Continue / Stop. 0 is off.
   ...CAP_DEFAULTS,
   // A model on the main provider the run switches to when its own can't go on ('' for none).
