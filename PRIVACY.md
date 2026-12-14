@@ -48,6 +48,8 @@ TuffAgent also asks OpenRouter for the list of available models and checks your 
 
 **Expert consult (off by default).** If you turn it on, the main model can ask a second, stronger model a question. That model's provider receives only what the main model attaches to the question: the question text, any extra context, and optionally cropped or full screenshots, the latest screenshot it already received, and page text. It is sent to the provider you chose for the expert, which can differ from the main model's. Page text is passed as data and the expert has no tools, so it cannot act on your browser.
 
+**Voice input (only when you press the microphone button).** Speech is turned into text by your browser's own speech recognition, which in Chrome sends the audio to Google's speech service. TuffAgent receives only the text, which goes into the message box for you to read before sending. Nothing is recorded or kept. Firefox has no speech recognition, so the button is not shown there.
+
 **Websites you ask it to use.** When the agent clicks, types or navigates on a site, that site sees those actions the same way it would see yours, signed in as you.
 
 ## Exports

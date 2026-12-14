@@ -1505,6 +1505,8 @@ let starting = false;
 // images: attached in the composer (D1). cut: the stored message an Edit or
 // Run again replaces; it and everything after it go first (D4).
 async function send(text, { images = [], cut = null, tabs = [], picked = null } = {}) {
+  // Sending ends listening: what was said so far is in the message.
+  stopVoice();
   text = text.trim();
   if (!text || running || starting) return;
   if (!isConnected(S.backend) || !S.model) {
@@ -3368,6 +3370,61 @@ async function paintMention() {
   mentionMenu.hidden = false;
   input.setAttribute('aria-expanded', 'true');
   markMention();
+}
+
+// ── Voice input (D13) ──
+// The browser's own speech recognition (Chrome's sends the audio to Google to
+// turn it into text). Where there is none (Firefox) the button stays hidden.
+// Final phrases go into the composer at the caret; the phrase still being heard
+// shows under it. The first time, a side panel can't ask for the microphone,
+// so mic.html opens in a tab to ask once.
+const Speech = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+const micBtn = $('#micBtn'), voiceLive = $('#voiceLive');
+let voice = null;
+function stopVoice() { try { voice?.stop(); } catch {} }
+function startVoice() {
+  const rec = new Speech();
+  rec.lang = navigator.language || 'en-US';
+  rec.interimResults = true;
+  rec.continuous = true;
+  rec.onresult = (e) => {
+    let heard = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i], said = r[0]?.transcript || '';
+      if (!r.isFinal) { heard += said; continue; }
+      const before = getInputValue().slice(0, getSelectionOffsets().start);
+      const text = said.trim();
+      if (!text) continue;
+      input.focus();
+      insertPlainText((before && !/\s$/.test(before) ? ' ' : '') + text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    voiceLive.textContent = heard;
+    voiceLive.hidden = !heard;
+  };
+  rec.onerror = (e) => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      chrome.tabs.create({ url: chrome.runtime.getURL('mic.html') }).catch(() => {});
+      toast('Allow the microphone in the tab that opened, then press the mic again', 4200);
+    } else if (e.error === 'network') toast('Voice input needs a connection: the browser’s speech service couldn’t be reached', 3600);
+    else if (e.error !== 'no-speech' && e.error !== 'aborted') toast(`Voice input stopped (${e.error})`, 2600);
+  };
+  rec.onend = () => {
+    if (voice === rec) voice = null;
+    micBtn.classList.remove('listening');
+    micBtn.setAttribute('aria-pressed', 'false');
+    voiceLive.hidden = true;
+    voiceLive.textContent = '';
+  };
+  voice = rec;
+  try { rec.start(); } catch { voice = null; return; }
+  micBtn.classList.add('listening');
+  micBtn.setAttribute('aria-pressed', 'true');
+  announce('Listening');
+}
+if (Speech && micBtn) {
+  micBtn.hidden = false;
+  micBtn.onclick = () => (voice ? stopVoice() : startVoice());
 }
 
 const pickElBtn = $('#pickElBtn');
