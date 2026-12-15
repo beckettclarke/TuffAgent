@@ -825,12 +825,13 @@ async function attach(tabId) {
 // Commands that undo a half-done action (a held button or key), still sent after a stop.
 const releases = new Set(['mouseReleased', 'keyUp', 'dragCancel', 'touchEnd', 'touchCancel']);
 export const CDP_TIMEOUT_MS = 10000;
-async function cdp(tabId, method, params = {}) {
-  if (!tracing) return cdpCall(tabId, method, params);
+// timeout: for a command that runs as long as the page takes (run_js's evaluation).
+async function cdp(tabId, method, params = {}, timeout = CDP_TIMEOUT_MS) {
+  if (!tracing) return cdpCall(tabId, method, params, timeout);
   const t0 = performance.now();
-  try { return await cdpCall(tabId, method, params); } finally { traced(`cdp ${params.type || method.split('.').pop()}`, t0); }
+  try { return await cdpCall(tabId, method, params, timeout); } finally { traced(`cdp ${params.type || method.split('.').pop()}`, t0); }
 }
-async function cdpCall(tabId, method, params = {}) {
+async function cdpCall(tabId, method, params = {}, timeout = CDP_TIMEOUT_MS) {
   if (halted() && !releases.has(params.type) && method !== 'Input.setInterceptDrags' && params.enabled !== false) throw stoppedError();
   cancelIdleDetach();
   await inputGate(tabId, method, params);
@@ -838,7 +839,7 @@ async function cdpCall(tabId, method, params = {}) {
   // Cleanup (a held button, drag interception) must still go out while a
   // dialog is open, or the page is left mid-drag; it is bounded instead.
   const cleanup = releases.has(params.type) || (method === 'Input.setInterceptDrags' && params.enabled === false);
-  const timeoutMs = cleanup && dialogs.has(tabId) ? 2000 : CDP_TIMEOUT_MS;
+  const timeoutMs = cleanup && dialogs.has(tabId) ? 2000 : timeout;
   const raw = () => within(chrome.debugger.sendCommand({ tabId }, method, params), timeoutMs);
   const send = () => (method === 'Page.handleJavaScriptDialog' || method === 'Page.enable' ? raw()
     : cleanup && dialogs.has(tabId) ? raw()
@@ -1334,12 +1335,16 @@ const SER = `(v) => {
   try { const s = JSON.stringify(v, (k, x) => (x instanceof Node ? '<' + x.nodeName.toLowerCase() + '>' : x), 1); return s === undefined ? String(v) : s; }
   catch { return String(v); }
 }`;
-async function jsCdp(tabId, code, id) {
-  const run = (body) => cdp(tabId, 'Runtime.evaluate', {
+// sent.started turns true once the code may be running in the page: from then
+// on a failure (a timeout, a dialog) must not be answered by running it again.
+async function jsCdp(tabId, code, id, sent = {}) {
+  // The evaluation lasts as long as the snippet does: run_js's own limit ends it, not CDP_TIMEOUT_MS.
+  const run = (body) => { sent.started = true; return cdp(tabId, 'Runtime.evaluate', {
     expression: `(async () => { const ser = ${SER}; const sc = (${jsScope})(${JSON.stringify(id)});
       try { return ser(await Promise.race([(async (${JS_NAMES}) => ${body})(...sc.vals), sc.stopped])); } finally { sc.done(); } })()`,
     awaitPromise: true, returnByValue: true, userGesture: true,
-  });
+  }, RUN_JS_TIMEOUT_MS + 5000); };
+  if (!dbg.has(tabId)) await attach(tabId);
   return withFocus(tabId, async () => {
     let out = await run(`(${code}\n)`);
     if (out.exceptionDetails && /SyntaxError/.test(out.exceptionDetails.exception?.description || '')) out = await run(`{${code}\n}`);
@@ -4507,7 +4512,10 @@ async function run(name, a, hooks = {}) {
         return await Promise.race([timedOut, (async () => {
         // Trusted mode already holds the debugger: evaluate there first (no CSP/Trusted Types).
         let r = null, cdpErr = null;
-        if (agent.trusted && !frameIds) r = await jsCdp(id, code, jsId).catch((e) => { cdpErr = e; return null; });
+        const sent = {};
+        // Injected instead only when the evaluation was never sent (attaching failed):
+        // once sent, the code may be running, and a second copy would run it twice.
+        if (agent.trusted && !frameIds) r = await jsCdp(id, code, jsId, sent).catch((e) => { if (sent.started) throw e; cdpErr = e; return null; });
         if (!r) {
           try {
             const inject = () => chrome.scripting.executeScript({
