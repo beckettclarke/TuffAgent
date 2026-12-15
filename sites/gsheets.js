@@ -509,7 +509,9 @@ export default {
   id: 'gsheets',
   title: 'Google Sheets',
   match: (url) => SHEET_RE.test(String(url || '')) || NEW_RE.test(String(url || '')),
-  finalCheck: { tool: 'gsheets_read', args: { format: 'summary' } },
+  // Read automatically before the run ends. sidepanel.js calls it by name with
+  // no arguments, so it must be a tool name whose default read is bounded.
+  finalCheck: 'gsheets_read',
   prompt: `Google Sheets tools are loaded (the grid is a canvas, so DOM snapshots cannot read or click cells):
 - Read data with gsheets_read (reads the whole sheet or a range via export, lists all tabs, and shows the active cell/formula). Never take screenshots or run_js to read cell values.
 - Write tables in ONE call with gsheets_write(rows:[["A","B"],["1","2"]], start:"A1") (pastes TSV cleanly and verifies against export). Use gsheets_write(cells:[{cell:"B2",value:"=SUM(B3:B10)"}]) for scattered cells or formulas, and clear_range to clear a range.
