@@ -2,16 +2,18 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
-## 1.36.1e (2026-12-14)
+## 1.36.1e (2026-12-15, commit 8e3361b)
+
+This letter was used a second time by mistake: the build from commit 8e3361b on has the 13px label; the 1.36.1e from 722c904 (entry below) does not. Both report v1.36.1e, so tell their run logs apart by date. Never reuse a letter (`test/builds.test.mjs` now fails on it).
+
+### Fixed
+- The edit bar's "Editing a message" label was about 9.5px (a `<small>` inside 11.5px text); it is now 13px.
+
+## 1.36.1e (2026-12-14, commit 722c904)
 
 ### Agent behaviour
 - `key` now fails when Home, End, Ctrl+Home/End or (on macOS) Meta+Arrow didn't move the caret in a field but the browser's own handling would have (`caretMark` / `caretCheck`: checked with `Selection.modify`, then the caret is put back). The error says where the caret still is and how to place it another way, and stops the rest of a batch. A Craft notes run did click title, Home, type "🧬 " in one batch: Craft took the Home key, the caret stayed mid-word, and the title became "G12 B🧬 iology", which took another round to fix. A Home that works, or one with nowhere to go, reports as before. One extra page call only on those keys.
 - Not benchmarked. Tested in Chrome for Testing with real DevTools key presses on a field that swallows Home and one that doesn't.
-
-## 1.36.1e (2026-12-15)
-
-### Fixed
-- The edit bar's "Editing a message" label was about 9.5px (a `<small>` inside 11.5px text); it is now 13px.
 
 ## 1.36.1d (2026-12-14)
 
