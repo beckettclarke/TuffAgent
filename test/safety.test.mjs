@@ -182,7 +182,7 @@ test('asking off: a Send click goes ahead; a password the user gave goes in; one
 test('risky: Enter that submits a "Place order" form asks; Enter in a sign-in form does not', async () => {
   const asked = [];
   let enter = { name: 'Place order', what: '[e2] textbox "Card" (Enter submits “Place order”)' };
-  fakePage({ answers: { enterRisk: () => enter } });
+  fakePage({ answers: { keyRisk: () => ({ enter }) } });
   await withAgent({ confirm: 'risky', approve: async (r) => { asked.push(r); return false; } }, async () => {
     const e = await exec('key', { keys: 'Enter' }).catch((x) => x);
     assert.match(e.message, /denied pressing Enter/);
@@ -190,6 +190,68 @@ test('risky: Enter that submits a "Place order" form asks; Enter in a sign-in fo
     await exec('key', { keys: 'Enter' }).catch(() => {});
     await exec('key', { keys: 'Tab' }).catch(() => {});
     assert.equal(asked.length, 1);
+  });
+});
+
+test('key chunks: Enter and Space go on their own, after the keys before them', () => {
+  assert.deepEqual(S.keyChunks('Tab Tab Enter'), [{ keys: 'Tab Tab', act: null }, { keys: 'Enter', act: 'enter', shift: false }]);
+  assert.deepEqual(S.keyChunks('Enter*2 Escape').map((c) => c.act), ['enter', 'enter', null]);
+  assert.deepEqual(S.keyChunks('Shift+Tab Space').map((c) => [c.keys, c.act]), [['Shift+Tab', null], ['Space', 'space']]);
+  assert.equal(S.keyChunks('Shift+Enter')[0].shift, true);
+  assert.ok(!S.keyChunks('Control+Space Tab ArrowDown').some((c) => c.act), 'Ctrl+Space is a shortcut, not a press');
+  assert.ok(!S.keyChunks('Hello').some((c) => c.act));
+});
+
+test('risky: Enter or Space on a focused Pay or Delete button asks, as a click on it would; Next does not', async () => {
+  const asked = [];
+  let control = { name: 'Pay now', what: '[e4] button "Pay now"' };
+  const calls = fakePage({ answers: { keyRisk: () => ({ control }) } });
+  await withAgent({ confirm: 'risky', approve: async (r) => { asked.push(r); return false; } }, async () => {
+    let e = await exec('key', { keys: 'Enter' }).catch((x) => x);
+    assert.match(e.message, /denied pressing Enter on \[e4\] button "Pay now", so no key was pressed/);
+    e = await exec('key', { ref: 'e4', keys: 'Space' }).catch((x) => x);
+    assert.match(e.message, /denied pressing Space on/);
+    assert.deepEqual(calls.filter(([m]) => m === 'keyRisk').at(-1)[1][0], { ref: 'e4', target: undefined, near: undefined, nth: undefined, key: 'space', shift: false });
+    assert.ok(!calls.some(([m]) => m === 'key'), 'nothing was pressed');
+    control = { name: 'Next', what: '[e5] button "Next"' };
+    await exec('key', { keys: 'Enter' }).catch(() => {});
+    assert.equal(asked.length, 2);
+    assert.deepEqual(asked[0], { action: 'Press Enter on [e4] button "Pay now"', site: 'shop.test' });
+  });
+});
+
+test('Tab Tab Enter: the Enter is judged where the Tabs left the focus, and not sent when denied', async () => {
+  const asked = [];
+  const calls = fakePage({ answers: { keyRisk: () => ({ control: { name: 'Delete account', what: '[e9] button "Delete account"' } }), key: (v) => (v[0].more ? '' : 'Pressed') } });
+  await withAgent({ confirm: 'risky', approve: async (r) => { asked.push(r); return false; } }, async () => {
+    const e = await exec('key', { keys: 'Tab Tab Enter' }).catch((x) => x);
+    assert.match(e.message, /denied pressing Enter on \[e9\] button "Delete account", so it was not pressed \(Tab Tab were already pressed\)/);
+    const keys = calls.filter(([m]) => m === 'key').map(([, v]) => v[0].keys);
+    assert.deepEqual(keys, ['Tab Tab'], 'only the Tabs went');
+    assert.equal(asked.length, 1);
+  });
+  // Approved: the Enter goes in its own call, after the check.
+  calls.length = 0;
+  await withAgent({ confirm: 'risky', approve: async () => true }, async () => {
+    await exec('key', { keys: 'Tab Tab Enter' });
+    assert.deepEqual(calls.filter(([m]) => m === 'key' || m === 'keyRisk').map(([m, v]) => m === 'key' ? v[0].keys : m), ['Tab Tab', 'keyRisk', 'Enter']);
+  });
+  // Asking off: one call with every key, nothing judged.
+  calls.length = 0;
+  await withAgent({ confirm: 'off' }, async () => {
+    await exec('key', { keys: 'Tab Tab Enter' });
+    assert.ok(!calls.some(([m]) => m === 'keyRisk'));
+    assert.deepEqual(calls.filter(([m]) => m === 'key').map(([, v]) => v[0].keys), ['Tab Tab Enter']);
+  });
+});
+
+test('all: Space or Enter in a text field (keyRisk finds nothing to judge) does not ask', async () => {
+  const asked = [];
+  fakePage({ answers: { keyRisk: () => ({}) } });
+  await withAgent({ confirm: 'all', approve: async (r) => { asked.push(r); return false; } }, async () => {
+    await exec('key', { keys: 'Space' });
+    await exec('key', { keys: 'a Space b Enter' });
+    assert.equal(asked.length, 0);
   });
 });
 

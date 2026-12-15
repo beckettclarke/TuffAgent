@@ -50,6 +50,28 @@ export function pressesEnter(keys) {
   });
 }
 
+// A key string cut so that each key able to set off a control (Enter, and Space
+// without Ctrl, Meta or Alt) goes on its own: the panel judges the element that
+// has the focus right before it, after whatever the keys before it (Tab, arrows)
+// moved the focus to. [{ keys, act: 'enter' | 'space' | null, shift }]
+export function keyChunks(keys) {
+  const out = [];
+  let run = [];
+  const flush = () => { if (run.length) out.push({ keys: run.join(' '), act: null }); run = []; };
+  for (const tok of String(keys ?? '').trim().split(/\s+/).filter(Boolean)) {
+    const rep = tok.length > 2 && tok.match(/^(.+?)\*(\d{1,3})$/);
+    const base = rep ? rep[1] : tok, n = rep ? Math.max(1, Math.min(+rep[2], 200)) : 1;
+    const parts = base.split('+'), last = parts.at(-1), mods = parts.slice(0, -1).map((p) => p.toLowerCase());
+    const act = /^(?:enter|return|numpadenter)$/i.test(last) ? 'enter'
+      : /^(?:space|spacebar)$/i.test(last) && !mods.some((p) => /^(?:ctrl|control|meta|cmd|command|win|alt|option)$/.test(p)) ? 'space' : null;
+    if (!act) { run.push(tok); continue; }
+    flush();
+    for (let i = 0; i < n; i++) out.push({ keys: base, act, shift: mods.includes('shift') });
+  }
+  flush();
+  return out;
+}
+
 // run_js, best effort: code that submits a form, sends a request that changes
 // something, or clicks a control named like a risky one. 'all' also asks for
 // any request or scripted click. Returns what it does, or ''.

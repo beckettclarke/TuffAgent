@@ -3465,14 +3465,22 @@
     const pt = t.x != null && t.y != null;
     let el = pt && !t.ref && !t.target && !t.selector ? null : resolve(t);
     if (pt && (!el || opaqueSurface(el))) el = hitDeep(+t.x, +t.y)?.el || null;
-    const ctl = el?.closest?.('button,[role=button],input[type=submit],input[type=button],[role=menuitem],[role=menuitemcheckbox],[role=option],a[href]') || el;
+    const ctl = controlOf(el);
     if (!ctl) return null;
     // A point on a canvas or drawing surface has no label to judge: 'all' asks once per site.
     if (t.mode === 'all' && pt && (tag(ctl) === 'canvas' || opaqueSurface(ctl))) return { what: describe(ctl), canvas: true };
+    return controlRisk(ctl, t.mode);
+  }
+  const controlOf = (el) => el?.closest?.('button,[role=button],input[type=submit],input[type=button],input[type=image],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],a[href]') || el;
+  // A control whose label says it pays, sends or deletes ('all': also submits,
+  // saves, confirms…): { what, name }, else null. A click, and Enter or Space on
+  // the control when it has focus, are judged alike.
+  function controlRisk(ctl, mode) {
+    if (!ctl || ctl.nodeType !== 1) return null;
     const role = roleOf(ctl) || tag(ctl);
-    if (!/^(button|menuitem|menuitemcheckbox|option|link|input|a)$/.test(role) && !(tag(ctl) === 'input' && /submit|button/.test(ctl.type))) return null;
+    if (!/^(button|menuitem|menuitemcheckbox|menuitemradio|option|link|input|a)$/.test(role) && !(tag(ctl) === 'input' && /submit|button|image/.test(ctl.type))) return null;
     const name = clean(nameOf(ctl, roleOf(ctl)) || ctl.value || ctl.innerText || '').slice(0, 80);
-    if (!name || !(ASK_RISKY.test(name) || (t.mode === 'all' && ASK_COMMITS.test(name)))) return null;
+    if (!name || !(ASK_RISKY.test(name) || (mode === 'all' && ASK_COMMITS.test(name)))) return null;
     return { what: describe(ctl), name };
   }
 
@@ -3482,10 +3490,13 @@
   function enterTarget(el) {
     if (!el || el.nodeType !== 1) return null;
     if (el.isContentEditable || tag(el) === 'textarea') return isComposer(el) ? { name: 'Send', what: `${describe(el)} (Enter sends)`, composer: true } : null;
-    if (tag(el) !== 'input' || /^(?:search|checkbox|radio|file|button|submit|reset|range|color|image|hidden)$/i.test(el.type || '')) return null;
+    if (tag(el) !== 'input' || /^(?:search|file|button|submit|reset|range|color|image|hidden)$/i.test(el.type || '')) return null;
     const form = el.form;
     if (!form || form.getAttribute('role') === 'search' || el.closest('[role=search]') || /^(?:q|query|search|s|keywords?)$/i.test(el.name || '')) return null;
-    const btn = form.querySelector('button[type=submit],button:not([type]),input[type=submit],input[type=image]');
+    // The button Enter would really press (implicitSubmit's rule): none when it is
+    // disabled, or when a form without one has more than one field.
+    const btn = defaultButton(form);
+    if (btn ? btn.matches(':disabled') : !submitsAlone(form)) return null;
     const name = btn ? clean(nameOf(btn, roleOf(btn)) || btn.value || btn.innerText || '').slice(0, 60) : '';
     return { name, what: `${describe(el)} (Enter submits${name ? ` “${name}”` : ' its form'})` };
   }
@@ -3493,6 +3504,27 @@
     let el = null;
     try { el = t.ref != null || t.target != null ? resolve(t) : deepActive(); } catch { return null; }
     return enterTarget(el);
+  }
+  // A key that can set off a control, about to go to the named element or the
+  // one that has focus now: Enter (key 'enter') or Space ('space'). In a text
+  // field Space types and Enter submits or sends ({ enter }, judged by
+  // enterAsks); on a button, link, menu item or option either one is a
+  // click ({ control }, judged as a click on it is). {}: nothing to judge.
+  const takesText = (el) => !!el && (el.isContentEditable || tag(el) === 'textarea'
+    || (tag(el) === 'input' && !NO_TEXT.test((el.type || 'text').toLowerCase()) && !/^(?:range|color)$/i.test(el.type || '')));
+  function keyRisk(t = {}) {
+    let el = null;
+    try { el = t.ref != null || t.target != null ? resolve(t) : deepActive(); } catch { return {}; }
+    if (!el || el.nodeType !== 1) return {};
+    if (t.key === 'enter' && (takesText(el) || (tag(el) === 'input' && /^(?:checkbox|radio)$/i.test(el.type)))) {
+      // Shift+Enter is a new line in an editor or text area, but still submits a one-line field's form.
+      if (t.shift && tag(el) !== 'input') return {};
+      const enter = enterTarget(el);
+      return enter ? { enter } : {};
+    }
+    if (takesText(el) || tag(el) === 'select') return {};
+    const control = controlRisk(controlOf(el), 'all');
+    return control ? { control } : {};
   }
   // Fields whose value is a secret: a card number or security code, a one-time
   // code, a password. Typing into one waits for the user's approval.
@@ -3510,6 +3542,35 @@
     let el;
     try { el = pickField(t).el; } catch { return null; }
     return { secret: secretKind(el), what: describe(el), enter: enterTarget(el) };
+  }
+
+  // type with submit:true, once the text is in. With asking on, Enter is not
+  // pressed once the focus has left the field (to a picker, the next box): what
+  // was approved was Enter in this field.
+  const NOT_PRESSED = ' — Enter was not pressed: ';
+  // '' when Enter may go now, else the note that says why it did not.
+  function enterBlock(el, mode) {
+    if (!mode || mode === 'off') return '';
+    const f = deepActive();
+    if (!f || f === el || within(el, f) || within(f, el) || f === f.ownerDocument.body) return '';
+    // The next box of the same form (a code split over boxes) submits the same form.
+    if (tag(f) === 'input' && takesText(f) && f.form === el.form) return '';
+    return `${NOT_PRESSED}the focus moved to ${describe(f)} while typing. Press Enter with key if it is still wanted`;
+  }
+  function submitBlock(t = {}) {
+    let el = null;
+    try { el = resolve(t); } catch {}
+    return el ? enterBlock(el, t.mode) : `${NOT_PRESSED}the field is gone from the page`;
+  }
+  // Untrusted Enter after typing: ' and pressed Enter' (plus what it did), or why not.
+  function submitTail(el, mode) {
+    const no = enterBlock(el, mode);
+    if (no) return no;
+    enterNote = '';
+    press(deepActive() || el, TuffKeys.parse('Enter')[0]);
+    const said = enterNote;
+    enterNote = '';
+    return ` and pressed Enter${said}`;
   }
 
   // Whether the caret really sits in this editor (some only take focus from a click).
@@ -3849,7 +3910,7 @@
       }
     }
     let tail = '';
-    if (t.submit) { enterNote = ''; press(deepActive() || el, TuffKeys.parse('Enter')[0]); tail = ` and pressed Enter${enterNote}`; enterNote = ''; }
+    if (t.submit) tail = submitTail(el, t.mode);
     const wait = suggest && !t.submit;
     return `Typed "${clip(text, 60)}" into ${desc}${tail}${note}` + await finish(wait ? SUGGEST_QUIET_MS : 60, wait ? SUGGEST_CAP_MS : t.submit ? 700 : 400);
   }
@@ -4053,20 +4114,23 @@
   // enterNote: what the result says when Enter submitted nothing.
   let enterNote = '';
   const BLOCKS_SUBMIT = /^(?:text|search|url|tel|email|password|date|month|week|time|datetime-local|number)$/;
-  function implicitSubmit(form) {
+  function defaultButton(form) {
     const root = form.getRootNode?.() || document;
     const isSubmit = (e) => (e.tagName === 'BUTTON' && e.type === 'submit') || (e.tagName === 'INPUT' && (e.type === 'submit' || e.type === 'image'));
     // form.elements leaves out image buttons.
     const buttons = [...form.elements, ...[...(root.querySelectorAll?.('input[type=image]') || [])].filter((e) => e.form === form)].filter(isSubmit)
       .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
-    const def = buttons[0];
+    return buttons[0] || null;
+  }
+  const submitsAlone = (form) => [...form.elements].filter((e) => e.tagName === 'INPUT' && BLOCKS_SUBMIT.test(e.type)).length <= 1;
+  function implicitSubmit(form) {
+    const def = defaultButton(form);
     if (def) {
       if (def.matches(':disabled')) { enterNote = ` — nothing was submitted: the form's ${describe(def)} is disabled`; return; }
       def.click();
       return;
     }
-    const blocking = [...form.elements].filter((e) => e.tagName === 'INPUT' && BLOCKS_SUBMIT.test(e.type));
-    if (blocking.length <= 1) form.requestSubmit();
+    if (submitsAlone(form)) form.requestSubmit();
     else enterNote = ' — nothing was submitted: the form has no submit button and more than one field';
   }
   // One synthetic key press (keydown/keypress/keyup plus the default action).
@@ -4145,8 +4209,12 @@
     }
   }
 
+  // more: the panel sends the rest of the keys in later calls (it judges an
+  // Enter or Space on its own first), so this part returns only its note; cont:
+  // a later part, already being watched.
   async function key(t = {}) {
-    if (t.ref || t.target) prepField({ ref: t.ref, target: t.target, near: t.near, nth: t.nth, clear: false, anyElement: true });
+    if (t.cont) {}
+    else if (t.ref || t.target) prepField({ ref: t.ref, target: t.target, near: t.near, nth: t.nth, clear: false, anyElement: true });
     else begin();
     enterNote = '';
     for (const k of TuffKeys.parse(t.keys)) {
@@ -4159,7 +4227,8 @@
     }
     const said = enterNote;
     enterNote = '';
-    return `Pressed ${String(t.keys).trim()}${said}` + await finish();
+    if (t.more) return said;
+    return `Pressed ${String(t.label ?? t.keys).trim()}${t.notes || ''}${said}` + await finish();
   }
 
   // Trusted key path: focus the ref (if any) and start watching for changes.
@@ -5879,7 +5948,7 @@
     snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, elementRect,
     fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, tableRead, tableWrite,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
-    setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, fieldRisk,
+    setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock,
     comboInfo, optionFind, comboValue, comboDone, comboMiss, lateChanges,
     dragDone: (desc, diff) => { const c = dragCheck(); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },
     text, waitFor, arrived, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext, changeReport, headingWait, entersStep, surfaceAppeared,

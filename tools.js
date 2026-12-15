@@ -28,7 +28,7 @@ import { debuggerClaims } from './shared.js';
 import { recallChats } from './chats.js';
 import { McpClient, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
 import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
-import { confirmMode, labelAsks, enterAsks, pressesEnter, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from './safety.js';
+import { confirmMode, labelAsks, enterAsks, keyChunks, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from './safety.js';
 
 export const agent = {
   tabId: null,
@@ -189,15 +189,34 @@ async function approveField(at, a) {
   }
 }
 
-// key: Enter that would send a message or submit a form.
-async function approveEnter(at, a) {
+// key: Enter or Space about to go to the named or focused element (keyRisk in
+// content.js): on a button, link, menu item or option it is judged as a click
+// there; in a field, Enter by what it would send or submit. before: the keys
+// of this call already sent.
+async function approveKey(at, part, t = {}, before = '') {
   const mode = askMode();
-  if (!mode || mode === 'off' || !pressesEnter(a.keys)) return;
-  const named = a.ref != null || a.target != null;
-  const e = await cs(at, 'enterRisk', named ? { ref: a.ref, target: a.target, near: a.near, nth: a.nth } : {}).catch(() => null);
-  if (e && typeof e === 'object' && enterAsks(e, mode)) {
-    await askUser(at, `Press Enter in ${e.what}`, `The user denied pressing Enter in ${e.what}, so no key was pressed.`);
+  if (!mode || mode === 'off' || !part.act) return;
+  let r = await cs(at, 'keyRisk', { ...t, key: part.act, shift: part.shift }).catch(() => null);
+  // Keys already went in: a page that no longer answers may be a new one, which the rest was not written for.
+  if (r == null && before) throw new Error(`The page did not answer before ${part.keys}, so ${part.keys} and the keys after it were not pressed (${before} were). Read the page, then press what is still needed.`);
+  if (!r || typeof r !== 'object') return;
+  const name = part.act === 'enter' ? 'Enter' : 'Space';
+  const sent = before ? ` (${before} were already pressed)` : '';
+  if (r.enter && enterAsks(r.enter, mode)) {
+    await askUser(at, `Press Enter in ${r.enter.what}`, `The user denied pressing Enter in ${r.enter.what}, so ${before ? 'it was not pressed' : 'no key was pressed'}${sent}.`);
+  } else if (r.control && labelAsks(r.control.name, mode)) {
+    await askUser(at, `Press ${name} on ${r.control.what}`, `The user denied pressing ${name} on ${r.control.what}, so ${before ? 'it was not pressed' : 'no key was pressed'}${sent}.`);
   }
+}
+
+// type with submit:true, trusted: Enter once the text is in, unless (asking
+// on) the focus has left the field since approveField judged it there.
+async function submitKey(id, at, f) {
+  const mode = askMode();
+  const no = mode && mode !== 'off' ? await cs(at, 'submitBlock', { ref: f.ref, mode }).catch(() => ' — Enter was not pressed: the page did not answer') : '';
+  if (no) return { tail: no };
+  await cdpKeys(id, 'Enter');
+  return { tail: ' and pressed Enter', pressed: true };
 }
 
 // ── Site rules (Settings › Agent) ──
@@ -1632,8 +1651,8 @@ async function typeRich(id, f, s, a, at = id) {
   const want = f.own ? words(s.slice(0, 18000)) : '';
   const shown = want ? words((await after(cs(at, 'editorText', Math.max(4000, s.length + 500)))) || '') : '';
   const warn = want && !shown.includes(want) ? `\nWarning: the editor does not show the typed text afterwards (it shows “${clip(shown, 80)}”). Read it before going on.` : '';
-  if (a.submit) await cdpKeys(id, 'Enter');
-  return `Typed "${clip(s, 60)}" into ${f.desc}${parts.length > 1 ? ` (${parts.length} lines, ${newline} between them)` : ''}${a.submit ? ' and pressed Enter' : ''}${warn}`;
+  const sub = a.submit ? await submitKey(id, at, f) : { tail: '' };
+  return `Typed "${clip(s, 60)}" into ${f.desc}${parts.length > 1 ? ` (${parts.length} lines, ${newline} between them)` : ''}${sub.tail}${warn}`;
 }
 
 // Run a function in a tab's top frame (or given frames) and return its result.
@@ -3926,7 +3945,7 @@ async function run(name, a, hooks = {}) {
       const at = a.ref != null || a.target != null ? await FR.place(id, a) : await FR.focused(id, a);
       // A password, card or code field, or Enter that submits: the user may need to approve first.
       await approveField(at, a);
-      let text, step = false;
+      let text, step = false, pressed = false;
       // Rich editors (Slate, Lexical, ProseMirror, Draft, Quill) only follow
       // trusted input, so in Chrome they get it even with trusted input off.
       // Firefox has no DevTools protocol and keeps the execCommand path.
@@ -3993,17 +4012,18 @@ async function run(name, a, hooks = {}) {
             // Spread over a row of boxes, partly taken as chips, or in but marked invalid.
             check += st?.note || '';
           }
-          if (a.submit) await cdpKeys(id, 'Enter');
-          text = `Typed "${clip(s, 60)}" into ${f.desc}${a.submit ? ' and pressed Enter' : ''}${check}`;
+          const sub = a.submit ? await submitKey(id, at, f) : { tail: '' };
+          pressed = !!sub.pressed;
+          text = `Typed "${clip(s, 60)}" into ${f.desc}${sub.tail}${check}`;
         }
         // Suggestion lists (search boxes, address and city pickers) take a moment to show.
         text += await settleAfter(at, t0, f.suggest ? 200 : 80, f.suggest ? 1500 : 700);
-        step = !!a.submit && !!f.step;
+        step = pressed && !!f.step;
       } else {
         await FR.watch(at);
-        text = (await cs(at, 'type', a)) ?? 'Typed (page navigated)';
+        text = (await cs(at, 'type', { ...a, mode: askMode() })) ?? 'Typed (page navigated)';
         if (untaken) text = text.replace(/^[^\n]*/, (l) => l + untaken);
-        step = !!a.submit && !!(await cs(at, 'entersStep').catch(() => false));
+        step = !!a.submit && /^[^\n]* and pressed Enter/.test(text) && !!(await cs(at, 'entersStep').catch(() => false));
       }
       // Enter in a form with a Submit button is that Submit: the next step's
       // heading is waited for the same way, instead of a read_page round.
@@ -4021,7 +4041,18 @@ async function run(name, a, hooks = {}) {
       // inside a cross-origin frame, that frame reports what they changed.
       const named = a.ref != null || a.target != null;
       const at = named ? await FR.place(id, a) : await FR.focused(id, a);
-      await approveEnter(at, a);
+      const all = String(a.keys ?? '').trim();
+      // With asking on, Enter and Space go on their own, each judged on the
+      // element that has the focus right before it: the keys before it (Tab,
+      // arrows) may have moved the focus onto a Pay or Delete button.
+      const mode = askMode();
+      const cut = mode && mode !== 'off' ? keyChunks(all) : [];
+      const parts = cut.some((p) => p.act) ? cut : [{ keys: all, act: null }];
+      const sent = [];
+      const gate = async (p, i) => i
+        ? approveKey(await FR.focused(id, a), p, {}, sent.join(' '))
+        : approveKey(at, p, named ? { ref: a.ref, target: a.target, near: a.near, nth: a.nth } : {});
+      await gate(parts[0], 0);
       let text, trusted = agent.trusted;
       if (trusted) {
         await ready(id);
@@ -4031,17 +4062,34 @@ async function run(name, a, hooks = {}) {
       }
       if (trusted) {
         await FR.watch(at);
-        const step = /^enter$/i.test(String(a.keys).trim()) && !!(await cs(at, 'entersStep', { focused: true }).catch(() => false));
+        const step = /^enter$/i.test(all) && !!(await cs(at, 'entersStep', { focused: true }).catch(() => false));
         // Home/End-style keys in a field: note the caret, to catch an editor that swallows them.
         const caret = CARET_KEYS.test(String(a.keys)) && !!(await cs(at, 'caretMark', { keys: String(a.keys) }).catch(() => false));
-        await cdpKeys(id, String(a.keys));
-        text = `Pressed ${String(a.keys).trim()}` + await settleAfter(at, t0);
+        for (const [i, p] of parts.entries()) {
+          if (i) await gate(p, i);
+          await cdpKeys(id, p.keys);
+          sent.push(p.keys);
+        }
+        text = `Pressed ${all}` + await settleAfter(at, t0);
         const stuck = caret && await cs(at, 'caretCheck').catch(() => null);
         if (stuck) throw new Error(stuck);
         if (step) text += await nextStep(at, t0, text);
       } else {
         await FR.watch(at);
-        text = (await cs(at, 'key', a)) ?? `Pressed ${a.keys}`;
+        if (parts.length === 1) text = (await cs(at, 'key', a)) ?? `Pressed ${a.keys}`;
+        else {
+          // One page call per part; the page reports once, after the last.
+          let notes = '';
+          for (const [i, p] of parts.entries()) {
+            if (i) await gate(p, i);
+            const where = i ? await FR.focused(id) : at;
+            const last = i === parts.length - 1;
+            const r = await cs(where, 'key', i ? { keys: p.keys, cont: where === at, more: !last, label: all, notes } : { ...a, keys: p.keys, more: !last });
+            sent.push(p.keys);
+            if (last) text = r ?? `Pressed ${all}${notes}`;
+            else notes += typeof r === 'string' ? r : '';
+          }
+        }
       }
       const state = { tabId: id };
       text = await afterAction(id, t0, text, state);

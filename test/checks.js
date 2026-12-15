@@ -435,6 +435,49 @@ window.runChecks = async () => {
       return ok || { pass: false, detail: JSON.stringify({ pw, card, otp, name, q }) };
     } finally { box.remove(); }
   });
+  await check('approval: Enter and Space on a focused control are judged as a click on it; typing in a field is not', () => {
+    const box = document.body.appendChild(document.createElement('div'));
+    box.innerHTML = `<button id="kPay">Pay now</button><a id="kDel" href="#del">Delete account</a><button id="kNext">Next</button>
+      <div role="menu"><div role="menuitem" tabindex="-1" id="kMi">Move to trash</div></div>
+      <form id="kF1" onsubmit="return false"><input id="kName"><input type="checkbox" id="kChk"><input type="date" id="kDate"><button disabled>Place order</button><button>Later</button></form>
+      <form id="kF2" onsubmit="return false"><input id="kTo"></form><button form="kF2" id="kOut">Send</button>
+      <form id="kF3" onsubmit="return false"><input id="kA"><input id="kB"></form>
+      <div id="kHost"></div>`;
+    const lone = document.body.appendChild(document.createElement('div'));
+    lone.innerHTML = '<textarea id="kTa" aria-label="Notes"></textarea>';
+    const host = $('#kHost').attachShadow({ mode: 'open' });
+    host.innerHTML = '<button id="kSh">Delete</button>';
+    try {
+      const at = (el, key, shift) => { el.focus(); return T.keyRisk({ key, shift }); };
+      const r = {
+        pay: at($('#kPay'), 'enter'), paySpace: at($('#kPay'), 'space'), del: at($('#kDel'), 'enter'), next: at($('#kNext'), 'enter'),
+        mi: at($('#kMi'), 'enter'), shadow: at(host.querySelector('#kSh'), 'space'),
+        nameSpace: at($('#kName'), 'space'), taEnter: at($('#kTa'), 'enter'),
+        // The form's default button is disabled: Enter submits nothing there.
+        disabled: at($('#kName'), 'enter'), chk: at($('#kChk'), 'enter'), date: at($('#kDate'), 'enter'),
+        tied: at($('#kTo'), 'enter'), twoFields: at($('#kA'), 'enter'),
+        named: T.keyRisk({ target: 'Pay now', key: 'enter' }),
+      };
+      const ok = r.pay.control?.name === 'Pay now' && r.paySpace.control?.name === 'Pay now' && r.del.control?.name === 'Delete account'
+        && r.next.control?.name === undefined && r.mi.control?.name === 'Move to trash' && r.shadow.control?.name === 'Delete'
+        && !r.nameSpace.control && !r.nameSpace.enter && !r.taEnter.enter && !r.taEnter.control
+        && !r.disabled.enter && !r.chk.enter && !r.date.enter
+        && r.tied.enter?.name === 'Send' && !r.twoFields.enter && r.named.control?.name === 'Pay now';
+      return ok || { pass: false, detail: JSON.stringify(r) };
+    } finally { box.remove(); lone.remove(); }
+  });
+  await check('approval: Enter after typing is not pressed when the focus left the field (asking on)', () => {
+    const box = document.body.appendChild(document.createElement('div'));
+    box.innerHTML = '<form onsubmit="return false"><input id="sbA"></form><button id="sbB">Pay</button>';
+    try {
+      $('#sbA').focus();
+      const stay = T.submitBlock({ selector: '#sbA', mode: 'risky' });
+      $('#sbB').focus();
+      const moved = T.submitBlock({ selector: '#sbA', mode: 'risky' }), off = T.submitBlock({ selector: '#sbA', mode: 'off' });
+      const ok = stay === '' && /focus moved to .*Pay/.test(moved) && off === '';
+      return ok || { pass: false, detail: JSON.stringify({ stay, moved, off }) };
+    } finally { box.remove(); }
+  });
   await check('canvas: one pointer sequence per burst point and one aggregate settle', async () => {
     // The approval checks above focus fields added at the end of the page, which scrolls the pad away.
     $('#pad').scrollIntoView({ block: 'center' });
