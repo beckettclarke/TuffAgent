@@ -2,6 +2,12 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.36.1d (2026-12-14)
+
+### Changed
+- The edit bar above the composer reads just "Editing a message", on one line; the longer explanation moved to its tooltip.
+- While editing, the Send button shows a pencil and reads "Apply edit", so it's clear it replaces the message rather than sending a new one.
+
 ## 1.36.1c (2026-12-14)
 
 ### Fixed
