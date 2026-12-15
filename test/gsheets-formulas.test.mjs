@@ -88,3 +88,19 @@ test('gsheets_read formulas:true lists the formulas of the range from the xlsx e
   assert.match(no.text, /\n\nFormulas unavailable \(the \.xlsx export returned HTTP 403\); the values above are what the cells show\.$/);
   assert.match(no.text, /5 \| {2}\| {2}\| 18 \| big/);
 });
+
+test('gsheets_read range can be a named range, read from the xlsx workbook', async () => {
+  const b64 = Buffer.from(WB).toString('base64');
+  const env = sheetsEnv({
+    tabs: [{ name: 'Data', gid: '0', active: true, x: 1, y: 1, visible: true }, { name: 'Q1 & Q2', gid: '7', active: false, x: 2, y: 1, visible: true }],
+    exportsByGid: { '0': 'Item\tPrice\nA\t2\nB\t3\nC\t4\n', '7': 'Half\n9\n' },
+  });
+  const realPage = env.api.page;
+  env.api.page = async (id, fn, args) => (fn.name === 'pageExportSheetBytes' ? { ok: true, status: 200, b64 } : realPage(id, fn, args));
+  const r = await gsheets.exec('gsheets_read', { range: 'prices' }, env.api);
+  assert.match(r.text, /Range: Prices = Data!\$B\$2:\$B\$4\n\nRow \| B\n2 \| 2\n3 \| 3\n4 \| 4/);
+  const local = await gsheets.exec('gsheets_read', { range: "'Q1 & Q2'!Local" }, env.api);
+  assert.match(local.text, /sheet "Q1 & Q2"[\s\S]*1 \| Half/);
+  await assert.rejects(gsheets.exec('gsheets_read', { range: 'Budget' }, env.api), /No named range "Budget"\. Named ranges: Prices, Local\./);
+  await assert.rejects(gsheets.exec('gsheets_write', { clear_range: 'Prices' }, env.api), /"Prices" looks like a named range\. Edits need its A1 range/);
+});

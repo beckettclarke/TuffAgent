@@ -95,13 +95,28 @@ export function boundRange(range, rows) {
   return b;
 }
 
+// A range given by name ("Budget", "Sheet1!Totals"), not A1 notation.
+export const nameLike = (raw) => {
+  const s = String(raw || '').trim().replace(/^.*!/, '');
+  return /^[A-Za-z_\\][\w.]*$/.test(s) && !/^[A-Za-z]{1,3}\d+$/.test(s);
+};
 // What a range that is not A1 notation means, for the error.
 export function rangeHelp(raw) {
-  const s = String(raw || '').trim().replace(/^.*!/, '');
-  if (/^[A-Za-z_\\][\w.]*$/.test(s) && !/^[A-Za-z]{1,3}\d+$/.test(s)) {
-    return `"${raw}" looks like a named range. Named ranges can't be read by name here: give its A1 range (Data › Named ranges shows it), e.g. "A1:E25".`;
+  if (nameLike(raw)) {
+    return `"${raw}" looks like a named range. Edits need its A1 range (gsheets_read range:"${raw}" shows it), e.g. "A1:E25".`;
   }
   return `Invalid range "${raw}". Use A1 notation: "B5", "A1:E25", whole columns "A:C", whole rows "2:5", "A2:C" (to the last row), optionally with a sheet: "Sheet2!A1:D10".`;
+}
+
+// A named range from the workbook's names (a sheet's own name first), as a parsed range.
+export function resolveName(raw, names, sheetName) {
+  const want = String(raw).trim().replace(/^.*!/, '').toLowerCase();
+  const scope = /!/.test(raw) ? String(raw).slice(0, String(raw).lastIndexOf('!')).replace(/^'+|'+$/g, '') : sheetName;
+  const hits = (names || []).filter((n) => n.name.toLowerCase() === want);
+  const hit = hits.find((n) => n.sheet && n.sheet.toLowerCase() === String(scope || '').toLowerCase()) || hits.find((n) => !n.sheet);
+  if (!hit) return null;
+  const p = parseA1Range(hit.ref);
+  return p ? { ...p, name: hit.name, ref: hit.ref } : { bad: hit.ref, name: hit.name };
 }
 
 export function sliceGrid(rows, range) {
@@ -442,8 +457,23 @@ async function run(name, a, api) {
   switch (name) {
     case 'gsheets_read': {
       const st = await waitSaved(api, id, 2000);
-      const parsedRange = a.range ? parseA1Range(a.range) : null;
-      if (a.range && !parsedRange) throw new Error(rangeHelp(a.range));
+      let parsedRange = a.range ? parseA1Range(a.range) : null;
+      if (a.range && !parsedRange) {
+        if (!nameLike(a.range)) throw new Error(rangeHelp(a.range));
+        // A named range: its A1 range is in the .xlsx export's workbook.
+        let wb;
+        try { wb = await readWorkbook(api, id, sid, null); } catch (e) {
+          throw new Error(`"${a.range}" looks like a named range, but the names could not be read (${e.message}). Give its A1 range instead, e.g. "A1:E25".`);
+        }
+        const active = (st?.tabs || []).find((t) => t.active)?.name;
+        const hit = resolveName(a.range, wb.names, a.sheet || active);
+        if (!hit) {
+          const list = (wb.names || []).map((n) => n.name).slice(0, 20).join(', ');
+          throw new Error(`No named range "${a.range}"${list ? `. Named ranges: ${list}` : ' (this spreadsheet has none)'}. Or give an A1 range, e.g. "A1:E25".`);
+        }
+        if (hit.bad) throw new Error(`Named range "${hit.name}" is ${hit.bad}, which is not a plain A1 range; give the A1 range to read.`);
+        parsedRange = hit;
+      }
       const targetSheetName = a.sheet || parsedRange?.sheet || null;
       let targetTab = (st?.tabs || []).find((t) => t.active) || null;
       if (targetSheetName) {
@@ -481,7 +511,7 @@ async function run(name, a, api) {
       }
       const body = sliced ? formatGrid(sliced.rows, { r1: sliced.r1, c1: sliced.c1, query: a.query, maxChars: cap })
         : `(no data in ${parsedRange.a1}: the used area is ${extent})`;
-      const rangeLine = !parsedRange ? '' : range?.asked ? `\nRange: ${range.asked} (${range.a1}, as far as the sheet has data)` : `\nRange: ${parsedRange.a1}`;
+      const rangeLine = !parsedRange ? '' : `\nRange: ${parsedRange.name ? `${parsedRange.name} = ${parsedRange.ref}` : range?.asked || parsedRange.a1}${range?.asked ? ` (${range.a1}, as far as the sheet has data)` : ''}`;
       let formulaText = '';
       if (a.formulas && sliced) {
         try {
