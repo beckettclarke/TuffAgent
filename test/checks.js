@@ -219,6 +219,34 @@ window.runChecks = async () => {
       return (/^Timed out waiting for \.wt-sentinel: 1 element matches it, but none is shown/.test(r) && /^Found .*already on the page/.test(s)) || { pass: false, detail: `${r}\n${s}` };
     } finally { d.remove(); }
   });
+  // ── Enter in a form, as the browser does it ──
+  const enterForm = async (html, keys = 'Enter') => {
+    const d = document.createElement('div');
+    d.innerHTML = html;
+    document.body.prepend(d);
+    const log = [];
+    for (const f of d.querySelectorAll('form')) f.addEventListener('submit', (e) => { e.preventDefault(); log.push('submit'); });
+    for (const b of d.querySelectorAll('button,input[type=submit],input[type=image]')) b.addEventListener('click', () => log.push('click ' + (b.id || b.type)));
+    d.querySelector('#ef').focus();
+    try { return { r: await T.key({ keys }), log }; } finally { d.remove(); }
+  };
+  await check('enter: a disabled submit button means Enter submits nothing, and the result says so', async () => {
+    const { r, log } = await enterForm('<form><input id="ef"><button id="go" disabled>Pay</button></form>');
+    return (!log.length && /^Pressed Enter — nothing was submitted: the form's .*button "Pay".* is disabled/.test(r)) || { pass: false, detail: `${log}: ${r}` };
+  });
+  await check('enter: the form\'s first submit button is clicked, its handlers run, then the form submits', async () => {
+    const { r, log } = await enterForm('<form id="ff"><input id="ef"><button type="button" id="other">Help</button><button id="first">Save</button><button id="second">Delete</button></form>');
+    return (log.join() === 'click first,submit' && !r.includes('nothing was submitted')) || { pass: false, detail: `${log}: ${r}` };
+  });
+  await check('enter: a submit button tied by form="…" outside the form is the default button', async () => {
+    const { log } = await enterForm('<form id="tied"><input id="ef"></form><button form="tied" id="outside">Send</button>');
+    return log.join() === 'click outside,submit' || { pass: false, detail: String(log) };
+  });
+  await check('enter: with no submit button, one field submits and two fields do not', async () => {
+    const one = await enterForm('<form><input id="ef"><input type="checkbox"></form>');
+    const two = await enterForm('<form><input id="ef"><input type="email"></form>');
+    return (one.log.join() === 'submit' && !two.log.length && two.r.includes('nothing was submitted')) || { pass: false, detail: `${one.log} / ${two.log}: ${two.r}` };
+  });
   await check('paste fallback refuses when nothing takes text', async () => {
     document.activeElement?.blur();
     try { T.keyPrep({ editable: true }); return { pass: false, detail: 'no error' }; }

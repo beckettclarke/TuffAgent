@@ -3849,7 +3849,7 @@
       }
     }
     let tail = '';
-    if (t.submit) { press(deepActive() || el, TuffKeys.parse('Enter')[0]); tail = ' and pressed Enter'; }
+    if (t.submit) { enterNote = ''; press(deepActive() || el, TuffKeys.parse('Enter')[0]); tail = ` and pressed Enter${enterNote}`; enterNote = ''; }
     const wait = suggest && !t.submit;
     return `Typed "${clip(text, 60)}" into ${desc}${tail}${note}` + await finish(wait ? SUGGEST_QUIET_MS : 60, wait ? SUGGEST_CAP_MS : t.submit ? 700 : 400);
   }
@@ -4045,6 +4045,30 @@
       .filter((e) => e.tabIndex >= 0 && !e.disabled && visible(e));
   }
 
+  // Enter in a form's field, by the browser's own rule (HTML "implicit
+  // submission"): the form's default button, its first submit button in tree
+  // order (one tied to it by form="…" too), is clicked, so its click handlers run;
+  // a disabled one means nothing happens. With no submit button the form is
+  // submitted only when it has a single field that blocks implicit submission.
+  // enterNote: what the result says when Enter submitted nothing.
+  let enterNote = '';
+  const BLOCKS_SUBMIT = /^(?:text|search|url|tel|email|password|date|month|week|time|datetime-local|number)$/;
+  function implicitSubmit(form) {
+    const root = form.getRootNode?.() || document;
+    const isSubmit = (e) => (e.tagName === 'BUTTON' && e.type === 'submit') || (e.tagName === 'INPUT' && (e.type === 'submit' || e.type === 'image'));
+    // form.elements leaves out image buttons.
+    const buttons = [...form.elements, ...[...(root.querySelectorAll?.('input[type=image]') || [])].filter((e) => e.form === form)].filter(isSubmit)
+      .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
+    const def = buttons[0];
+    if (def) {
+      if (def.matches(':disabled')) { enterNote = ` — nothing was submitted: the form's ${describe(def)} is disabled`; return; }
+      def.click();
+      return;
+    }
+    const blocking = [...form.elements].filter((e) => e.tagName === 'INPUT' && BLOCKS_SUBMIT.test(e.type));
+    if (blocking.length <= 1) form.requestSubmit();
+    else enterNote = ' — nothing was submitted: the form has no submit button and more than one field';
+  }
   // One synthetic key press (keydown/keypress/keyup plus the default action).
   function press(target, k) {
     const init = { key: k.key, code: k.code, keyCode: k.keyCode, which: k.keyCode, ctrlKey: k.ctrl, metaKey: k.meta, altKey: k.alt, shiftKey: k.shift,
@@ -4059,7 +4083,7 @@
       const editable = textual || target.isContentEditable;
       // In an editor the key is offered as beforeinput first, as a real one is.
       const ce = target.isContentEditable;
-      if (k.key === 'Enter' && target.tagName === 'INPUT' && target.form) target.form.requestSubmit();
+      if (k.key === 'Enter' && target.tagName === 'INPUT' && target.form) implicitSubmit(target.form);
       else if (k.key === 'Enter' && ce) { const how = k.shift ? 'insertLineBreak' : 'insertParagraph'; if (!offered(target, how)) doc.execCommand(how); }
       else if (k.key === 'Enter' && target.tagName === 'TEXTAREA') doc.execCommand('insertText', false, '\n');
       else if (k.key.length === 1 && editable) { if (!ce || !offered(target, 'insertText', k.key)) doc.execCommand('insertText', false, k.key); }
@@ -4124,6 +4148,7 @@
   async function key(t = {}) {
     if (t.ref || t.target) prepField({ ref: t.ref, target: t.target, near: t.near, nth: t.nth, clear: false, anyElement: true });
     else begin();
+    enterNote = '';
     for (const k of TuffKeys.parse(t.keys)) {
       if (k.text) {
         const target = deepActive() || document.body;
@@ -4132,7 +4157,9 @@
       }
       for (let i = 0; i < k.n; i++) press(deepActive() || document.body, k);
     }
-    return `Pressed ${String(t.keys).trim()}` + await finish();
+    const said = enterNote;
+    enterNote = '';
+    return `Pressed ${String(t.keys).trim()}${said}` + await finish();
   }
 
   // Trusted key path: focus the ref (if any) and start watching for changes.
