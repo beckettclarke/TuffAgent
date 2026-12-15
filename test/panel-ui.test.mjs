@@ -219,3 +219,22 @@ test('chats: recall finds earlier chats by most of the query, with the answer an
   assert.match(recallChats(chats, '')[0], /Summarize the news/);
   assert.deepEqual(recallChats(chats, 'quantum chromodynamics'), []);
 });
+
+test('replay: a run that failed on its first call keeps its error card after the user message', () => {
+  const err = { text: 'Invalid API key', status: 401 };
+  // Error on the typed message itself, and on the images sent with it.
+  for (const msgs of [
+    [{ role: 'user', content: 'hello', _display: 'hello', _error: err }],
+    [{ role: 'user', content: 'hello', _display: 'hello' }, { role: 'user', _img: true, _userImg: true, content: [], _error: err }],
+  ]) {
+    const slices = replaySlices(msgs);
+    assert.deepEqual(slices.map((s) => s.kind), ['user', 'turn']);
+    assert.deepEqual(slices[0].indices, msgs.map((_, i) => i), 'the images stay with the message');
+    assert.deepEqual(slices[1].indices, [msgs.length - 1]);
+  }
+  // Earlier ones too, and the chat goes on after them.
+  const msgs = [
+    { role: 'user', content: 'a', _error: err }, { role: 'user', content: 'b' }, { role: 'assistant', content: 'ok' },
+  ];
+  assert.deepEqual(replaySlices(msgs).map((s) => `${s.kind}:${s.indices}`), ['user:0', 'turn:0', 'user:1', 'turn:2']);
+});

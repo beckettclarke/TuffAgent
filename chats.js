@@ -116,12 +116,24 @@ export function replaySlices(messages = [], { maxPerSlice = REPLAY_DEFAULTS.maxP
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
     if (!m) continue;
-    if (isTyped(m)) {
-      cur = { kind: 'user', start: i, end: i + 1, indices: [i], steps: 0 };
-      slices.push(cur);
-    } else if (m._userImg && cur?.kind === 'user') {
-      cur.indices.push(i);
-      cur.end = i + 1;
+    // The user's message an image message belongs to (past an error card drawn after it).
+    const owner = cur?.kind === 'user' ? cur : cur?.of;
+    if (isTyped(m) || (m._userImg && owner)) {
+      let user = owner;
+      if (isTyped(m)) {
+        user = { kind: 'user', start: i, end: i + 1, indices: [i], steps: 0 };
+        slices.push(user);
+      } else {
+        user.indices.push(i);
+        user.end = i + 1;
+      }
+      cur = user;
+      // A run that failed on its first call leaves its error on the user's own
+      // message (or the images after it): the error card follows it.
+      if (m._error) {
+        cur = { kind: 'turn', start: i, end: i + 1, indices: [i], steps: 0, of: user };
+        slices.push(cur);
+      }
     } else if (m.role === 'assistant' || m._error) {
       const steps = Array.isArray(m.tool_calls) ? m.tool_calls.length : 0;
       if (!cur || cur.kind !== 'turn' || cur.indices.length >= maxPerSlice) {
