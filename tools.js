@@ -13,7 +13,7 @@ import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expect
 import { PlanStore, PLAN_LIMITS } from './plan.js';
 import { searchUrl } from './prompt.js';
 import { readUrls, wantedUrls, READ, setPdfExtractor, pageBody } from './reader.js';
-import { youtubeVideoId, fetchYouTubeTranscript } from './youtube.js';
+import { youtubeVideoId, fetchYouTubeTranscript, readTranscriptPanel } from './youtube.js';
 import { pdfText, pdfScans } from './pdftext.js';
 import { readableKind } from './inputs.js';
 import { isPdfTab, pdfGetText, pdfView, resetPdfCache } from './pdftab.js';
@@ -3404,8 +3404,15 @@ async function readYouTubeTab(id, tab, opts) {
     });
     playerData = res?.result || null;
   } catch {}
-  const yt = await fetchYouTubeTranscript(tab.url, { playerData, signal: runSignal, credentials: 'include' }).catch(() => null);
+  let yt = await fetchYouTubeTranscript(tab.url, { playerData, signal: runSignal, credentials: 'include' }).catch(() => null);
   if (!yt) return null;
+  // Listed captions whose address answered nothing: read the video's own
+  // transcript panel in the tab (opened, read and closed again; youtube.js).
+  if (!yt.hasCaptions && yt.captionsListed) {
+    const got = await within(chrome.scripting.executeScript({ target: { tabId: id }, world: 'MAIN', func: readTranscriptPanel, args: [8000] }), 12000).catch(() => null);
+    const segs = got?.[0]?.result?.segs;
+    if (Array.isArray(segs) && segs.length) yt = (await fetchYouTubeTranscript(tab.url, { playerData, cues: segs, signal: runSignal }).catch(() => null)) || yt;
+  }
   // No transcript: the page text is read as for any page, after a line that says why.
   if (!yt.hasCaptions) {
     const kind = yt.track ? `${yt.track.name || yt.track.languageCode || 'captions'}${yt.track.kind === 'asr' ? ', auto-generated' : ''}` : '';

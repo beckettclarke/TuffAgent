@@ -272,7 +272,47 @@ async function fetchTextBounded(url, { fetchFn, signal, credentials = 'omit', ti
   }
 }
 
-export async function fetchYouTubeTranscript(url, { html = null, playerData = null, fetchFn = (...x) => fetch(...x), signal, credentials = 'omit', lang = 'en' } = {}) {
+// ── The page's own transcript panel ──
+// YouTube's caption addresses now answer an empty 200 to anyone without the
+// player's proof-of-origin token, the page's own player included when it is
+// asked again (checked in Chrome for Testing, Dec 2026). What still works is
+// the panel a person opens with "Show transcript": runs in the tab (MAIN world,
+// stringified, so self-contained), opens it, reads its lines and closes it
+// again; a panel the user had open is read and left open.
+// → { segs: [{ start, text }], how } or { err }.
+export async function readTranscriptPanel(waitMs = 8000) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const SEG = 'transcript-segment-view-model, ytd-transcript-segment-renderer';
+  const secs = (t) => String(t || '').trim().split(':').reduce((n, x) => n * 60 + (+x || 0), 0);
+  const read = () => [...document.querySelectorAll(SEG)].map((el) => {
+    const ts = el.querySelector('.ytwTranscriptSegmentViewModelTimestamp, .segment-timestamp')?.textContent || '';
+    const txt = el.querySelector('.ytAttributedStringHost, .segment-text, yt-formatted-string')?.textContent || '';
+    return { start: secs(ts), text: txt.replace(/\s+/g, ' ').trim() };
+  }).filter((x) => x.text);
+  const panelOf = (el) => el?.closest('ytd-engagement-panel-section-list-renderer');
+  let segs = read();
+  if (segs.length) return { segs, how: 'open' };
+  const btn = document.querySelector('ytd-video-description-transcript-section-renderer button, button[aria-label="Show transcript"]');
+  if (!btn) return { err: 'no transcript button' };
+  btn.click();
+  const end = performance.now() + waitMs;
+  let last = -1;
+  // Read when the lines have stopped coming (a long transcript arrives in parts).
+  while (performance.now() < end) {
+    await sleep(200);
+    segs = read();
+    if (segs.length && segs.length === last) break;
+    last = segs.length;
+  }
+  const panel = panelOf(document.querySelector(SEG));
+  if (panel) {
+    const close = panel.querySelector('#visibility-button button, button[aria-label^="Close"]');
+    if (close) close.click(); else panel.setAttribute('visibility', 'ENGAGEMENT_PANEL_VISIBILITY_HIDDEN');
+  }
+  return segs.length ? { segs, how: 'panel' } : { err: 'the transcript panel showed no lines' };
+}
+
+export async function fetchYouTubeTranscript(url, { html = null, playerData = null, fetchFn = (...x) => fetch(...x), signal, credentials = 'omit', lang = 'en', cues: given = null } = {}) {
   const videoId = youtubeVideoId(url);
   if (!videoId) return null;
   let info = playerData ? extractPlayerInfo(playerData) : null;
@@ -284,8 +324,8 @@ export async function fetchYouTubeTranscript(url, { html = null, playerData = nu
   }
   if (!info) return null;
   const track = pickCaptionTrack(info.captionTracks, { lang });
-  let cues = [];
-  if (track?.baseUrl) {
+  let cues = given?.length ? given : [];
+  if (!cues.length && track?.baseUrl) {
     // Prefer json3 when possible; fall back to default XML timedtext.
     let jsonUrl = track.baseUrl;
     try {
