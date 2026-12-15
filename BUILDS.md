@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.36.1b (2026-12-14)
+
+### Agent behaviour
+- Markdown pastes (`gdocs_write`, `paste`, through `mdToHtml`) now make each line its own paragraph instead of soft-wrapping consecutive lines into one. A line ending in two spaces or a backslash still breaks inside the paragraph. A 1.36.1 wishlist run pasted two entries on consecutive lines as one paragraph and spent three rounds splitting them.
+- `gdocs_read` format html shows each link's real URL instead of Docs' `google.com/url?q=` redirect (`unwrapDocLinks`). The same run read `?variant%3D…` in the redirect as a broken link, opened it to test, and re-linked an entry by hand: about 45 s.
+- `gdocs_read` verify finds a link inside its span (`<span><a href>`, how Docs exports every link); it reported `link=none` for every link in the document. Claims written `key=value` (`font=Figtree`, `size=12`, `bold=false`, `link=…`) are now read as attributes; "font=Figtree" had been taken as a font named "font=Figtree".
+- Not benchmarked. The 1.36.1 run took 2:50; the Docs part after the paste (69 s → 141 s) is what these address.
+
 ## 1.36.1a (2026-12-14)
 
 ### Agent behaviour
