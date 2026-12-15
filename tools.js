@@ -1055,6 +1055,26 @@ async function netQuiet(tabId, since) {
   return true;
 }
 
+// wait idle: every XHR/fetch the tab has open, whenever it started, until none
+// is left or `cap` runs out; returns those still open. Not waited for, so a
+// page that is otherwise done does not burn the whole timeout: a stream (a
+// response that names itself one, or a body that stopped arriving: awaited()),
+// a request open for over LONG_OPEN_MS (a long poll, or a socket-like fetch,
+// that has outlived any ordinary request), and an endpoint already known to
+// answer slowly (slowUrls: a long poll that came back and was asked again).
+// Requests from before the debugger attached (Chrome) or before the tab was
+// first worked in (Firefox) are not known, so not waited for.
+const LONG_OPEN_MS = 10000;
+async function netIdle(tabId, cap) {
+  const end = performance.now() + cap;
+  const open = () => {
+    const t = performance.now(), skip = slowUrls.get(tabId);
+    return [...(inflight.get(tabId)?.values() || [])].filter((r) => t - r.at < LONG_OPEN_MS && !(skip?.get(r.key) > t) && awaited(r, t));
+  };
+  while (open().length && performance.now() < end) await sleep(40);
+  return open();
+}
+
 // wait stable:true. A reply being streamed (another site's chat answer, a log,
 // results that load in stages) is over when its text has stood still for
 // STABLE.quiet, the page shows no sign of still working, and no request started
@@ -4827,7 +4847,13 @@ async function run(name, a, hooks = {}) {
       if (a.idle) {
         const id = await resolveTab(a);
         const cap = Math.min(+a.timeout_ms || 5000, WAIT_MAX);
-        const w = await acrossDocs(id, cap, async (left) => { await netQuiet(id, t0, Math.min(left, 3000)); return cs(id, 'waitFor', { idle: true, timeout: left }); });
+        const end = performance.now() + cap;
+        const still = await netIdle(id, cap);
+        const w = await acrossDocs(id, Math.max(100, end - performance.now()), (left) => cs(id, 'waitFor', { idle: true, timeout: left }));
+        if (still.length) {
+          const names = [...new Set(still.map((r) => r.key.replace(/^\w+:\/\/[^/]+/, '') || r.key))];
+          return { text: `Timed out after ${cap / 1000}s: ${still.length === 1 ? 'a request is' : `${still.length} requests are`} still open (${clip(names.slice(0, 5).join(', '), 300)}${names.length > 5 ? ', …' : ''}).${w.note}`, label: 'Timed out: requests still open' };
+        }
         const s = w.value ?? `Timed out after ${cap / 1000}s: the page was still loading another document.`;
         return { text: s + w.note, label: w.value == null ? 'Timed out waiting for idle' : 'Page idle' };
       }
