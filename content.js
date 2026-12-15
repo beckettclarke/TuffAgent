@@ -1312,7 +1312,7 @@
     if (capped) out.push('… page too large; stopped listing. Use find, get_text with query, or scroll + viewport_only.');
     if (!out.length) out.push('(nothing found — page may still be loading, or content is in a canvas/cross-origin frame: try screenshot)');
 
-    const se = document.scrollingElement || document.documentElement;
+    const se = pageScroller();
     const focus = deepActive();
     const head = [
       `${document.title || '(untitled)'} — ${location.href}`,
@@ -4236,11 +4236,43 @@
     return (/(auto|scroll|overlay)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 4) ||
       (/(auto|scroll|overlay)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 4);
   };
-  function scrollerFrom(el) {
-    for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement || el.parentNode?.host) {
-      if (el.nodeType === 1 && scrollable(el)) return el;
+  // Scrolls along one axis: overflow lets it, and there is something to move.
+  const scrollsOn = (el, axis) => /(auto|scroll|overlay)/.test(axis === 'x' ? styleOf(el).overflowX : styleOf(el).overflowY) &&
+    (axis === 'x' ? el.scrollWidth > el.clientWidth + 4 : el.scrollHeight > el.clientHeight + 4);
+  // Room left to move that way (sign 1: down or right). Right-to-left boxes count scrollLeft from 0 down.
+  function roomFor(el, axis, sign) {
+    if (axis === 'y') return sign > 0 ? el.scrollTop < el.scrollHeight - el.clientHeight - 1 : el.scrollTop > 1;
+    const range = el.scrollWidth - el.clientWidth, rtl = styleOf(el).direction === 'rtl';
+    const [lo, hi] = rtl ? [-range, 0] : [0, range];
+    return sign > 0 ? el.scrollLeft < hi - 1 : el.scrollLeft > lo + 1;
+  }
+  // <body> is the page's scroller when <html> keeps its overflow to itself
+  // (html{overflow:hidden} body{overflow:auto}): the window never moves then.
+  const bodyScrolls = () => { const b = document.body, h = styleOf(document.documentElement);
+    return !!b && b !== document.scrollingElement && (h.overflowX !== 'visible' || h.overflowY !== 'visible') && scrollable(b); };
+  function pageScroller() {
+    const se = document.scrollingElement || document.documentElement;
+    return se.scrollHeight <= se.clientHeight + 4 && se.scrollWidth <= se.clientWidth + 4 && bodyScrolls() ? document.body : se;
+  }
+  // The area a wheel at el would move. With a direction, as a real wheel does:
+  // an area that only scrolls the other way (a carousel under a "down"), or that
+  // is already at its end that way, passes the scroll on to the one around it.
+  // named: el was asked for by ref, and its own area is used even at its end.
+  function scrollerFrom(el, dir, named) {
+    const axis = !dir ? null : dir === 'left' || dir === 'right' ? 'x' : 'y';
+    const sign = /^(down|bottom|right)$/.test(dir || '') ? 1 : -1;
+    let near = null;
+    for (; el && el !== document.documentElement; el = el.parentElement || el.parentNode?.host) {
+      if (el.nodeType !== 1) continue;
+      if (el === document.body && !bodyScrolls()) break;
+      if (!axis) { if (scrollable(el)) return el; continue; }
+      if (!scrollsOn(el, axis)) continue;
+      if (named || roomFor(el, axis, sign)) return el;
+      near ||= el;
     }
-    return document.scrollingElement || document.documentElement;
+    const page = pageScroller();
+    // Nowhere has room that way: the nearest area that scrolls this way says so for itself.
+    return !axis || !near || roomFor(page, axis, sign) ? page : near;
   }
 
   const tickFrame = () => new Promise((r) => (document.hidden ? setTimeout(r, 16) : requestAnimationFrame(() => r())));
@@ -4255,7 +4287,7 @@
   async function scrollFind(t, el) {
     const needle = clean(t.find).toLowerCase();
     if (!needle) throw new Error('scroll find needs non-empty text');
-    const pageSc = document.scrollingElement || document.documentElement;
+    const pageSc = pageScroller();
     const isPage = (sc) => sc === pageSc || sc === document.documentElement;
     const scrollersIn = (list, min) => list.filter((e) => e !== document.body && e !== document.documentElement && e.scrollHeight > e.clientHeight + min && scrollable(e) && visible(e))
       .sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
@@ -4413,9 +4445,10 @@
     const surface = opaqueAt(cx, cy);
     // Inside the given element, else the scrollable area under the requested centre
     // (an open dialog's list scrolls, not the page behind it).
-    const sc = el ? scrollerFrom(el) : scrollerFrom(hit);
-    const page = sc === document.scrollingElement || sc === document.documentElement;
-    const amt = +t.amount || Math.round((page ? innerHeight : sc.clientHeight) * 0.85);
+    const sc = el ? scrollerFrom(el, dir, true) : scrollerFrom(hit, dir);
+    const page = sc === pageScroller() || sc === document.scrollingElement || sc === document.documentElement;
+    const across = dir === 'left' || dir === 'right';
+    const amt = +t.amount || Math.round((across ? (page ? innerWidth : sc.clientWidth) : (page ? innerHeight : sc.clientHeight)) * 0.85);
     const opts = { behavior: 'instant' };
     const y0 = sc.scrollTop, x0 = sc.scrollLeft, loadingWas = loadingEl(true);
     if (dir === 'top') sc.scrollTo({ top: 0, ...opts });
@@ -4448,7 +4481,8 @@
     if (canvasScroll && !t.deferSurface) settleMs = await paintSettle(t.settle_ms);
     moved = sc.scrollTop !== y0 || sc.scrollLeft !== x0;
     const where = page ? 'the page' : describe(sc);
-    const head = `Scrolled ${where} ${dir}; position ${Math.round(sc.scrollTop)}/${max}${sc.scrollTop >= max - 2 ? ' (at bottom)' : ''}` +
+    const maxX = Math.max(0, sc.scrollWidth - sc.clientWidth), left = Math.abs(Math.round(sc.scrollLeft));
+    const head = `Scrolled ${where} ${dir}; position ${across ? `${left}/${maxX} across${!roomFor(sc, 'x', dir === 'right' ? 1 : -1) ? (dir === 'right' ? ' (at the right end)' : ' (at the left end)') : ''}` : `${Math.round(sc.scrollTop)}/${max}${sc.scrollTop >= max - 2 ? ' (at bottom)' : ''}`}` +
       (moved ? '' : wheel ? ` — DOM position did not move; sent a ${wheel} wheel to ${describe(surface)} (visual outcome is not proven)` :
         ' — it did not move (nothing more that way, or the wrong scroll area: pass ref of the list to scroll it)');
     // What is on screen now, so the model can read on without a read_page.

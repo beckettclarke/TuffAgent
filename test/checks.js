@@ -446,6 +446,57 @@ window.runChecks = async () => {
     scrollTo(0, 0);
     return has(r, 'On screen now', 'Footer fact');
   });
+  // ── Which area a directional scroll moves ──
+  // A box fixed across the viewport centre, so it is what a wheel there would hit.
+  const midBox = (css, inner) => {
+    const d = document.createElement('div');
+    d.style.cssText = `position:fixed;left:0;top:30vh;width:100vw;height:40vh;z-index:120;background:#fff;${css}`;
+    d.innerHTML = inner;
+    document.body.appendChild(d);
+    return d;
+  };
+  await check('scroll: down over a sideways carousel moves the page, not the carousel', async () => {
+    scrollTo(0, 0);
+    const row = midBox('overflow-x:auto;white-space:nowrap', '<span style="display:inline-block;width:150vw;height:30vh">A</span><span style="display:inline-block;width:150vw;height:30vh">B</span>');
+    try {
+      const r = await T.scroll({ direction: 'down' });
+      return (scrollY > 0 && row.scrollLeft === 0 && /^Scrolled the page down/.test(r) && !r.split('\n')[0].includes('did not move')) || { pass: false, detail: `scrollY ${scrollY}, row ${row.scrollLeft}: ${r.split('\n')[0]}` };
+    } finally { row.remove(); scrollTo(0, 0); }
+  });
+  await check('scroll: right over a sideways carousel moves the carousel', async () => {
+    const row = midBox('overflow-x:auto;white-space:nowrap', '<span style="display:inline-block;width:150vw;height:30vh">A</span><span style="display:inline-block;width:150vw;height:30vh">B</span>');
+    try {
+      const r = await T.scroll({ direction: 'right' });
+      return (row.scrollLeft > 0 && scrollY === 0 && r.split('\n')[0].includes('across')) || { pass: false, detail: `row ${row.scrollLeft}: ${r.split('\n')[0]}` };
+    } finally { row.remove(); scrollTo(0, 0); }
+  });
+  await check('scroll: a pane with room scrolls itself; at its end the page moves on, as a wheel does', async () => {
+    scrollTo(0, 0);
+    const pane = midBox('overflow-y:auto', '<div id="paneBody" style="height:200vh">pane rows</div>');
+    try {
+      const a = await T.scroll({ direction: 'down' });
+      if (!(pane.scrollTop > 0 && scrollY === 0)) return { pass: false, detail: `first: pane ${pane.scrollTop}, page ${scrollY}: ${a.split('\n')[0]}` };
+      pane.scrollTop = pane.scrollHeight;
+      const b = await T.scroll({ direction: 'down' });
+      if (!(scrollY > 0)) return { pass: false, detail: `at its end: page ${scrollY}: ${b.split('\n')[0]}` };
+      // Asked for by ref, the pane is the one scrolled, and its end is said plainly.
+      const y = scrollY;
+      const c = await T.scroll({ selector: '#paneBody', direction: 'down' });
+      return (scrollY === y && /did not move/.test(c.split('\n')[0]) && !/^Scrolled the page/.test(c)) || { pass: false, detail: `by selector: page ${y} → ${scrollY}: ${c.split('\n')[0]}` };
+    } finally { pane.remove(); scrollTo(0, 0); }
+  });
+  await check('scroll: a page whose body is the scroller scrolls, and the read says where it is', async () => {
+    const h = document.documentElement, b = document.body;
+    const was = [h.style.cssText, b.style.cssText];
+    h.style.cssText += ';overflow:hidden;height:100%';
+    b.style.cssText += ';overflow:auto;height:100%;margin:0';
+    try {
+      const r = await T.scroll({ direction: 'down' });
+      if (!(b.scrollTop > 0) || !/^Scrolled the page down/.test(r)) return { pass: false, detail: `body ${b.scrollTop}: ${r.split('\n')[0]}` };
+      const s = await T.snapshot({ mode: 'all', viewportOnly: true, maxChars: 2000 });
+      return s.split('\n')[1].includes(`scroll ${Math.round(b.scrollTop)}/`) || { pass: false, detail: s.split('\n')[1] };
+    } finally { b.scrollTop = 0; h.style.cssText = was[0]; b.style.cssText = was[1]; scrollTo(0, 0); }
+  });
   await check('find: matches text blocks', () => has(T.find({ query: 'answer is 42' }), 'text "Footer fact'));
   await check('target: chevrons stripped for exact match and prose ignored for partial match', async () => {
     const more = await T.point({ target: 'More' });
