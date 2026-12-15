@@ -2890,7 +2890,7 @@ function updateSend() {
   const steer = running && has;
   sendBtn.disabled = !running && !has;
   sendBtn.classList.toggle('steer', steer);
-  sendBtn.title = steer ? 'Add to the run (⏎)' : running ? 'Stop (Esc)' : 'Send (⏎)';
+  sendBtn.title = steer ? 'Add to the run (⏎)' : running ? 'Stop (Esc)' : sendBtn.getAttribute('aria-label') === 'Apply edit' ? 'Apply edit (⏎)' : 'Send (⏎)';
   input.placeholder = running ? 'Steer: type to redirect the agent' : 'Tell it what to do';
 }
 // ── Approve / Deny for an irreversible action (Settings › Agent) ──
@@ -5509,6 +5509,7 @@ function startEdit(msg) {
   pendingImages = imgs.map((i) => ({ ...i, w: 0, h: 0 }));
   paintThumbs();
   $('#editing').hidden = false;
+  editSendIcon(true);
   thread.querySelectorAll('.msg-user.is-editing').forEach((b) => b.classList.remove('is-editing'));
   [...thread.querySelectorAll('.msg-user')].find((b) => b._msg === msg)?.classList.add('is-editing');
   autosize(); updateSend(); draftChanged();
@@ -5519,7 +5520,14 @@ function endEdit() {
   editing = null;
   const bar = $('#editing');
   if (bar) bar.hidden = true;
+  editSendIcon(false);
   thread?.querySelectorAll('.msg-user.is-editing').forEach((b) => b.classList.remove('is-editing'));
+}
+// While editing, Send shows a pencil: it applies the edit rather than sending a new message.
+function editSendIcon(on) {
+  sendBtn.querySelector('.arrow use')?.setAttribute('href', on ? '#i-pen' : '#i-arrow-up');
+  sendBtn.setAttribute('aria-label', on ? 'Apply edit' : 'Send');
+  sendBtn.title = on ? 'Apply edit (⏎)' : 'Send (⏎)';
 }
 $('#editCancel').onclick = () => { endEdit(); input.value = ''; pendingImages = []; paintThumbs(); autosize(); updateSend(); draftChanged(); input.focus(); };
 function runAgain(msg) {
