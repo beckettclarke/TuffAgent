@@ -4,7 +4,8 @@ Rules that must hold across `sidepanel.js`, `tools.js`, `guard.js`, `plan.js`, `
 
 1. **Hard loop guard and Docs failure circuit (`guard.js`).**
    - Every top-level `exec()` call is fingerprinted with `canonicalJson` (sorted keys).
-   - Identical *mutating* calls are refused on the 4th occurrence (`LOOP_DETECTED`); identical *observation* calls allow up to 30; identical unmodified *navigation* keys allow up to 10. A different successful mutation resets the mutation repeat series.
+   - An identical *mutating* call counts as a repeat only when it had no new effect: its result shows no change (`changedSomething`; a scroll that moved counts as a change), or repeats a result an identical call already gave (a toggle switched on and off). The 4th repeat is refused (`LOOP_DETECTED`), so scrolling a feed or clicking "Next page" goes on while each call shows something new. Identical calls that keep changing the page stop at 30 (`maxChangingRepeats`). Docs edits (`gdocs_*`) and calls whose result text is unknown count every time, as before. `exec()` passes the result text to `endCall`.
+   - Identical *observation* calls allow up to 30; identical unmodified *navigation* keys allow up to 10. A different successful mutation resets the mutation repeat series.
    - Three consecutive failed Google Docs edit calls trip `DOCS_FAILURE_CIRCUIT` until reset by `gdocs_read` or a new run.
    - No per-turn total call cap is imposed; legitimate long tasks are not truncated by a hard call budget.
 

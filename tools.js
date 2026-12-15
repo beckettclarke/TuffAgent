@@ -3140,7 +3140,7 @@ export async function exec(name, a = {}, hooks = {}) {
     // An explicit view:"none"/"compact" asked for no image.
     if (AUTO_SHOT_TOOLS.has(name) && a.view !== 'none' && a.view !== 'compact') await surfaceShot(r);
     r = clean(r);
-    if (guarded) callGuard.endCall(name, a, true);
+    if (guarded) callGuard.endCall(name, a, true, typeof r?.text === 'string' ? r.text : null);
     if (tr) r.metrics = { ...(r.metrics || {}), trace: traceText(tr, performance.now() - since) };
   } catch (e) {
     if (guarded) callGuard.endCall(name, a, e?.code === 'DIALOG_OPEN');
