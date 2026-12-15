@@ -58,6 +58,66 @@ export function frameProbe() {
   return [i, innerWidth, innerHeight];
 }
 
+// Runs in every frame (not the runtime): which of its child windows holds the
+// keyboard focus (-1: none), after the frame's own child number.
+export function focusProbe() {
+  let me = -1, kid = -1;
+  try {
+    const p = window.parent;
+    if (p && p !== window) for (let k = 0, n = Math.min(p.length, 500); k < n; k++) if (p[k] === window) { me = k; break; }
+  } catch {}
+  try {
+    let a = document.activeElement;
+    for (let d = 0; a?.shadowRoot?.activeElement && d < 20; d++) a = a.shadowRoot.activeElement;
+    if (a && /^I?FRAME$/.test(a.tagName)) for (let k = 0, n = Math.min(window.length, 500); k < n; k++) if (window[k] === a.contentWindow) { kid = k; break; }
+  } catch {}
+  return [me, kid];
+}
+// Runs in one frame: the child frame at a point of its viewport, as
+// [child number, the point inside that frame], or null when no frame is there.
+export function pointProbe(x, y) {
+  let el = document.elementFromPoint(x, y);
+  for (let d = 0; el?.shadowRoot && d < 20; d++) { const n = el.shadowRoot.elementFromPoint(x, y); if (!n || n === el) break; el = n; }
+  if (!el || !/^I?FRAME$/.test(el.tagName)) return null;
+  let i = -1;
+  for (let k = 0, n = Math.min(window.length, 500); k < n; k++) if (window[k] === el.contentWindow) { i = k; break; }
+  const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+  const sx = el.offsetWidth ? r.width / el.offsetWidth : 1, sy = el.offsetHeight ? r.height / el.offsetHeight : 1;
+  const ox = r.left + (el.clientLeft + (parseFloat(st.paddingLeft) || 0)) * sx, oy = r.top + (el.clientTop + (parseFloat(st.paddingTop) || 0)) * sy;
+  return [i, (x - ox) / sx, (y - oy) / sy];
+}
+// Runs in the top document: where its child frames with these child numbers sit.
+export function frameRects(want) {
+  const out = [];
+  const walk = (root) => {
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) walk(el.shadowRoot);
+      if (!/^I?FRAME$/.test(el.tagName)) continue;
+      let i = -1;
+      for (let k = 0, n = Math.min(window.length, 500); k < n; k++) if (window[k] === el.contentWindow) { i = k; break; }
+      if (!want.includes(i)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) out.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+    }
+  };
+  walk(document);
+  return out;
+}
+
+// The stricter of two site rules: Blocked over Read-only over none.
+const stricter = (a, b) => (a?.rule === 'blocked' ? a : b?.rule === 'blocked' ? b : a || b || null);
+// The user's site rule for frame frameId of a frame tree (webNavigation), from
+// its own address and those of the frames around it (not the tab's: the tab's
+// own rule is applied before any of this). rule(url) → { host, rule } or null.
+export function chainRule(tree = [], frameId, rule) {
+  const by = new Map((tree || []).map((f) => [f.frameId, f]));
+  let r = null;
+  for (let f = by.get(frameId), d = 0; f && f.frameId !== 0 && d < 50; f = by.get(f.parentFrameId), d++) r = stricter(r, rule?.(f.url));
+  return r;
+}
+// A blocked frame keeps one line in a snapshot, with the reason and nothing of it.
+export const withheldLine = (indent, ref, r, off = '') => `${indent}[${ref}] frame (cross-origin ${r.host}: withheld, the user's Blocked sites list covers ${r.host}; not read)${off}`;
+
 // Which frame id each listed <iframe> is. list: content.js frames() of the
 // document with frame id parentId. tree: webNavigation.getAllFrames. probe:
 // frameProbe's result per frame. Returns Map(element ref → frame id).
@@ -93,12 +153,12 @@ export function matchFrames(list = [], tree = [], probe = [], parentId = 0) {
 
 // A frame's snapshot as it is written into its parent's, under the line that
 // stood for it. The frame's own header becomes one line naming the frame.
-export function frameBlock(indent, ownerRef, frame, snapshot, off = '') {
+export function frameBlock(indent, ownerRef, frame, snapshot, off = '', note = '') {
   const { header, body } = splitSnapshot(snapshot);
   const scroll = /scroll (\d+)\/(\d+)/.exec(header[1] || '');
   const pad = `${indent}  `;
   const head = `${indent}[${ownerRef}] frame ${frame.prefix} (cross-origin): ${clip(header[0] || `${frame.title || '(untitled)'} — ${frame.url || ''}`, 160)}` +
-    `${scroll && +scroll[2] > 0 ? `; scroll ${scroll[1]}/${scroll[2]}` : ''}; its refs start with ${frame.prefix}${off}`;
+    `${scroll && +scroll[2] > 0 ? `; scroll ${scroll[1]}/${scroll[2]}` : ''}; its refs start with ${frame.prefix}${note}${off}`;
   // "focused: …" and an open dialog in the frame are worth keeping; its viewport line is not.
   const extra = header.slice(2).filter(Boolean).map((l) => pad + l);
   return [head, ...extra, ...body.map((l) => (l ? pad + l : l))].join('\n');
@@ -110,19 +170,25 @@ const frameBody = (snapshot) => splitSnapshot(snapshot).body.join('\n');
 // The registry and routing. cs is tools.js's page call, which takes a frame
 // handle in place of a tab id; sleep is its abortable sleep; move(tabId, x, y)
 // sends a trusted mouse move to the tab; onFrame() is told when a frame is named.
-export function createFrames({ cs, sleep, move, onFrame }) {
+// rule(url) is the user's site rule for an address; gate(frame, args) throws when
+// the tool in args may not read (Blocked) or act (Read-only) in that frame.
+export function createFrames({ cs, sleep, move, onFrame, rule = () => null, gate = () => {} }) {
   // tabId → { next, live: prefix → frame, dead: prefix → what a retired frame was, owners: key → frame,
   //           misses: key → time, mapping: key → promise, loads: frame id → its navigation, topDoc }
   const tabs = new Map();
   const regOf = (tabId) => {
     let r = tabs.get(tabId);
-    if (!r) tabs.set(tabId, r = { next: 1, live: new Map(), dead: new Map(), owners: new Map(), misses: new Map(), mapping: new Map(), loads: new Map(), topDoc: null });
+    if (!r) tabs.set(tabId, r = { next: 1, live: new Map(), dead: new Map(), owners: new Map(), misses: new Map(), mapping: new Map(), loads: new Map(), held: new Map(), topDoc: null });
     return r;
   };
   const keyOf = (parent, ownerRef) => `${parent ? parent.prefix : ''}:${ownerRef}`;
   const isLive = (f) => !!f && tabs.get(f.tabId)?.live.get(f.prefix) === f;
   const depthOf = (f) => { let d = 0; for (; f; f = f.parent) d++; return d; };
-  const liveList = (tabId) => [...(tabs.get(tabId)?.live.values() || [])].sort((a, b) => +a.prefix.slice(1) - +b.prefix.slice(1));
+  // The user's site rule for a frame: its own address or that of a frame around it.
+  const ruleOf = (f) => { let r = null; for (; f; f = f.parent) r = stricter(r, rule(f.url)); return r; };
+  const blocked = (f) => ruleOf(f)?.rule === 'blocked';
+  // A frame on a Blocked site is never read or acted on, even one named before the rule was added.
+  const liveList = (tabId) => [...(tabs.get(tabId)?.live.values() || [])].filter((f) => !blocked(f)).sort((a, b) => +a.prefix.slice(1) - +b.prefix.slice(1));
 
   // A frame's document is gone (it navigated, or the frame left the page): its
   // name is never used again, and frames inside it went with it.
@@ -144,7 +210,7 @@ export function createFrames({ cs, sleep, move, onFrame }) {
   // The frame a name stands for, or the error a stale ref gets. No page call is made.
   function handle(tabId, prefix, ref = `${prefix}e…`) {
     const reg = tabs.get(tabId), f = reg?.live.get(prefix);
-    if (f) return f;
+    if (f) { if (blocked(f)) gate(f, null); return f; }
     throw staleError(ref, prefix, reg);
   }
   // A page call found the frame's document replaced or the frame removed. Before
@@ -238,6 +304,10 @@ export function createFrames({ cs, sleep, move, onFrame }) {
     }
     const ids = matchFrames(listed.frames, tree, probe, parent ? parent.frameId : 0);
     await Promise.all([...ids].filter(([ownerRef]) => wanted.includes(ownerRef)).map(async ([ownerRef, frameId]) => {
+      // A frame on a Blocked site (or inside one) gets no runtime and no name: nothing of it is read.
+      const r = stricter(chainRule(tree, frameId, rule), ruleOf(parent));
+      if (r?.rule === 'blocked') { reg.held.set(keyOf(parent, ownerRef), r); return; }
+      reg.held.delete(keyOf(parent, ownerRef));
       const f = await adopt(tabId, parent, ownerRef, frameId).catch(() => null);
       if (f) out.set(ownerRef, f);
     }));
@@ -247,7 +317,8 @@ export function createFrames({ cs, sleep, move, onFrame }) {
     const reg = regOf(tabId), out = new Map(), need = [], now = performance.now();
     for (const r of ownerRefs) {
       const k = keyOf(parent, r), f = reg.owners.get(k);
-      if (isLive(f)) out.set(r, f);
+      if (isLive(f) && blocked(f)) reg.held.set(k, ruleOf(f));
+      else if (isLive(f)) out.set(r, f);
       else if (!(now - (reg.misses.get(k) ?? -Infinity) < FRAMES.RETRY_MS)) need.push(r);
     }
     if (need.length) {
@@ -293,12 +364,17 @@ export function createFrames({ cs, sleep, move, onFrame }) {
     const o = method === 'snapshot' ? args?.[0] || {} : { viewportOnly: true, maxChars: 5000 };
     const opts = { mode: o.mode || 'all', viewportOnly: !!o.viewportOnly, maxChars: frameBudget(o.maxChars), wait: !!o.wait };
     const frames = await adoptAll(tabId, parent, take.map((t) => t.m[2])).catch(() => new Map());
-    const blocks = new Map();
+    const blocks = new Map(), held = tabs.get(tabId)?.held;
     await Promise.all(take.map(async ({ m }) => {
       const f = frames.get(m[2]);
-      if (!f) return;
+      if (!f) {
+        const r = held?.get(keyOf(parent, m[2]));
+        if (r) blocks.set(m.index, withheldLine(m[1], m[2], r, m[4] || ''));
+        return;
+      }
       const snap = await cs(f, 'snapshot', opts).catch(() => null);
-      if (typeof snap === 'string' && snap) blocks.set(m.index, frameBlock(m[1], m[2], f, snap, m[4] || ''));
+      const ro = ruleOf(f)?.rule === 'readonly' ? `; read-only (the user's site rules): read it, don't act in it` : '';
+      if (typeof snap === 'string' && snap) blocks.set(m.index, frameBlock(m[1], m[2], f, snap, m[4] || '', ro));
     }));
     if (!blocks.size && !over.size) return v;
     const out = text.replace(FRAME_LINE, (line, indent, ref, host, off, index) => blocks.get(index)
@@ -319,6 +395,11 @@ export function createFrames({ cs, sleep, move, onFrame }) {
   // looked up in the page first, and goes to a frame only when the page has no
   // exact match for it and a frame does (or the page has nothing at all).
   async function place(tabId, a = {}) {
+    const at = await placeIn(tabId, a);
+    if (typeof at === 'object') gate(at, a);
+    return at;
+  }
+  async function placeIn(tabId, a = {}) {
     const pre = refPrefix(a.ref);
     if (pre) return handle(tabId, pre, String(a.ref).trim());
     const reg = tabs.get(tabId);
@@ -340,11 +421,12 @@ export function createFrames({ cs, sleep, move, onFrame }) {
     if (a.to_ref == null && a.to_target == null) return from;
     const pre = refPrefix(a.to_ref);
     const to = pre ? handle(tabId, pre, String(a.to_ref).trim()) : typeof from === 'object' ? from : tabId;
+    if (typeof to === 'object') gate(to, a);
     if (to !== from) throw new Error('A drag has to start and end in the same document: one end is in an embedded frame and the other is not. Nothing was done.');
     return from;
   }
   // A list of refs (reorder.order), checked to be in one document.
-  function placeList(tabId, refs = []) {
+  function placeList(tabId, refs = [], a = null) {
     if (!Array.isArray(refs) || !refs.length) return tabId;
     let target = null, sawTop = false;
     for (const raw of refs) {
@@ -358,10 +440,11 @@ export function createFrames({ cs, sleep, move, onFrame }) {
         sawTop = true;
       }
     }
+    if (target) gate(target, a);
     return target || tabId;
   }
   // The frame holding keyboard focus, when focus is inside one (keys with no ref).
-  async function focused(tabId) {
+  async function focused(tabId, a = null) {
     const reg = tabs.get(tabId);
     if (!reg?.live.size) return tabId;
     let at = tabId, parent = null;
@@ -371,7 +454,88 @@ export function createFrames({ cs, sleep, move, onFrame }) {
       if (!isLive(f)) break;
       at = parent = f;
     }
+    if (a && typeof at === 'object') gate(at, a);
     return at;
+  }
+
+  // ── Site rules for input the browser routes itself ──
+  // Trusted input goes to the tab, and the browser sends it into whatever frame
+  // is under the point or holds the focus: a press on an <iframe> of the page,
+  // a click by coordinates, keys while a frame has the focus. These find the
+  // frames involved from the browser's frame tree, without the runtime, and
+  // only when a frame of the tab is on a site with a rule at all.
+  let treeMemo = null;
+  async function ruledTree(tabId) {
+    const now = performance.now();
+    if (treeMemo?.tabId === tabId && now - treeMemo.at < 400) return treeMemo.tree;
+    const tree = await chrome.webNavigation.getAllFrames({ tabId }).catch(() => null) || [];
+    const any = tree.some((f) => f.frameId !== 0 && chainRule(tree, f.frameId, rule));
+    treeMemo = { tabId, at: now, tree: any ? tree : null };
+    return treeMemo.tree;
+  }
+  // Child number of each frame (frameProbe), to walk the tree from window to window.
+  async function indexes(tabId) {
+    const got = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: frameProbe }).catch(() => []);
+    return new Map((got || []).filter((r) => Array.isArray(r?.result)).map((r) => [r.frameId, r.result[0]]));
+  }
+  const childAt = (tree, idx, parentId, i) => tree.find((f) => f.parentFrameId === parentId && idx.get(f.frameId) === i);
+  // The rule for the frame under window point (x, y), or null.
+  async function ruleAtPoint(tabId, x, y) {
+    const tree = await ruledTree(tabId);
+    if (!tree) return null;
+    const idx = await indexes(tabId);
+    let cur = 0, px = x, py = y, r = null;
+    for (let d = 0; d < 6; d++) {
+      const [got] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [cur] }, func: pointProbe, args: [px, py] }).catch(() => []);
+      const hit = got?.result;
+      if (!Array.isArray(hit)) break;
+      const kid = childAt(tree, idx, cur, hit[0]);
+      // A frame there that can't be told apart: any ruled frame of this document may be it.
+      if (!kid) { for (const f of tree) if (f.parentFrameId === cur) r = stricter(r, chainRule(tree, f.frameId, rule)); break; }
+      r = stricter(r, rule(kid.url));
+      cur = kid.frameId; px = hit[1]; py = hit[2];
+    }
+    return r;
+  }
+  // The rule for the frame that holds the keyboard focus, or null. Remembered
+  // briefly per tab (typing sends an event per character); a press forgets it.
+  let focusMemo = null;
+  async function ruleAtFocus(tabId) {
+    const tree = await ruledTree(tabId);
+    if (!tree) return null;
+    const now = performance.now();
+    if (focusMemo?.tabId === tabId && now - focusMemo.at < 400) return focusMemo.r;
+    const got = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: focusProbe }).catch(() => []);
+    const res = new Map((got || []).filter((x) => Array.isArray(x?.result)).map((x) => [x.frameId, x.result]));
+    const idx = new Map([...res].map(([id, v]) => [id, v[0]]));
+    let cur = 0, r = null;
+    for (let d = 0; d < 10; d++) {
+      const kid = res.get(cur)?.[1];
+      if (kid == null || kid < 0) break;
+      const f = childAt(tree, idx, cur, kid);
+      if (!f) break;
+      r = stricter(r, rule(f.url));
+      cur = f.frameId;
+    }
+    focusMemo = { tabId, at: now, r };
+    return r;
+  }
+  // Where the page's frames on Blocked sites (or holding one) sit in the window, for screenshots.
+  async function blockedRects(tabId) {
+    const tree = await ruledTree(tabId);
+    if (!tree) return [];
+    const tops = tree.filter((f) => f.parentFrameId === 0 && tree.some((g) => chainRule(tree, g.frameId, rule)?.rule === 'blocked' && within(tree, g.frameId, f.frameId)));
+    if (!tops.length) return [];
+    const idx = await indexes(tabId);
+    const want = tops.map((f) => idx.get(f.frameId)).filter((i) => i != null && i >= 0);
+    const [got] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: frameRects, args: [want] }).catch(() => []);
+    return Array.isArray(got?.result) ? got.result : [];
+  }
+  // Frame id is top or lies inside it.
+  function within(tree, id, top) {
+    const by = new Map(tree.map((f) => [f.frameId, f]));
+    for (let f = by.get(id), d = 0; f && d < 50; f = by.get(f.parentFrameId), d++) if (f.frameId === top) return true;
+    return false;
   }
 
   // ── Coordinates: a point in a frame → a point in the window ──
@@ -483,6 +647,9 @@ export function createFrames({ cs, sleep, move, onFrame }) {
         if (tree && !tree.some((x) => x.frameId === d.frameId)) out.push(`Frame ${old} left the page; ${old} refs are stale.`);
         continue;
       }
+      const tree = await chrome.webNavigation.getAllFrames({ tabId }).catch(() => null);
+      const r = stricter(chainRule(tree || [], d.frameId, rule), ruleOf(d.parent));
+      if (r?.rule === 'blocked') { out.push(`Frame ${old} navigated to ${r.host}, which is on the user's Blocked sites list: its contents are withheld; ${old} refs are stale.`); continue; }
       const f = await adopt(tabId, d.parent, d.ownerRef, d.frameId).catch(() => null);
       const snap = f ? await cs(f, 'snapshot', { mode: 'all', maxChars: 4000, wait: true }).catch(() => null) : null;
       if (!f || typeof snap !== 'string') { out.push(`Frame ${old} navigated, and its new content could not be read; ${old} refs are stale. read_page to look again.`); continue; }
@@ -511,7 +678,7 @@ export function createFrames({ cs, sleep, move, onFrame }) {
   }
 
   return {
-    expand, scan, label, place, placeBoth, placeList, focused, toTop, lands, rectToTop, dragToTop, watch, aroundReport, navigated, refsGone, gone, lost, handle,
+    expand, scan, label, place, ruleOf, ruleAtPoint, ruleAtFocus, blockedRects, pressed: () => { focusMemo = null; }, placeBoth, placeList, focused, toTop, lands, rectToTop, dragToTop, watch, aroundReport, navigated, refsGone, gone, lost, handle,
     live: liveList,
     any: (tabId) => !!tabs.get(tabId)?.live.size,
     dropAround: (tabId) => { around.delete(tabId); },

@@ -23,7 +23,7 @@ setPdfExtractor(async (bytes, { signal }) => {
   const text = pages.map((t, i) => `[page ${i + 1} of ${info.pages}]\n${t}`).join('\n\n');
   return { text, title: info.title || undefined, pages: info.pages };
 });
-import { createFrames, refPrefix } from './frames.js';
+import { createFrames, refPrefix, chainRule } from './frames.js';
 import { debuggerClaims } from './shared.js';
 import { recallChats } from './chats.js';
 import { McpClient, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
@@ -217,6 +217,35 @@ async function siteGate(id, a) {
 function urlGate(url) {
   const r = siteRuleFor(agent.siteRules, url);
   if (r?.rule === 'blocked') throw new Error(blockedText(r.host));
+}
+// An embedded frame is held to the rule for its own site (and those of the
+// frames around it), as the tab is to the tab's (siteGate). args null: a read.
+// Args without a tool name count as an action.
+function frameGate(f, a) {
+  const r = FR.ruleOf(f);
+  if (!r) return;
+  if (r.rule === 'blocked') throw new Error(`Frame ${f.prefix} is from ${r.host}. ${blockedText(r.host)}`);
+  const name = a?.[TOOL];
+  if (a && (!name || mutates(name, a))) throw new Error(`Frame ${f.prefix} is from ${r.host}. ${readOnlyText(r.host, name || 'that action')}`);
+}
+// Trusted input the browser routes into a frame itself: a press or wheel at a
+// point, keys or text to whatever holds the focus. Read-only allows the wheel.
+async function inputGate(tabId, method, p) {
+  if (!agent.siteRules?.length || !method.startsWith('Input.')) return;
+  const t = p.type;
+  const kind = method === 'Input.insertText' || method === 'Input.imeSetComposition' ? 'keys'
+    : method === 'Input.dispatchKeyEvent' ? (t === 'keyUp' ? null : 'keys')
+      : method === 'Input.dispatchMouseEvent' ? (t === 'mousePressed' ? 'press' : t === 'mouseWheel' ? 'wheel' : null)
+        : method === 'Input.dispatchDragEvent' ? (t === 'drop' ? 'press' : null)
+          : method === 'Input.dispatchTouchEvent' ? (t === 'touchStart' ? 'press' : null) : null;
+  if (!kind) return;
+  const pt = p.touchPoints?.[0] || p;
+  // Bounded: a page frozen by a dialog answers no script (the input then reports the dialog).
+  const r = await within(kind === 'keys' ? FR.ruleAtFocus(tabId) : FR.ruleAtPoint(tabId, pt.x, pt.y), 3000).catch(() => null);
+  if (kind === 'press') FR.pressed();
+  if (!r || (r.rule === 'readonly' && kind === 'wheel')) return;
+  const where = kind === 'keys' ? 'The keyboard focus is in' : `The point (${Math.round(pt.x)}, ${Math.round(pt.y)}) is on`;
+  throw new Error(`${where} an embedded frame from ${r.host}. ${r.rule === 'blocked' ? blockedText(r.host) : readOnlyText(r.host, kind === 'keys' ? 'typing' : 'clicking')}`);
 }
 // Sites the run has opened (navigate, tab_open): background reads of them carry cookies.
 const runSites = new Set();
@@ -545,7 +574,8 @@ const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'entersStep', 'ch
 const FRAME_VIEWS = new Set(['snapshot', 'settle', 'changeReport', 'changedContext', 'headingWait', 'scroll', 'click', 'clickRepeat', 'type', 'key', 'hover', 'selectOption', 'drag', 'paste', 'pasteImage', 'tableWrite']);
 // Cross-origin iframes (frames.js). A frame handle stands in for a tab id in
 // cs(), settleAfter() and the tools below; tabOf gives the tab either way.
-const FR = createFrames({ cs: (...a) => cs(...a), sleep: (ms) => sleep(ms), move: (tabId, x, y) => mouseEv(tabId, 'mouseMoved', x, y, {}), onFrame: () => watchFrameNet() });
+const FR = createFrames({ cs: (...a) => cs(...a), sleep: (ms) => sleep(ms), move: (tabId, x, y) => mouseEv(tabId, 'mouseMoved', x, y, {}), onFrame: () => watchFrameNet(),
+  rule: (url) => (agent.siteRules?.length ? siteRuleFor(agent.siteRules, url) : null), gate: frameGate });
 const tabOf = (at) => (typeof at === 'object' ? at.tabId : at);
 // For tests, and for code that wants a page's frames without a snapshot (FR.scan).
 export const _frames = FR;
@@ -803,6 +833,7 @@ async function cdp(tabId, method, params = {}) {
 async function cdpCall(tabId, method, params = {}) {
   if (halted() && !releases.has(params.type) && method !== 'Input.setInterceptDrags' && params.enabled !== false) throw stoppedError();
   cancelIdleDetach();
+  await inputGate(tabId, method, params);
   if (!dbg.has(tabId)) await attach(tabId);
   // Cleanup (a held button, drag interception) must still go out while a
   // dialog is open, or the page is left mid-drag; it is bounded instead.
@@ -1489,7 +1520,7 @@ async function clipboardPasteImage(tabId, dataUrl) {
 // first (keeps the user's clipboard), then the real clipboard if the page ignored it.
 async function pasteContent(id, a = {}) {
   // Into the named field's document, or the one that holds the caret (which may be an embedded frame).
-  const at = a.ref != null || a.target != null ? await FR.place(id, a) : await FR.focused(id);
+  const at = a.ref != null || a.target != null ? await FR.place(id, a) : await FR.focused(id, a);
   await FR.watch(at);
   const useClip = a.from_clipboard === true || (!a.text && !a.html && !a.markdown && agentClipboard.kind === 'image');
   if (useClip && agentClipboard.kind === 'image' && agentClipboard.imageDataUrl) {
@@ -1787,7 +1818,8 @@ const quoted = (list) => list.map((l) => `“${l}”`).join(', then ');
 // the banner's buttons; their refs carry the frame's name, so the clicks below
 // go to that frame through the same path a model's click on such a ref takes.
 async function consentInFrame(id, policy) {
-  const frames = await FR.scan(id).catch(() => []);
+  // Never clicked for the user in a frame on a Read-only site (Blocked ones are never named).
+  const frames = (await FR.scan(id).catch(() => [])).filter((f) => !FR.ruleOf(f));
   for (const f of frames) {
     const c = await cs(f, 'consentScan', { policy, watch: false }).catch(() => null);
     if (c?.id && !c.frame) return { c, at: f };
@@ -2027,6 +2059,24 @@ async function bitmap(url) {
   return createImageBitmap(await (await fetch(url)).blob());
 }
 
+// Embedded frames on a Blocked site are painted over in a capture: the agent
+// may not read them, and a picture is a read. Only when a Blocked rule exists
+// and the tab has such a frame (one frame-tree lookup otherwise).
+async function maskBlocked(id, raw, size, offset = { x: 0, y: 0 }) {
+  if (!agent.siteRules?.some((r) => r.rule === 'blocked')) return { raw, note: '' };
+  const rects = await within(FR.blockedRects(id), 3000).catch(() => []);
+  if (!rects.length || !(size?.w > 0)) return { raw, note: '' };
+  const bmp = await bitmap(raw);
+  const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d');
+  g.drawImage(bmp, 0, 0);
+  const kx = bmp.width / size.w, ky = bmp.height / size.h;
+  g.fillStyle = '#9a9a9a';
+  for (const r of rects) g.fillRect((r.x + offset.x) * kx, (r.y + offset.y) * ky, r.w * kx, r.h * ky);
+  bmp.close();
+  const type = /^data:image\/png/.test(raw) ? 'image/png' : 'image/jpeg';
+  return { raw: await blobToDataURL(await c.convertToBlob({ type, quality: 0.95 })), note: ` Grey: ${rects.length === 1 ? 'an embedded frame' : `${rects.length} embedded frames`} from a site on the user's Blocked list, not shown.` };
+}
+
 export async function captureView(tabId, a = {}) {
   const id = tabId ?? await resolveTab(a);
   const detail = DETAIL[a.detail] ? a.detail : 'normal';
@@ -2075,6 +2125,8 @@ export async function captureView(tabId, a = {}) {
       }
     } finally { await cs(id, 'captureDone').catch(() => {}); }
     const captureMs = performance.now() - c0;
+    const masked = await maskBlocked(id, raw, { w: dim.width, h: dim.height }, prep.scroll || { x: 0, y: 0 });
+    raw = masked.raw;
     const e0 = performance.now();
     const bmp = await bitmap(raw);
     // A browser that ignored `rect` handed back the viewport: say so, not "full page".
@@ -2109,7 +2161,7 @@ export async function captureView(tabId, a = {}) {
     bmp.close();
     const image = await blobToDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: spec.encode }));
     const encodeMs = performance.now() - e0;
-    const head = `Full-page screenshot of ${tab.title} — ${dim.width}×${dim.height} CSS px (encoded ${w}×${h}).${toClipboard ? ' Clean PNG copied to agent clipboard.' : ''}`;
+    const head = `Full-page screenshot of ${tab.title} — ${dim.width}×${dim.height} CSS px (encoded ${w}×${h}).${toClipboard ? ' Clean PNG copied to agent clipboard.' : ''}${masked.note}`;
     const savedLead = outputFile ? `Saved screenshot "${outputFile.name}" (${outputFile.width}×${outputFile.height}, ${formatBytes(outputFile.bytes)}) — it will be presented to the user with a download button at the end of your reply.\n` : '';
     return {
       text: `${savedLead}${head}`,
@@ -2178,6 +2230,8 @@ export async function captureView(tabId, a = {}) {
     }
   } finally { await cs(id, 'captureDone').catch(() => {}); }
   const captureMs = performance.now() - c0;
+  const masked = await maskBlocked(id, raw, vp);
+  raw = masked.raw;
 
   // Multi-region capture: revalidate viewport geometry around capture, then crop
   // every requested region from the single bitmap.
@@ -2191,7 +2245,7 @@ export async function captureView(tabId, a = {}) {
     const bmp = await bitmap(raw);
     const url = prep.url || tab.url || '';
     const outImages = [];
-    const lines = [`Captured ${crops.length} regions from one frame of ${tab.title} (${vp.w}×${vp.h} CSS viewport, scroll ${Math.round(prep.scroll.x)},${Math.round(prep.scroll.y)}):`];
+    const lines = [`Captured ${crops.length} regions from one frame of ${tab.title} (${vp.w}×${vp.h} CSS viewport, scroll ${Math.round(prep.scroll.x)},${Math.round(prep.scroll.y)}):${masked.note}`];
     for (let i = 0; i < crops.length; i++) {
       const c = crops[i];
       const rx = c.x * bmp.width / vp.w, ry = c.y * bmp.height / vp.h;
@@ -2302,7 +2356,7 @@ export async function captureView(tabId, a = {}) {
   const savedLead = outputFile ? `Saved screenshot "${outputFile.name}" (${outputFile.width}×${outputFile.height}, ${formatBytes(outputFile.bytes)}) — it will be presented to the user with a download button at the end of your reply.\n` : '';
   const clipNote = toClipboard ? ' Clean PNG copied to agent clipboard.' : '';
   const head = `${a.initial ? 'Initial visual page context' : crop ? 'Area screenshot' : 'Screenshot'} of ${tab.title} — view_id ${entry.view_id}; ${w}×${h} image, ${vp.w}×${vp.h} CSS viewport, DPR ${vp.dpr}; scroll (${Math.round(prep.scroll.x)}, ${Math.round(prep.scroll.y)}).${cropText}${clipNote} ` +
-    `Pass space:"image", view_id:${entry.view_id} to aim by pixel x/y directly on this image (no manual scaling).`;
+    `Pass space:"image", view_id:${entry.view_id} to aim by pixel x/y directly on this image (no manual scaling).${masked.note}`;
   // Ring positions in this image's pixels, the unit the model aims in.
   const imgPt = (p) => `(${Math.round((p.x - origin.x) / scale.x)}, ${Math.round((p.y - origin.y) / scale.y)})`;
   const aids = points.length ? ` Red ring${points.length > 1 ? 's mark your last clicks' : ' marks your last click'} at image pixel ${points.slice(0, 4).map(imgPt).join(', ')}${points.length > 4 ? ', …' : ''}.` : '';
@@ -3620,6 +3674,15 @@ async function run(name, a, hooks = {}) {
         if (gone == null) throw new Error('Page is navigating; no actions ran.');
         if (gone.length) throw new Error(`No actions ran: ${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} not on the page right now. A batch can only aim at what the latest view shows; act on anything an earlier step reveals in a separate call.`);
       }
+      // A step aimed into a frame on a ruled site is refused before any step runs.
+      for (const [name, step] of plan) {
+        for (const r of [step.ref, step.to_ref]) {
+          const pre = refPrefix(r);
+          if (!pre) continue;
+          try { frameGate(FR.handle(id, pre, String(r).trim()), { ...step, [TOOL]: name }); }
+          catch (e) { throw new Error(`No actions ran: ${e.message}`); }
+        }
+      }
       const lines = [], labels = [];
       let last = null;
       batchSawMajor = false;
@@ -3750,7 +3813,7 @@ async function run(name, a, hooks = {}) {
 
     case 'reorder': {
       const id = await resolveTab(a);
-      const at = FR.placeList(id, a.order);
+      const at = FR.placeList(id, a.order, a);
       if (agent.trusted) await ready(id);
       const plan = await cs(at, 'reorderPlan', { order: a.order });
       if (!plan) throw new Error('Page is navigating; no reorder input was sent.');
@@ -3771,7 +3834,7 @@ async function run(name, a, hooks = {}) {
       const id = await resolveTab(a);
       const exp = await prepareExpect(id, 'type', a, hooks);
       // The named field's document, or the one holding the caret (either may be a cross-origin frame).
-      const at = a.ref != null || a.target != null ? await FR.place(id, a) : await FR.focused(id);
+      const at = a.ref != null || a.target != null ? await FR.place(id, a) : await FR.focused(id, a);
       // A password, card or code field, or Enter that submits: the user may need to approve first.
       await approveField(at, a);
       let text, step = false;
@@ -3868,7 +3931,7 @@ async function run(name, a, hooks = {}) {
       // Keys go to the named element's document, or to the one that has focus:
       // inside a cross-origin frame, that frame reports what they changed.
       const named = a.ref != null || a.target != null;
-      const at = named ? await FR.place(id, a) : await FR.focused(id);
+      const at = named ? await FR.place(id, a) : await FR.focused(id, a);
       await approveEnter(at, a);
       let text, trusted = agent.trusted;
       if (trusted) {
@@ -4365,6 +4428,7 @@ async function run(name, a, hooks = {}) {
       const capture = async (spec) => {
         const id = await resolveTab({ [TOOL]: 'consult' });
         const [, s] = normalize('screenshot', spec);
+        s[TOOL] = 'screenshot';
         let crop = validateRegion(s.region);
         const hasEl = ['ref', 'target', 'selector'].some((k) => s[k] != null);
         if (!crop && hasEl) {
@@ -4429,6 +4493,8 @@ async function run(name, a, hooks = {}) {
         const frames = (await chrome.webNavigation.getAllFrames({ tabId: id })) || [];
         const f = frames.find((x) => x.frameId !== 0 && (String(x.frameId) === want || x.url.toLowerCase().includes(want)));
         if (!f) throw new Error(`No frame matches "${a.frame}". Frames: ${frames.filter((x) => x.frameId).map((x) => clip(x.url, 80)).join(' | ') || 'none'}`);
+        const r = agent.siteRules?.length ? chainRule(frames, f.frameId, (u) => siteRuleFor(agent.siteRules, u)) : null;
+        if (r) throw new Error(`That frame is from ${r.host}. ${r.rule === 'blocked' ? blockedText(r.host) : readOnlyText(r.host, 'run_js')}`);
         frameIds = [f.frameId];
       }
       const jsId = `${Date.now().toString(36)}.${++jsSeq}`;

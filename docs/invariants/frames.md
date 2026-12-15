@@ -29,3 +29,10 @@ Rules that must hold across `frames.js`, `tools.js` (`cs`, `settleAfter`, `after
 
 7. **No DevTools protocol, same routing.**
    - With `CAN_DEBUG === false` every frame action runs through the page runtime inside the frame (`cs(frame, 'click' | 'type' | 'key' | …)`), and `detachAll` unguards all frames.
+
+8. **Site rules hold inside frames.**
+   - A frame is held to the user's rule for its own address and those of the frames around it (`chainRule`, `FR.ruleOf`), on top of the tab's rule (`siteGate`).
+   - A frame on a Blocked site gets no runtime and no name: its snapshot line says it is withheld and why, and nothing of it reaches `get_text`, `find`, `wait`, label lookups or consent clearing. A frame that becomes Blocked after it was named is dropped from `FR.live` and its refs are refused.
+   - A frame on a Read-only site is read (its header says read-only); `FR.place` / `placeBoth` / `placeList` / `focused` refuse an action there (`frameGate`), and a batch refuses before any step runs. `run_js` with `frame` checks the frame's chain.
+   - Trusted input the browser routes itself is checked in `cdpCall` (`inputGate`): a press, drop or touch at a point inside a ruled frame (`FR.ruleAtPoint`), and keys or text while one holds the focus (`FR.ruleAtFocus`). A wheel is allowed over a Read-only frame. Both cost one frame-tree lookup per input event, and nothing more unless a frame of the tab has a rule.
+   - Screenshots paint Blocked frames grey and say so (`maskBlocked`).
