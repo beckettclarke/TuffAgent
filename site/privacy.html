@@ -91,7 +91,7 @@
   <div class="wrap">
     <h1>Privacy policy</h1>
     <p class="lede">What TuffAgent handles, where it goes, and what stays on your device.</p>
-    <p class="updated">Last updated December 14, 2026</p>
+    <p class="updated">Last updated December 15, 2026</p>
   </div>
 </section>
 
@@ -103,7 +103,7 @@
         <h2>The short version</h2>
         <ul>
           <li>TuffAgent has no servers, accounts, analytics or tracking. The developer never receives your data.</li>
-          <li>Your API keys, settings and chats are stored only in your browser.</li>
+          <li>Your API keys and chats are stored only in your browser. Your preferences are also copied to your other browsers through your browser’s own sync, unless you turn <strong>Sync settings</strong> off (see below).</li>
           <li>While the agent works on a task you gave it, the content it needs (your request, page text, screenshots, tab titles and URLs) is sent to the provider you picked: directly, or through OpenRouter, which passes it on to the model’s provider.</li>
           <li>Nothing is sold, shared for advertising, or used for anything other than doing the task you asked for.</li>
         </ul>
@@ -112,7 +112,7 @@
       <p>TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose, through OpenRouter or directly from the provider you connect (Claude, OpenAI, Kimi, Qwen Cloud, DeepSeek, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.</p>
 
       <h2 id="stored">What is stored on your device</h2>
-      <p>All of this lives in the extension’s local storage and never leaves your browser unless you export it.</p>
+      <p>All of this lives in the extension’s local storage and never leaves your browser unless you export it, apart from the preferences that <strong>Sync settings</strong> copies (below).</p>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Data</th><th>Why</th></tr></thead>
         <tbody>
@@ -126,7 +126,7 @@
           <tr><td>Model lists</td><td>OpenRouter’s and each connected provider’s, cached so the model picker opens instantly</td></tr>
         </tbody>
       </table></div>
-      <p>If you turn on <strong>Settings › Data › Sync settings</strong> (off by default), your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser’s sync storage, which your browser copies to your other browsers signed in to the same account. API keys, base URLs, MCP servers and their tokens, the chosen provider and model, and the form-fill profile are never synced. Turning sync off stops new changes from going up.</p>
+      <p><strong>Settings › Data › Sync settings</strong> is on by default. While it is on, your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser’s sync storage, which your browser copies, through its own sync service (Google’s for Chrome, Mozilla’s for Firefox), to your other browsers signed in to the same account and syncing. API keys, base URLs, MCP servers and their tokens, the chosen provider and models (main, fallback and expert), the form-fill profile, your recent prompts and chats are never synced. Turning sync off stops new changes from going up. One exception to the default: version 1.36.0 had sync off, so if your settings were saved while you had that version, your switch stays as it was until you change it.</p>
       <p>You can delete chats one at a time from <strong>History</strong>, or all at once from <strong>Settings › Chat history › Delete all</strong>. Disconnecting a provider under <strong>Settings › Providers</strong> removes its key. Removing the extension deletes everything it stored.</p>
 
       <h2 id="sent">What is sent, and to whom</h2>

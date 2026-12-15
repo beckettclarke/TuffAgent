@@ -1,19 +1,19 @@
 # TuffAgent privacy policy
 
-_Last updated: December 14, 2026_
+_Last updated: December 15, 2026_
 
 TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose, through OpenRouter or directly from the provider you connect (Claude, OpenAI, Kimi, Qwen Cloud, DeepSeek, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.
 
 ## The short version
 
 - TuffAgent has no servers, accounts, analytics or tracking. The developer never receives your data.
-- Your API keys, settings and chats are stored only in your browser.
+- Your API keys and chats are stored only in your browser. Your preferences are also copied to your other browsers through your browser's own sync, unless you turn **Sync settings** off (see below).
 - While the agent works on a task you gave it, the content it needs (your request, page text, screenshots, tab titles and URLs) is sent to the provider you picked (directly, or through OpenRouter, which passes it on to the model's provider).
 - Nothing is sold, shared for advertising, or used for anything other than doing the task you asked for.
 
 ## What is stored on your device
 
-All of this lives in the extension's local storage (`chrome.storage.local` / `browser.storage.local`) and never leaves your browser unless you export it:
+All of this lives in the extension's local storage (`chrome.storage.local` / `browser.storage.local`) and never leaves your browser unless you export it, apart from the preferences that **Sync settings** copies (below):
 
 | Data | Why |
 | --- | --- |
@@ -26,7 +26,7 @@ All of this lives in the extension's local storage (`chrome.storage.local` / `br
 | Lifetime usage totals (tokens by kind, cost, number of runs) | To show them under **Settings › Data**; deleting chat history keeps them |
 | Cached model lists (OpenRouter's, and each connected provider's) | So the model picker opens instantly |
 
-If you turn on **Settings › Data › Sync settings** (off by default), your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser's sync storage (`chrome.storage.sync` / `browser.storage.sync`), which your browser copies to your other browsers signed in to the same account. API keys, base URLs, MCP servers and their tokens, the chosen provider and model, and the form-fill profile are never synced. Turning sync off stops new changes from going up.
+**Settings › Data › Sync settings** is on by default. While it is on, your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser's sync storage (`chrome.storage.sync` / `browser.storage.sync`), which your browser copies, through its own sync service (Google's for Chrome, Mozilla's for Firefox), to your other browsers signed in to the same account and syncing. API keys, base URLs, MCP servers and their tokens, the chosen provider and models (main, fallback and expert), the form-fill profile, your recent prompts and chats are never synced. Turning sync off stops new changes from going up. One exception to the default: version 1.36.0 had sync off, so if your settings were saved while you had that version, your switch stays as it was until you change it.
 
 You can delete chats one at a time from **History**, or all at once from **Settings › Chat history › Delete all**. Disconnecting a provider under **Settings › Providers** removes its key. Removing the extension deletes everything it stored.
 
