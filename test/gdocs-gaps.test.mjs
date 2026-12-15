@@ -565,6 +565,13 @@ test('parseClaimString: parses shorthand formatting, merge, TOC, comment, and su
   assert.deepEqual(parseClaimString('Merged:r4c1-c2'), { merged: 'r4c1-c2', _raw: 'Merged:r4c1-c2' });
   assert.deepEqual(parseClaimString('TOClinks:3'), { toc_links: 3, _raw: 'TOClinks:3' });
   assert.deepEqual(parseClaimString('Suggestions:3'), { suggestions: 3, _raw: 'Suggestions:3' });
+  // key=value spellings, as one run wrote them ("font=Figtree" was read as a font named "font=Figtree").
+  assert.equal(parseClaimString('Shapes Mounting Tape: font=Figtree').font, 'Figtree');
+  assert.deepEqual(parseClaimString('X: font=Playfair Display, size=36'), { text: 'X', font: 'Playfair Display', size: 36, _raw: 'X: font=Playfair Display, size=36' });
+  assert.equal(parseClaimString('X: bold=false').bold, false);
+  assert.equal(parseClaimString('X: color=#1155cc').color, '#1155cc');
+  // A URL keeps its own key=value pairs.
+  assert.equal(parseClaimString('X: link=https://x.com/p?size=12&color=red').link, 'https://x.com/p?size=12&color=red');
   const cm = parseClaimString('Comments:2 (1 resolved, 1 open+reply)');
   assert.equal(cm.comments, 1);
   assert.equal(cm.replies, 1);

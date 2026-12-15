@@ -1110,7 +1110,15 @@ export function parseClaimString(raw) {
   if (kl === 'pagebreaks' || kl === 'pagebreak') return { page_breaks: Math.max(0, parseInt(val, 10) || 0), _raw: s };
   // Text formatting claim: "<text>: <attributes>"
   const c = { text: key, _raw: s };
-  let rest = val;
+  // key=value spellings ("font=Figtree", "size=12", "bold=false", "link=https://…"):
+  // one run's "font=Figtree" was taken as a font named "font=Figtree" and failed.
+  const urls = [];
+  let rest = val.replace(/\b[a-z][\w+.-]*:\/\/\S+/gi, (u) => `\u0000${urls.push(u) - 1}\u0000`)
+    .replace(/\b(bold|italic|underline)\s*[=:]\s*(?:false|no|off|0)\b/gi, 'not $1')
+    .replace(/\b(bold|italic|underline|strike(?:through)?|checked|absent|present)\s*[=:]\s*(?:true|yes|on|1)\b/gi, '$1')
+    .replace(/\b(link|highlight|bg)\s*[=:]\s*/gi, '$1 ')
+    .replace(/\b(?:font(?:[-_ ]?family)?|size|font[-_ ]?size|colou?r|style|align(?:ment)?)\s*[=:]\s*/gi, ' ')
+    .replace(/\u0000(\d+)\u0000/g, (_, i) => urls[i]);
   const take = (re, fn) => { rest = rest.replace(re, (...m) => { fn(...m); return ' '; }); };
   take(/\bnot\s+bold\b/i, () => { c.bold = false; });
   take(/\bbold\b/i, () => { c.bold = true; });
