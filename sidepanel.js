@@ -5509,8 +5509,8 @@ function startEdit(msg) {
   pendingImages = imgs.map((i) => ({ ...i, w: 0, h: 0 }));
   paintThumbs();
   $('#editing').hidden = false;
-  thread.querySelectorAll('.msg-user.editing').forEach((b) => b.classList.remove('editing'));
-  [...thread.querySelectorAll('.msg-user')].find((b) => b._msg === msg)?.classList.add('editing');
+  thread.querySelectorAll('.msg-user.is-editing').forEach((b) => b.classList.remove('is-editing'));
+  [...thread.querySelectorAll('.msg-user')].find((b) => b._msg === msg)?.classList.add('is-editing');
   autosize(); updateSend(); draftChanged();
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
@@ -5519,7 +5519,7 @@ function endEdit() {
   editing = null;
   const bar = $('#editing');
   if (bar) bar.hidden = true;
-  thread?.querySelectorAll('.msg-user.editing').forEach((b) => b.classList.remove('editing'));
+  thread?.querySelectorAll('.msg-user.is-editing').forEach((b) => b.classList.remove('is-editing'));
 }
 $('#editCancel').onclick = () => { endEdit(); input.value = ''; pendingImages = []; paintThumbs(); autosize(); updateSend(); draftChanged(); input.focus(); };
 function runAgain(msg) {
