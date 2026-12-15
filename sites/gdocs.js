@@ -415,20 +415,20 @@ function pagePressed(label) {
   const b = document.getElementById(ids[label] || label.toLowerCase() + 'Button') || document.querySelector(`[role=button][aria-label^="${label}"]`);
   return b ? b.getAttribute('aria-pressed') === 'true' : null;
 }
-async function pageExport(fmt) {
+async function pageExport(fmt, tab) {
   const m = location.pathname.match(/^(.*?\/d\/[^/]+)/);
   if (!m) return { err: 'not a document URL' };
-  const url = location.origin + m[1] + '/export?format=' + fmt;
+  const url = location.origin + m[1] + '/export?format=' + fmt + (tab ? '&tab=' + encodeURIComponent(tab) : '');
   try {
     const r = await fetch(url, { credentials: 'include' });
     return r.ok ? { body: await r.text() } : { err: 'HTTP ' + r.status, url };
   } catch (e) { return { err: String(e?.message || e), url }; }
 }
 // The same export as bytes (base64), for the PDF: same origin, with the user's cookies.
-async function pageExportBytes(fmt) {
+async function pageExportBytes(fmt, tab) {
   const m = location.pathname.match(/^(.*?\/d\/[^/]+)/);
   if (!m) return { err: 'not a document URL' };
-  const url = location.origin + m[1] + '/export?format=' + fmt;
+  const url = location.origin + m[1] + '/export?format=' + fmt + (tab ? '&tab=' + encodeURIComponent(tab) : '');
   try {
     const r = await fetch(url, { credentials: 'include' });
     if (!r.ok) return { err: 'HTTP ' + r.status, url };
@@ -437,6 +437,34 @@ async function pageExportBytes(fmt) {
     for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
     return { b64: btoa(s) };
   } catch (e) { return { err: String(e?.message || e), url }; }
+}
+// The document's tabs as the page shows them: [{ title, id, active }] (id null
+// when the page doesn't say it). Docs' tab list markup is not documented, so this
+// looks for tab ids ("t.abc123") on links and attributes, then for tree items in a
+// list labelled as tabs; an empty list means "could not tell", not "no tabs".
+function pageDocTabs() {
+  const cur = /[?&#]tab=(t\.[\w-]+)/.exec(location.href)?.[1] || null;
+  const out = [];
+  const seen = new Set();
+  const titleOf = (el) => (el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const add = (title, id, el) => {
+    if (!title || seen.has(id || title)) return;
+    seen.add(id || title);
+    const active = id ? id === cur : el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-current') === 'true';
+    out.push({ title, id, active });
+  };
+  for (const el of document.querySelectorAll('a[href*="tab=t."], [data-tab-id^="t."], [data-id^="t."], [id*="t."]')) {
+    const raw = el.getAttribute('href') || el.getAttribute('data-tab-id') || el.getAttribute('data-id') || el.id || '';
+    const m = /(?:^|[^\w])(t\.[a-z0-9]{1,20})(?![\w.])/i.exec(raw);
+    if (!m || !el.closest('[role="tree"], [role="navigation"], [aria-label*="tab" i], [class*="chapter" i], [class*="tab" i]')) continue;
+    add(titleOf(el), m[1], el);
+  }
+  if (!out.length) {
+    for (const tree of document.querySelectorAll('[role="tree"][aria-label*="tab" i], [aria-label*="document tabs" i] [role="tree"]')) {
+      for (const el of tree.querySelectorAll('[role="treeitem"]')) add(titleOf(el), null, el);
+    }
+  }
+  return { current: cur, tabs: out };
 }
 // Scroll the document's own scroll area to the top, the bottom, or page n (its top edge).
 // The cursor does not move. Pages are .kix-page-paginated boxes; the ones not drawn yet
@@ -2164,6 +2192,43 @@ let editVer = 0, savedVer = 0;
 const EXPORT_CACHE_TTL_MS = 30_000;
 const exportCaches = new WeakMap();
 const tabDocUrl = new Map();
+// The document tab exports are cut to, per browser tab ('' = the whole document).
+// The open tab comes from the URL (?tab=t.abc). The first tab (t.0) and a URL
+// without one export as before this existed: the whole document. "&tab=" on the
+// export URL is not documented by Google; when it fails, exportDoc falls back to
+// the whole document and says so (wholeDoc).
+const exportTab = new Map();
+export const urlTabOf = (url) => /[?&#]tab=(t\.[\w-]+)/.exec(String(url || ''))?.[1] || '';
+export const tabParam = (t) => (t && t !== 't.0' ? t : '');
+const wholeDocUsed = new Set(); // browser tabs whose last read fell back to the whole document
+// gdocs_read's tab: the open one, or one the model names by id ("t.abc") or title.
+async function readTabSetup(api, id, a, url) {
+  wholeDocUsed.delete(id);
+  const open = urlTabOf(url);
+  const t = (await api.page(id, pageDocTabs).catch(() => null)) || { tabs: [] };
+  t.tabs = Array.isArray(t.tabs) ? t.tabs : [];
+  if (a.tab == null || String(a.tab).trim() === '') return { id: tabParam(open), open, tabs: t.tabs, named: false };
+  const want = String(a.tab).trim();
+  const hit = /^t\.[\w-]+$/.test(want) ? { id: want, title: t.tabs.find((x) => x.id === want)?.title || null }
+    : t.tabs.find((x) => x.title.toLowerCase() === want.toLowerCase()) || t.tabs.find((x) => x.title.toLowerCase().includes(want.toLowerCase()));
+  if (!hit) {
+    const names = t.tabs.map((x) => `"${x.title}"${x.id ? ` (${x.id})` : ''}`).join(', ');
+    throw new Error(names ? `No document tab "${want}". Tabs: ${names}.` : `Could not find a document tab "${want}": the page did not list the tabs. Give the tab's id (the ?tab=t.… part of its URL) or open the tab and read again.`);
+  }
+  if (!hit.id) throw new Error(`Tab "${hit.title}" is listed, but the page doesn't show its id. Open it (click it in the tab list) and read again, or give its id (the ?tab=t.… part of its URL).`);
+  // Named explicitly: cut to it, the first tab (t.0) included.
+  exportTab.set(id, hit.id);
+  return { id: hit.id, title: hit.title, open, tabs: t.tabs, named: true };
+}
+function withTabNote(res, ctx, id) {
+  if (!res || !ctx) return res;
+  const lines = [];
+  const shown = ctx.named ? ctx.id : ctx.open;
+  if (ctx.tabs?.length > 1) lines.push(`Document tabs: ${ctx.tabs.map((x) => `${(x.id ? x.id === shown : x.active) ? '*' : ''}${x.title}${x.id ? ` (${x.id})` : ''}`).join(', ')}`);
+  if (wholeDocUsed.has(id)) lines.push(`Note: tab ${ctx.id} could not be exported alone, so this is the whole document (every tab).`);
+  else if (ctx.id) lines.push(`Reading tab ${ctx.title ? `"${ctx.title}" ` : ''}(${ctx.id}).`);
+  return lines.length ? { ...res, text: `${lines.join('\n')}\n${res.text}` } : res;
+}
 function getExportCache(api) {
   if (!api?.agent) return null;
   let c = exportCaches.get(api.agent);
@@ -2204,18 +2269,28 @@ async function until(api, id, func, want, ms = 1500, args = []) {
 const isTransientExportErr = (err) => /HTTP (?:429|5\d\d)|load failed|failed to fetch|networkerror|timeout|abort/i.test(String(err || ''));
 // Export the document, reusing a clean cached export when nothing changed and backing off
 // on HTTP 429 or transient network/server errors ("Load failed", 5xx).
-async function exportDoc(api, id, fmt, tries = 3) {
+async function exportDoc(api, id, fmt, tries = 3, { strictTab = false } = {}) {
+  const docTab = exportTab.get(id) || '';
+  const r = await exportDocAs(api, id, fmt, tries, docTab);
+  if (!docTab || typeof r?.body === 'string' || strictTab || r?.err === 'HTTP 429') return r;
+  // The one-tab export failed: today's whole-document export, marked as such.
+  const whole = await exportDocAs(api, id, fmt, tries, '');
+  if (typeof whole?.body !== 'string') return r;
+  wholeDocUsed.add(id);
+  return { ...whole, wholeDoc: true, tabErr: r?.err || 'no response' };
+}
+async function exportDocAs(api, id, fmt, tries, docTab) {
   if (editVer > savedVer) await saved(api, id, 25);
   const cache = getExportCache(api);
   const editSeq = api?.agent?.editSeq || 0;
-  const cacheKey = `${id}|${tabDocUrl.get(id) || ''}|${fmt}`;
+  const cacheKey = `${id}|${tabDocUrl.get(id) || ''}|${docTab}|${fmt}`;
   if (cache) {
     const hit = cache.get(cacheKey);
     if (hit && hit.editSeq === editSeq && Date.now() - hit.at < EXPORT_CACHE_TTL_MS) return hit.res;
   }
   let r;
   for (let attempt = 0; attempt < tries; attempt++) {
-    r = await api.page(id, pageExport, [fmt]);
+    r = await api.page(id, pageExport, docTab ? [fmt, docTab] : [fmt]);
     if (typeof r?.body === 'string' && !r?.err) {
       if (cache) cache.set(cacheKey, { res: r, at: Date.now(), editSeq });
       return r;
@@ -2280,16 +2355,22 @@ const PAGES_MAX = 60;
 async function readPdfPages(api, id, { only = 0 } = {}) {
   const cache = getExportCache(api);
   const editSeq = api?.agent?.editSeq || 0;
-  const cacheKey = `${id}|${tabDocUrl.get(id) || ''}|pdf`;
-  let bytes = null, r = null;
+  let docTab = exportTab.get(id) || '';
+  let cacheKey = `${id}|${tabDocUrl.get(id) || ''}|${docTab}|pdf`;
+  let bytes = null, r = null, wholeDoc = false;
   if (cache) {
     const hit = cache.get(cacheKey);
     if (hit && hit.editSeq === editSeq && Date.now() - hit.at < EXPORT_CACHE_TTL_MS) bytes = hit.bytes;
   }
   if (!bytes) {
     for (let attempt = 0; attempt < 3; attempt++) {
-      r = await api.page(id, pageExportBytes, ['pdf']);
+      r = await api.page(id, pageExportBytes, docTab ? ['pdf', docTab] : ['pdf']);
       if (r?.b64) { bytes = Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)); break; }
+      if (docTab && r?.err && r.err !== 'HTTP 429' && !isTransientExportErr(r.err)) {
+        // The one-tab export failed: the whole document, as before tabs were read.
+        docTab = ''; wholeDoc = true; wholeDocUsed.add(id); cacheKey = `${id}|${tabDocUrl.get(id) || ''}||pdf`; attempt = -1;
+        continue;
+      }
       if (r?.err === 'HTTP 429') {
         if (attempt < 2) { await sleep((attempt + 1) * 1500); continue; }
         break;
@@ -2308,7 +2389,7 @@ async function readPdfPages(api, id, { only = 0 } = {}) {
   if (only && only > pdf.pageCount) throw new Error(`The document has ${pdf.pageCount} page${pdf.pageCount === 1 ? '' : 's'}; there is no page ${only}.`);
   const pages = [];
   for (let i = 0; i < Math.min(pdf.pageCount, Math.max(PAGES_MAX, only)); i++) pages.push(await pdf.page(i));
-  return { pages, total: pdf.pageCount };
+  return { pages, total: pdf.pageCount, wholeDoc };
 }
 // Which way the page lies, from the export's page width ('' when unknown). Every
 // common paper size but Tabloid/A3 is under 10in wide upright and over it on its side.
@@ -2907,20 +2988,21 @@ async function run(name, a, api) {
   const tab = await chrome.tabs.get(id);
   if (!DOC_RE.test(tab.url || '')) throw new Error(api.agent.lockedTabId != null ? 'The locked tab is not a Google Doc.' : 'The current tab is not a Google Doc. Switch to it (tab_switch) first.');
   tabDocUrl.set(id, (tab.url || '').replace(/[?#].*$/, ''));
+  exportTab.set(id, tabParam(urlTabOf(tab.url)));
   const expSpec = a.expect != null ? (() => {
     const cleaned = cleanExpect(a.expect);
     return cleaned === undefined ? null : validateExpect(cleaned, name);
   })() : null;
   let beforeExport = null;
   if (expSpec?.export_contains != null) {
-    beforeExport = (await exportDoc(api, id, 'txt').catch(() => null))?.body ?? null;
+    beforeExport = (await exportDoc(api, id, 'txt', 3, { strictTab: true }).catch(() => null))?.body ?? null;
   }
   const attachExpect = async (res) => {
     if (!expSpec) return res;
     let afterExport = null, toolbarStyle = null;
     if (expSpec.export_contains != null) {
       await sleep(300);
-      afterExport = (await exportDoc(api, id, 'txt').catch(() => null))?.body ?? null;
+      afterExport = (await exportDoc(api, id, 'txt', 3, { strictTab: true }).catch(() => null))?.body ?? null;
     }
     if (expSpec.toolbar_style) {
       toolbarStyle = await readToolbarState(api, id);
@@ -2930,91 +3012,96 @@ async function run(name, a, api) {
   };
   switch (name) {
     case 'gdocs_read': {
-      const fmt = String(a.format || (a.claims ? 'verify' : a.page != null ? 'pages' : 'outline')).toLowerCase();
-      if (!['outline', 'text', 'html', 'pages', 'audit', 'verify'].includes(fmt)) throw new Error('gdocs_read format must be outline, text, html, pages, audit, or verify.');
-      if (fmt === 'verify') {
-        if (!Array.isArray(a.claims) || !a.claims.length) {
-          throw new Error('gdocs_read format:"verify" requires a non-empty claims array (e.g. [{text:"Bold", bold:true}, "Blue:#1155cc", "Merged:r4c1-c2", "TOClinks:3", "Suggestions:3"]).');
+      const tabCtx = await readTabSetup(api, id, a, tab.url);
+      const res = await (async () => {
+        const fmt = String(a.format || (a.claims ? 'verify' : a.page != null ? 'pages' : 'outline')).toLowerCase();
+        if (!['outline', 'text', 'html', 'pages', 'audit', 'verify'].includes(fmt)) throw new Error('gdocs_read format must be outline, text, html, pages, audit, or verify.');
+        if (fmt === 'verify') {
+          if (!Array.isArray(a.claims) || !a.claims.length) {
+            throw new Error('gdocs_read format:"verify" requires a non-empty claims array (e.g. [{text:"Bold", bold:true}, "Blue:#1155cc", "Merged:r4c1-c2", "TOClinks:3", "Suggestions:3"]).');
+          }
+          const st = await saved(api, id);
+          // Claims are checked against this tab only: never the whole document in its place.
+          const h = await exportDoc(api, id, 'html', 3, { strictTab: true });
+          if (!h?.body || typeof DOMParser === 'undefined') throw new Error(`Could not export the ${exportTab.get(id) ? 'document tab' : 'document'} for verification (${h?.err || 'unavailable'}).`);
+          const needsCheck = a.claims.some((c) => (typeof c === 'object' && c?.checked != null) || (typeof c === 'string' && /\b(?:un)?checked\b/i.test(c)));
+          let checks = null;
+          if (needsCheck && /<ul[\s>]/i.test(h.body)) {
+            const m = await exportDoc(api, id, 'md').catch(() => null);
+            if (m?.body && !/^\s*</.test(m.body)) checks = markdownChecks(m.body);
+          }
+          const needsPdf = a.claims.some((c) => (typeof c === 'object' && c?.page_numbers != null) || (typeof c === 'string' && /^page\s*numbers?:/i.test(c.trim())));
+          let pdfReport = '';
+          if (needsPdf) {
+            try {
+              const { pages, total } = await readPdfPages(api, id);
+              pdfReport = pageReport(pages, docOutline(h.body), { page: 0, total, max: 4000 });
+            } catch {}
+          }
+          const res = verifyDocClaims(h.body, a.claims, st || {}, { checks, pdfReport });
+          return { text: res.text, label: `Verified ${res.passed}/${res.results.length} claims` };
         }
-        const st = await saved(api, id);
-        const h = await exportDoc(api, id, 'html');
-        if (!h?.body || typeof DOMParser === 'undefined') throw new Error(`Could not export the document for verification (${h?.err || 'unavailable'}).`);
-        const needsCheck = a.claims.some((c) => (typeof c === 'object' && c?.checked != null) || (typeof c === 'string' && /\b(?:un)?checked\b/i.test(c)));
-        let checks = null;
-        if (needsCheck && /<ul[\s>]/i.test(h.body)) {
-          const m = await exportDoc(api, id, 'md').catch(() => null);
-          if (m?.body && !/^\s*</.test(m.body)) checks = markdownChecks(m.body);
-        }
-        const needsPdf = a.claims.some((c) => (typeof c === 'object' && c?.page_numbers != null) || (typeof c === 'string' && /^page\s*numbers?:/i.test(c.trim())));
-        let pdfReport = '';
-        if (needsPdf) {
+        if (fmt === 'audit') {
+          const maxC = a.max_chars != null ? Math.max(200, Math.min(+a.max_chars, 100000)) : 28000;
+          const off = Math.max(0, Math.floor(+a.offset || 0));
+          await saved(api, id);
+          const h = await exportDoc(api, id, 'html');
+          const outline = h?.body && typeof DOMParser !== 'undefined' ? docOutline(h.body) : { heads: [], contents: [] };
+          let pagesText = '';
           try {
             const { pages, total } = await readPdfPages(api, id);
-            pdfReport = pageReport(pages, docOutline(h.body), { page: 0, total, max: 4000 });
-          } catch {}
+            pagesText = pageReport(pages, outline, { page: 0, total, max: 8000 });
+          } catch (e) {
+            pagesText = `(PDF page check unavailable: ${e.message})`;
+          }
+          const outlineBudget = !off ? Math.max(4000, maxC - pagesText.length - 400) : 100000;
+          const { text: outlineText, st } = await readDoc(api, id, { full: !!a.full, max: outlineBudget });
+          const combined = `=== Document structure & formatting ===\n${outlineText}\n\n=== Printed pages & pagination (PDF) ===\n${pagesText}\n\nNote: Share permissions and named version history are not in the export; check Share / Version history directly if required.`;
+          const sliced = !off && combined.length <= maxC ? combined : combined.slice(off, off + maxC) + (off + maxC < combined.length ? `\n… (${combined.length - (off + maxC)} more chars)` : '');
+          return { text: sliced, label: `Audit “${clip(st?.title || 'document', 34)}”` };
         }
-        const res = verifyDocClaims(h.body, a.claims, st || {}, { checks, pdfReport });
-        return { text: res.text, label: `Verified ${res.passed}/${res.results.length} claims` };
-      }
-      if (fmt === 'audit') {
-        const maxC = a.max_chars != null ? Math.max(200, Math.min(+a.max_chars, 100000)) : 28000;
-        const off = Math.max(0, Math.floor(+a.offset || 0));
-        await saved(api, id);
-        const h = await exportDoc(api, id, 'html');
-        const outline = h?.body && typeof DOMParser !== 'undefined' ? docOutline(h.body) : { heads: [], contents: [] };
-        let pagesText = '';
-        try {
-          const { pages, total } = await readPdfPages(api, id);
-          pagesText = pageReport(pages, outline, { page: 0, total, max: 8000 });
-        } catch (e) {
-          pagesText = `(PDF page check unavailable: ${e.message})`;
-        }
-        const outlineBudget = !off ? Math.max(4000, maxC - pagesText.length - 400) : 100000;
-        const { text: outlineText, st } = await readDoc(api, id, { full: !!a.full, max: outlineBudget });
-        const combined = `=== Document structure & formatting ===\n${outlineText}\n\n=== Printed pages & pagination (PDF) ===\n${pagesText}\n\nNote: Share permissions and named version history are not in the export; check Share / Version history directly if required.`;
-        const sliced = !off && combined.length <= maxC ? combined : combined.slice(off, off + maxC) + (off + maxC < combined.length ? `\n… (${combined.length - (off + maxC)} more chars)` : '');
-        return { text: sliced, label: `Audit “${clip(st?.title || 'document', 34)}”` };
-      }
-      if (fmt === 'pages') {
-        // As printed: which page each heading is on, the contents' page numbers, header,
-        // footer and page numbers per page. One run spent 32 screenshots, 6 run_js exports
-        // and 2 PDF tabs working this out.
-        const st = await saved(api, id);
-        const one = a.page != null ? Math.max(1, Math.floor(+a.page || 1)) : 0;
-        const h = await exportDoc(api, id, 'html');
-        const outline = h?.body && typeof DOMParser !== 'undefined' ? docOutline(h.body) : { heads: [], contents: [] };
-        const { pages, total } = await readPdfPages(api, id, { only: one });
-        const text = pageReport(pages, outline, { page: one, total, max: a.max_chars ? Math.max(200, Math.min(+a.max_chars, 30000)) : 8000 });
-        return { text: h?.body ? text : `${text}\n(Headings unknown: the HTML export failed (${h?.err || 'no response'}).)`, label: one ? `Read page ${one} of “${clip(st?.title || 'document', 30)}”` : `Read the pages of “${clip(st?.title || 'document', 30)}”` };
-      }
-      const offset = Math.max(0, Math.floor(+a.offset || 0));
-      const maxChars = a.max_chars != null ? Math.max(200, Math.min(+a.max_chars || 20000, 100000)) : (fmt === 'outline' ? null : 20000);
-      const sliceText = (fullText, kindLabel) => {
-        if (!offset && (maxChars == null || fullText.length <= maxChars)) return fullText;
-        const total = fullText.length;
-        const lim = maxChars ?? total;
-        if (offset >= total && total > 0) return `(offset ${offset} is past end of ${kindLabel}; total ${total} chars)`;
-        const slice = fullText.slice(offset, offset + lim);
-        const rem = total - (offset + slice.length);
-        const meta = offset > 0 ? `[${kindLabel} chars ${offset}–${offset + slice.length} of ${total}]\n` : '';
-        const more = rem > 0 ? `\n… (${rem} more chars; pass offset:${offset + slice.length} or larger max_chars)` : '';
-        return `${meta}${slice}${more}`;
-      };
-      if (fmt === 'text' || fmt === 'html') {
-        const st = await saved(api, id);
-        let r = await exportDoc(api, id, fmt === 'text' ? 'txt' : 'html');
-        let body = typeof r?.body === 'string' && !r?.err ? r.body : null;
-        if (body == null && fmt === 'text') {
-          // /export?format=txt can fail cross-origin ("Load failed") while HTML export works: derive plain text from HTML.
+        if (fmt === 'pages') {
+          // As printed: which page each heading is on, the contents' page numbers, header,
+          // footer and page numbers per page. One run spent 32 screenshots, 6 run_js exports
+          // and 2 PDF tabs working this out.
+          const st = await saved(api, id);
+          const one = a.page != null ? Math.max(1, Math.floor(+a.page || 1)) : 0;
           const h = await exportDoc(api, id, 'html');
-          if (typeof h?.body === 'string' && !h?.err) body = htmlToPlainText(h.body, api.htmlToText);
+          const outline = h?.body && typeof DOMParser !== 'undefined' ? docOutline(h.body) : { heads: [], contents: [] };
+          const { pages, total } = await readPdfPages(api, id, { only: one });
+          const text = pageReport(pages, outline, { page: one, total, max: a.max_chars ? Math.max(200, Math.min(+a.max_chars, 30000)) : 8000 });
+          return { text: h?.body ? text : `${text}\n(Headings unknown: the HTML export failed (${h?.err || 'no response'}).)`, label: one ? `Read page ${one} of “${clip(st?.title || 'document', 30)}”` : `Read the pages of “${clip(st?.title || 'document', 30)}”` };
         }
-        if (body == null) throw new Error(`Could not export document as ${fmt} (${r?.err || 'no response'}).`);
-        if (fmt === 'html') body = unwrapDocLinks(body);
-        return { text: sliceText(body, fmt), label: `Read “${clip(st?.title || 'document', 34)}” (${fmt})` };
-      }
-      const { text, st } = await readDoc(api, id, !!a.full);
-      return { text: sliceText(text, 'outline'), label: `Read “${clip(st?.title || 'document', 40)}”` };
+        const offset = Math.max(0, Math.floor(+a.offset || 0));
+        const maxChars = a.max_chars != null ? Math.max(200, Math.min(+a.max_chars || 20000, 100000)) : (fmt === 'outline' ? null : 20000);
+        const sliceText = (fullText, kindLabel) => {
+          if (!offset && (maxChars == null || fullText.length <= maxChars)) return fullText;
+          const total = fullText.length;
+          const lim = maxChars ?? total;
+          if (offset >= total && total > 0) return `(offset ${offset} is past end of ${kindLabel}; total ${total} chars)`;
+          const slice = fullText.slice(offset, offset + lim);
+          const rem = total - (offset + slice.length);
+          const meta = offset > 0 ? `[${kindLabel} chars ${offset}–${offset + slice.length} of ${total}]\n` : '';
+          const more = rem > 0 ? `\n… (${rem} more chars; pass offset:${offset + slice.length} or larger max_chars)` : '';
+          return `${meta}${slice}${more}`;
+        };
+        if (fmt === 'text' || fmt === 'html') {
+          const st = await saved(api, id);
+          let r = await exportDoc(api, id, fmt === 'text' ? 'txt' : 'html');
+          let body = typeof r?.body === 'string' && !r?.err ? r.body : null;
+          if (body == null && fmt === 'text') {
+            // /export?format=txt can fail cross-origin ("Load failed") while HTML export works: derive plain text from HTML.
+            const h = await exportDoc(api, id, 'html');
+            if (typeof h?.body === 'string' && !h?.err) body = htmlToPlainText(h.body, api.htmlToText);
+          }
+          if (body == null) throw new Error(`Could not export document as ${fmt} (${r?.err || 'no response'}).`);
+          if (fmt === 'html') body = unwrapDocLinks(body);
+          return { text: sliceText(body, fmt), label: `Read “${clip(st?.title || 'document', 34)}” (${fmt})` };
+        }
+        const { text, st } = await readDoc(api, id, !!a.full);
+        return { text: sliceText(text, 'outline'), label: `Read “${clip(st?.title || 'document', 40)}”` };
+      })();
+      return withTabNote(res, tabCtx, id);
     }
 
     case 'gdocs_page_setup': {
@@ -4743,6 +4830,7 @@ export default {
       max_chars: { type: 'integer', minimum: 200, maximum: 100000 },
       offset: { type: 'integer', minimum: 0 },
       page: { type: 'integer', minimum: 1, description: 'pages: one page\'s full text' },
+      tab: { type: 'string', description: 'Document tab to read, by title or id (t.…); default the open one' },
     }),
     fn('gdocs_page_setup', 'Set paper size, orientation, and/or margins (inches) via the Page setup dialog. Changes only mismatched fields and verifies each in the dialog before clicking OK.', {
       margin_bottom: { type: 'number', description: 'Bottom margin in inches' },
