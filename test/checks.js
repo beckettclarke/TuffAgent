@@ -227,8 +227,15 @@ window.runChecks = async () => {
     const log = [];
     for (const f of d.querySelectorAll('form')) f.addEventListener('submit', (e) => { e.preventDefault(); log.push('submit'); });
     for (const b of d.querySelectorAll('button,input[type=submit],input[type=image]')) b.addEventListener('click', () => log.push('click ' + (b.id || b.type)));
-    d.querySelector('#ef').focus();
-    try { return { r: await T.key({ keys }), log }; } finally { d.remove(); }
+    const f = d.querySelector('#ef');
+    f.focus();
+    // No other form on the fixture is ever sent (that would leave the page).
+    const stop = (e) => { if (!d.contains(e.target)) { e.preventDefault(); log.push('other form'); } };
+    document.addEventListener('submit', stop, true);
+    try {
+      if (document.activeElement !== f) return { r: `the field did not take focus (${document.activeElement?.outerHTML?.slice(0, 80)})`, log };
+      return { r: await T.key({ keys }), log };
+    } finally { document.removeEventListener('submit', stop, true); d.remove(); }
   };
   await check('enter: a disabled submit button means Enter submits nothing, and the result says so', async () => {
     const { r, log } = await enterForm('<form><input id="ef"><button id="go" disabled>Pay</button></form>');
