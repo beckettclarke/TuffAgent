@@ -598,7 +598,7 @@ async function csCall(at, method, args) {
   const fx = !CAN_DEBUG;
   if (fx) watchTab(tabId);
   if (dialogs.has(tabId)) throw dialogError(dialogs.get(tabId));
-  const call = () => within(unlessAsleep(tabId, raceDialog(tabId, chrome.scripting.executeScript({
+  const call = () => within(unlessAsleep(tabId, raceDialog(tabId, raceGone(tabId, fr ? fr.frameId : 0, chrome.scripting.executeScript({
     target,
     func: async (m, a, ov, fx, pre) => {
       const t = window.__tuff;
@@ -608,11 +608,13 @@ async function csCall(at, method, args) {
       catch (e) { return { err: String(e?.message || e) }; }
     },
     args: [method, args, ov, fx, fr?.prefix || null],
-  }))), ms);
+  })))), ms);
   const attempt = async () => {
     try { return (await call())[0]?.result; }
     catch (e) {
       if (e.code === 'DIALOG_OPEN') throw e;
+      // Its document went: no answer (a named frame's refs are stale with it).
+      if (e.replaced) { if (fr?.prefix) FR.lost(fr); return null; }
       if (e.asleep) throw new Error(`The page did not respond: the browser has ${e.asleep} this tab to save memory. Bring it back first: tab_switch to it, or navigate with url "reload".`);
       if (!e.late) { const f = friendly(e); if (f) throw f; return null; }
       // Blocked by a JS dialog: report it, or clear it and try once more.
@@ -738,6 +740,24 @@ function dialogOpened(tabId, d) {
 }
 // Settles like `p`, unless a dialog opens in the tab first; then it rejects with
 // the dialog's report. `p` is left to finish (or not) on its own.
+// A page call whose document is replaced (a cross-document navigation commits
+// in its frame, or in the page around it) never settles in Chrome when the new
+// document is from the same origin: it waited out CS_TIMEOUT and then said the
+// page was frozen. Each call listens for that commit and ends with no answer,
+// as a call into a navigating page does. Per tab: watchers { frameId, fire }.
+const docWatch = new Map();
+chrome.webNavigation.onCommitted?.addListener((d) => {
+  if (d.documentLifecycle === 'prerender') return;
+  const set = docWatch.get(d.tabId);
+  if (set) for (const w of [...set]) if (d.frameId === 0 || w.frameId === d.frameId) w.fire();
+});
+function raceGone(tabId, frameId, p) {
+  let w;
+  const gone = new Promise((_, j) => { w = { frameId, fire: () => j(Object.assign(new Error('The document was replaced.'), { replaced: true })) }; });
+  const set = docWatch.get(tabId) || new Set();
+  docWatch.set(tabId, set.add(w));
+  return Promise.race([p, gone]).finally(() => { set.delete(w); if (!set.size) docWatch.delete(tabId); });
+}
 function raceDialog(tabId, p) {
   if (tabId == null) return p;
   const open = dialogs.get(tabId);
@@ -1048,7 +1068,7 @@ const openSince = (tabId, since) => { for (const r of inflight.get(tabId)?.value
 async function waitStable(id, a = {}) {
   const cap = Math.max(STABLE.quiet, Math.min(+a.timeout_ms || STABLE.timeout, WAIT_MAX));
   const t0 = performance.now();
-  let ok = true, silent = 0, why = '', moved = false;
+  let ok = true, silent = 0, why = '', moved = false, newDoc = false;
   for (;;) {
     const left = cap - (performance.now() - t0);
     const opts = { stable: true, quiet: STABLE.quiet, timeout: Math.round(Math.max(STABLE.quiet, left)) };
@@ -1057,7 +1077,14 @@ async function waitStable(id, a = {}) {
       cs(id, 'waitFor', opts),
       ...frames.map((f) => cs(f, 'waitFor', opts).catch(() => null)),
     ]);
-    if (!topR) throw new Error('Page is navigating; nothing was read. Wait again, or read the page.');
+    if (!topR) {
+      // Its document went: watch the new one for the time left.
+      if (cap - (performance.now() - t0) < 300) throw new Error('Page is navigating; nothing was read. Wait again, or read the page.');
+      newDoc = true;
+      await waitNav(id, Math.max(100, cap - (performance.now() - t0)));
+      await sleep(50);
+      continue;
+    }
     const liveFrames = frames.map((f, i) => [f, frameRs[i]]).filter(([, fr]) => fr && typeof fr === 'object');
     const anyMoved = !!topR.moved || liveFrames.some(([, fr]) => fr.moved);
     moved ||= anyMoved;
@@ -1091,7 +1118,7 @@ async function waitStable(id, a = {}) {
       : moved ? `Text stopped arriving (waited ${took} s).`
         : `No text was arriving (watched for ${took} s).`;
   return {
-    text: `${head}\n${body}`,
+    text: `${head}${newDoc ? ' The page changed to another document while waiting.' : ''}\n${body}`,
     label: !ok ? 'Timed out: text still arriving' : why ? 'Text paused, page still busy' : 'Text stopped arriving',
     metrics: { wait_ms: Math.round(performance.now() - t0), wait_blocks: blocks, ...(why ? { wait_busy: why } : {}), ...(!ok ? { wait_timeout: true } : {}) },
   };
@@ -3255,6 +3282,22 @@ async function textWithFrames(tabId, top, o) {
   return out.join('\n\n');
 }
 // wait for text: present when the page or any frame shows it, gone when none does.
+// A wait whose page changes to another document part-way (a form that
+// submits, a redirect) goes on in the new document for the time left.
+// call(leftMs) → the page's answer, or null when its document went.
+// → { value (null if time ran out between documents), note }.
+async function acrossDocs(id, cap, call) {
+  const end = performance.now() + cap;
+  let changed = false;
+  for (;;) {
+    const v = await call(Math.max(100, Math.round(end - performance.now())));
+    if (v != null) return { value: v, note: changed ? '\n(The page changed to another document while waiting; this is the new one.)' : '' };
+    changed = true;
+    if (end - performance.now() < 150) return { value: null, note: '' };
+    await waitNav(id, Math.max(100, end - performance.now()));
+    await sleep(50);
+  }
+}
 async function waitWithFrames(tabId, q, again = true) {
   const t0 = performance.now();
   const frames = FR.live(tabId);
@@ -3557,6 +3600,7 @@ async function run(name, a, hooks = {}) {
       }
       const q = { query: a.query, occurrence: a.occurrence, reveal: !!a.reveal };
       let s = await cs(id, 'find', q);
+      if (s == null) return { text: 'Page is navigating; nothing was searched. Try again once it has loaded.', label: 'Page navigating' };
       if (FR.any(id)) s = await findWithFrames(id, s, q);
       const n = /^No matches/.test(s) ? 0 : s.split('\n').length;
       return { text: s, label: `Found ${n} match${n === 1 ? '' : 'es'} for “${clip(a.query, 30)}”` };
@@ -4777,16 +4821,18 @@ async function run(name, a, hooks = {}) {
       if (a.idle) {
         const id = await resolveTab(a);
         const cap = Math.min(+a.timeout_ms || 5000, WAIT_MAX);
-        await netQuiet(id, t0, Math.min(cap, 3000));
-        const s = await cs(id, 'waitFor', { idle: true, timeout: cap });
-        return { text: s || 'Page is idle', label: 'Page idle' };
+        const w = await acrossDocs(id, cap, async (left) => { await netQuiet(id, t0, Math.min(left, 3000)); return cs(id, 'waitFor', { idle: true, timeout: left }); });
+        const s = w.value ?? `Timed out after ${cap / 1000}s: the page was still loading another document.`;
+        return { text: s + w.note, label: w.value == null ? 'Timed out waiting for idle' : 'Page idle' };
       }
       if (a.text || a.selector) {
         const id = await resolveTab(a);
-        const q = { text: a.text, selector: a.selector, gone: !!a.gone, timeout: a.timeout_ms || 5000 };
+        const cap = Math.min(+a.timeout_ms || 5000, WAIT_MAX);
+        const q = { text: a.text, selector: a.selector, gone: !!a.gone };
         // Text counts as on the page when a cross-origin frame of it shows it.
-        const s = a.text && !a.selector && FR.any(id) ? await waitWithFrames(id, q) : await cs(id, 'waitFor', q);
-        return { text: s, label: s };
+        const w = await acrossDocs(id, cap, (left) => (a.text && !a.selector && FR.any(id) ? waitWithFrames(id, { ...q, timeout: left }) : cs(id, 'waitFor', { ...q, timeout: left })));
+        const s = w.value ?? `Timed out waiting for ${a.gone ? 'the page to drop ' : ''}${JSON.stringify(String(a.text ?? a.selector))}: after ${cap / 1000}s the page was still loading another document.`;
+        return { text: s + w.note, label: firstLine(s) };
       }
       const ms = Math.min(+a.ms || 500, WAIT_MAX);
       // Long "just in case" waits (after a share, a save, a failed read) cost
