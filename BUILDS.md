@@ -2,6 +2,11 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.36.1c (2026-12-14)
+
+### Fixed
+- Editing a message no longer turns its bubble into a grey card with small, centred actions and a dashed outline: the bubble's state class was `editing`, the composer bar's own class. It is now `is-editing`; the bubble gets a solid ring, its actions hide, and the messages that sending would replace fade.
+
 ## 1.36.1b (2026-12-14)
 
 ### Agent behaviour
