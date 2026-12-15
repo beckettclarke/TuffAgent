@@ -125,6 +125,80 @@ export function formatGrid(rows, { r1 = 1, c1 = 1, query = '', maxChars = 12000 
   return lines.join('\n');
 }
 
+// ── Readback: what was written against what the export shows ──
+// The export gives displayed values, so a written "3.10" can read "3.1", "0.5"
+// "50.00%", "1234.5" "$1,234.50" and "2026-12-15" "12/15/2026". Those match; a
+// different number, lost leading zeros ("0012" → "12") or cut digits don't.
+const num = (s) => {
+  let t = String(s).trim().replace(/ /g, ' ');
+  let neg = false;
+  if (/^\(.*\)$/.test(t)) { neg = true; t = t.slice(1, -1).trim(); }
+  if (/^-/.test(t)) { neg = !neg; t = t.slice(1).trim(); }
+  t = t.replace(/^(?:[$€£¥₹]|[A-Z]{1,3}\$|US\$)\s*/, '').replace(/\s*(?:[$€£¥₹]|USD|EUR|GBP)$/, '');
+  if (/^-/.test(t)) { neg = !neg; t = t.slice(1).trim(); }
+  const pct = /%$/.test(t);
+  if (pct) t = t.slice(0, -1).trim();
+  if (/^\d{1,3}(?:,\d{3})+(?:\.\d*)?$/.test(t)) t = t.replace(/,/g, '');
+  if (!/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t)) return null;
+  const dec = (t.split(/e/i)[0].split('.')[1] || '').length;
+  const v = (neg ? -1 : 1) * +t / (pct ? 100 : 1);
+  return { v, dec: dec + (pct ? 2 : 0), zeros: /^0\d/.test(t) };
+};
+const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+// Every y-m-d a date string could mean (d/m and m/d both, when both are possible).
+const dateKeys = (s) => {
+  const t = String(s).trim();
+  const out = new Set();
+  const add = (y, m, d) => {
+    y = +y; m = +m; d = +d;
+    if (y < 100) y += 2000;
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) out.add(`${y}-${m}-${d}`);
+  };
+  let m;
+  if ((m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T].*)?$/.exec(t))) add(m[1], m[2], m[3]);
+  else if ((m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})(?: .*)?$/.exec(t))) { add(m[3], m[1], m[2]); add(m[3], m[2], m[1]); }
+  else if ((m = /^(?:[a-z]+,?\s+)?([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})$/i.exec(t)) && MONTHS.includes(m[1].toLowerCase())) add(m[3], MONTHS.indexOf(m[1].toLowerCase()) + 1, m[2]);
+  else if ((m = /^(\d{1,2})\s+([a-z]{3})[a-z]*\.?,?\s+(\d{4})$/i.exec(t)) && MONTHS.includes(m[2].toLowerCase())) add(m[3], MONTHS.indexOf(m[2].toLowerCase()) + 1, m[1]);
+  return out;
+};
+export function sameShown(want, got) {
+  const w = String(want ?? '').replace(/^'/, '').trim(), g = String(got ?? '').trim();
+  if (w === g) return true;
+  if (/^(?:true|false)$/i.test(w)) return w.toLowerCase() === g.toLowerCase();
+  const a = num(w), b = num(g);
+  if (a && b) {
+    if (a.zeros && !b.zeros) return false; // "0012" stored as 12: the zeros are gone
+    if (Math.abs(a.v - b.v) <= 1e-9 * Math.max(1, Math.abs(a.v))) return true;
+    // Shown with fewer decimals than written (a format with 2 places): the same value rounded.
+    return b.dec < a.dec && Math.abs(a.v - b.v) <= 0.5 * 10 ** -b.dec + 1e-12 * Math.max(1, Math.abs(a.v));
+  }
+  const da = dateKeys(w), db = dateKeys(g);
+  return da.size > 0 && [...da].some((k) => db.has(k));
+}
+
+// Compare every written cell (formulas skipped: the export has their results).
+export function compareWritten(cells, rows) {
+  let compared = 0, formulas = 0;
+  const diffs = [];
+  for (const { r, c, value } of cells) {
+    const want = String(value ?? '');
+    if (want.trim().startsWith('=')) { formulas++; continue; }
+    compared++;
+    const got = String(rows[r - 1]?.[c - 1] ?? '');
+    if (!sameShown(want, got)) diffs.push({ ref: `${colToLetters(c)}${r}`, got, want });
+  }
+  return { compared, formulas, diffs };
+}
+
+export function readbackNote({ compared, formulas, diffs }) {
+  const skipped = formulas ? ` (${formulas} formula cell${formulas === 1 ? '' : 's'} not compared; the export shows results)` : '';
+  if (!compared) return ` Not verified: nothing to compare${skipped}; call gsheets_read to check.`;
+  if (!diffs.length) return ` Verified against export: all ${compared} cell${compared === 1 ? '' : 's'} match${skipped}.`;
+  const ex = diffs.slice(0, 5).map((d) => `${d.ref} reads "${clip(d.got, 40)}" instead of "${clip(d.want, 40)}"`).join('; ');
+  return ` Warning: ${diffs.length} of ${compared} cell${compared === 1 ? '' : 's'} differ from what was written: ${ex}${diffs.length > 5 ? `; +${diffs.length - 5} more` : ''}${skipped}.`;
+}
+const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
 // ── Page-side DOM helpers (run inside the Sheets tab via api.page) ──
 
 function pageSheetState() {
@@ -339,16 +413,8 @@ async function run(name, a, api) {
         let verifyNote = '';
         try {
           const { rows: afterRows } = await readSheetRows(api, id, sid, activeTab?.gid ?? gidOf(tab.url) ?? '0');
-          const firstExpected = String(grid[0]?.[0] ?? '').trim();
-          const firstGot = String(afterRows[parsed.r1 - 1]?.[parsed.c1 - 1] ?? '').trim();
-          const lastRowIdx = parsed.r1 + grid.length - 2;
-          const lastColIdx = parsed.c1 + (Array.isArray(grid[grid.length - 1]) ? grid[grid.length - 1].length : 1) - 2;
-          const lastExpected = String(grid[grid.length - 1]?.[lastColIdx - (parsed.c1 - 1)] ?? '').trim();
-          const lastGot = String(afterRows[lastRowIdx]?.[lastColIdx] ?? '').trim();
-          const issues = [];
-          if (firstExpected && !firstExpected.startsWith('=') && firstGot !== firstExpected) issues.push(`${parsed.a1} reads "${firstGot}" instead of "${firstExpected}"`);
-          if (lastExpected && !lastExpected.startsWith('=') && lastGot !== lastExpected) issues.push(`${endRef} reads "${lastGot}" instead of "${lastExpected}"`);
-          verifyNote = issues.length ? ` Warning: ${issues.join('; ')}.` : ' Verified against export.';
+          const cells = grid.flatMap((row, i) => (Array.isArray(row) ? row : [row]).map((value, k) => ({ r: parsed.r1 + i, c: parsed.c1 + k, value })));
+          verifyNote = readbackNote(compareWritten(cells, afterRows));
         } catch {
           verifyNote = ' (Export readback unavailable; call gsheets_read to verify.)';
         }
@@ -376,18 +442,15 @@ async function run(name, a, api) {
         }
         const st = await waitSaved(api, id, 4500);
         const activeTab = (st?.tabs || []).find((t) => t.active);
-        const mismatches = [];
+        let note = ' (Export readback unavailable; call gsheets_read to verify.)';
         try {
           const { rows: afterRows } = await readSheetRows(api, id, sid, activeTab?.gid ?? gidOf(tab.url) ?? '0');
-          for (const w of written) {
-            if (w.value.startsWith('=')) continue; // export returns evaluated result, not formula source
-            const p = parseA1Range(w.cell);
-            const got = String(afterRows[p.r1 - 1]?.[p.c1 - 1] ?? '').trim();
-            if (got !== w.value.trim()) mismatches.push(`${w.cell} reads "${got}" (expected "${w.value}")`);
-          }
+          // The last value written to a cell is the one it should hold.
+          const last = new Map(written.map((w) => { const p = parseA1Range(w.cell); return [`${p.r1},${p.c1}`, { r: p.r1, c: p.c1, value: w.value }]; }));
+          note = readbackNote(compareWritten([...last.values()], afterRows));
         } catch {}
         return {
-          text: `Updated ${written.length} cell${written.length === 1 ? '' : 's'} (${written.map((w) => w.cell).join(', ')}).${mismatches.length ? ` Mismatches: ${mismatches.join('; ')}.` : ' Verified.'}`,
+          text: `Updated ${written.length} cell${written.length === 1 ? '' : 's'} (${written.map((w) => w.cell).join(', ')}).${note}`,
           label: `Updated ${written.length} cell${written.length === 1 ? '' : 's'}`,
         };
       }

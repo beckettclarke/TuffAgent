@@ -140,13 +140,14 @@ test('gsheets_write pastes tables at start, updates individual cells, and clears
     start: 'A1',
     rows: [['Name', 'Score'], ['Ada', '99']],
   }, env.api);
-  assert.match(w.text, /Wrote 2 rows × 2 cols at A1:B2\. Verified against export\./);
+  assert.match(w.text, /Wrote 2 rows × 2 cols at A1:B2\. Verified against export: all 4 cells match\./);
 
   // Cell-by-cell update with a formula
   const c = await gsheets.exec('gsheets_write', {
     cells: [{ cell: 'B3', value: '=SUM(B2:B2)' }],
   }, env.api);
-  assert.match(c.text, /Updated 1 cell \(B3\)\. Verified\./);
+  // Only a formula: the export holds its result, so nothing was compared.
+  assert.match(c.text, /Updated 1 cell \(B3\)\. Not verified: nothing to compare \(1 formula cell not compared/);
   assert.ok(env.log.some((l) => l.op === 'insertText' && l.text === '=SUM(B2:B2)'));
 
   const clr = await gsheets.exec('gsheets_write', { clear_range: 'A2:B2' }, env.api);
