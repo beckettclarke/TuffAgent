@@ -2,7 +2,7 @@
 
 _Last updated: December 15, 2026_
 
-TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose, through OpenRouter or directly from the provider you connect (Claude, OpenAI, Kimi, Qwen Cloud, DeepSeek, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.
+TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose, through OpenRouter or directly from the provider you connect (Claude, OpenAI, Kimi, Qwen Cloud, DeepSeek, SubQ, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.
 
 ## The short version
 
@@ -28,14 +28,16 @@ All of this lives in the extension's local storage (`chrome.storage.local` / `br
 
 **Settings › Data › Sync settings** is on by default. While it is on, your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser's sync storage (`chrome.storage.sync` / `browser.storage.sync`), which your browser copies, through its own sync service (Google's for Chrome, Mozilla's for Firefox), to your other browsers signed in to the same account and syncing. API keys, base URLs, MCP servers and their tokens, the chosen provider and models (main, fallback and expert), the form-fill profile, your recent prompts and chats are never synced. Turning sync off stops new changes from going up. One exception to the default: version 1.36.0 had sync off, so if your settings were saved while you had that version, your switch stays as it was until you change it.
 
-You can delete chats one at a time from **History**, or all at once from **Settings › Chat history › Delete all**. Disconnecting a provider under **Settings › Providers** removes its key. Removing the extension deletes everything it stored.
+You can delete chats one at a time from **History**, or all at once from **Settings › Data › Chat history › Delete all**. Disconnecting a provider under **Settings › Providers** removes its key. Removing the extension deletes everything it stored in that browser.
 
 ## What is sent, and to whom
 
 **OpenRouter (openrouter.ai).** When you send a task, TuffAgent sends OpenRouter:
 
 - your message and the conversation so far;
-- information the agent collects to do the task: text and structure of web pages it reads, screenshots of the visible tab when the model asks for one, the titles and URLs of your open tabs, and results from your bookmarks, history or downloads when the task calls for them;
+- information the agent collects to do the task: text and structure of web pages it reads, screenshots of the tab it is working in, the titles and URLs of your open tabs, and results from your bookmarks, history or downloads when the task calls for them;
+- your earlier TuffAgent chats, when the agent searches them during a task: for each chat that matches, its title and date, what you asked, the answer, and the steps it took on each site (the agent decides when to search, as it does for your browsing history);
+- the text on your computer's clipboard, when the agent reads it during a task (for example when you ask it to use what you copied). Your browser may ask you to allow this first;
 - your custom instructions, if you set any;
 - rules you pinned to the chat, and your memory notes for the site a run is on (only notes whose site matches the tab's address);
 - the names and first lines of files you attached, and a file's full text when the agent reads it (a scanned PDF as pictures of its pages);
@@ -43,7 +45,7 @@ You can delete chats one at a time from **History**, or all at once from **Setti
 
 OpenRouter forwards the request to the provider of the model you selected (for example Anthropic, OpenAI or Google). Their handling of that data is covered by [OpenRouter's privacy policy](https://openrouter.ai/privacy) and the provider's own terms. You can control which providers are used, and whether they may store or train on prompts, in your OpenRouter account settings.
 
-TuffAgent only sends this while it is working on a task you started. It does not read or send anything in the background.
+TuffAgent only sends this while it is working on a task you started. It does not read or send anything in the background. If you turn on **Settings › Memory › Suggest site notes after runs** (off by default), it makes one more short call when a run ends, with your request, the agent's answer and the sites it visited, to suggest notes for you to save or dismiss.
 
 TuffAgent also asks OpenRouter for the list of available models and checks your key when you connect it.
 
@@ -62,7 +64,11 @@ By default TuffAgent declines optional cookies on banners that offer it, and nev
 
 ## Exports
 
-**Export** in History saves a JSON file of a chat's messages, tool calls, results and timings to your computer. API keys are never included. What you do with that file is up to you.
+**Export log** in History saves a JSON file to your computer with a chat's messages, tool calls, results and timings, and your settings. API keys, base URLs, MCP servers (their addresses and tokens) and your form-fill profile are left out, wherever they would appear in it. **Export as Markdown** saves just what was said and each step.
+
+**Settings › Data › Backup › Export** saves your settings, site memory notes, saved prompts and context files to a JSON file, including your custom instructions and form-fill profile. API keys, base URLs and MCP servers are left out.
+
+What you do with these files is up to you.
 
 ## Permissions
 
