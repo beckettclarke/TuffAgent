@@ -539,7 +539,7 @@ function stripBatchMajor(text) {
 
 // Internal page calls that never show the "Working" overlay pill.
 const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'entersStep', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect', 'fullPageSize', 'expectText', 'resolveDownloadLink', 'findFileInput', 'verifyFileInput', 'tableRead',
-  'cursorTo', 'quiet', 'changes', 'capturePrep', 'paintSettle', 'begin', 'viewport', 'frames', 'frameInfo', 'frameBox', 'activeFrame', 'labelProbe', 'pointerAt', 'arrived', 'drawn', 'hrefs', 'uncover', 'consentNext']);
+  'cursorTo', 'quiet', 'changes', 'capturePrep', 'paintSettle', 'begin', 'viewport', 'frames', 'frameInfo', 'frameBox', 'activeFrame', 'labelProbe', 'pointerAt', 'arrived', 'drawn', 'hrefs', 'uncover', 'consentNext', 'caretMark', 'caretCheck']);
 // Page calls whose result can list a cross-origin frame: a snapshot, or an
 // action's report of what came on screen. frames.js writes the frame's contents in.
 const FRAME_VIEWS = new Set(['snapshot', 'settle', 'changeReport', 'changedContext', 'headingWait', 'scroll', 'click', 'clickRepeat', 'type', 'key', 'hover', 'selectOption', 'drag', 'paste', 'pasteImage', 'tableWrite']);
@@ -1141,6 +1141,9 @@ const MAC_CMD = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo', ba
   arrowleft: 'moveToBeginningOfLine', arrowright: 'moveToEndOfLine', arrowup: 'moveToBeginningOfDocument', arrowdown: 'moveToEndOfDocument' };
 const MAC_CMD_SHIFT = { z: 'redo', arrowleft: 'moveToBeginningOfLineAndModifySelection', arrowright: 'moveToEndOfLineAndModifySelection',
   arrowup: 'moveToBeginningOfDocumentAndModifySelection', arrowdown: 'moveToEndOfDocumentAndModifySelection' };
+
+// Keys that put the caret at a fixed spot (content.js caretMark has the exact list).
+const CARET_KEYS = /\b(?:Home|End)\b|^(?=.*\b(?:meta|cmd|command)\b)(?=.*(?:arrow|\b(?:left|right|up|down)\b))/i;
 
 async function cdpKeys(tabId, keys) {
   for (const k of globalThis.TuffKeys.parse(keys)) {
@@ -3877,8 +3880,12 @@ async function run(name, a, hooks = {}) {
       if (trusted) {
         await FR.watch(at);
         const step = /^enter$/i.test(String(a.keys).trim()) && !!(await cs(at, 'entersStep', { focused: true }).catch(() => false));
+        // Home/End-style keys in a field: note the caret, to catch an editor that swallows them.
+        const caret = CARET_KEYS.test(String(a.keys)) && !!(await cs(at, 'caretMark', { keys: String(a.keys) }).catch(() => false));
         await cdpKeys(id, String(a.keys));
         text = `Pressed ${String(a.keys).trim()}` + await settleAfter(at, t0);
+        const stuck = caret && await cs(at, 'caretCheck').catch(() => null);
+        if (stuck) throw new Error(stuck);
         if (step) text += await nextStep(at, t0, text);
       } else {
         await FR.watch(at);

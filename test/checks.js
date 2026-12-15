@@ -700,6 +700,34 @@ window.runChecks = async () => {
     } finally { p.remove(); }
   });
 
+  await check('caretCheck: a swallowed Home/End is reported, a real or needless one is not', () => {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = '<input id="caretIn" value="Cellular Biology"><div id="caretCe" contenteditable>hello world</div>';
+    document.body.appendChild(wrap);
+    try {
+      const inp = $('#caretIn'), ce = $('#caretCe');
+      if (T.caretMark({ keys: 'Enter' }) !== false) return { pass: false, detail: 'Enter was marked' };
+      // Swallowed: the page kept the caret mid-word.
+      inp.focus(); inp.setSelectionRange(10, 10);
+      if (!T.caretMark({ keys: 'Home' })) return { pass: false, detail: 'Home not marked' };
+      const msg = T.caretCheck() || '';
+      if (!msg.includes("Home didn't move the caret") || !msg.includes('after "Cellular B"')) return { pass: false, detail: msg };
+      if (inp.selectionStart !== 10) return { pass: false, detail: `caret not put back: ${inp.selectionStart}` };
+      // Moved by the browser: nothing to report.
+      T.caretMark({ keys: 'Home' }); inp.setSelectionRange(0, 0);
+      if (T.caretCheck()) return { pass: false, detail: 'reported a Home that worked' };
+      // Already at the line start: Home has nowhere to go.
+      T.caretMark({ keys: 'Home' });
+      if (T.caretCheck()) return { pass: false, detail: 'reported Home at the line start' };
+      // Contenteditable, End swallowed.
+      ce.focus(); getSelection().setBaseAndExtent(ce.firstChild, 5, ce.firstChild, 5);
+      T.caretMark({ keys: 'End' });
+      const msg2 = T.caretCheck() || '';
+      if (!msg2.includes("End didn't move the caret") || !msg2.includes('after "hello"')) return { pass: false, detail: msg2 };
+      return getSelection().anchorOffset === 5 || { pass: false, detail: `caret not put back: ${getSelection().anchorOffset}` };
+    } finally { wrap.remove(); }
+  });
+
   await sleep(0);
   return out.sort((a, b) => a.pass - b.pass);
 };

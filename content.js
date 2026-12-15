@@ -4128,6 +4128,79 @@
     return true;
   }
 
+  // ── Caret keys the page swallowed ──
+  // Home, End and their Meta/Ctrl forms say exactly where the caret lands. A
+  // custom editor can take the key and leave the caret where it was (Craft's
+  // title kept it mid-word, so the text typed next split "B|iology"), and the
+  // key still reports "Pressed Home". caretMark notes the caret before a trusted
+  // key; caretCheck says so when it didn't move but the browser's own handling
+  // (Selection.modify, tried and undone) would have moved it.
+  const MAC_KEYS = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+  function caretMove(k) {
+    if (k.text || k.alt) return null;
+    const alter = k.shift ? 'extend' : 'move';
+    if ((k.key === 'Home' || k.key === 'End') && !k.meta) return [alter, k.key === 'Home' ? 'backward' : 'forward', k.ctrl ? 'documentboundary' : 'lineboundary'];
+    if (MAC_KEYS && k.meta && !k.ctrl && /^Arrow(Left|Right|Up|Down)$/.test(k.key)) {
+      const back = k.key === 'ArrowLeft' || k.key === 'ArrowUp';
+      return [alter, back ? 'backward' : 'forward', /Left|Right/.test(k.key) ? 'lineboundary' : 'documentboundary'];
+    }
+    return null;
+  }
+  const textControl = (el) => (tag(el) === 'textarea' || tag(el) === 'input') && (() => { try { return el.selectionStart != null; } catch { return false; } })();
+  const selOf = (el) => el.getRootNode?.().getSelection?.() || el.ownerDocument.getSelection();
+  function caretRead(el) {
+    if (textControl(el)) return { s: el.selectionStart, e: el.selectionEnd, d: el.selectionDirection };
+    const s = selOf(el);
+    if (!s?.rangeCount || !el.contains(s.anchorNode)) return null;
+    return { an: s.anchorNode, ao: s.anchorOffset, fn: s.focusNode, fo: s.focusOffset };
+  }
+  const caretSame = (a, b) => !!a && !!b && (a.an ? a.an === b.an && a.ao === b.ao && a.fn === b.fn && a.fo === b.fo : a.s === b.s && a.e === b.e);
+  function caretRestore(el, c) {
+    if (c.an) selOf(el).setBaseAndExtent(c.an, c.ao, c.fn, c.fo);
+    else el.setSelectionRange(c.s, c.e, c.d);
+  }
+  // The text just before the caret, so the model sees where it sits.
+  function caretContext(el, c) {
+    let before = '';
+    if (!c.an) before = String(el.value || '').slice(0, c.e);
+    else {
+      try { const r = el.ownerDocument.createRange(); r.selectNodeContents(el); r.setEnd(c.fn, c.fo); before = r.toString(); } catch {}
+    }
+    before = before.replace(/\s+/g, ' ');
+    return before ? `after "${before.length > 30 ? '…' + before.slice(-30) : before}"` : 'at the start';
+  }
+
+  let caretMarked = null;
+  function caretMark(t = {}) {
+    caretMarked = null;
+    const moves = TuffKeys.parse(t.keys).map(caretMove);
+    if (!moves.length || moves.some((m) => !m)) return false;
+    const el = deepActive();
+    if (!el || !(textControl(el) || el.isContentEditable)) return false;
+    const c = caretRead(el);
+    if (!c) return false;
+    caretMarked = { el, c, moves, keys: String(t.keys).trim() };
+    return true;
+  }
+  function caretCheck() {
+    const m = caretMarked;
+    caretMarked = null;
+    if (!m || deepActive() !== m.el || !m.el.isConnected) return null;
+    if (!caretSame(caretRead(m.el), m.c)) return null;
+    // Would the browser have moved it? Try the same moves, then put the caret back.
+    let moved = false;
+    try {
+      const s = selOf(m.el);
+      for (const [alter, dir, unit] of m.moves) s.modify(alter, dir, unit);
+      moved = !caretSame(caretRead(m.el), m.c);
+    } catch { return null; } finally {
+      try { caretRestore(m.el, m.c); } catch {}
+    }
+    if (!moved) return null;
+    return `${m.keys} didn't move the caret in ${describe(m.el)}: the page took the key and the caret is still ${caretContext(m.el, m.c)}, so text typed now would go there. ` +
+      `Put the caret another way: to change the whole field, select it (${MAC_KEYS ? 'Meta' : 'Control'}+a) and type all of it again; otherwise click right at the spot.`;
+  }
+
   // ── Scrolling ──
 
   const scrollable = (el) => {
@@ -5691,7 +5764,7 @@
   }
 
   window.__tuff = {
-    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, elementRect,
+    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, elementRect,
     fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, tableRead, tableWrite,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, fieldRisk,
