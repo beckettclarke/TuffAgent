@@ -449,6 +449,17 @@ window.runGdocsForensicsChecks = async () => {
       emptyStyledParagraphs(html).length === 1 || { detail: 'expected 1 empty styled' },
     );
   });
+  await check('verify: a link inside its span counts, and key=value claims read as attributes', () => {
+    // The shape of the logged wishlist export: <span><a href>name</a></span>, then the price.
+    const html = `<html><head><style type="text/css">.c0{color:#1155cc;text-decoration:underline}.c1{font-size:12pt;font-family:"Figtree"}.c5{font-size:12pt;font-family:"Figtree"}</style></head><body>
+      <p><span class="c5"><a class="c0" href="https://www.google.com/url?q=https://nanoleaf.me/p?variant%3D46048147276010&amp;sa=D&amp;usg=x">Shapes Standard Mounting Tape</a></span><span class="c1">&nbsp;- $12.99</span></p>
+      <p><span class="c1">Plain line</span></p></body></html>`;
+    const v = verifyDocClaims(html, ['Shapes Standard Mounting Tape: link', 'Shapes Standard Mounting Tape: link variant=46048147276010', 'Shapes Standard Mounting Tape: font=Figtree', 'Plain line: link'], {});
+    return both(
+      v.passed === 3 && v.failed === 1 || { detail: v.text },
+      has(v.text, 'FAIL  4. Plain line: link'),
+    );
+  });
   await check('gdocs_table merge: idempotent when already merged and supports atomic cells/text rewrite', async () => {
     let cellText = '<p><span>Total units</span></p><p><span>59</span></p>';
     const htmlFn = () => `<html><body><table><tr><td><p><span>Item</span></p></td><td><p><span>Qty</span></p></td></tr><tr><td colspan="2">${cellText}</td></tr></table></body></html>`;

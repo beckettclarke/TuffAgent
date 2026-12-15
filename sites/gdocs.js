@@ -1184,7 +1184,8 @@ export function verifyDocClaims(html, rawClaims, st = {}, { checks = null, pdfRe
       const deco = inheritedProp(sp, 'text-decoration', el);
       const colRaw = inheritedProp(sp, 'color', el);
       const bgRaw = inheritedProp(sp, 'background-color', el);
-      const aEl = sp.closest('a[href]');
+      // Docs' export puts a link inside its span (<span><a href>text</a></span>), not around it.
+      const aEl = sp.closest('a[href]') || sp.querySelector('a[href]');
       const href = aEl && !isRef(aEl) ? aEl.getAttribute('href') : '';
       return {
         text: t,
