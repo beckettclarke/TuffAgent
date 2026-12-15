@@ -185,6 +185,40 @@ window.runChecks = async () => {
     const r = await T.waitFor({ text: 'Late spinner', gone: true, timeout: 3000 });
     return (r.includes('is gone') && performance.now() - t >= 850) || { pass: false, detail: r };
   });
+  // ── wait with a selector: shown is what counts ──
+  const addEl = (html) => { const d = document.createElement('div'); d.innerHTML = html; document.body.prepend(d); return d; };
+  await check('wait gone: an overlay hidden by a class counts as gone', async () => {
+    const d = addEl('<style>.wt-off{display:none}</style><div class="wt-overlay" style="position:fixed;inset:0;background:rgba(0,0,0,.2)">Loading</div>');
+    setTimeout(() => d.querySelector('.wt-overlay').classList.add('wt-off'), 300);
+    const t = performance.now();
+    try {
+      const r = await T.waitFor({ selector: '.wt-overlay', gone: true, timeout: 3000 });
+      return (/ is gone$/.test(r) && performance.now() - t < 2000) || { pass: false, detail: `${Math.round(performance.now() - t)} ms: ${r}` };
+    } finally { d.remove(); }
+  });
+  await check('wait: a toast rendered hidden is found once shown, not before', async () => {
+    const d = addEl('<div id="wtToast" style="display:none">Saved</div>');
+    setTimeout(() => { d.querySelector('#wtToast').style.display = 'block'; }, 300);
+    const t = performance.now();
+    try {
+      const r = await T.waitFor({ selector: '#wtToast', timeout: 3000 });
+      return (r === 'Found #wtToast' && performance.now() - t >= 250) || { pass: false, detail: `${Math.round(performance.now() - t)} ms: ${r}` };
+    } finally { d.remove(); }
+  });
+  await check('wait: a selector in a shadow root is found', async () => {
+    const d = addEl('');
+    setTimeout(() => { const h = document.createElement('span'); h.attachShadow({ mode: 'open' }).innerHTML = '<p class="wt-shadow">Inside</p>'; d.append(h); }, 200);
+    try { return has(await T.waitFor({ selector: '.wt-shadow', timeout: 3000 }), 'Found .wt-shadow'); }
+    finally { d.remove(); }
+  });
+  await check('wait: a match that is never shown says so when the wait runs out', async () => {
+    const d = addEl('<div class="wt-sentinel" style="height:0"></div>');
+    try {
+      const r = await T.waitFor({ selector: '.wt-sentinel', timeout: 400 });
+      const s = await T.waitFor({ selector: 'script[src*="content.js"]', timeout: 400 });
+      return (/^Timed out waiting for \.wt-sentinel: 1 element matches it, but none is shown/.test(r) && /^Found .*already on the page/.test(s)) || { pass: false, detail: `${r}\n${s}` };
+    } finally { d.remove(); }
+  });
   await check('paste fallback refuses when nothing takes text', async () => {
     document.activeElement?.blur();
     try { T.keyPrep({ editable: true }); return { pass: false, detail: 'no error' }; }

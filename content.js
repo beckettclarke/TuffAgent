@@ -4841,6 +4841,7 @@
       }
     }
   }
+  const NEVER_SHOWN = /^(?:SCRIPT|STYLE|TEMPLATE|META|LINK|BASE|TITLE|HEAD|NOSCRIPT|OPTION|OPTGROUP|DATALIST|SOURCE|TRACK|PARAM)$/;
   async function waitFor({ text: txt, selector, timeout = 5000, gone = false, idle = false, stable = false, quiet } = {}) {
     const cap = Math.min(timeout, 300000);
     if (stable) return textStable({ quiet, timeout: cap });
@@ -4860,7 +4861,14 @@
       grown.length = 0;
       return !deep;
     };
-    const present = () => (selector ? !!document.querySelector(selector) : onPage(txt, light()));
+    // A selector counts when something it matches is shown (in shadow roots too):
+    // an overlay hidden by a class is gone, a toast rendered hidden has not come.
+    // What is never drawn (a script, a list's option) counts by being there.
+    const seen = (e) => NEVER_SHOWN.test(e.tagName) || visible(e);
+    const present = () => (selector ? deepAll(selector).some(seen) : onPage(txt, light()));
+    const hiddenOnes = () => (selector ? deepAll(selector).length : 0);
+    // The shadow roots deepAll looks in are the ones a walk has met: meet them all once.
+    if (selector) for (const _ of elements(document.body || document.documentElement));
     const what = selector || `"${txt}"`;
     const until = (want, ms) => new Promise((res) => {
       if (present() === want) return res(true);
@@ -4869,23 +4877,36 @@
       const mo = new MutationObserver((muts) => {
         // Too much to look through piece by piece: the next poll walks the page again.
         if (!selector && deep === false) for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) { if (grown.length < 200) grown.push(n); else deep = null; }
+        // Components that arrive bring their shadow roots: watched and searched too.
+        if (selector) adopt(muts, mo, OPTS);
         if (queued) return;
         queued = setTimeout(() => { queued = 0; if (present() === want) end(true); }, 100);
       });
       const timer = setTimeout(() => end(present() === want), ms);
-      function end(ok) { mo.disconnect(); clearTimeout(timer); clearTimeout(queued); res(ok); }
-      observeAll(mo, { subtree: true, childList: true, characterData: true, attributes: true });
+      // Shown or hidden by a transition or a media query, with no change to the DOM.
+      const poll = selector ? setInterval(() => { if (!queued && present() === want) end(true); }, 250) : 0;
+      function end(ok) { mo.disconnect(); clearTimeout(timer); clearTimeout(queued); clearInterval(poll); res(ok); }
+      observeAll(mo, OPTS);
     });
+    const OPTS = { subtree: true, childList: true, characterData: true, attributes: true };
     const t0 = performance.now();
     if (!gone) {
       if (present()) return `Found ${what} (it was already on the page when the wait began — if you meant new content, wait for text only it contains)`;
-      return (await until(true, cap)) ? `Found ${what}` : `Timed out waiting for ${what}`;
+      if (await until(true, cap)) return `Found ${what}`;
+      const n = hiddenOnes();
+      return `Timed out waiting for ${what}` + (n ? `: ${n} element${n === 1 ? ' matches' : 's match'} it, but none is shown (hidden, or of no size). If it is never meant to be seen, wait for text or idle instead.` : '');
     }
     if (!present()) {
-      if (!(await until(true, Math.min(GONE_GRACE, cap)))) return `${what} was not on the page (it did not appear within ${GONE_GRACE / 1000}s, so there was nothing to wait out)`;
+      if (!(await until(true, Math.min(GONE_GRACE, cap)))) {
+        const n = hiddenOnes();
+        return n ? `${what} was not shown (${n} matching element${n === 1 ? ' is' : 's are'} on the page, all hidden, and none showed within ${GONE_GRACE / 1000}s, so there was nothing to wait out)`
+          : `${what} was not on the page (it did not appear within ${GONE_GRACE / 1000}s, so there was nothing to wait out)`;
+      }
     }
     const left = Math.max(0, cap - (performance.now() - t0));
-    return (await until(false, left)) ? `${what} is gone` : `Timed out waiting for ${what} to disappear`;
+    if (!(await until(false, left))) return `Timed out waiting for ${what} to disappear`;
+    // Still in the page's code but no longer shown: gone, as far as anyone can see.
+    return selector && hiddenOnes() ? `${what} is hidden now (still in the page's code, no longer shown), so it is gone` : `${what} is gone`;
   }
 
   function viewport() {
