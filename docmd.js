@@ -1,5 +1,6 @@
 // Markdown → plain HTML for pasting into rich editors (Google Docs, Notion,
-// Gmail). Unlike md.js (the panel renderer) it keeps raw HTML lines, so
+// Gmail). Unlike md.js (the panel renderer) it keeps raw HTML lines (formatting
+// tags only, see safeTag), so
 // styled tables or aligned paragraphs can be mixed in. Extras: "||" (no space)
 // merges a table cell into the one before it, ![alt](url =300x200) sizes an
 // image, a line "\pagebreak" becomes <!--pagebreak--> for callers to split on, and
@@ -7,15 +8,98 @@
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+// HTML mixed into the markdown passes through only as the tags a rich editor
+// keeps (what the gdocs prompt promises: b i u s, links, headings, lists, tables,
+// images, styled spans and paragraphs) with harmless attributes. Anything else in
+// angle brackets is text: Vec<String>, "a<b and c>d", "<name>" used to vanish as
+// unknown HTML. <https://…> and <me@x.com> are autolinks.
+const PAIRED = new Set('a abbr b big cite code del em font i ins kbd mark q s small span strike strong sub sup u'.split(' '));
+const VOID = new Set(['br', 'hr', 'img', 'wbr', 'col']);
+const BLOCKS = new Set('blockquote caption center colgroup div h1 h2 h3 h4 h5 h6 li ol p pre table tbody td tfoot th thead tr ul'.split(' '));
+const KEEP_ATTR = new Set('align alt bgcolor border cellpadding cellspacing color colspan dir face height href lang reversed rowspan size span src start style title type valign value width'.split(' '));
+// Real attributes we drop (scripts, ids, classes); any other word makes the "tag" text.
+const DROP_ATTR = /^(?:on[a-z]+|data-[\w-]+|aria-[\w-]+|id|class|name|role|target|rel|tabindex|hidden|contenteditable|draggable|srcset|sizes|loading|decoding|referrerpolicy|crossorigin|nowrap|scope|headers|summary|frame|rules|char|charoff|abbr|axis|cite|datetime|translate|spellcheck|accesskey)$/i;
+const decodeEnt = (v) => v.replace(/&#x([0-9a-f]+);?/gi, (_, h) => String.fromCodePoint(parseInt(h, 16) || 32))
+  .replace(/&#(\d+);?/g, (_, d) => String.fromCodePoint(+d || 32))
+  .replace(/&(colon|tab|newline|amp|lpar|rpar);/gi, (_, n) => ({ colon: ':', tab: '\t', newline: '\n', amp: '&', lpar: '(', rpar: ')' })[n.toLowerCase()]);
+// A link or image address with a scheme must be a web, mail or phone one (images: web or raster data).
+export function safeUrl(v, img = false) {
+  const plain = decodeEnt(String(v ?? '')).replace(/[\u0000- \u007f-\u009f]/g, '');
+  if (!/^[a-z][\w+.-]*:/i.test(plain)) return true;
+  return img ? /^(?:https?:|data:image\/(?:png|jpe?g|gif|webp|bmp);)/i.test(plain) : /^(?:https?|mailto|tel):/i.test(plain);
+}
+const safeStyle = (v) => !/expression\s*\(|url\s*\(|javascript:|vbscript:|behavior\s*:|-moz-binding|@import|[<>]/i.test(decodeEnt(v).replace(/\\/g, ''));
+const attrVal = (v) => v.replace(/&(?!#?\w+;)/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const ATTR = /\s*([^\s"'=<>`/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/y;
+
+// One "<…>" token → { name, close, html } when it is a tag we keep, else null.
+export function safeTag(t) {
+  const m = /^<(\/?)([a-z][a-z0-9]*)((?:\s[^<>]*?)?)\s*(\/?)>$/i.exec(t);
+  if (!m) return null;
+  const close = !!m[1], name = m[2].toLowerCase();
+  if (!PAIRED.has(name) && !VOID.has(name) && !BLOCKS.has(name)) return null;
+  if (close) return m[3].trim() || m[4] ? null : { name, close, html: `</${name}>` };
+  const src = m[3];
+  const kept = [];
+  ATTR.lastIndex = 0;
+  while (ATTR.lastIndex < src.length) {
+    const at = ATTR.lastIndex;
+    const a = ATTR.exec(src);
+    if (!a || ATTR.lastIndex === at) { if (/^\s*$/.test(src.slice(at))) break; return null; }
+    const key = a[1].toLowerCase(), val = a[2] ?? a[3] ?? a[4];
+    if (DROP_ATTR.test(key)) continue;
+    if (!KEEP_ATTR.has(key)) return null; // "a<b and c>d" is prose, not a bold tag
+    if (val == null) { if (key === 'reversed') kept.push(key); continue; }
+    if ((key === 'href' || key === 'src') && !safeUrl(val, key === 'src')) continue;
+    if (key === 'style' && !safeStyle(val)) continue;
+    kept.push(`${key}="${attrVal(val)}"`);
+  }
+  return { name, close, html: `<${name}${kept.length ? ' ' + kept.join(' ') : ''}>` };
+}
+const SAFE_COMMENT = /^<!--(?!-?>)[^<>]*?-->$/;
+const TOKEN = /<!--[\s\S]*?-->|<\/?[a-z][^<>]*>/gi;
+const AUTOLINK = /<((?:https?|mailto|tel):[^\s<>]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)>/gi;
+
+// Kept tags in a raw HTML block, everything else escaped. Inline (paired) needs
+// every kept opening tag to have its closing tag in the same text: "Box<B>" is a type.
+function cleanHtml(s, paired, stash = (h) => h) {
+  const toks = [];
+  for (const m of s.matchAll(TOKEN)) {
+    const t = m[0];
+    const tag = t.startsWith('<!--') ? (SAFE_COMMENT.test(t) ? { name: '!', html: t } : null) : safeTag(t);
+    toks.push({ at: m.index, end: m.index + t.length, tag });
+  }
+  if (paired) {
+    const open = {};
+    for (const k of toks) {
+      const g = k.tag;
+      if (!g || g.name === '!' || VOID.has(g.name)) continue;
+      if (!g.close) { (open[g.name] ||= []).push(k); k.tag = null; k.wait = g; continue; }
+      const o = open[g.name]?.pop();
+      if (o) o.tag = o.wait; else k.tag = null;
+    }
+  }
+  let out = '', last = 0;
+  const text = (x) => (paired ? x : x.replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+  for (const k of toks) {
+    out += text(s.slice(last, k.at)) + (k.tag ? stash(k.tag.html) : text(s.slice(k.at, k.end)));
+    last = k.end;
+  }
+  return out + text(s.slice(last));
+}
+
 function inline(s) {
   const keep = [];
   const stash = (h) => `\u0000${keep.push(h) - 1}\u0000`;
   s = s.replace(/`([^`\n]+)`/g, (_, c) => stash(`<code>${esc(c)}</code>`));
-  // Inline HTML tags pass through untouched.
-  s = s.replace(/<\/?[a-z][^<>]*>/gi, (t) => stash(t));
-  s = s.replace(/!\[([^\]]*)\]\((\S+?)(?:\s+"([^"]*)")?(?:\s+=(\d*)x(\d*))?\)/g, (_, alt, src, title, w, h) =>
-    stash(`<img src="${esc(src)}" alt="${esc(alt)}"${title ? ` title="${esc(title)}"` : ''}${w ? ` width="${w}"` : ''}${h ? ` height="${h}"` : ''}>`));
-  s = s.replace(/\[([^\]]+)\]\((\S+?)\)/g, (_, t, u) => stash(`<a href="${esc(u)}">`) + t + stash('</a>'));
+  s = s.replace(AUTOLINK, (_, u) => {
+    const href = /^[a-z][\w+.-]*:/i.test(u) ? u : `mailto:${u}`;
+    return stash(`<a href="${esc(href)}">`) + stash(esc(u)) + stash('</a>');
+  });
+  s = cleanHtml(s, true, stash);
+  s = s.replace(/!\[([^\]]*)\]\((\S+?)(?:\s+"([^"]*)")?(?:\s+=(\d*)x(\d*))?\)/g, (_, alt, src, title, w, h) => (!safeUrl(src, true) ? alt :
+    stash(`<img src="${esc(src)}" alt="${esc(alt)}"${title ? ` title="${esc(title)}"` : ''}${w ? ` width="${w}"` : ''}${h ? ` height="${h}"` : ''}>`)));
+  s = s.replace(/\[([^\]]+)\]\((\S+?)\)/g, (_, t, u) => (safeUrl(u) ? stash(`<a href="${esc(u)}">`) + t + stash('</a>') : t));
   s = esc(s)
     .replace(/\*\*\*([^*]+)\*\*\*/g, '<b><i>$1</i></b>')
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
@@ -26,6 +110,12 @@ function inline(s) {
     .replace(/==([^=]+)==/g, '<mark>$1</mark>');
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[i]);
 }
+
+// A line that opens with a tag we keep (or a comment) starts a raw HTML block.
+const rawStart = (l) => {
+  const m = /^\s*(<!--[\s\S]*?-->|<\/?[a-z][^<>]*>)/i.exec(l);
+  return !!m && (m[1].startsWith('<!--') ? SAFE_COMMENT.test(m[1]) : !!safeTag(m[1]));
+};
 
 // "| a || b |" → [{ text: 'a', span: 2 }, { text: 'b', span: 1 }]
 function cells(row) {
@@ -61,10 +151,10 @@ export function mdToHtml(src) {
       continue;
     }
     // Raw HTML block: through the next blank line.
-    if (/^\s*<(\/?[a-z][\w-]*|!--)/i.test(l)) {
+    if (rawStart(l)) {
       const buf = [];
       while (i < lines.length && lines[i].trim()) buf.push(lines[i++]);
-      out.push(buf.join('\n'));
+      out.push(cleanHtml(buf.join('\n'), false));
       continue;
     }
     const h = l.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
@@ -117,7 +207,7 @@ export function mdToHtml(src) {
       continue;
     }
     const buf = [];
-    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|\s*```|\s*>|\s*<[a-z!])/i.test(lines[i]) && !LIST.test(lines[i]) &&
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|\s*```|\s*>)/.test(lines[i]) && !rawStart(lines[i]) && !LIST.test(lines[i]) &&
       !/^\s*\\pagebreak\s*$/.test(lines[i]) && !(lines[i].includes('|') && isTableSep(lines[i + 1] || ''))) buf.push(lines[i++]);
     // Each line is a paragraph of its own: what writes markdown for a document means a
     // new line by a newline, not a soft wrap. Two wishlist entries on consecutive lines
