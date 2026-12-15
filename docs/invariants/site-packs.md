@@ -15,6 +15,7 @@ Rules that must hold across `sites/index.js`, `sites/gdocs.js`, and `sites/canva
    - `gdocs_read` says what an in-doc link points at (`bookmark in ¶6 Normal, this same paragraph`), prints contents entries as such, and lists very likely mistakes under `Worth checking:`.
    - An image whose URL answers with an HTTP error (or is not an image) is left out of a paste and reported, not pasted as a blank box.
    - Docs exports are cut to the open document tab (`?tab=t.…`, or `gdocs_read` `tab`), and the export cache is keyed by tab. The first tab (`t.0`) and a URL without a tab export the whole document, as before tabs were read. If a one-tab export fails, reads fall back to the whole document and say so; `verify` claims and `expect` checks never do.
+   - When the export itself is refused (a viewer of a file with downloads off), `gdocs_read` outline/text/html/audit (and so the final check) fall back to Docs' mobile view, else the text on screen, labelled `PARTIAL READ` with what is missing. `verify` refuses instead; a partial read never confirms an edit.
 
 3. **Schema discipline for constrained decoders.**
    - Every tool schema declares all accepted keys cleanly (`additionalProperties: false` on nested items) and every JSON example in tool descriptions and prompts writes object keys in strict alphabetical order (enforced by `test/unit.mjs`).

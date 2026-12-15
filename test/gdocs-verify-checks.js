@@ -1,7 +1,7 @@
 // Checks for the Docs pack (sites/gdocs.js) that need a real DOMParser: verify claims
 // whose text spans several formatting runs. Run from test/gdocs-verify.html.
 globalThis.chrome = { tabs: { get: async () => ({ id: 1, url: 'https://docs.google.com/document/d/abc123/edit' }) } };
-const { verifyDocClaims } = await import('../sites/gdocs.js');
+const { verifyDocClaims, viewText } = await import('../sites/gdocs.js');
 
 window.runGdocsVerifyChecks = async () => {
   const out = [];
@@ -48,6 +48,11 @@ window.runGdocsVerifyChecks = async () => {
   await check('verify: a claim string whose text has a colon splits at the last one', () => {
     const v = verifyDocClaims(RUNS, ['Deadline: Friday: bold', 'Deadline: Friday: not bold', 'Totally plain: not bold'], {});
     return JSON.stringify(v.results.map((r) => r.ok)) === '[true,false,true]' || { detail: v.text };
+  });
+  await check('partial read: the mobile view as text, headings marked, lists and tables kept, scripts dropped', () => {
+    const html = '<html><head><style>p{}</style></head><body><script>x("<p>no</p>")</script><div class="doc-content"><h2>Plan</h2><p>First <b>step</b>.</p><ol><li>One</li><li>Two</li></ol><table><tr><td><p>A</p></td><td><p>1</p></td></tr></table></div></body></html>';
+    const t = viewText(html);
+    return t === '## Plan\nFirst step.\n• One\n• Two\nA | 1' || { detail: JSON.stringify(t) };
   });
   return out.sort((a, b) => a.pass - b.pass);
 };

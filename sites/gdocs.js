@@ -466,6 +466,33 @@ function pageDocTabs() {
   }
   return { current: cur, tabs: out };
 }
+// Docs' mobile view of the document (server-drawn HTML): what a viewer can read
+// when the export is off for the file. Same origin, with the user's cookies.
+async function pageMobileView(tab) {
+  const m = location.pathname.match(/^(.*?\/d\/[^/]+)/);
+  if (!m) return { err: 'not a document URL' };
+  const url = location.origin + m[1] + '/mobilebasic' + (tab ? '?tab=' + encodeURIComponent(tab) : '');
+  try {
+    const r = await fetch(url, { credentials: 'include' });
+    if (!r.ok) return { err: 'HTTP ' + r.status };
+    if (/accounts\.google\.com|ServiceLogin/.test(r.url)) return { err: 'a sign-in page came back' };
+    return { body: await r.text() };
+  } catch (e) { return { err: String(e?.message || e) }; }
+}
+// The document text the page itself holds: Docs' accessible text (the old line DOM,
+// or the labels on the canvas's paragraphs). Only pages drawn so far are in it.
+function pageScreenText() {
+  const lines = [];
+  for (const el of document.querySelectorAll('.kix-lineview-text-block')) lines.push(el.textContent);
+  if (!lines.length) {
+    for (const el of document.querySelectorAll('.kix-canvas-tile-content [aria-label]')) {
+      if (el.parentElement?.closest('.kix-canvas-tile-content [aria-label]')) continue;
+      lines.push(el.getAttribute('aria-label') || '');
+    }
+  }
+  const text = lines.map((l) => l.replace(/[\u200b\u200c]/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+  return { text, pages: document.querySelectorAll('.kix-page-paginated, .kix-page').length };
+}
 // Scroll the document's own scroll area to the top, the bottom, or page n (its top edge).
 // The cursor does not move. Pages are .kix-page-paginated boxes; the ones not drawn yet
 // are placed by the distance between two that are.
@@ -2400,6 +2427,43 @@ export function orientationOf(summary) {
 async function exportOrientation(api, id) {
   try { return orientationOf((await readDoc(api, id, { checks: false })).text); } catch { return ''; }
 }
+const clipTo = (t, n) => (t.length > n ? t.slice(0, n) + `\n… (${t.length - n} more chars)` : t);
+// The mobile view's body as text: headings marked, list items bulleted, table rows " | ".
+export function viewText(html) {
+  if (typeof DOMParser === 'undefined') return String(html || '').replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, '').replace(/<\/(?:p|h[1-6]|li|tr|div)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').replace(/ *\n[\s]*/g, '\n').trim();
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  const out = [];
+  const walk = (el) => {
+    for (const n of el.children) {
+      const t = n.tagName;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|NAV|HEADER|FOOTER|BUTTON)$/.test(t)) continue;
+      if (/^H[1-6]$/.test(t)) { const x = textOf(n); if (x) out.push(`${'#'.repeat(+t[1])} ${x}`); }
+      else if (t === 'P') { const x = textOf(n); if (x) out.push(x); }
+      else if (t === 'UL' || t === 'OL') { for (const li of n.querySelectorAll('li')) { const x = textOf(li); if (x) out.push(`• ${x}`); } }
+      else if (t === 'TABLE') {
+        for (const tr of n.querySelectorAll('tr')) { const row = [...tr.children].map((td) => textOf(td)).join(' | '); if (row.replace(/[\s|]/g, '')) out.push(row); }
+      } else walk(n);
+    }
+  };
+  walk(doc.body);
+  return out.join('\n');
+}
+// When the export is refused (a viewer of a file with downloads turned off), read
+// what the page offers instead: the mobile view, else the text drawn on screen.
+// It is labelled partial and is never used to confirm an edit or a claim.
+async function partialRead(api, id, why) {
+  const docTab = exportTab.get(id) || '';
+  const head = `PARTIAL READ: the document's export failed (${why || 'no response'}); downloading may be turned off for this file.`;
+  const cant = 'Not in it: fonts, sizes, colours, comments, suggestions, header/footer, page setup and page breaks. It cannot confirm an edit.';
+  let r = await api.page(id, pageMobileView, docTab ? [docTab] : []).catch(() => null);
+  let whole = false;
+  if (!r?.body && docTab) { r = await api.page(id, pageMobileView, []).catch(() => null); whole = !!r?.body; }
+  const t = r?.body ? viewText(r.body) : '';
+  if (t.trim()) return `${head}\nSource: Docs' mobile view${whole ? ' of the whole document (every tab)' : ''}: text, headings, lists and tables. ${cant}\n\n${t}`;
+  const sc = await api.page(id, pageScreenText).catch(() => null);
+  if (sc?.text?.trim()) return `${head}\nSource: the text on screen, without formatting; only the pages loaded so far (${sc.pages || '?'}), so later parts may be missing. ${cant}\n\n${sc.text}`;
+  return null;
+}
 // Export the doc and summarize it, once recent edits are saved.
 async function readDoc(api, id, opts = false) {
   const { full = false, checks: wantChecks = true, max = 16000 } = typeof opts === 'object' && opts ? opts : { full: !!opts };
@@ -3023,7 +3087,7 @@ async function run(name, a, api) {
           const st = await saved(api, id);
           // Claims are checked against this tab only: never the whole document in its place.
           const h = await exportDoc(api, id, 'html', 3, { strictTab: true });
-          if (!h?.body || typeof DOMParser === 'undefined') throw new Error(`Could not export the ${exportTab.get(id) ? 'document tab' : 'document'} for verification (${h?.err || 'unavailable'}).`);
+          if (!h?.body || typeof DOMParser === 'undefined') throw new Error(`Could not export the ${exportTab.get(id) ? 'document tab' : 'document'} for verification (${h?.err || 'unavailable'}), so no claim was checked. A partial read (gdocs_read format "text") can show the text, but it cannot confirm formatting or edits.`);
           const needsCheck = a.claims.some((c) => (typeof c === 'object' && c?.checked != null) || (typeof c === 'string' && /\b(?:un)?checked\b/i.test(c)));
           let checks = null;
           if (needsCheck && /<ul[\s>]/i.test(h.body)) {
@@ -3046,6 +3110,10 @@ async function run(name, a, api) {
           const off = Math.max(0, Math.floor(+a.offset || 0));
           await saved(api, id);
           const h = await exportDoc(api, id, 'html');
+          if (!h?.body) {
+            const p = await partialRead(api, id, h?.err);
+            if (p) return { text: clipTo(p, maxC), label: 'Partial read (no export)' };
+          }
           const outline = h?.body && typeof DOMParser !== 'undefined' ? docOutline(h.body) : { heads: [], contents: [] };
           let pagesText = '';
           try {
@@ -3094,12 +3162,21 @@ async function run(name, a, api) {
             const h = await exportDoc(api, id, 'html');
             if (typeof h?.body === 'string' && !h?.err) body = htmlToPlainText(h.body, api.htmlToText);
           }
-          if (body == null) throw new Error(`Could not export document as ${fmt} (${r?.err || 'no response'}).`);
+          if (body == null) {
+            const p = await partialRead(api, id, r?.err);
+            if (p) return { text: sliceText(p, 'partial text'), label: 'Partial read (no export)' };
+            throw new Error(`Could not export document as ${fmt} (${r?.err || 'no response'}).`);
+          }
           if (fmt === 'html') body = unwrapDocLinks(body);
           return { text: sliceText(body, fmt), label: `Read “${clip(st?.title || 'document', 34)}” (${fmt})` };
         }
-        const { text, st } = await readDoc(api, id, !!a.full);
-        return { text: sliceText(text, 'outline'), label: `Read “${clip(st?.title || 'document', 40)}”` };
+        let out;
+        try { out = await readDoc(api, id, !!a.full); } catch (e) {
+          const p = /^Could not export the document/.test(e.message) && await partialRead(api, id, /\((.*)\)\.?$/.exec(e.message)?.[1]);
+          if (!p) throw e;
+          return { text: sliceText(p, 'partial text'), label: 'Partial read (no export)' };
+        }
+        return { text: sliceText(out.text, 'outline'), label: `Read “${clip(out.st?.title || 'document', 40)}”` };
       })();
       return withTabNote(res, tabCtx, id);
     }
