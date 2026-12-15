@@ -243,6 +243,10 @@ export function formatYouTubeLines(info, cues, track) {
   if (grouped.length) {
     const label = track ? `${track.name || track.languageCode || 'captions'}${track.kind === 'asr' ? ', auto-generated' : ''}` : 'captions';
     lines.push('', `## Transcript (${label})`, ...grouped);
+  } else if (track) {
+    // Listed, but the caption address answered with nothing (YouTube now often
+    // sends an empty 200): the captions exist, this read just didn't get them.
+    lines.push('', `(This video has captions (${track.name || track.languageCode || 'captions'}${track.kind === 'asr' ? ', auto-generated' : ''}), but they could not be fetched.)`);
   } else {
     lines.push('', '(No captions/transcript available for this video.)');
   }
@@ -303,6 +307,8 @@ export async function fetchYouTubeTranscript(url, { html = null, playerData = nu
     author: info.author,
     lengthSeconds: info.lengthSeconds,
     hasCaptions: cues.length > 0,
+    // Captions are listed for the video, whether or not they could be fetched.
+    captionsListed: !!track,
     track,
     lines,
   };

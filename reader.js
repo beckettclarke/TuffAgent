@@ -515,7 +515,7 @@ async function fetchOne(url, { signal, fetchFn, wantBody, credentials = 'include
 // trouble (that is the result); only a stopped run ends it.
 async function readOne(raw, url, a, o) {
   const p = { raw, url, finalUrl: url };
-  let target = url, redirects = 0;
+  let target = url, redirects = 0, ytNote = '';
   const wantBody = (k) => (k === 'binary' ? 0 : k === 'pdf' ? (pdfExtractor ? READ.PDF_MAX_BYTES : 0) : READ.MAX_BYTES);
   for (let hop = 0; ; hop++) {
     // The user's Site rules: a blocked site is not fetched, and a redirect to one is not read.
@@ -567,7 +567,9 @@ async function readOne(raw, url, a, o) {
     if (kind === 'html') {
       if (!a.selector && youtubeVideoId(r.finalUrl)) {
         const yt = await fetchYouTubeTranscript(r.finalUrl, { html: text, fetchFn: o.fetchFn, signal: o.signal, credentials: o.credentials?.(r.finalUrl) || 'include' });
-        if (yt) {
+        // Without a transcript the page itself is read, with a line that says why.
+        if (yt && !yt.hasCaptions) ytNote = yt.captionsListed ? 'This video has captions, but they could not be fetched; the page text follows.' : 'This video has no captions; the page text follows.';
+        if (yt?.hasCaptions) {
           p.title = yt.title || '';
           p.lines = yt.lines;
           p.kind = 'youtube';
@@ -589,7 +591,7 @@ async function readOne(raw, url, a, o) {
       p.title = page.title || '';
       const d = diagnose({ ...page.stats, title: page.title, htmlChars: text.length }, h, o.how);
       if (d.kind !== 'ok') p.kind = d.kind;
-      p.note = d.note;
+      p.note = [ytNote, d.note].filter(Boolean).join(' ');
       if (a.selector && page.missing) { p.lines = []; p.empty = `(no element matches ${a.selector} on this page)`; return p; }
       p.lines = page.lines; p.dropped = !!page.dropped;
       // A shell's few words are still shown, but its metadata says more.

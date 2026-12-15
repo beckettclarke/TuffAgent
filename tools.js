@@ -3406,6 +3406,11 @@ async function readYouTubeTab(id, tab, opts) {
   } catch {}
   const yt = await fetchYouTubeTranscript(tab.url, { playerData, signal: runSignal, credentials: 'include' }).catch(() => null);
   if (!yt) return null;
+  // No transcript: the page text is read as for any page, after a line that says why.
+  if (!yt.hasCaptions) {
+    const kind = yt.track ? `${yt.track.name || yt.track.languageCode || 'captions'}${yt.track.kind === 'asr' ? ', auto-generated' : ''}` : '';
+    return { note: yt.captionsListed ? `(YouTube: this video has captions (${kind}), but they could not be fetched. The page text follows.)\n\n` : '(YouTube: this video has no captions. The page text follows.)\n\n' };
+  }
   const text = pageBody({ lines: yt.lines, links: 'none' }, { query: opts.query, any: opts.any, offset: opts.offset }, opts.maxChars, true);
   const label = yt.hasCaptions ? `Read YouTube transcript${yt.title ? ` “${clip(yt.title, 28)}”` : ''}` : `Read YouTube video${yt.title ? ` “${clip(yt.title, 28)}”` : ''}`;
   return { text, label };
@@ -3451,7 +3456,9 @@ async function readBackground(a) {
       const pdf = await pdfTabOf(id);
       if (pdf) return pdfGetText(pdf, opts, runSignal);
       const yt = await readYouTubeTab(id, tab, opts);
-      return yt ? yt.text : cs(id, 'text', opts);
+      if (yt?.text != null) return yt.text;
+      const s = await cs(id, 'text', opts);
+      return s == null ? s : (yt?.note || '') + s;
     } } : null,
     // Firefox grants site access per site; without it the request just fails.
     denied: async (url) => FIREFOX && !(await chrome.permissions.contains({ origins: [`${new URL(url).origin}/*`] })),
@@ -3610,11 +3617,11 @@ async function run(name, a, hooks = {}) {
       const opts = { maxChars: a.max_chars || 15000, offset: a.offset || 0, selector: a.selector, query: a.query, any: !!a.any };
       const tab = await chrome.tabs.get(id);
       const yt = await readYouTubeTab(id, tab, opts);
-      if (yt) return yt;
+      if (yt?.text != null) return yt;
       let s = await cs(id, 'text', opts);
       // The text of embedded cross-origin frames is part of the page a person reads.
       if (s != null && !a.selector && FR.any(id)) s = await textWithFrames(id, s, opts);
-      return { text: s ?? 'Page is navigating; try again.', label: `Read text of ${hostOf(tab.url)}` };
+      return { text: s == null ? 'Page is navigating; try again.' : (yt?.note || '') + s, label: `Read text of ${hostOf(tab.url)}` };
     }
 
     case 'find': {
