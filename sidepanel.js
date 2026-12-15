@@ -24,7 +24,7 @@ import { confirmMode, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from '.
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
 import { reasoningEffort, escalateReasoning, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, buildHistory, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
 import { wantedUrls } from './reader.js';
-import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics } from './runlife.js';
+import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup } from './runlife.js';
 import { explainLog } from './explain.js';
 import { setUserFiles } from './tools.js';
 import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
@@ -100,6 +100,8 @@ const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks'
 function isParallelCall(tc) {
   const args = parseArgs(tc.function.arguments) || {};
   const [n, a] = normalize(tc.function.name, args);
+  // reveal scrolls the page: an action, in order with the rest.
+  if (n === 'find' && a.reveal) return false;
   if (PARALLEL.has(n)) return true;
   if (n === 'table' && a.action === 'read') return true;
   if (n === 'clipboard' && a.action === 'read') return true;
@@ -1980,8 +1982,10 @@ async function run({ resume = false } = {}) {
         while (started < calls.length && calls[started] && (final || parses(calls[started]))) {
           const k = started++;
           if (isParallelCall(calls[k])) {
-            group ||= { before: chain, all: [] };
-            group.all.push(group.before.then(() => runTool(k, calls[k])));
+            // A read of the current tab waits for a tab_open before it (runlife.js).
+            group ||= { before: chain, all: [], opens: [] };
+            const [n, a] = normalize(calls[k].function.name, parseArgs(calls[k].function.arguments) || {});
+            startInGroup(group, n, a, () => runTool(k, calls[k]));
             chain = Promise.all(group.all);
           } else {
             group = null;

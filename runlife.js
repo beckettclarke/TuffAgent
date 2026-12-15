@@ -191,3 +191,21 @@ export function diagnostics({ version = '', browser = '', backend = '', model = 
   ];
   return redact(lines.join('\n'), secrets);
 }
+
+// ── One reply's calls: which start together ──
+// Within a run of parallel calls (lookups, page reads), a tab_open that makes
+// its tab the current one goes first for any later read of "the current tab"
+// (no tab_id): started together, the read got the tab the agent was leaving.
+// Reads before it, other tab_opens and lookups still start at once.
+// n, a: the call's normalized name and arguments.
+const PAGE_READS = new Set(['read_page', 'get_text', 'find', 'gdocs_read', 'gsheets_read', 'table']);
+export const opensCurrentTab = (n, a = {}) => n === 'tab_open' && a.active !== false;
+export const readsCurrentTab = (n, a = {}) => PAGE_READS.has(n) && a.tab_id == null && !(n === 'get_text' && Array.isArray(a.urls) && a.urls.length);
+// Starts one parallel call in its group ({ before, all, opens }); returns its promise.
+export function startInGroup(group, n, a, start) {
+  const after = group.opens.length && readsCurrentTab(n, a) ? Promise.all([group.before, ...group.opens]) : group.before;
+  const p = after.then(start);
+  group.all.push(p);
+  if (opensCurrentTab(n, a)) group.opens.push(p.catch(() => {}));
+  return p;
+}
