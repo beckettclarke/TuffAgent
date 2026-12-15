@@ -179,8 +179,21 @@ function extractInlineMath(s, stash) {
   });
 }
 
+// Link URLs may hold balanced parentheses (Wikipedia's Mercury_(planet)); a
+// bare URL doesn't take its closing punctuation or an unmatched ")".
+const URL_CH = String.raw`(?:[^\s()<>]|\([^\s()<>]*\))`;
+const LINK = new RegExp(String.raw`\[([^\]]+)\]\((https?:\/\/${URL_CH}+)\)`, 'g');
+const BARE = new RegExp(String.raw`(^|[\s(])(https?:\/\/${URL_CH}*(?:[^\s()<>.,;:!?]|\([^\s()<>]*\)))`, 'g');
+const emphasis = (s) => s
+  .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+  .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>')
+  .replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>')
+  .replace(/~~([^~]+)~~/g, '<del>$1</del>');
+
 function inline(s) {
   const slots = [];
+  // Placeholders are NUL-delimited, so the text itself may carry none.
+  s = s.replace(/\u0000/g, '');
   const stash = (html) => `\u0000${slots.push(html) - 1}\u0000`;
   s = s.replace(/`([^`\n]+)`/g, (_, c) => stash(`<code>${esc(c)}</code>`));
   s = s.replace(/!\[([^\]]*)\]\(([^\s)]+)\)/g, (m, alt, url) => {
@@ -188,14 +201,15 @@ function inline(s) {
     return html ? stash(html) : m;
   });
   s = extractInlineMath(s, stash);
+  // Links are stashed before emphasis, so an underscore or star in a URL, or in
+  // target="_blank", can't pair with one later in the line.
   s = esc(s)
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?])/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>')
-    .replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>')
-    .replace(/~~([^~]+)~~/g, '<del>$1</del>');
-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => slots[i]);
+    .replace(LINK, (_, label, url) => stash(`<a href="${url}" target="_blank" rel="noopener">${emphasis(label)}</a>`))
+    .replace(BARE, (_, pre, url) => pre + stash(`<a href="${url}" target="_blank" rel="noopener">${url}</a>`));
+  s = emphasis(s);
+  // A slot can hold earlier ones (code in a link's text); each holds only lower numbers.
+  const unstash = (t) => t.replace(/\u0000(\d+)\u0000/g, (_, i) => unstash(slots[i] ?? ''));
+  return unstash(s);
 }
 
 const LI = /^(\s*)([-*+]|\d+[.)])\s+(.*)/;

@@ -238,3 +238,39 @@ test('replay: a run that failed on its first call keeps its error card after the
   ];
   assert.deepEqual(replaySlices(msgs).map((s) => `${s.kind}:${s.indices}`), ['user:0', 'turn:0', 'user:1', 'turn:2']);
 });
+
+test('md: links keep balanced parentheses and are safe from later emphasis', () => {
+  assert.equal(md('[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet))'),
+    '<p><a href="https://en.wikipedia.org/wiki/Mercury_(planet)" target="_blank" rel="noopener">Mercury</a></p>');
+  assert.equal(md('[here](https://shop.com/x) for $5 _(estimate)_'),
+    '<p><a href="https://shop.com/x" target="_blank" rel="noopener">here</a> for $5 <em>(estimate)</em></p>');
+  assert.match(md('see https://en.wikipedia.org/wiki/Mercury_(planet).'), /href="https:\/\/en\.wikipedia\.org\/wiki\/Mercury_\(planet\)"[^>]*>https:\/\/en\.wikipedia\.org\/wiki\/Mercury_\(planet\)<\/a>\.<\/p>$/);
+  assert.match(md('(see https://x.com/a)'), /href="https:\/\/x\.com\/a"[^>]*>https:\/\/x\.com\/a<\/a>\)<\/p>$/);
+  assert.equal(md('https://a.com/a_b_c and _em_'), '<p><a href="https://a.com/a_b_c" target="_blank" rel="noopener">https://a.com/a_b_c</a> and <em>em</em></p>');
+  assert.equal(md('[`c` **b**](https://a.b/c_d) _x_'), '<p><a href="https://a.b/c_d" target="_blank" rel="noopener"><code>c</code> <strong>b</strong></a> <em>x</em></p>');
+  assert.equal(md('[see https://evil.com](https://good.com)'), '<p><a href="https://good.com" target="_blank" rel="noopener">see https://evil.com</a></p>');
+});
+
+test('md: hostile input never yields unescaped HTML or a broken attribute', () => {
+  const inputs = [
+    '[x](javascript:alert(1))', '[x](https://a.b/"onmouseover="alert(1))', '[x](https://a.b/<img src=x onerror=1>)',
+    '[<img src=x onerror=1>](https://a.b)', '_[a](https://a.b/_x_)_ *[b](https://c.d/*y*)*', 'a\u00000\u0000b `c` \u00001\u0000',
+    '[a](https://x.com/(((((()))))) ', '**[a](https://x.com/_)** __ _ [b](https://y.com/_blank_)_', '![x](https://a.b/(c)) _y_',
+  ];
+  for (const src of inputs) {
+    const h = md(src);
+    // Every tag the renderer makes is one of its own, with only its own attributes.
+    for (const tag of h.match(/<[^>]*>/g) || []) {
+      assert.match(tag, /^<\/?(?:p|a|em|strong|del|code|button|svg|use|span|b)(?: (?:href|target|rel|type|class|data-src|data-alt|title|aria-hidden)="[^"<>]*")*\/?>$/, `${src} → ${tag}`);
+    }
+    assert.ok(!/\u0000|undefined/.test(h), h);
+  }
+});
+
+test('md: long link-like input renders quickly', () => {
+  for (const src of ['https://' + 'a.'.repeat(30000), '[x](https://' + '('.repeat(30000) + ')', ('https://a.b/_(x)_ ').repeat(5000), 'https://' + '(a)'.repeat(20000) + '!']) {
+    const t0 = performance.now();
+    md(src);
+    assert.ok(performance.now() - t0 < 1500, src.slice(0, 30));
+  }
+});
