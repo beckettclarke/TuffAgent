@@ -3720,6 +3720,16 @@ await test('step waits: a Save gets a short watch a ticking clock can\'t hold op
   }
 });
 
+await test('mdToHtml: each line is a paragraph; two trailing spaces or a backslash break inside one', async () => {
+  const { mdToHtml } = await import('../docmd.js');
+  // The logged wishlist paste: two entries on consecutive lines landed in one paragraph.
+  assert.equal(mdToHtml('[A](https://x/?v=1) - $12.99 - pack\n[B](https://y) - $7.49'),
+    '<p><a href="https://x/?v=1">A</a> - $12.99 - pack</p>\n<p><a href="https://y">B</a> - $7.49</p>');
+  assert.equal(mdToHtml('one  \ntwo\nthree\\\nfour\n\nfive'), '<p>one<br>two</p>\n<p>three<br>four</p>\n<p>five</p>');
+  assert.equal(mdToHtml('# Title\nBody line'), '<h1>Title</h1>\n<p>Body line</p>');
+  assert.equal(mdToHtml('- a\n- b'), '<ul><li>a</li><li>b</li></ul>');
+});
+
 // Every test/*.test.mjs (node:test format) runs too, four independent processes at a time.
 // test/stub-chrome.mjs gives each file the same extension-API stand-in as above.
 {

@@ -2,7 +2,8 @@
 // Gmail). Unlike md.js (the panel renderer) it keeps raw HTML lines, so
 // styled tables or aligned paragraphs can be mixed in. Extras: "||" (no space)
 // merges a table cell into the one before it, ![alt](url =300x200) sizes an
-// image, and a line "\pagebreak" becomes <!--pagebreak--> for callers to split on.
+// image, a line "\pagebreak" becomes <!--pagebreak--> for callers to split on, and
+// each line is its own paragraph (no soft wrap).
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -118,12 +119,19 @@ export function mdToHtml(src) {
     const buf = [];
     while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|\s*```|\s*>|\s*<[a-z!])/i.test(lines[i]) && !LIST.test(lines[i]) &&
       !/^\s*\\pagebreak\s*$/.test(lines[i]) && !(lines[i].includes('|') && isTableSep(lines[i + 1] || ''))) buf.push(lines[i++]);
-    out.push(`<p>${buf.map((b) => inline(b.trim())).join(b2br(buf))}</p>`);
+    // Each line is a paragraph of its own: what writes markdown for a document means a
+    // new line by a newline, not a soft wrap. Two wishlist entries on consecutive lines
+    // were pasted as one paragraph, and the agent spent three rounds splitting them.
+    // A line ending in two spaces or a backslash still breaks inside the paragraph.
+    let para = [];
+    for (const b of buf) {
+      para.push(inline(b.trim().replace(/\\$/, '')));
+      if (!/ {2}$|\\$/.test(b)) { out.push(`<p>${para.join('<br>')}</p>`); para = []; }
+    }
+    if (para.length) out.push(`<p>${para.join('<br>')}</p>`);
   }
   return out.join('\n');
 }
-// Hard breaks: lines ending in two spaces or a backslash; otherwise soft-wrap with a space.
-const b2br = (buf) => (buf.some((b) => / {2}$|\\$/.test(b)) ? '<br>' : ' ');
 
 const BLOCK = /^(P|DIV|H[1-6]|LI|TR|TABLE|UL|OL|PRE|BLOCKQUOTE|HR|SECTION|ARTICLE|HEADER|FOOTER)$/;
 // Plain-text flavor of an HTML fragment, for the clipboard's text/plain.
