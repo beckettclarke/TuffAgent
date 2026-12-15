@@ -3680,9 +3680,11 @@ function submit() {
   const images = pendingImages, tabs = pendingTabs, picked = pickedElement, cut = editing;
   pendingImages = []; paintThumbs();
   pendingTabs = []; pickedElement = null; paintMentions();
-  endEdit();
+  const aside = endEdit();
   draftParts.delete(chatId || '');
   input.value = '';
+  // An edit sent: what was in the composer before it comes back.
+  if (aside) restoreAside(aside);
   autosize(); updateSend(); draftChanged();
   send(v, { images, cut, tabs, picked });
 }
@@ -5558,10 +5560,12 @@ function writeDraft() {
   if (!draftDirty) return;
   draftDirty = false;
   const key = draftFor || '';
-  const parts = captureInputParts();
+  // While a sent message is being edited, the draft is what was put aside for it.
+  const aside = editing && editAside;
+  const parts = aside ? editAside.parts : captureInputParts();
   if (parts.length) draftParts.set(key, parts);
   else draftParts.delete(key);
-  drafts = setDraft(drafts, draftFor, getPlainDraftText());
+  drafts = setDraft(drafts, draftFor, aside ? partsText(parts) : getPlainDraftText());
   if (isPrivateWindow) return;
   // Not before the stored drafts are in, or they would be written over.
   if (draftsLoaded) putShared('drafts', drafts);
@@ -5610,12 +5614,21 @@ function forgetChatExtras(ids) {
 // ── Edit and resend, Run again (D4) ──
 // editing: the stored message the next send replaces (with everything after it).
 let editing = null;
+// What the composer held when the edit began (text with its pills, images),
+// put back after Cancel or once the edit is sent; the stored draft keeps it meanwhile.
+let editAside = null;
+const partsText = (parts) => parts.filter((p) => p.type === 'text').map((p) => p.text).join('').replace(/^ +/, '');
 function startEdit(msg) {
   if (running || starting) { toast('Wait for the run to finish, or stop it'); return; }
   if (elsewhere) { toast('This chat is running in another window'); return; }
   if (!messages.includes(msg)) return;
+  if (!editing) {
+    writeDraft();
+    editAside = { parts: captureInputParts(), images: pendingImages };
+  }
   editing = msg;
   input.value = msg._display ?? '';
+  pendingTabs = []; pickedElement = null; paintMentions();
   // Its images come back too, to keep or remove.
   const at = messages.indexOf(msg);
   const imgs = messages[at + 1]?._userImg ? userImages(messages[at + 1]) : [];
@@ -5625,16 +5638,26 @@ function startEdit(msg) {
   editSendIcon(true);
   thread.querySelectorAll('.msg-user.is-editing').forEach((b) => b.classList.remove('is-editing'));
   [...thread.querySelectorAll('.msg-user')].find((b) => b._msg === msg)?.classList.add('is-editing');
-  autosize(); updateSend(); draftChanged();
+  autosize(); updateSend();
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
 }
+// Returns what was put aside when the edit began (null if nothing was being edited).
 function endEdit() {
+  const aside = editing ? editAside : null;
   editing = null;
+  editAside = null;
   const bar = $('#editing');
   if (bar) bar.hidden = true;
   editSendIcon(false);
   thread?.querySelectorAll('.msg-user.is-editing').forEach((b) => b.classList.remove('is-editing'));
+  return aside;
+}
+// The composer as it was before an edit.
+function restoreAside(aside) {
+  restoreInputParts(aside?.parts || []);
+  pendingImages = aside?.images || [];
+  paintThumbs(); paintMentions();
 }
 // While editing, Send shows a pencil: it applies the edit rather than sending a new message.
 function editSendIcon(on) {
@@ -5642,7 +5665,7 @@ function editSendIcon(on) {
   sendBtn.setAttribute('aria-label', on ? 'Apply edit' : 'Send');
   sendBtn.title = on ? 'Apply edit (⏎)' : 'Send (⏎)';
 }
-function cancelEdit() { endEdit(); input.value = ''; pendingImages = []; paintThumbs(); autosize(); updateSend(); draftChanged(); }
+function cancelEdit() { restoreAside(endEdit()); autosize(); updateSend(); draftChanged(); }
 $('#editCancel').onclick = () => { cancelEdit(); input.focus(); };
 function runAgain(msg) {
   if (running || starting) { toast('Wait for the run to finish, or stop it'); return; }
