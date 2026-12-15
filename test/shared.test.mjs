@@ -2,7 +2,7 @@
 // back apart from another window's panel, and takes the other panel's in.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sharedWrites, mergeDrafts, lockFor, debuggerClaims } from '../shared.js';
+import { sharedWrites, mergeDrafts, lockFor, debuggerClaims, runClaims } from '../shared.js';
 
 test('shared: this panel’s own writes coming back are not taken for another panel’s', () => {
   const w = sharedWrites();
@@ -102,4 +102,69 @@ test('shared: a debugger claim held by another panel is seen; one\'s own and a d
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(await b.othersHold(5), false);
   assert.equal(await debuggerClaims(null).othersHold(5), false);
+});
+
+// A stand-in for a chrome.storage area.
+function fakeStore() {
+  const data = {};
+  return {
+    data,
+    get: async (k) => (k in data ? { [k]: data[k] } : {}),
+    set: async (o) => { Object.assign(data, o); },
+    remove: async (k) => { delete data[k]; },
+  };
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+test('shared: a chat run by another panel is seen until its run ends, not by the panel running it', async () => {
+  const locks = fakeLocks(), store = fakeStore();
+  const a = runClaims({ locks, store, me: 'a', beat: 1e9 }), b = runClaims({ locks, store, me: 'b', beat: 1e9 });
+  a.hold('c1');
+  await tick();
+  assert.equal(await b.othersRun('c1'), true);
+  assert.equal(await a.othersRun('c1'), false);
+  assert.equal(await b.othersRun('c2'), false);
+  let woke = false;
+  const freed = b.freed('c1').then(() => { woke = true; });
+  await tick();
+  assert.equal(woke, false, 'still running');
+  a.drop('c1');
+  await freed;
+  assert.equal(woke, true);
+  assert.equal(await b.othersRun('c1'), false);
+  assert.ok(!('liveRun:c1' in store.data));
+});
+
+test('shared: a panel that died mid-run leaves no claim another panel of its kind waits on', async () => {
+  // The heartbeat is still in storage but its lock is gone (the window closed): Resume at once.
+  const locks = fakeLocks(), store = fakeStore();
+  store.data['liveRun:c1'] = { at: Date.now(), by: 'gone', priv: false };
+  assert.equal(await runClaims({ locks, store, me: 'b' }).othersRun('c1'), false);
+});
+
+test('shared: a private window\'s run is seen by its heartbeat while fresh, then not', async () => {
+  // Its locks can't be seen from here (Firefox keeps a private window's apart).
+  let now = 1000;
+  const store = fakeStore();
+  const a = runClaims({ locks: fakeLocks(), store, me: 'a', priv: true, now: () => now, beat: 1e9, stale: 60000 });
+  const b = runClaims({ locks: fakeLocks(), store, me: 'b', priv: false, now: () => now, stale: 60000 });
+  a.hold('c1');
+  await tick();
+  assert.equal(await b.othersRun('c1'), true);
+  now += 59000;
+  assert.equal(await b.othersRun('c1'), true);
+  now += 2000;
+  assert.equal(await b.othersRun('c1'), false, 'stale: that window died');
+  a.drop('c1');
+  // Without Web Locks at all, the heartbeat alone decides.
+  now = 5000;
+  const c = runClaims({ locks: null, store, me: 'c', now: () => now, beat: 1e9 });
+  const d = runClaims({ locks: null, store, me: 'd', now: () => now });
+  c.hold('c2');
+  await tick();
+  assert.equal(await d.othersRun('c2'), true);
+  assert.equal(await c.othersRun('c2'), false);
+  c.drop('c2');
+  await tick();
+  assert.equal(await d.othersRun('c2'), false);
 });

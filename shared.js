@@ -92,3 +92,64 @@ export function debuggerClaims(locks = globalThis.navigator?.locks) {
     },
   };
 }
+
+// Which chats a live panel is running (A9), so a panel in another window shows
+// "running in another window" instead of offering Resume on it (a second run
+// would write over the first's messages). Two signals:
+// - a Web Lock per chat, held for the run: it goes the moment the run ends or
+//   its panel dies, and a waiting request wakes the other panel then;
+// - a heartbeat in storage ("liveRun:<chat>", storage.session where there is
+//   one), for a panel whose locks this one can't see: a private window's pages
+//   can keep their own locks (Firefox). It counts only while fresh, so a window
+//   that died still gets Resume, after `stale` ms at most.
+// store: { get(key), set(obj), remove(key) } promise-returning (a chrome.storage area).
+export function runClaims({ locks = globalThis.navigator?.locks, store = null, me = Math.random().toString(36).slice(2), priv = false, now = () => Date.now(), beat = 5000, stale = 75000 } = {}) {
+  const mine = new Map(); // chat id → { release, timer }
+  const name = (id) => `tuff-run-${id}`;
+  const key = (id) => `liveRun:${id}`;
+  const stamp = (id) => store?.set({ [key(id)]: { at: now(), by: me, priv } })?.catch?.(() => {});
+  return {
+    me, key,
+    hold(id) {
+      if (!id || mine.has(id)) return;
+      let release = () => {};
+      if (locks?.request) {
+        const until = new Promise((r) => { release = r; });
+        // Not ifAvailable: another panel waiting on freed() may hold it for a moment.
+        locks.request(name(id), () => until).catch(() => {});
+      }
+      stamp(id);
+      // Timers in a hidden panel can be slowed to once a minute: `stale` allows for it.
+      const timer = store ? setInterval(() => stamp(id), beat) : 0;
+      mine.set(id, { release, timer });
+    },
+    drop(id) {
+      const h = mine.get(id);
+      if (!h) return;
+      h.release();
+      clearInterval(h.timer);
+      mine.delete(id);
+      store?.remove(key(id))?.catch?.(() => {});
+    },
+    // True while another live panel runs this chat.
+    async othersRun(id) {
+      if (!id || mine.has(id)) return false;
+      const canLock = !!locks?.query;
+      if (canLock) {
+        const { held = [] } = await locks.query().catch(() => ({}));
+        if (held.some((l) => l.name === name(id))) return true;
+      }
+      const beatNow = store ? ((await store.get(key(id)).catch(() => ({})))?.[key(id)]) : null;
+      if (!beatNow || beatNow.by === me || !(now() - beatNow.at < stale)) return false;
+      // A panel whose locks this one sees (same kind of window) is judged by its lock alone,
+      // so its window closing shows Resume at once.
+      return !(canLock && !!beatNow.priv === !!priv);
+    },
+    // Resolves when the run's lock comes free (or at once without Web Locks).
+    // The other panel's heartbeat, where locks can't be seen, is the caller's to poll.
+    freed(id) {
+      if (!locks?.request || mine.has(id)) return Promise.resolve();
+      return locks.request(name(id), { mode: 'shared' }, () => {}).catch(() => {});
+    },
+  };
+}

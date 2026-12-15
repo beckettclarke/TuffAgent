@@ -2702,7 +2702,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .msg-user .msg-acts .copy { margin: 0; align-self: auto; }
 .msg-again { display: none; }
 .msg-user.last .msg-again { display: inline-flex; }
-body.running .msg-edit, body.running .msg-again { display: none; }
+body.running .msg-edit, body.running .msg-again, body.elsewhere .msg-edit, body.elsewhere .msg-again { display: none; }
 /* The message being edited: a solid ring, its actions hidden (the composer bar
    says what's happening), and what sending would replace faded. Not "editing",
    which is the composer bar's own class. */

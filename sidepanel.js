@@ -32,7 +32,7 @@ import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, m
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug, slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings, exportSettings, settingSecrets, scrubExport, scrubText } from './backup.js';
 import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced } from './settingsync.js';
-import { sharedWrites, mergeDrafts, lockFor } from './shared.js';
+import { sharedWrites, mergeDrafts, lockFor, runClaims } from './shared.js';
 import { PROFILE_FIELDS, EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from './profile.js';
 import { COMMANDS as SLASH_COMMANDS } from './slash.js';
 
@@ -190,6 +190,8 @@ let steerWake = null;
 const ownWrites = sharedWrites();
 const putShared = (key, value) => { ownWrites.note(key, value); return chrome.storage.local.set({ [key]: value }).catch(() => {}); };
 const writeSettings = () => putShared('settings', S);
+// The chats a live panel is running, known to every window's panel (shared.js runClaims).
+const runs = runClaims({ store: chrome.storage.session || chrome.storage.local, priv: !!chrome.extension?.inIncognitoContext });
 const save = () => { queueSettingsSync(); return writeSettings(); };
 // Step labels name elements as `[e12] button "Save"`. Unless technical details are on,
 // show just the quoted name (or the bare role when the element has none).
@@ -204,7 +206,8 @@ const chatTitle = (msgs) => { const u = firstUser(msgs); return String(u?._displ
 const withLock = lockFor();
 const chatsLocked = (fn) => withLock('tuff-chats', fn);
 async function saveThread() {
-  if (!messages.length || isPrivateWindow) return;
+  // A chat another window is running: its copy is the one that counts.
+  if (!messages.length || isPrivateWindow || (elsewhere && elsewhere === chatId)) return;
   chatId ||= newId();
   chatCreated ||= Date.now();
   // Images the user attached stay (downscaled, at most a few): the chat shows them and can send them again.
@@ -268,6 +271,12 @@ function loadChat(c) {
   pickedElement = null;
   paintMentions();
   loadUserFiles(chatId);
+  takeChat(c);
+  paintThumbs();
+  restoreDraft();
+}
+// The chat's stored state, without touching the composer.
+function takeChat(c) {
   chatCreated = c?.created || 0;
   chatLog = c?.log || [];
   messages = repair(Array.isArray(c?.messages) ? c.messages : []);
@@ -281,8 +290,50 @@ function loadChat(c) {
   paintPlan();
   paintRules();
   paintFiles();
-  paintThumbs();
-  restoreDraft();
+}
+
+// ── A chat another window's panel is running (A9, shared.js runClaims) ──
+// Shown as running there, in place of Resume; nothing is sent, edited or saved
+// here until that run ends (then its result shows) or its window closes (then
+// Resume does). elsewhere: the id of that chat.
+let elsewhere = null, elsewhereT = 0;
+async function checkElsewhere() {
+  const id = chatId;
+  if (elsewhere && elsewhere !== id) { elsewhere = null; clearInterval(elsewhereT); document.body.classList.remove('elsewhere'); }
+  const busy = !!id && !running && !starting && await runs.othersRun(id);
+  if (id !== chatId || running || starting) return;
+  if (busy && elsewhere !== id) {
+    elsewhere = id;
+    document.body.classList.add('elsewhere');
+    if (editing) cancelEdit();
+    updateSend();
+    await reloadChat();
+    clearInterval(elsewhereT);
+    // The lock wakes this at once; the poll covers a run seen only by its heartbeat.
+    elsewhereT = setInterval(checkElsewhere, 3000);
+    runs.freed(id).then(() => setTimeout(checkElsewhere, 50));
+  } else if (!busy && elsewhere === id) {
+    elsewhere = null;
+    clearInterval(elsewhereT);
+    document.body.classList.remove('elsewhere');
+    updateSend();
+    await reloadChat();
+  }
+}
+// The open chat again as stored (the other window's copy), the composer left as it is.
+async function reloadChat() {
+  const id = chatId;
+  if (!id) return;
+  const c = (await chrome.storage.local.get('chat:' + id).catch(() => ({})))['chat:' + id];
+  if (!c || chatId !== id || running || starting) return;
+  chatMeta = { name: typeof c.name === 'string' ? c.name : '', starred: !!c.starred };
+  takeChat(c);
+  replay();
+}
+function elsewhereCard() {
+  const turn = new Turn();
+  turn.root.style.animation = 'none';
+  turn.root.appendChild(el('div', 'approve-card elsewhere-card', `<div class="ap-text"><b>${fa('app-window')}Running in another window</b><span>This chat is being worked on in another window. It shows the result here when that run ends.</span></div>`));
 }
 
 // ── Pinned rules (/pin, /unpin, /rules) ──
@@ -1292,7 +1343,8 @@ function replay() {
   }
   thread.appendChild(renderReplayRange(slices, start, slices.length, results, { lastTyped, lastReply }));
   markLastUser();
-  if (resumable && !running) resumeCard();
+  if (elsewhere && elsewhere === chatId) elsewhereCard();
+  else if (resumable && !running) resumeCard();
   setEmpty();
   paintTotals();
   follow(true);
@@ -1362,10 +1414,11 @@ function resumeCard() {
 }
 // Resume: a hidden message to carry on from the checklist, then a run.
 async function resume() {
-  if (running || starting) return;
+  if (running || starting || elsewhere) return;
   starting = true;
   try {
     await runEnded;
+    if (await runs.othersRun(chatId)) { starting = false; checkElsewhere(); return; }
     resumable = false;
     // Unless the user's own message is still the last word (the run died before its first reply).
     const last = messages.at(-1);
@@ -1541,12 +1594,13 @@ async function send(text, { images = [], cut = null, tabs = [], picked = null } 
   stopVoice();
   text = text.trim();
   if (!text || running || starting) return;
-  if (!isConnected(S.backend) || !S.model) {
+  if (elsewhere || !isConnected(S.backend) || !S.model) {
     input.value = text; autosize(); updateSend();
     if (images.length && !pendingImages.length) { pendingImages = images; paintThumbs(); }
     if (tabs.length && !pendingTabs.length) { pendingTabs = tabs; paintMentions(); }
     if (picked && !pickedElement) { pickedElement = picked; paintMentions(); }
-    if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); } else openPicker('main');
+    if (elsewhere) toast('This chat is running in another window');
+    else if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); } else openPicker('main');
     return;
   }
   if (cut && !cutChat(cut)) return;
@@ -1555,7 +1609,21 @@ async function send(text, { images = [], cut = null, tabs = [], picked = null } 
   // The connection opens while the page is read.
   warmUp(WARM.FRESH_MS);
   starting = true;
-  try { await prepareSend(text, images, tabs, picked); }
+  try {
+    // Another window started on this chat since this panel last looked: hand
+    // everything back and show that run instead of starting a second one.
+    if (await runs.othersRun(chatId)) {
+      input.value = text; autosize(); updateSend();
+      if (images.length && !pendingImages.length) { pendingImages = images; paintThumbs(); }
+      if (tabs.length && !pendingTabs.length) { pendingTabs = tabs; paintMentions(); }
+      if (picked && !pickedElement) { pickedElement = picked; paintMentions(); }
+      toast('This chat is running in another window');
+      starting = false;
+      checkElsewhere();
+      return;
+    }
+    await prepareSend(text, images, tabs, picked);
+  }
   finally { starting = false; }
 }
 async function prepareSend(text, images = [], tabs = [], picked = null) {
@@ -1612,6 +1680,9 @@ async function run({ resume = false } = {}) {
   let ended;
   runEnded = new Promise((r) => (ended = r));
   running = true;
+  // Other windows' panels see this chat as running until its last save is written.
+  const runChat = chatId;
+  runs.hold(runChat);
   runModel = '';
   badge('');
   document.body.classList.add('running');
@@ -2446,6 +2517,7 @@ async function run({ resume = false } = {}) {
     runModel = '';
     await savesDone();
     await saveThread();
+    runs.drop(runChat);
     // Optional post-run memory suggestions (one compact extra call when enabled).
     if (S.memSuggest && !isPrivateWindow && !stopped && !errored && !hitLimit && lastAssistant?.content) {
       const visited = [...new Set(chatLog.slice(logStart).filter((e) => e.type === 'tool' && e.url).map((e) => hostOfUrl(e.url)).filter(Boolean))];
@@ -2482,14 +2554,17 @@ async function run({ resume = false } = {}) {
 
 // Retry after an error, once the failed run has finished cleaning up.
 async function retryRun() {
-  if (running || starting) return;
+  if (running || starting || elsewhere) return;
   starting = true;
-  try { await runEnded; } finally { starting = false; }
-  if (!running) run();
+  let busy = false;
+  try { await runEnded; busy = await runs.othersRun(chatId); } finally { starting = false; }
+  if (busy) checkElsewhere();
+  else if (!running) run();
 }
 // Closing the panel mid-run: stop, and don't leave the debugger attached or
-// the overlay up (detaching also lets go of a held mouse button).
-addEventListener('pagehide', () => { stop(); overlayOff(); detachAll(); });
+// the overlay up (detaching also lets go of a held mouse button). The run's
+// claim goes too, so another window offers Resume at once.
+addEventListener('pagehide', () => { stop(); overlayOff(); detachAll(); if (running) runs.drop(chatId); });
 
 function stop() { ctrl?.abort(); }
 // Abort and let the run finish writing to its own chat before switching.
@@ -2920,7 +2995,7 @@ function updateSend() {
   sendBtn.disabled = !running && !has;
   sendBtn.classList.toggle('steer', steer);
   sendBtn.title = steer ? 'Add to the run (⏎)' : running ? 'Stop (Esc)' : sendBtn.getAttribute('aria-label') === 'Apply edit' ? 'Apply edit (⏎)' : 'Send (⏎)';
-  input.placeholder = running ? 'Steer: type to redirect the agent' : 'Tell it what to do';
+  input.placeholder = running ? 'Steer: type to redirect the agent' : elsewhere ? 'This chat is running in another window' : 'Tell it what to do';
 }
 // ── Approve / Deny for an irreversible action (Settings › Agent) ──
 // Focus stays in the composer if the user is typing there (a Space or Enter meant
@@ -3722,6 +3797,7 @@ async function newChat({ ask = true } = {}) {
   if (ask && running && !(await confirmStop())) return;
   await halt();
   loadChat(null);
+  checkElsewhere();
   if (!isPrivateWindow) chrome.storage.local.set({ currentChat: null });
   thread.innerHTML = '';
   paintTotals();
@@ -4502,6 +4578,7 @@ async function openChat(id) {
   chrome.storage.local.set({ currentChat: id });
   replay();
   closeSheets();
+  checkElsewhere();
 }
 
 // Returns a function that puts the chat back (Undo), or null.
@@ -5531,6 +5608,7 @@ function forgetChatExtras(ids) {
 let editing = null;
 function startEdit(msg) {
   if (running || starting) { toast('Wait for the run to finish, or stop it'); return; }
+  if (elsewhere) { toast('This chat is running in another window'); return; }
   if (!messages.includes(msg)) return;
   editing = msg;
   input.value = msg._display ?? '';
@@ -5560,9 +5638,11 @@ function editSendIcon(on) {
   sendBtn.setAttribute('aria-label', on ? 'Apply edit' : 'Send');
   sendBtn.title = on ? 'Apply edit (⏎)' : 'Send (⏎)';
 }
-$('#editCancel').onclick = () => { endEdit(); input.value = ''; pendingImages = []; paintThumbs(); autosize(); updateSend(); draftChanged(); input.focus(); };
+function cancelEdit() { endEdit(); input.value = ''; pendingImages = []; paintThumbs(); autosize(); updateSend(); draftChanged(); }
+$('#editCancel').onclick = () => { cancelEdit(); input.focus(); };
 function runAgain(msg) {
   if (running || starting) { toast('Wait for the run to finish, or stop it'); return; }
+  if (elsewhere) { toast('This chat is running in another window'); return; }
   if (!messages.includes(msg)) return;
   const at = messages.indexOf(msg);
   const images = messages[at + 1]?._userImg ? userImages(messages[at + 1]) : [];
@@ -5756,6 +5836,8 @@ async function takeHandoff(h) {
   announce('Added to the message. Say what you want to know, then send.');
 }
 chrome.storage.onChanged?.addListener((ch, area) => { if (area === 'session' && ch.handoff?.newValue) takeHandoff(ch.handoff.newValue); });
+// Another window started or ended a run on the open chat (its heartbeat, shared.js runClaims).
+chrome.storage.onChanged?.addListener((ch) => { if (chatId && runs.key(chatId) in ch && ch[runs.key(chatId)].newValue?.by !== runs.me) checkElsewhere(); });
 const checkHandoff = () => chrome.storage.session?.get('handoff').then(({ handoff }) => takeHandoff(handoff)).catch(() => {});
 
 // ── Settings › Data › Backup (D10): backup.js. Keys never go in or out. ──
@@ -6355,6 +6437,7 @@ $('#obForm').onsubmit = async (e) => {
   paintMode();
   refreshTab();
   replay();
+  checkElsewhere();
   loadStats();
   loadMemory();
   loadContextFiles();
