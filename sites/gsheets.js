@@ -37,7 +37,10 @@ export function parseCol(letters) {
 }
 
 // Parse A1 cell/range references with optional sheet prefix:
-// "B5", "A1:D20", "Sheet2!A1:C10", "'Q1 Sales'!B2:E10".
+// "B5", "A1:D20", "Sheet2!A1:C10", "'Q1 Sales'!B2:E10", and open ranges:
+// whole columns "A:C", whole rows "2:5", and "A2:C" (column A to C from row 2
+// down). An open end is null in r2/c2 (open: true) until boundRange fills it
+// from the sheet's used area.
 export function parseA1Range(raw) {
   let s = String(raw || '').trim();
   if (!s) return null;
@@ -47,12 +50,25 @@ export function parseA1Range(raw) {
     sheet = s.slice(0, bang).trim().replace(/^'+|'+$/g, '').replace(/''/g, "'");
     s = s.slice(bang + 1).trim();
   }
-  const m = /^\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?$/.exec(s);
-  if (!m) return null;
-  const c1 = parseCol(m[1]), r1 = parseInt(m[2], 10);
-  const c2 = m[3] ? parseCol(m[3]) : c1;
-  const r2 = m[4] ? parseInt(m[4], 10) : r1;
-  if (!c1 || !c2 || !(r1 >= 1) || !(r2 >= 1)) return null;
+  const COL = '\\$?([A-Za-z]{1,3})', ROW = '\\$?(\\d+)';
+  let r1, c1, r2, c2, m;
+  if ((m = new RegExp(`^${COL}${ROW}(?::${COL}${ROW})?$`).exec(s))) {
+    c1 = parseCol(m[1]); r1 = parseInt(m[2], 10);
+    c2 = m[3] ? parseCol(m[3]) : c1; r2 = m[4] ? parseInt(m[4], 10) : r1;
+  } else if ((m = new RegExp(`^${COL}:${COL}$`).exec(s))) {
+    c1 = parseCol(m[1]); c2 = parseCol(m[2]); r1 = 1; r2 = null;
+  } else if ((m = new RegExp(`^${ROW}:${ROW}$`).exec(s))) {
+    r1 = parseInt(m[1], 10); r2 = parseInt(m[2], 10); c1 = 1; c2 = null;
+  } else if ((m = new RegExp(`^${COL}${ROW}:${COL}$`).exec(s))) {
+    c1 = parseCol(m[1]); r1 = parseInt(m[2], 10); c2 = parseCol(m[3]); r2 = null;
+  } else return null;
+  if (!c1 || !(r1 >= 1) || (c2 !== null && !c2) || (r2 !== null && !(r2 >= 1))) return null;
+  if (r2 === null || c2 === null) {
+    const minC = c2 === null ? 1 : Math.min(c1, c2), maxC = c2 === null ? null : Math.max(c1, c2);
+    const minR = r2 === null ? r1 : Math.min(r1, r2), maxR = r2 === null ? null : Math.max(r1, r2);
+    const a1 = c2 === null ? `${minR}:${maxR}` : /:/.test(s) && /\d/.test(s.split(':')[0]) ? `${colToLetters(minC)}${minR}:${colToLetters(maxC)}` : `${colToLetters(minC)}:${colToLetters(maxC)}`;
+    return { sheet, r1: minR, c1: minC, r2: maxR, c2: maxC, single: false, open: true, a1 };
+  }
   const minR = Math.min(r1, r2), maxR = Math.max(r1, r2);
   const minC = Math.min(c1, c2), maxC = Math.max(c1, c2);
   const a1Start = `${colToLetters(minC)}${minR}`;
@@ -63,6 +79,29 @@ export function parseA1Range(raw) {
     single: minR === maxR && minC === maxC,
     a1: minR === maxR && minC === maxC ? a1Start : `${a1Start}:${a1End}`,
   };
+}
+
+// An open range cut to the sheet's used area (rows × the widest row).
+// Returns null when the range starts past it (nothing there).
+export function boundRange(range, rows) {
+  if (!range?.open) return range;
+  const usedR = (rows || []).length, usedC = (rows || []).reduce((m, r) => Math.max(m, (r || []).length), 0);
+  const r2 = range.r2 ?? usedR, c2 = range.c2 ?? usedC;
+  if (range.r1 > Math.min(r2, usedR) || range.c1 > Math.min(c2, usedC)) return null;
+  const b = { ...range, open: false, r2: Math.min(r2, usedR), c2: Math.min(c2, usedC), asked: range.a1 };
+  b.single = b.r1 === b.r2 && b.c1 === b.c2;
+  const start = `${colToLetters(b.c1)}${b.r1}`;
+  b.a1 = b.single ? start : `${start}:${colToLetters(b.c2)}${b.r2}`;
+  return b;
+}
+
+// What a range that is not A1 notation means, for the error.
+export function rangeHelp(raw) {
+  const s = String(raw || '').trim().replace(/^.*!/, '');
+  if (/^[A-Za-z_\\][\w.]*$/.test(s) && !/^[A-Za-z]{1,3}\d+$/.test(s)) {
+    return `"${raw}" looks like a named range. Named ranges can't be read by name here: give its A1 range (Data › Named ranges shows it), e.g. "A1:E25".`;
+  }
+  return `Invalid range "${raw}". Use A1 notation: "B5", "A1:E25", whole columns "A:C", whole rows "2:5", "A2:C" (to the last row), optionally with a sheet: "Sheet2!A1:D10".`;
 }
 
 export function sliceGrid(rows, range) {
@@ -309,6 +348,7 @@ async function switchToSheet(api, tabId, wantName) {
 async function goToRange(api, tabId, a1) {
   const parsed = parseA1Range(a1);
   if (!parsed) throw new Error(`Invalid A1 cell or range "${a1}". Use e.g. "A1" or "B2:E10".`);
+  if (parsed.open) throw new Error(`"${a1}" has no end; give a bounded range like "A1:C20".`);
   if (parsed.sheet) await switchToSheet(api, tabId, parsed.sheet);
   const st = await api.page(tabId, pageSheetState);
   if (!st?.nameBox) throw new Error('Could not find the Google Sheets Name Box (#t-name-box).');
@@ -325,6 +365,21 @@ async function goToRange(api, tabId, a1) {
     throw new Error(`Name Box selected "${got}" instead of "${parsed.a1}".`);
   }
   return { parsed, state: after };
+}
+
+// A range for an edit. An open one ("A:C", "2:5", "A2:C") means the cells of
+// it the sheet uses, so it is cut to the used area first; the note says so.
+async function editTarget(api, tabId, sheetId, url, raw, what) {
+  const p = parseA1Range(raw);
+  if (!p) throw new Error(rangeHelp(raw));
+  if (!p.open) return { a1: raw, note: '' };
+  if (p.sheet) await switchToSheet(api, tabId, p.sheet);
+  const st = await api.page(tabId, pageSheetState);
+  const gid = (st?.tabs || []).find((t) => t.active)?.gid ?? gidOf(url) ?? '0';
+  const { rows } = await readSheetRows(api, tabId, sheetId, gid);
+  const b = boundRange(p, rows);
+  if (!b) throw new Error(`Nothing to ${what}: ${p.a1} has no cells with data (the sheet's data ends at ${colToLetters(rows.reduce((m, r) => Math.max(m, r.length), 0)) || 'A'}${rows.length || 1}). Nothing was changed.`);
+  return { a1: b.a1, note: ` (${p.a1} as far as the sheet has data)` };
 }
 
 async function readSheetRows(api, tabId, sheetId, gid) {
@@ -348,7 +403,7 @@ async function run(name, a, api) {
     case 'gsheets_read': {
       const st = await waitSaved(api, id, 2000);
       const parsedRange = a.range ? parseA1Range(a.range) : null;
-      if (a.range && !parsedRange) throw new Error(`Invalid range "${a.range}". Use A1 notation like "A1:E25".`);
+      if (a.range && !parsedRange) throw new Error(rangeHelp(a.range));
       const targetSheetName = a.sheet || parsedRange?.sheet || null;
       let targetTab = (st?.tabs || []).find((t) => t.active) || null;
       if (targetSheetName) {
@@ -361,7 +416,9 @@ async function run(name, a, api) {
       const gid = targetTab?.gid ?? gidOf(tab.url) ?? '0';
       const fmt = a.format === 'csv' || a.format === 'tsv' || a.format === 'summary' ? a.format : 'table';
       const { rows, raw } = await readSheetRows(api, id, sid, gid);
-      const sliced = sliceGrid(rows, parsedRange);
+      // Whole columns/rows ("A:C", "2:5", "A2:C") are read as far as the sheet has data.
+      const range = parsedRange && boundRange(parsedRange, rows);
+      const sliced = !parsedRange || range ? sliceGrid(rows, range) : null;
       const totalRows = rows.length;
       const totalCols = rows.reduce((m, r) => Math.max(m, (r || []).length), 0);
       const extent = totalRows && totalCols ? `A1:${colToLetters(totalCols)}${totalRows}` : 'empty';
@@ -382,9 +439,11 @@ async function run(name, a, api) {
         const body = outText.length > cap ? outText.slice(0, cap) + `\n… (${outText.length - cap} more chars)` : outText;
         return { text: `${header}\n\n${body}`, label: `Read “${api.clip(st?.title || 'Sheet', 32)}” (${fmt})` };
       }
-      const body = formatGrid(sliced.rows, { r1: sliced.r1, c1: sliced.c1, query: a.query, maxChars: cap });
+      const body = sliced ? formatGrid(sliced.rows, { r1: sliced.r1, c1: sliced.c1, query: a.query, maxChars: cap })
+        : `(no data in ${parsedRange.a1}: the used area is ${extent})`;
+      const rangeLine = !parsedRange ? '' : range?.asked ? `\nRange: ${range.asked} (${range.a1}, as far as the sheet has data)` : `\nRange: ${parsedRange.a1}`;
       return {
-        text: `${header}${parsedRange ? `\nRange: ${parsedRange.a1}` : ''}\n\n${body}`,
+        text: `${header}${rangeLine}\n\n${body}`,
         label: `Read “${api.clip(targetTab?.name || st?.title || 'Sheet', 32)}”${parsedRange ? ` ${parsedRange.a1}` : ''}`,
       };
     }
@@ -392,13 +451,15 @@ async function run(name, a, api) {
     case 'gsheets_write': {
       if (a.sheet) await switchToSheet(api, id, a.sheet);
       if (a.clear_range) {
-        const { parsed } = await goToRange(api, id, a.clear_range);
+        const t = await editTarget(api, id, sid, tab.url, a.clear_range, 'clear');
+        const { parsed } = await goToRange(api, id, t.a1);
         await api.keys(id, 'Backspace');
         await waitSaved(api, id, 3000);
-        return { text: `Cleared ${parsed.a1}.`, label: `Cleared ${parsed.a1}` };
+        return { text: `Cleared ${parsed.a1}${t.note}.`, label: `Cleared ${parsed.a1}` };
       }
       if (a.rows != null) {
         const start = a.start || 'A1';
+        if (parseA1Range(start)?.open) throw new Error(`start must be the top-left cell, e.g. "A1", not "${start}". Nothing was changed.`);
         const { parsed } = await goToRange(api, id, start);
         const grid = typeof a.rows === 'string'
           ? parseDelimited(a.rows, a.rows.includes('\t') ? '\t' : ',')
@@ -460,7 +521,8 @@ async function run(name, a, api) {
     case 'gsheets_format': {
       if (!a.range) throw new Error('gsheets_format needs range (e.g. "A1:D1").');
       if (a.sheet) await switchToSheet(api, id, a.sheet);
-      const { parsed } = await goToRange(api, id, a.range);
+      const t = await editTarget(api, id, sid, tab.url, a.range, 'format');
+      const { parsed } = await goToRange(api, id, t.a1);
       const done = [];
       if (a.clear_formatting) {
         await api.keys(id, `${mod}+\\`);
@@ -489,7 +551,7 @@ async function run(name, a, api) {
       }
       if (!done.length) throw new Error('gsheets_format needs at least one formatting option (bold, italic, align, wrap, number_format, clear_formatting).');
       await waitSaved(api, id, 2500);
-      return { text: `Formatted ${parsed.a1}: ${done.join(', ')}.`, label: `Formatted ${parsed.a1}` };
+      return { text: `Formatted ${parsed.a1}${t.note}: ${done.join(', ')}.`, label: `Formatted ${parsed.a1}` };
     }
 
     case 'gsheets_sheet': {
@@ -603,7 +665,7 @@ export default {
       format: { type: 'string', enum: ['table', 'csv', 'tsv', 'summary'], description: 'Output format; default table' },
       max_chars: { type: 'integer', description: 'Character cap (default 12000, max 40000)' },
       query: { type: 'string', description: 'Optional space-separated terms to filter rows' },
-      range: { type: 'string', description: 'Optional A1 range to slice, e.g. "A1:F30" or "Sheet2!A1:D10"' },
+      range: { type: 'string', description: 'Optional A1 range to slice, e.g. "A1:F30", "B:D", "2:5" or "Sheet2!A1:D10"' },
       sheet: { type: 'string', description: 'Optional sheet tab name to read without switching tabs' },
       ...tabProp,
     }),
