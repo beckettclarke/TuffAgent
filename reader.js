@@ -27,6 +27,10 @@ export const READ = {
   TOTAL_MAX: 60000,
   // A page that only forwards (<meta http-equiv=refresh>) is followed this often.
   REFRESH_HOPS: 2,
+  // HTTP redirects followed per URL, each hop checked on its own (Site rules,
+  // cookies), and how long to wait for the browser to say where one leads.
+  REDIRECT_HOPS: 8,
+  REDIRECT_LEARN_MS: 1000,
 };
 
 // ── PDF HOOK ─────────────────────────────────────────────────────────────────
@@ -391,12 +395,55 @@ export function formatAll(pages, a = {}, over = []) {
 
 const stopped = () => new DOMException('Stopped', 'AbortError');
 
+// ── Where a redirect leads ──
+// Redirects are taken one hop at a time (redirect:"manual"), so each address is
+// checked against the Site rules and given cookies only when its own site may
+// have them. A browser hands the panel an opaque redirect with no Location, but
+// webRequest shows the panel's own request and its headers (checked in Chrome
+// for Testing 147: onHeadersReceived carries the 302 and its Location, with the
+// extension as initiator). The listener is on only while a background read runs.
+const located = new Map(); // URL without hash → [{ at, to }]
+let watching = 0;
+const ownOrigin = () => { try { return new URL(chrome.runtime.getURL('')).origin; } catch { return ''; } };
+function onHeaders(d) {
+  const from = d.initiator || (d.originUrl ? new URL(d.originUrl).origin : '');
+  if (!(d.statusCode >= 300 && d.statusCode < 400) || from !== ownOrigin()) return;
+  const loc = (d.responseHeaders || []).find((h) => /^location$/i.test(h.name))?.value;
+  if (!loc) return;
+  let to;
+  try { to = new URL(loc, d.url).href; } catch { return; }
+  const k = noHash(d.url);
+  located.set(k, [...(located.get(k) || []), { at: performance.now(), to }].slice(-4));
+  if (located.size > 200) located.delete(located.keys().next().value);
+}
+function watchRedirects() {
+  const ev = globalThis.chrome?.webRequest?.onHeadersReceived;
+  if (!ev) return () => {};
+  if (!watching++) {
+    try { ev.addListener(onHeaders, { urls: ['<all_urls>'], types: ['xmlhttprequest', 'other'] }, ['responseHeaders']); }
+    catch { watching--; return () => {}; }
+  }
+  return () => { if (!--watching) { ev.removeListener(onHeaders); located.clear(); } };
+}
+// The target of a redirect the browser answered for url since t0, or null.
+async function learnRedirect(url, t0, signal) {
+  const k = noHash(url), end = performance.now() + READ.REDIRECT_LEARN_MS;
+  for (;;) {
+    const hit = (located.get(k) || []).find((x) => x.at >= t0 - 5);
+    if (hit) { located.set(k, located.get(k).filter((x) => x !== hit)); return hit.to; }
+    if (!watching || performance.now() > end || signal?.aborted) return null;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
 // One GET, as the user's browser would send it (their cookies, redirects
 // followed), ended by the run's stop, the time limit or the size cap.
 // → { status, type, finalUrl, redirected, kind, bytes, truncated, … } or { error }.
 // credentials: 'include' sends the user's cookies (a site they have open);
 // 'omit' reads it signed out (tools.js decides, safety.js credentialsFor).
-async function fetchOne(url, { signal, fetchFn, wantBody, credentials = 'include' }) {
+// redirect "manual": a redirect ends the call as { redirect: target } (or
+// target null when it can't be learnt), and the caller decides the next hop.
+async function fetchOne(url, { signal, fetchFn, wantBody, credentials = 'include', redirect = 'follow' }) {
   const ctl = new AbortController();
   const stop = () => ctl.abort();
   if (signal?.aborted) throw stopped();
@@ -404,13 +451,21 @@ async function fetchOne(url, { signal, fetchFn, wantBody, credentials = 'include
   let late = false;
   const timer = setTimeout(() => { late = true; ctl.abort(); }, READ.TIMEOUT_MS);
   const chunks = [];
+  const t0 = performance.now();
   let got = 0, res = null, truncated = null, capBytes = READ.MAX_BYTES, kind = null;
   try {
     res = await fetchFn(url, {
-      method: 'GET', credentials, redirect: 'follow', referrerPolicy: 'no-referrer', signal: ctl.signal,
+      method: 'GET', credentials, redirect, referrerPolicy: 'no-referrer', signal: ctl.signal,
       // What a navigation asks for, so a server that negotiates sends the page a tab would get.
       headers: { Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' },
     });
+    if (redirect === 'manual' && (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400 && res.headers.get('location')))) {
+      const loc = res.headers.get('location');
+      let to = null;
+      try { to = loc ? new URL(loc, url).href : await learnRedirect(url, t0, signal); } catch {}
+      if (signal?.aborted) throw stopped();
+      return { redirect: to, status: res.status };
+    }
     const type = res.headers.get('content-type') || '';
     kind = kindOf(type);
     const want = wantBody(kind);
@@ -460,12 +515,26 @@ async function fetchOne(url, { signal, fetchFn, wantBody, credentials = 'include
 // trouble (that is the result); only a stopped run ends it.
 async function readOne(raw, url, a, o) {
   const p = { raw, url, finalUrl: url };
-  let target = url;
+  let target = url, redirects = 0;
+  const wantBody = (k) => (k === 'binary' ? 0 : k === 'pdf' ? (pdfExtractor ? READ.PDF_MAX_BYTES : 0) : READ.MAX_BYTES);
   for (let hop = 0; ; hop++) {
     // The user's Site rules: a blocked site is not fetched, and a redirect to one is not read.
     const no = o.allow?.(target);
-    if (no) { p.error = no; return p; }
-    const r = await fetchOne(target, { signal: o.signal, fetchFn: o.fetchFn, credentials: o.credentials?.(target) || 'include', wantBody: (k) => (k === 'binary' ? 0 : k === 'pdf' ? (pdfExtractor ? READ.PDF_MAX_BYTES : 0) : READ.MAX_BYTES) });
+    if (no) { p.finalUrl = target; p.error = no; return p; }
+    // Cookies are decided for each address, the first and every one a redirect leads to.
+    let r = await fetchOne(target, { signal: o.signal, fetchFn: o.fetchFn, credentials: o.credentials?.(target) || 'include', redirect: 'manual', wantBody });
+    if (r.redirect !== undefined) {
+      if (r.redirect && /^https?:/i.test(r.redirect)) {
+        if (++redirects > READ.REDIRECT_HOPS) { p.finalUrl = r.redirect; p.error = `it redirected more than ${READ.REDIRECT_HOPS} times`; return p; }
+        p.redirected = true;
+        target = r.redirect;
+        hop--;
+        continue;
+      }
+      // Where it leads could not be learnt (a browser that doesn't show the panel
+      // its own redirects): follow it signed out, so no site gets cookies unseen.
+      r = await fetchOne(target, { signal: o.signal, fetchFn: o.fetchFn, credentials: 'omit', redirect: 'follow', wantBody });
+    }
     if (r.error) {
       p.error = r.network && (await Promise.resolve(o.denied?.(target)).catch(() => false))
         ? 'TuffAgent is not allowed on this site. In Firefox, open about:addons › TuffAgent › Permissions and turn on "Access your data for all websites".'
@@ -475,7 +544,7 @@ async function readOne(raw, url, a, o) {
     const landed = r.finalUrl !== target && o.allow?.(r.finalUrl);
     if (landed) { p.finalUrl = r.finalUrl; p.error = landed; return p; }
     // bytes: what was read, or what the server said the body weighs when it was not.
-    Object.assign(p, { status: r.status, statusText: r.statusText, type: r.type, finalUrl: r.finalUrl, redirected: r.redirected || hop > 0, bytes: r.bytes.length || r.length, truncated: r.truncated, capBytes: r.capBytes });
+    Object.assign(p, { status: r.status, statusText: r.statusText, type: r.type, finalUrl: r.finalUrl, redirected: r.redirected || hop > 0 || redirects > 0, bytes: r.bytes.length || r.length, truncated: r.truncated, capBytes: r.capBytes });
     const h = { status: r.status, statusText: r.statusText, requested: url, finalUrl: r.finalUrl, redirected: p.redirected, challenge: r.challenge };
     let kind = r.kind === 'unknown' ? sniffKind(r.bytes) : r.kind;
     if (kind !== 'pdf' && r.bytes.length && ascii(r.bytes, 5) === '%PDF-') kind = 'pdf';
@@ -566,6 +635,7 @@ export async function readUrls(a = {}, o = {}) {
   }
   // The same page asked for twice (a ref and its URL) is fetched once.
   const jobs = new Map();
+  const unwatch = o.fetchFn ? () => {} : watchRedirects();
   const pages = await Promise.all(found.map((f, i) => {
     const raw = wanted[i];
     if (!f.url) return { raw, error: f.error };
@@ -577,7 +647,7 @@ export async function readUrls(a = {}, o = {}) {
         : readOne(raw, f.url, a, opts));
     }
     return jobs.get(key).then((p) => (p.raw === raw ? p : { ...p, raw }));
-  }));
+  })).finally(unwatch);
   const ok = pages.filter((p) => !p.error && p.lines != null).length;
   const one = pages.length === 1 ? pages[0] : null;
   return {

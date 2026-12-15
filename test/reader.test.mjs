@@ -382,7 +382,8 @@ test('readUrls: every URL is one GET with the user\'s cookies, all of them in fl
   for (const { i } of seen) {
     assert.equal(i.method, 'GET');
     assert.equal(i.credentials, 'include');
-    assert.equal(i.redirect, 'follow');
+    // Redirects are taken one hop at a time, each checked on its own.
+    assert.equal(i.redirect, 'manual');
     assert.equal(i.referrerPolicy, 'no-referrer');
     assert.match(i.headers.Accept, /^text\/html/);
     assert.equal(i.body, undefined);
@@ -748,4 +749,49 @@ test('prompt: one clause says when to read in the background, in both modes, and
   for (const o of [{}, { single: true }, { vision: false }]) assert.ok(systemPrompt(o).includes(clause), JSON.stringify(o));
   assert.ok(clause.includes(`up to ${READ.MAX_URLS} at once`));
   assert.equal(clause.length, 117);
+});
+
+// A redirect as a browser's fetch gives it with redirect:"manual": nothing to read.
+const moved = (to, { opaque = false, status = 302 } = {}) => (u) => Promise.resolve(opaque
+  ? { type: 'opaqueredirect', status: 0, url: u, redirected: false, headers: new Headers() }
+  : { type: 'basic', status, url: u, redirected: false, headers: new Headers({ location: to }) });
+
+test('readUrls: each redirect hop gets its own Site rule and cookie decision', async () => {
+  const { fetchFn, calls } = net({
+    'http://news.test/a': moved('https://news.test/a'),
+    'https://news.test/a': moved('/b'),
+    'https://news.test/b': reply(page('Story', words(10))),
+    'https://open.test/go': moved('https://bank.test/statement'),
+    'https://bank.test/statement': reply(page('Balance', words(10))),
+    'https://open.test/out': moved('https://blocked.test/x'),
+    'https://blocked.test/x': reply(page('Never', words(10))),
+  });
+  const known = new Set(['news.test', 'open.test']);
+  const o = { fetchFn, extract, credentials: (u) => (known.has(new URL(u).hostname) ? 'include' : 'omit'),
+    allow: (u) => (new URL(u).hostname === 'blocked.test' ? 'blocked.test is on the Blocked list.' : null) };
+  // Same site (http → https, a path): followed, with cookies all the way.
+  const same = await readUrls({ url: 'http://news.test/a' }, o);
+  assert.match(same.text, /\nStory — https:\/\/news\.test\/b\nHTTP 200 · text\/html · \d+ B · redirected from http:\/\/news\.test\/a/);
+  assert.deepEqual(calls.map((c) => [c.url, c.init.credentials]), [['http://news.test/a', 'include'], ['https://news.test/a', 'include'], ['https://news.test/b', 'include']]);
+  calls.length = 0;
+  // To a site the user doesn't have open: no cookies there.
+  const other = await readUrls({ url: 'https://open.test/go' }, o);
+  assert.match(other.text, /\nBalance — https:\/\/bank\.test\/statement/);
+  assert.deepEqual(calls.map((c) => [c.url, c.init.credentials]), [['https://open.test/go', 'include'], ['https://bank.test/statement', 'omit']]);
+  calls.length = 0;
+  // To a blocked site: never contacted.
+  const out = await readUrls({ url: 'https://open.test/out' }, o);
+  assert.match(out.text, /not read: blocked\.test is on the Blocked list\./);
+  assert.deepEqual(calls.map((c) => c.url), ['https://open.test/out']);
+});
+
+test('readUrls: a redirect whose target cannot be learnt is followed signed out; a loop is capped', async () => {
+  const { fetchFn, calls } = net({ 'https://open.test/x': (u, i) => (i.redirect === 'manual' ? moved('', { opaque: true })(u) : reply(page('Landed', words(10)), { url: 'https://else.test/y', redirected: true })(u, i)) });
+  const r = await readUrls({ url: 'https://open.test/x' }, { fetchFn, extract, credentials: () => 'include' });
+  assert.match(r.text, /\nLanded — https:\/\/else\.test\/y/);
+  assert.deepEqual(calls.map((c) => [c.init.redirect, c.init.credentials]), [['manual', 'include'], ['follow', 'omit']]);
+  let n = 0;
+  const loop = await readUrls({ url: 'https://loop.test/0' }, { fetchFn: (u) => moved(`https://loop.test/${++n}`)(u), extract });
+  assert.match(loop.text, new RegExp(`not read: it redirected more than ${READ.REDIRECT_HOPS} times`));
+  assert.equal(n, READ.REDIRECT_HOPS + 1);
 });
