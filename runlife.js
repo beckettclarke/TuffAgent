@@ -209,3 +209,31 @@ export function startInGroup(group, n, a, start) {
   if (opensCurrentTab(n, a)) group.opens.push(p.catch(() => {}));
   return p;
 }
+
+// ── Messages typed while a run works (steering) ──
+// Each queued message keeps what a normal message carries: pasted images, @tab
+// mentions and a picked element. Taken together they become one message: the
+// texts joined, every image, each tab once, and the latest picked element.
+export function mergeSteers(queue = []) {
+  const tabs = [];
+  for (const q of queue) for (const t of q.tabs || []) if (t && !tabs.some((x) => x.id === t.id)) tabs.push(t);
+  // The composer's parts (text and pills), to put a message back as it was typed.
+  const parts = queue.flatMap((q, i) => [...(i ? [{ type: 'text', text: '\n\n' }] : []), ...(q.parts || [{ type: 'text', text: q.text }])]);
+  return {
+    text: queue.map((q) => q.text).join('\n\n'),
+    parts,
+    images: queue.flatMap((q) => q.images || []),
+    tabs,
+    picked: queue.reduce((p, q) => q.picked || p, null),
+  };
+}
+// What a queued row says it carries besides its text ('' for nothing).
+export function steerExtras(q = {}) {
+  const parts = [];
+  const n = (q.images || []).length;
+  if (n) parts.push(`${n} image${n === 1 ? '' : 's'}`);
+  const t = (q.tabs || []).length;
+  if (t) parts.push(`${t} tab${t === 1 ? '' : 's'}`);
+  if (q.picked) parts.push('element');
+  return parts.join(', ');
+}

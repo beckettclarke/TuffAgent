@@ -24,7 +24,7 @@ import { confirmMode, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from '.
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
 import { reasoningEffort, escalateReasoning, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, buildHistory, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
 import { wantedUrls } from './reader.js';
-import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup } from './runlife.js';
+import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, mergeSteers, steerExtras } from './runlife.js';
 import { explainLog } from './explain.js';
 import { setUserFiles } from './tools.js';
 import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
@@ -1943,21 +1943,32 @@ async function run({ resume = false } = {}) {
       // their own message, so the next step already follows it.
       if (steerQueue.length) {
         const count = steerQueue.length;
-        const said = takeQueue();
+        const { text: said, images: sImages, tabs: sTabs, picked: sPicked } = takeQueue();
         // What comes next answers this message, not a final check before it.
         checked = null;
         steerUrgent = false;
         paintQueue();
+        // Its @tab mentions, picked element and images go with it, as with any message.
+        const refTabs = referencedTabsBlock(sTabs), pickedBlk = pickedElementBlock(sPicked);
         messages.push({ role: 'user', _display: said, _steer: true,
-          content: said + rulesBlock(chatRules) + '\n\n<context>Sent while you were working. Adjust to it from your next action; where it conflicts with the earlier request, it wins.</context>' });
+          content: said + rulesBlock(chatRules) + refTabs + pickedBlk + '\n\n<context>Sent while you were working. Adjust to it from your next action; where it conflicts with the earlier request, it wins.</context>' });
         log('steer', { round: i, chars: said.length, messages: count });
+        if (refTabs) log('referenced_tabs', { count: sTabs.length });
+        if (pickedBlk) log('picked_element', { tag: sPicked.tag, role: sPicked.role });
+        if (sImages.length) {
+          if (modelInfo()?.vision === false) turn.notice(`${modelName(curModel())} can’t see images, so ${sImages.length === 1 ? 'the image was' : 'the images were'} not sent.`);
+          else {
+            const im = userImageMessage(sImages);
+            if (im) { messages.push(im); log('images', { count: sImages.length, names: im._names }); }
+          }
+        }
         verify = verifyRound(verify, { steered: true }).state;
         if (turnOutputs.length) {
           turn.outputs(turnOutputs);
           if (lastAssistant) lastAssistant._outputs = turnOutputs;
           turnOutputs = [];
         }
-        userBubble(said);
+        userBubble(said, { images: sImages });
         turn = new Turn();
         follow(true);
         saveThread();
@@ -2550,8 +2561,8 @@ async function run({ resume = false } = {}) {
     // or, after a stop, hand it back to the composer.
     if (steerQueue.length) {
       const left = takeQueue();
-      if (stopped) { input.value = input.value.trim() ? `${left}\n${input.value}` : left; autosize(); updateSend(); }
-      else send(left);
+      if (stopped) giveBack(left, '\n');
+      else send(left.text, { images: left.images, tabs: left.tabs, picked: left.picked });
     }
   }
 }
@@ -3028,7 +3039,8 @@ function paintQueue() {
     const row = el('li', 'q-item', `<span class="q-text"></span>
       <button type="button" class="q-edit" title="Edit" aria-label="Edit this queued message">${fa('pen')}</button>
       <button type="button" class="q-drop" title="Remove" aria-label="Remove this queued message">${fa('xmark')}</button>`);
-    row.querySelector('.q-text').textContent = q.text;
+    const extras = steerExtras(q);
+    row.querySelector('.q-text').textContent = extras ? `${q.text} (+ ${extras})` : q.text;
     row.title = q.text;
     // Once it's on its way it can't be taken back.
     for (const b of row.querySelectorAll('button')) b.disabled = steerUrgent;
@@ -3037,16 +3049,26 @@ function paintQueue() {
     queueList.appendChild(row);
   }
 }
-// Empties the queue and returns its messages as one.
+// Empties the queue and returns its messages as one ({ text, images, tabs, picked }).
 function takeQueue() {
-  const text = steerQueue.map((q) => q.text).join('\n\n');
+  const all = mergeSteers(steerQueue);
   steerQueue = [];
   paintQueue();
-  return text;
+  return all;
 }
-function queueSteer(text) {
-  steerQueue.push({ id: newId(), text: text.trim() });
+// A queued message: its text and what was attached in the composer when it was sent.
+function queueSteer(text, { images = [], tabs = [], picked = null, parts = null } = {}) {
+  steerQueue.push({ id: newId(), text: text.trim(), images, tabs, picked, parts });
   paintQueue();
+}
+// Queued messages back into the composer, ahead of anything typed there, with
+// their images, tabs and picked element.
+function giveBack(q, sep = '\n\n') {
+  const mine = q.parts || [{ type: 'text', text: q.text }];
+  const typed = input.value.trim() ? captureInputParts() : [];
+  restoreInputParts(typed.length ? [...mine, { type: 'text', text: sep }, ...typed] : mine);
+  if (q.images?.length) { pendingImages = [...q.images, ...pendingImages]; paintThumbs(); }
+  autosize(); updateSend();
 }
 function dropQueued(id) {
   steerQueue = steerQueue.filter((q) => q.id !== id);
@@ -3057,8 +3079,7 @@ function editQueued(id) {
   const q = steerQueue.find((x) => x.id === id);
   if (!q) return;
   dropQueued(id);
-  input.value = input.value.trim() ? `${q.text}\n\n${input.value}` : q.text;
-  autosize(); updateSend();
+  giveBack(q);
   input.focus();
   input.setSelectionRange(q.text.length, q.text.length);
 }
@@ -3676,7 +3697,14 @@ function submit() {
   if (slashCommand(v)) { input.value = ''; autosize(); updateSend(); draftChanged(); return; }
   // A saved prompt's {slots} left as they were: point at the first, once (D3).
   if (slotsWarn(v)) return;
-  if (running || starting) { input.value = ''; autosize(); updateSend(); draftChanged(); queueSteer(v); return; }
+  if (running || starting) {
+    // A message sent while the run works takes its attachments with it.
+    queueSteer(v, { images: pendingImages, tabs: pendingTabs, picked: pickedElement, parts: captureInputParts() });
+    pendingImages = []; paintThumbs();
+    pendingTabs = []; pickedElement = null; paintMentions();
+    input.value = ''; autosize(); updateSend(); draftChanged();
+    return;
+  }
   const images = pendingImages, tabs = pendingTabs, picked = pickedElement, cut = editing;
   pendingImages = []; paintThumbs();
   pendingTabs = []; pickedElement = null; paintMentions();

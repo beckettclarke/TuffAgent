@@ -168,3 +168,22 @@ test('runlife: a run notification says what happened, briefly, and nothing for a
   assert.ok(runNotification('done', { detail: 'x'.repeat(500) }).message.length <= 180);
   assert.equal(runNotification('', {}), null);
 });
+
+test('steer: queued messages keep their images, @tab mentions and picked element', async () => {
+  const { mergeSteers, steerExtras } = await import('../runlife.js');
+  const img = { url: 'data:image/png;base64,AA', name: 'shot.png' };
+  const t1 = { id: 1, title: 'Report' }, t2 = { id: 2, title: 'Mail' };
+  const all = mergeSteers([
+    { id: 'a', text: 'look at this', images: [img], tabs: [t1] },
+    { id: 'b', text: 'and this', tabs: [t1, t2], picked: { tag: 'button' } },
+    { id: 'c', text: 'thanks' },
+  ]);
+  assert.equal(all.text, 'look at this\n\nand this\n\nthanks');
+  assert.deepEqual(all.images, [img]);
+  assert.deepEqual(all.tabs.map((t) => t.id), [1, 2]);
+  assert.deepEqual(all.picked, { tag: 'button' });
+  assert.deepEqual(all.parts, [{ type: 'text', text: 'look at this' }, { type: 'text', text: '\n\n' }, { type: 'text', text: 'and this' }, { type: 'text', text: '\n\n' }, { type: 'text', text: 'thanks' }]);
+  assert.deepEqual(mergeSteers([]), { text: '', parts: [], images: [], tabs: [], picked: null });
+  assert.equal(steerExtras({ images: [img, img], tabs: [t1], picked: {} }), '2 images, 1 tab, element');
+  assert.equal(steerExtras({ text: 'x' }), '');
+});
