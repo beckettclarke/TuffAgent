@@ -11,7 +11,7 @@ import { pagesPdf } from './pdf/make.mjs';
 import { openPdf } from '../pdftext.js';
 
 globalThis.chrome = { tabs: { get: async () => ({ id: 7, url: 'https://docs.google.com/document/d/abc123/edit?tab=t.0#heading=h.x' }) } };
-const { default: gdocs, ownParagraphKeys, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck, parseClaimString, parseShareSnapshot } = await import('../sites/gdocs.js');
+const { default: gdocs, ownParagraphKeys, unwrapDocLinks, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck, parseClaimString, parseShareSnapshot } = await import('../sites/gdocs.js');
 
 // Lines of one PDF page, top down.
 const page = (...lines) => lines.map((l, i) => `BT /F1 12 Tf 72 ${740 - i * 20} Td (${l}) Tj ET`).join('\n');
@@ -522,6 +522,23 @@ test('ownParagraphKeys: block HTML at a paragraph edge gets a paragraph of its o
   assert.deepEqual(ownParagraphKeys({ html: '<b>bold</b> words', after: true, place: last }), []);
   assert.deepEqual(ownParagraphKeys({ html, after: true, place: { ...last, kind: 'list' } }), []);
   assert.deepEqual(ownParagraphKeys({ html, after: true, place: null }), []);
+});
+
+test('unwrapDocLinks: the export\'s Google redirects become the real, decoded URLs', () => {
+  // As exported in the logged run: "=" in the variant URL shows as %3D inside q.
+  const a = '<a class="c0" href="https://www.google.com/url?q=https://nanoleaf.me/en-ca/products/x?variant%3D46048147276010&amp;sa=D&amp;source=editors&amp;ust=1797296090032507&amp;usg=AOvVaw1N">Shapes</a>';
+  assert.equal(unwrapDocLinks(a), '<a class="c0" href="https://nanoleaf.me/en-ca/products/x?variant=46048147276010">Shapes</a>');
+  assert.equal(unwrapDocLinks('<a href="https://www.google.com/url?q=https://x.com/?a%3D1%26b%3D2&amp;sa=D">x</a>'), '<a href="https://x.com/?a=1&amp;b=2">x</a>');
+  // In-doc links and plain links are left alone.
+  assert.equal(unwrapDocLinks('<a href="#h.abc">Top</a><a href="https://example.com">e</a>'), '<a href="#h.abc">Top</a><a href="https://example.com">e</a>');
+});
+
+test('gdocs_read html: links come back as their real URLs', async () => {
+  const body = '<html><body><p><span><a href="https://www.google.com/url?q=https://nanoleaf.me/p?variant%3D1&amp;sa=D&amp;usg=x">Tape</a></span></p></body></html>';
+  const h = harness({ handlers: { pageExport: () => ({ body }) } });
+  const r = await gdocs.exec('gdocs_read', { format: 'html' }, h.api);
+  assert.match(r.text, /href="https:\/\/nanoleaf\.me\/p\?variant=1"/);
+  assert.doesNotMatch(r.text, /google\.com\/url/);
 });
 
 test('gdocs_rename version_name: opens Name current version dialog, reports rename, and verifies close', async () => {

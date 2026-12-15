@@ -1552,6 +1552,15 @@ export function ownParagraphKeys({ html, after = true, place = null } = {}) {
   if (after) return place.last ? ['Enter'] : [];
   return place.first ? ['Enter', 'ArrowUp'] : [];
 }
+// Docs' HTML export wraps every link in a Google redirect whose q holds the real
+// URL percent-encoded (?variant=1 shows as ?variant%3D1). Read raw, one run took the
+// encoded form for a broken link, opened it, and re-linked both entries by hand.
+// The real URL goes back in href; other attributes and in-doc links stay as they are.
+export function unwrapDocLinks(html) {
+  return String(html ?? '').replace(/href="https:\/\/www\.google\.com\/url\?q=([^"&]*)[^"]*"/g, (m, q) => {
+    try { return `href="${decodeURIComponent(q).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`; } catch { return m; }
+  });
+}
 export function matchPlaces(html, q) {
   const d = matchPlacesDetailed(html, q);
   if (!d) return null;
@@ -2950,6 +2959,7 @@ async function run(name, a, api) {
           if (typeof h?.body === 'string' && !h?.err) body = htmlToPlainText(h.body, api.htmlToText);
         }
         if (body == null) throw new Error(`Could not export document as ${fmt} (${r?.err || 'no response'}).`);
+        if (fmt === 'html') body = unwrapDocLinks(body);
         return { text: sliceText(body, fmt), label: `Read “${clip(st?.title || 'document', 34)}” (${fmt})` };
       }
       const { text, st } = await readDoc(api, id, !!a.full);
