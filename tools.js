@@ -1976,7 +1976,11 @@ async function afterAction(tabId, t0, text, state = null, view = null) {
       if (/^https?:/i.test(nextUrl)) {
         const wait = loaded(tabId);
         await chrome.tabs.update(tabId, { url: nextUrl });
-        await wait;
+        // The locked tab's page may ask before it is left (beforeunload).
+        await raceDialog(tabId, wait).catch((e) => {
+          wait.cancel();
+          throw e.code === 'DIALOG_OPEN' ? Object.assign(new Error(`${text}\nThe link opened a new tab, which single-tab mode closed to open it here instead, but this page asked first. ${e.message}`), { code: e.code, dialog: e.dialog }) : e;
+        });
         if (state) { state.navigated = true; state.tabId = tabId; }
         const now = await chrome.tabs.get(tabId).catch(() => null);
         return `${text}\nOpened link in this locked tab → ${now?.title || ''} — ${now?.url || nextUrl}` + (await quickSnapshot(tabId, 10000, view));
@@ -3556,7 +3560,9 @@ async function run(name, a, hooks = {}) {
       else if (word === 'forward') await chrome.tabs.goForward(id).catch((e) => { wait.cancel(); throw e; });
       else if (word === 'reload') await chrome.tabs.reload(id);
       else await chrome.tabs.update(id, { url: toUrl(a.url) });
-      await wait;
+      // A leave-page (beforeunload) dialog holds the old page: report it now, as
+      // other actions do, instead of waiting out the load and saying "Now at" the old page.
+      await raceDialog(id, wait).catch((e) => { wait.cancel(); throw e; });
       const t = await chrome.tabs.get(id);
       noteSite(t.url);
       return {
