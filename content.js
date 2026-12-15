@@ -3544,12 +3544,21 @@
     return { secret: secretKind(el), what: describe(el), enter: enterTarget(el) };
   }
 
-  // type with submit:true, once the text is in. With asking on, Enter is not
-  // pressed once the focus has left the field (to a picker, the next box): what
-  // was approved was Enter in this field.
+  // type with submit:true, once the value is in. A date or time field submits
+  // its form on Enter as a text field does; a drop-down, colour, range or
+  // slider does not, so the result says so instead of claiming a submit. With
+  // asking on, Enter is not pressed once the focus has left the field (to a
+  // picker, the next box): what was approved was Enter in this field.
+  const NO_ENTER = { select: 'a drop-down list', color: 'a colour field', range: 'a range slider', slider: 'a slider' };
+  function noEnterWhy(el) {
+    const k = kindOf(el);
+    return k === 'select' || k === 'slider' ? NO_ENTER[k] : k === 'value' && NO_ENTER[el.type] ? NO_ENTER[el.type] : '';
+  }
   const NOT_PRESSED = ' — Enter was not pressed: ';
   // '' when Enter may go now, else the note that says why it did not.
   function enterBlock(el, mode) {
+    const why = noEnterWhy(el);
+    if (why) return `${NOT_PRESSED}${why} does not submit its form with Enter. Click the form's submit button if that was meant`;
     if (!mode || mode === 'off') return '';
     const f = deepActive();
     if (!f || f === el || within(el, f) || within(f, el) || f === f.ownerDocument.body) return '';
@@ -3654,7 +3663,7 @@
       el.type === 'search' || /listbox|menu|dialog|grid|tree/.test(el.getAttribute('aria-haspopup') || '');
     const rich = kind === 'rich';
     return { el, cleared, kind, plain: kind === 'plain', replace: clear, suggest: !!suggest, ref: refOf(el), password: el.type === 'password', desc, own,
-      step: kind === 'plain' && entersStep(),
+      step: kind === 'plain' && entersStep(), noEnter: noEnterWhy(el) ? enterBlock(el) : '',
       ...(rich ? { focused: editorFocused(), composer: isComposer(el) } : {}) };
   }
   // What the browser itself has put out of reach: content under [inert], and
@@ -3855,9 +3864,12 @@
     const text = String(t.text ?? '');
     const { el, cleared, desc, kind, replace, suggest, own, composer } = await fieldWhenClear(t);
     const doc = el.ownerDocument;
-    if (kind === 'select') return selectOption({ ref: refOf(el), value: text });
-    if (kind === 'value') return setValue({ value: text }) + await finish();
-    if (kind === 'slider') return await setSlider({ value: text }) + await finish();
+    if (kind === 'select') {
+      const r = await selectOption({ ref: refOf(el), value: text });
+      return t.submit ? r.replace(/^[^\n]*/, (l) => l + enterBlock(el)) : r;
+    }
+    if (kind === 'value') return setValue({ value: text }) + (t.submit ? submitTail(el, t.mode) : '') + await finish(60, t.submit ? 700 : 400);
+    if (kind === 'slider') return await setSlider({ value: text }) + (t.submit ? enterBlock(el) : '') + await finish();
     const isInput = kind === 'plain';
     if (isInput && replace) await reselect();
     const before = isInput ? el.value : el.innerText;

@@ -466,16 +466,30 @@ window.runChecks = async () => {
       return ok || { pass: false, detail: JSON.stringify(r) };
     } finally { box.remove(); lone.remove(); }
   });
-  await check('approval: Enter after typing is not pressed when the focus left the field (asking on)', () => {
+  await check('approval: Enter after typing is not pressed when the focus left the field (asking on), or from a drop-down or colour field', () => {
     const box = document.body.appendChild(document.createElement('div'));
-    box.innerHTML = '<form onsubmit="return false"><input id="sbA"></form><button id="sbB">Pay</button>';
+    box.innerHTML = '<form onsubmit="return false"><input id="sbA"><input type="color" id="sbC"><select id="sbS"><option>x</option></select></form><button id="sbB">Pay</button>';
     try {
       $('#sbA').focus();
       const stay = T.submitBlock({ selector: '#sbA', mode: 'risky' });
       $('#sbB').focus();
       const moved = T.submitBlock({ selector: '#sbA', mode: 'risky' }), off = T.submitBlock({ selector: '#sbA', mode: 'off' });
-      const ok = stay === '' && /focus moved to .*Pay/.test(moved) && off === '';
-      return ok || { pass: false, detail: JSON.stringify({ stay, moved, off }) };
+      const color = T.submitBlock({ selector: '#sbC', mode: 'off' }), sel = T.submitBlock({ selector: '#sbS', mode: 'off' });
+      const ok = stay === '' && /focus moved to .*Pay/.test(moved) && off === '' && /colour field does not submit/.test(color) && /drop-down list/.test(sel);
+      return ok || { pass: false, detail: JSON.stringify({ stay, moved, off, color, sel }) };
+    } finally { box.remove(); }
+  });
+  await check('type submit: a date field submits its form with Enter; a drop-down says Enter was not pressed', async () => {
+    const box = document.body.appendChild(document.createElement('div'));
+    let sent = 0;
+    box.innerHTML = '<form id="tsF"><input type="date" id="tsD" aria-label="Arrival"><select id="tsS" aria-label="Rooms"><option>1</option><option>2</option></select><button>Book</button></form>';
+    $('#tsF').addEventListener('submit', (e) => { e.preventDefault(); sent++; });
+    try {
+      const d = await T.type({ selector: '#tsD', text: '2026-12-20', submit: true });
+      const afterDate = sent;
+      const s = await T.type({ selector: '#tsS', text: '2', submit: true });
+      const ok = afterDate === 1 && sent === 1 && /and pressed Enter/.test(d) && /Enter was not pressed: a drop-down list/.test(s);
+      return ok || { pass: false, detail: JSON.stringify({ d, s, sent, afterDate }) };
     } finally { box.remove(); }
   });
   await check('canvas: one pointer sequence per burst point and one aggregate settle', async () => {

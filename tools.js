@@ -209,9 +209,11 @@ async function approveKey(at, part, t = {}, before = '') {
   }
 }
 
-// type with submit:true, trusted: Enter once the text is in, unless (asking
-// on) the focus has left the field since approveField judged it there.
+// type with submit:true, trusted: Enter once the value is in, unless the field
+// cannot submit with Enter or (asking on) the focus has left it since
+// approveField judged it there (content.js enterBlock says which).
 async function submitKey(id, at, f) {
+  if (f.noEnter) return { tail: f.noEnter };
   const mode = askMode();
   const no = mode && mode !== 'off' ? await cs(at, 'submitBlock', { ref: f.ref, mode }).catch(() => ' — Enter was not pressed: the page did not answer') : '';
   if (no) return { tail: no };
@@ -3972,11 +3974,19 @@ async function run(name, a, hooks = {}) {
       if (trusted) {
         await FR.watch(at);
         const s = String(a.text ?? '');
-        if (f.kind === 'select') return run('select_option', { ...a, ref: f.ref, target: undefined, value: s });
+        if (f.kind === 'select') {
+          const r = await run('select_option', { ...a, ref: f.ref, target: undefined, value: s });
+          if (a.submit && r?.text) r.text = r.text.replace(/^[^\n]*/, (l) => l + f.noEnter);
+          return r;
+        }
         let check = '';
-        if (f.kind === 'value') text = await cs(at, 'setValue', { value: s });
+        if (f.kind === 'value') {
+          text = await cs(at, 'setValue', { value: s });
+          // A date or time field submits its form on Enter; colour and range do not.
+          if (a.submit) { const sub = await submitKey(id, at, f); text += sub.tail; pressed = !!sub.pressed; }
+        }
         // An ARIA slider thumb moves by keys; the page script measures each press.
-        else if (f.kind === 'slider') text = await cs(at, 'setSlider', { value: s });
+        else if (f.kind === 'slider') text = await cs(at, 'setSlider', { value: s }) + (a.submit ? f.noEnter : '');
         else if (f.kind === 'rich') text = await typeRich(id, f, s, a, at);
         else {
           // The page's focus handlers may have reformatted the value and dropped the
