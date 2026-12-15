@@ -423,6 +423,33 @@ document.addEventListener('click', async (e) => {
   b._t = setTimeout(() => { b.classList.remove('done'); b.querySelector('use')?.setAttribute('href', '#i-copy'); }, 1400);
   announce('Code copied');
 });
+// Remote images in answers (md.js imageHtml) are placeholders until clicked: an
+// answer steered by a page could otherwise send data out through an image URL.
+// One loaded stays loaded in this chat while the panel is open, through re-renders.
+const imgLoaded = new Set();
+const imgKey = (url) => `${chatId || ''}\n${url}`;
+function showLoadedImages(root) {
+  if (!imgLoaded.size || !root) return;
+  for (const ph of root.querySelectorAll('.md-img-ask')) {
+    if (!imgLoaded.has(imgKey(ph.dataset.src))) continue;
+    const img = el('img', 'md-img');
+    img.alt = ph.dataset.alt || '';
+    img.referrerPolicy = 'no-referrer';
+    img.src = ph.dataset.src;
+    const refocus = document.activeElement === ph;
+    ph.replaceWith(img);
+    // Opened from the keyboard: focus stays where it was, not lost to the page.
+    if (refocus) { img.tabIndex = -1; img.focus(); }
+  }
+}
+document.addEventListener('click', (e) => {
+  const ph = e.target.closest?.('.md-img-ask');
+  if (!ph) return;
+  // Inside a link, the click loads the image rather than following the link.
+  e.preventDefault();
+  imgLoaded.add(imgKey(ph.dataset.src));
+  showLoadedImages(ph.closest('.md') || ph.parentElement);
+});
 
 // msg: the stored message, for Edit and Run again (D4); images: [{ url, name }] sent with it.
 function userBubble(text, { msg = null, images = [], host = thread } = {}) {
@@ -826,7 +853,7 @@ class Turn {
         this.endThinking();
         if (!textEl) { textEl = t.root.appendChild(el('div', 'md streaming')); textEl.dir = 'auto'; mdStream = new MdStream(); shown = []; }
         pendingText = s;
-        if (!rafT) rafT = requestAnimationFrame(() => { rafT = 0; shown = mdPatch(textEl, shown, mdStream.update(pendingText)); follow(); });
+        if (!rafT) rafT = requestAnimationFrame(() => { rafT = 0; shown = mdPatch(textEl, shown, mdStream.update(pendingText)); showLoadedImages(textEl); follow(); });
       },
       endThinking() {
         if (thinkRaf) { cancelAnimationFrame(thinkRaf); paintThink(); }
@@ -861,6 +888,7 @@ class Turn {
         if (textEl && text) {
           textEl.classList.remove('streaming');
           shown = mdPatch(textEl, shown, mdBlocks(text));
+          showLoadedImages(textEl);
           textEl.after(copyBtn(text));
         } else if (textEl) {
           textEl.remove();
@@ -868,6 +896,7 @@ class Turn {
         } else if (text) {
           const d = t.root.appendChild(el('div', 'md', md(text)));
           d.dir = 'auto';
+          showLoadedImages(d);
           d.after(copyBtn(text));
         }
         return (msg.tool_calls || []).map((tc, i) => this.stepAt(i, tc.function.name));
@@ -1273,7 +1302,7 @@ function replayReply(m, turn, results, { open, host = thread }) {
   turn.root.style.animation = 'none';
   if (m._think) turn.thought(m._think);
   const text = (m.content || '').trim();
-  if (text) { const d = el('div', 'md', md(text)); d.dir = 'auto'; turn.root.append(d, copyBtn(text)); }
+  if (text) { const d = el('div', 'md', md(text)); d.dir = 'auto'; showLoadedImages(d); turn.root.append(d, copyBtn(text)); }
   for (const tc of m.tool_calls || []) {
     const r = results.get(tc.id);
     let args = {};

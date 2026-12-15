@@ -664,6 +664,20 @@ main#scroll {
   background: var(--surface);
   object-fit: contain;
 }
+/* A remote image in an answer, not loaded until clicked (md.js imageHtml). */
+.md-img-ask {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
+  margin: 4px 0; padding: 5px 10px; border-radius: 9px;
+  border: 1px dashed var(--line-3); background: var(--surface);
+  color: var(--fg-2); font: inherit; font-size: 12.5px; line-height: 1.35; text-align: left; cursor: pointer;
+  vertical-align: middle; transition: background .15s, color .15s, border-color .15s;
+}
+.md-img-ask svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.md-img-ask > span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-img-ask b { font-weight: 600; color: var(--fg); }
+.md-img-ask .md-img-go { flex: none; color: var(--accent, var(--fg-strong)); font-weight: 600; }
+.md-img-ask:hover { background: var(--hover); color: var(--fg); border-color: var(--line-3); }
+.md-img-ask:focus-visible { outline: 2px solid var(--accent, var(--fg-strong)); outline-offset: 1px; }
 .math, .math-block {
   font-family: ui-serif, 'STIX Two Math', 'Cambria Math', Georgia, serif;
   font-feature-settings: "kern" 1;

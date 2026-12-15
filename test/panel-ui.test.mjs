@@ -4,7 +4,7 @@ import './stub-chrome.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { md, mdBlocks } from '../md.js';
+import { md, mdBlocks, MdStream } from '../md.js';
 import { slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary, MAX_SAVED_THUMBS } from '../chats.js';
 import { sortModels } from '../modelsort.js';
 import { endpointReport, probeEndpoint, toolSupport } from '../endpoint.js';
@@ -41,9 +41,19 @@ test('md: code blocks carry a language label and a copy button, escaped', () => 
   assert.ok(!md('```<img onerror=x>\nz\n```').includes('<img'));
 });
 
-test('md: safe images render with lazy loading and no-referrer; unsafe URLs stay escaped', () => {
-  const h = md('Chart: ![Sales](https://example.com/chart.png) done');
-  assert.equal(h, '<p>Chart: <img class="md-img" src="https://example.com/chart.png" alt="Sales" loading="lazy" referrerpolicy="no-referrer"> done</p>');
+test('md: data images render; remote images are a click-to-load placeholder; unsafe URLs stay escaped', () => {
+  // A remote image makes no request until clicked: no <img>, no src, the host named.
+  const h = md('Chart: ![Sales](https://example.com/chart.png?d=1&e=2) done');
+  assert.ok(!/<img|\ssrc=/.test(h), h);
+  assert.equal(h, '<p>Chart: <button type="button" class="md-img-ask" data-src="https://example.com/chart.png?d=1&amp;e=2" data-alt="Sales" title="Load this image from example.com">'
+    + '<svg aria-hidden="true"><use href="#i-image"/></svg><span>Image from <b>example.com</b> · Sales</span><span class="md-img-go">Load</span></button> done</p>');
+  for (const src of ['![x](http://evil.example/c?d=SECRET)', '- ![a](https://a.b/c)', '| h |\n|--|\n| ![a](https://a.b/c) |', '> ![a](https://a.b/c)', '[![a](https://a.b/c)](https://d.e)']) {
+    assert.ok(!/<img/.test(md(src)), src);
+  }
+  // Streamed, a remote image is never an <img> either.
+  const st = new MdStream(); let out = '';
+  for (const part of 'Here ![c](https://evil.example/x?d=abc) and more\n\nnext'.split('')) out = st.update((st.src || '') + part).join('');
+  assert.ok(!/<img/.test(out) && out.includes('md-img-ask'), out);
   const dataImg = md('![dot](data:image/png;base64,iVBORw0KGgo=)');
   assert.match(dataImg, /<img class="md-img" src="data:image\/png;base64,iVBORw0KGgo=" alt="dot"/);
   // Reject javascript:, svg data URIs, and HTML injection in alt/URL.

@@ -2,8 +2,21 @@
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-// Safe image URLs: http(s) or raster base64 data URIs (never svg or javascript:).
-const SAFE_IMG_URL = /^(?:https?:\/\/[^\s<>")]+|data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+)$/i;
+// Images: raster base64 data URIs show as they are (never svg or javascript:).
+// An http(s) image is a request to a server the answer names, and an answer can
+// be steered by a page into putting the user's data in that URL, so it shows as
+// a placeholder naming the host and loads only when the user clicks it (the
+// panel's .md-img-ask handler). Nothing here may make the panel fetch anything.
+const DATA_IMG_URL = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const REMOTE_IMG_URL = /^https?:\/\/[^\s<>")]+$/i;
+const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
+export function imageHtml(url, alt = '') {
+  if (DATA_IMG_URL.test(url)) return `<img class="md-img" src="${esc(url)}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer">`;
+  const host = REMOTE_IMG_URL.test(url) && hostOf(url);
+  if (!host) return '';
+  return `<button type="button" class="md-img-ask" data-src="${esc(url)}" data-alt="${esc(alt)}" title="Load this image from ${esc(host)}">` +
+    `<svg aria-hidden="true"><use href="#i-image"/></svg><span>Image from <b>${esc(host)}</b>${alt ? ` · ${esc(alt)}` : ''}</span><span class="md-img-go">Load</span></button>`;
+}
 
 // ── Small dependency-free TeX math renderer (always HTML-escaped) ──
 const MATH_SYMS = {
@@ -170,11 +183,10 @@ function inline(s) {
   const slots = [];
   const stash = (html) => `\u0000${slots.push(html) - 1}\u0000`;
   s = s.replace(/`([^`\n]+)`/g, (_, c) => stash(`<code>${esc(c)}</code>`));
-  s = s.replace(/!\[([^\]]*)\]\(([^\s)]+)\)/g, (m, alt, url) => (
-    SAFE_IMG_URL.test(url)
-      ? stash(`<img class="md-img" src="${esc(url)}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer">`)
-      : m
-  ));
+  s = s.replace(/!\[([^\]]*)\]\(([^\s)]+)\)/g, (m, alt, url) => {
+    const html = imageHtml(url, alt);
+    return html ? stash(html) : m;
+  });
   s = extractInlineMath(s, stash);
   s = esc(s)
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
