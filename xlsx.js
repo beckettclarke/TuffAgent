@@ -1,6 +1,9 @@
 // Zero-dependency OOXML (.xlsx) workbook generator for output_file (D11).
 // Accepts multi-sheet JSON ({ sheets: [{ name, rows }] }), JSON arrays of
 // objects or arrays, CSV, or TSV, and emits valid PKZIP-packaged .xlsx bytes.
+// Also reads the formulas and named ranges out of an .xlsx (Google Sheets'
+// export), for gsheets_read: the TSV/CSV exports only hold displayed values.
+import { inflateRaw } from './pdftext.js';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export { XLSX_MIME };
@@ -330,4 +333,122 @@ export function xlsxPreviewText(sheets, maxRowsPerSheet = 40) {
     parts.push(`${sheets.length > 1 ? `=== ${s.name} (${s.rows.length} rows) ===\n` : ''}${body}${more}`);
   }
   return parts.join('\n\n');
+}
+
+// ── Reading ──
+// The entries of a ZIP whose names pass want(name), inflated. Stored and
+// deflated entries only (what spreadsheet exports use); no ZIP64.
+export async function unzip(bytes, want = () => true, cap = 64 * 1024 * 1024) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('not a ZIP file');
+  const count = view.getUint16(eocd + 10, true);
+  let pos = view.getUint32(eocd + 16, true);
+  const dec = new TextDecoder();
+  const out = new Map();
+  for (let k = 0; k < count && pos + 46 <= bytes.length; k++) {
+    if (view.getUint32(pos, true) !== 0x02014b50) throw new Error('damaged ZIP directory');
+    const method = view.getUint16(pos + 10, true);
+    const comp = view.getUint32(pos + 20, true), size = view.getUint32(pos + 24, true);
+    const nameLen = view.getUint16(pos + 28, true), extraLen = view.getUint16(pos + 30, true), commentLen = view.getUint16(pos + 32, true);
+    const local = view.getUint32(pos + 42, true);
+    const name = dec.decode(bytes.subarray(pos + 46, pos + 46 + nameLen));
+    pos += 46 + nameLen + extraLen + commentLen;
+    if (!want(name)) continue;
+    if (size > cap || comp === 0xffffffff) throw new Error(`${name} is too large to read`);
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const data = bytes.subarray(start, start + comp);
+    if (method === 0) out.set(name, data);
+    else if (method === 8) out.set(name, await inflateZip(data, cap));
+    else throw new Error(`${name} uses an unsupported compression`);
+  }
+  return out;
+}
+
+async function inflateZip(data, cap) {
+  if (typeof DecompressionStream === 'function') {
+    try {
+      const r = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+      const parts = [];
+      let n = 0;
+      for (;;) {
+        const { done, value } = await r.read();
+        if (done) break;
+        if ((n += value.length) > cap) { r.cancel().catch(() => {}); throw new Error('too large'); }
+        parts.push(value);
+      }
+      const all = new Uint8Array(n);
+      let o = 0;
+      for (const p of parts) { all.set(p, o); o += p.length; }
+      return all;
+    } catch (e) { if (e.message === 'too large') throw new Error('a part of the file is too large to read'); }
+  }
+  return inflateRaw(data, cap);
+}
+
+const unXml = (s) => String(s ?? '').replace(/&(?:#x([0-9a-f]+)|#(\d+)|(lt|gt|amp|quot|apos));/gi, (_, h, d, n) =>
+  h ? String.fromCodePoint(parseInt(h, 16)) : d ? String.fromCodePoint(+d) : { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }[n.toLowerCase()]);
+const xmlAttr = (attrs, name) => unXml(new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attrs)?.[1] ?? '') || null;
+export const cellRC = (ref) => {
+  const m = /^\$?([A-Z]{1,3})\$?(\d+)$/i.exec(String(ref || ''));
+  if (!m) return null;
+  let c = 0;
+  for (const ch of m[1].toUpperCase()) c = c * 26 + ch.charCodeAt(0) - 64;
+  return { r: +m[2], c };
+};
+
+// Move a formula's relative references by dr rows and dc columns (shared
+// formulas store one master; the other cells are the master moved).
+// String literals, quoted sheet names and function names are left alone.
+export function shiftFormula(f, dr, dc) {
+  if (!dr && !dc) return f;
+  return String(f).replace(/("(?:[^"]|"")*"|'(?:[^']|'')*')|(?<![A-Za-z0-9_.$])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(])/g, (all, lit, dC, col, dR, row) => {
+    if (lit) return lit;
+    let c = 0;
+    for (const ch of col) c = c * 26 + ch.charCodeAt(0) - 64;
+    const nc = dC ? c : c + dc, nr = dR ? +row : +row + dr;
+    if (nc < 1 || nr < 1) return '#REF!';
+    return `${dC}${colLetter(nc - 1)}${dR}${nr}`;
+  });
+}
+
+// From an .xlsx: the sheet names, the named ranges ({ name, ref, sheet: the
+// sheet a local name belongs to }) and, for one sheet (by name, else the
+// first), its formulas as [{ r, c, f }] in row order, f without the "=".
+export async function readXlsxFormulas(bytes, sheetName = null) {
+  const dec = new TextDecoder();
+  const meta = await unzip(bytes, (n) => n === 'xl/workbook.xml' || n === 'xl/_rels/workbook.xml.rels');
+  const wb = dec.decode(meta.get('xl/workbook.xml') || new Uint8Array());
+  const rels = dec.decode(meta.get('xl/_rels/workbook.xml.rels') || new Uint8Array());
+  if (!wb) throw new Error('no workbook in the file');
+  const sheets = [...wb.matchAll(/<sheet\b([^>]*)\/?>/g)].map((m) => ({ name: xmlAttr(m[1], 'name'), rid: xmlAttr(m[1], 'r:id') }));
+  const names = [...wb.matchAll(/<definedName\b([^>]*)>([\s\S]*?)<\/definedName>/g)].map((m) => {
+    const local = xmlAttr(m[1], 'localSheetId');
+    return { name: xmlAttr(m[1], 'name'), ref: unXml(m[2]).trim(), sheet: local != null ? sheets[+local]?.name ?? null : null, hidden: xmlAttr(m[1], 'hidden') === '1' };
+  }).filter((n) => n.name && !n.hidden && !/^_xlnm\./.test(n.name));
+  const want = sheetName == null ? sheets[0] : sheets.find((x) => x.name === sheetName) || sheets.find((x) => x.name?.toLowerCase() === String(sheetName).toLowerCase());
+  if (!want) return { sheets: sheets.map((x) => x.name), names, formulas: null };
+  const relM = [...rels.matchAll(/<Relationship\b([^>]*)\/?>/g)].find((m) => xmlAttr(m[1], 'Id') === want.rid);
+  let target = relM ? xmlAttr(relM[1], 'Target') : null;
+  if (!target) throw new Error(`no part for sheet "${want.name}"`);
+  target = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`;
+  const part = (await unzip(bytes, (n) => n === target)).get(target);
+  if (!part) throw new Error(`no part for sheet "${want.name}"`);
+  const xml = dec.decode(part);
+  const formulas = [], shared = new Map();
+  for (const m of xml.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    const f = m[2] && /<f\b([^>]*?)(?:\/>|>([\s\S]*?)<\/f>)/.exec(m[2]);
+    if (!f) continue;
+    const at = cellRC(xmlAttr(m[1], 'r'));
+    if (!at) continue;
+    const t = xmlAttr(f[1], 't'), si = xmlAttr(f[1], 'si');
+    let text = f[2] != null ? unXml(f[2]) : '';
+    if (t === 'shared' && si != null) {
+      if (text) shared.set(si, { ...at, f: text });
+      else if (shared.has(si)) { const base = shared.get(si); text = shiftFormula(base.f, at.r - base.r, at.c - base.c); }
+    }
+    if (text) formulas.push({ ...at, f: text });
+  }
+  return { sheets: sheets.map((x) => x.name), names, formulas };
 }

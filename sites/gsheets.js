@@ -3,7 +3,7 @@
 // none of the cells. This pack reads sheets cleanly through Sheets' own
 // TSV/CSV export endpoints, navigates exact A1 ranges through the DOM Name Box,
 // pastes multi-row tables in one call, and verifies edits against the export.
-import { parseDelimited } from '../xlsx.js';
+import { parseDelimited, readXlsxFormulas } from '../xlsx.js';
 
 const SHEET_RE = /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/;
 const NEW_RE = /^https:\/\/(?:sheets\.new|docs\.google\.com\/spreadsheets\/create)\b/i;
@@ -287,6 +287,18 @@ async function pageExportSheet(sheetId, gid, fmt) {
   return { ok: res.ok, status: res.status, text };
 }
 
+// The whole workbook as .xlsx (base64): the only export that holds formulas and named ranges.
+async function pageExportSheetBytes(sheetId) {
+  const url = `${location.origin}/spreadsheets/d/${sheetId}/export?format=xlsx`;
+  const res = await fetch(url, { credentials: 'include' });
+  if (!res.ok) return { ok: false, status: res.status };
+  const b = new Uint8Array(await res.arrayBuffer());
+  if (b.length > 40 * 1024 * 1024) return { ok: false, status: 413 };
+  let s = '';
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return { ok: true, status: res.status, b64: btoa(s) };
+}
+
 // ── Pack orchestration helpers ──
 
 const TRANSIENT = /Load failed|Failed to fetch|NetworkError/i;
@@ -382,6 +394,34 @@ async function editTarget(api, tabId, sheetId, url, raw, what) {
   return { a1: b.a1, note: ` (${p.a1} as far as the sheet has data)` };
 }
 
+async function readWorkbook(api, tabId, sheetId, sheetName) {
+  const r = await api.page(tabId, pageExportSheetBytes, [sheetId]);
+  if (!r?.ok) throw new Error(r?.status === 413 ? 'the .xlsx export is too large' : `the .xlsx export returned HTTP ${r?.status || '?'}`);
+  const bin = atob(r.b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return readXlsxFormulas(bytes, sheetName);
+}
+
+// The formulas inside a read range, one per line with what the cell shows, cut at max chars.
+export function formulaList(formulas, rows, range, maxChars = 6000) {
+  const inR = (f) => !range || (f.r >= range.r1 && f.r <= range.r2 && f.c >= range.c1 && f.c <= range.c2);
+  const list = (formulas || []).filter(inR);
+  if (!list.length) return `Formulas: none in ${range ? range.a1 : 'this sheet'}.`;
+  const lines = [`Formulas (${list.length}${range ? ` in ${range.a1}` : ''}; cell: formula → shown value):`];
+  let chars = lines[0].length, shown = 0;
+  for (const f of list) {
+    const v = String(rows?.[f.r - 1]?.[f.c - 1] ?? '');
+    const line = `${colToLetters(f.c)}${f.r}: =${f.f.length > 300 ? f.f.slice(0, 299) + '…' : f.f} → ${v.length > 60 ? v.slice(0, 59) + '…' : v}`;
+    if (chars + line.length + 1 > maxChars && shown) break;
+    lines.push(line);
+    chars += line.length + 1;
+    shown++;
+  }
+  if (shown < list.length) lines.push(`… (${list.length - shown} more formulas; read a smaller range)`);
+  return lines.join('\n');
+}
+
 async function readSheetRows(api, tabId, sheetId, gid) {
   try {
     const tsv = await exportSheet(api, tabId, sheetId, gid, 'tsv');
@@ -442,8 +482,18 @@ async function run(name, a, api) {
       const body = sliced ? formatGrid(sliced.rows, { r1: sliced.r1, c1: sliced.c1, query: a.query, maxChars: cap })
         : `(no data in ${parsedRange.a1}: the used area is ${extent})`;
       const rangeLine = !parsedRange ? '' : range?.asked ? `\nRange: ${range.asked} (${range.a1}, as far as the sheet has data)` : `\nRange: ${parsedRange.a1}`;
+      let formulaText = '';
+      if (a.formulas && sliced) {
+        try {
+          const wb = await readWorkbook(api, id, sid, targetTab?.name ?? null);
+          formulaText = wb.formulas ? `\n\n${formulaList(wb.formulas, rows, range || null, Math.min(cap, 6000))}`
+            : `\n\nFormulas unavailable: no sheet "${targetTab?.name}" in the .xlsx export.`;
+        } catch (e) {
+          formulaText = `\n\nFormulas unavailable (${e.message}); the values above are what the cells show.`;
+        }
+      }
       return {
-        text: `${header}${rangeLine}\n\n${body}`,
+        text: `${header}${rangeLine}\n\n${body}${formulaText}`,
         label: `Read “${api.clip(targetTab?.name || st?.title || 'Sheet', 32)}”${parsedRange ? ` ${parsedRange.a1}` : ''}`,
       };
     }
@@ -638,7 +688,7 @@ export default {
   // no arguments, so it must be a tool name whose default read is bounded.
   finalCheck: 'gsheets_read',
   prompt: `Google Sheets tools are loaded (the grid is a canvas, so DOM snapshots cannot read or click cells):
-- Read data with gsheets_read (reads the whole sheet or a range via export, lists all tabs, and shows the active cell/formula). Never take screenshots or run_js to read cell values.
+- Read data with gsheets_read (reads the whole sheet or a range via export, lists all tabs, and shows the active cell/formula; formulas:true lists the range's formulas). Never take screenshots or run_js to read cell values.
 - Write tables in ONE call with gsheets_write(rows:[["A","B"],["1","2"]], start:"A1") (pastes TSV cleanly and verifies against export). Use gsheets_write(cells:[{cell:"B2",value:"=SUM(B3:B10)"}]) for scattered cells or formulas, and clear_range to clear a range.
 - Format ranges with gsheets_format(align:"center", bold:true, number_format:"Currency", range:"A1:D1").
 - Switch/add sheet tabs, rename the spreadsheet, or freeze header rows/columns with gsheets_sheet.`,
@@ -663,6 +713,7 @@ export default {
   tools: [
     fn('gsheets_read', 'Read a Google Sheet directly from its export with exact A1 column/row coordinates, list all sheet tabs, and show the active cell and formula bar.', {
       format: { type: 'string', enum: ['table', 'csv', 'tsv', 'summary'], description: 'Output format; default table' },
+      formulas: { type: 'boolean', description: 'Also list the formulas in the range (table format)' },
       max_chars: { type: 'integer', description: 'Character cap (default 12000, max 40000)' },
       query: { type: 'string', description: 'Optional space-separated terms to filter rows' },
       range: { type: 'string', description: 'Optional A1 range to slice, e.g. "A1:F30", "B:D", "2:5" or "Sheet2!A1:D10"' },
