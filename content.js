@@ -1785,9 +1785,33 @@
     }
     return out.join('\n');
   }
+  // A watch that nothing ends (an action whose report never came: the panel
+  // gave up, the page threw) stops on its own. Two minutes is far beyond the
+  // slowest action that reads it (a long trusted typing run, a menu path, a
+  // settle that waits on the network), and short of a page left open after a run.
+  let WATCH_LIFE_MS = 120000;
+  let watchEnd = 0;
+  // Stops listening, and keeps what was heard for the report that reads it.
+  function stopWatching() {
+    clearTimeout(watchEnd); watchEnd = 0;
+    if (mo) { if (added) record(mo.takeRecords()); mo.disconnect(); mo = null; }
+    clearToggleListeners();
+  }
+  // An action with no change report (a click or drag on a canvas or an SVG
+  // drawing, a click refused before any input): nothing will ever read this
+  // watch, and on a page that animates it would record every frame until the
+  // next action, or for the life of the page.
+  function endWatch() {
+    stopWatching();
+    watch = added = revealed = watchHeadings = routeBefore = loadingBefore = null;
+    majorChange = false;
+  }
   function begin() {
     watchNotices();
     disarm();
+    // What the last watch heard and nobody read is dropped, not carried over.
+    added = revealed = null;
+    stopWatching();
     watch = onScreen();
     watchHeadings = visibleHeadings();
     routeBefore = routeKey();
@@ -1796,12 +1820,11 @@
     added = new Set();
     revealed = new Set();
     majorChange = false;
-    mo?.disconnect();
-    clearToggleListeners();
-    mo = new MutationObserver((ms) => { record(ms); adopt(ms, mo, RECORD); });
+    const obs = mo = new MutationObserver((ms) => { record(ms); adopt(ms, obs, RECORD); });
     observeAll(mo, RECORD);
     toggleTargets = [document, ...liveRoots()];
     for (const t of toggleTargets) t.addEventListener('toggle', onToggle, true);
+    watchEnd = setTimeout(stopWatching, WATCH_LIFE_MS);
     tailStart('action');
     return true;
   }
@@ -1821,8 +1844,8 @@
   const BUSY_CAP_MS = 2500;
   const isBusy = (e) => e.isConnected && shown(e) && (e.getAttribute('aria-busy') === 'true' || e.getAttribute('role') === 'progressbar' || BUSY_TEXT.test((e.textContent || '').trim()));
   async function busyWait(cap = BUSY_CAP_MS) {
-    if (!mo || !added) return false;
-    record(mo.takeRecords());
+    if (!added) return false;
+    if (mo) record(mo.takeRecords());
     const marks = [];
     let seen = 0;
     for (const n of added) {
@@ -1843,10 +1866,8 @@
     return e;
   };
   function newText() {
-    if (!mo) return '';
-    record(mo.takeRecords());
-    mo.disconnect(); mo = null;
-    clearToggleListeners();
+    if (!added) return '';
+    stopWatching();
     const els = new Set();
     const host = document.getElementById(HOST_ID);
     for (const n of added) {
@@ -3018,6 +3039,7 @@
       : `${hold ? `Pressed and held (${hold} ms)` : 'Clicked'} ${a.desc}${a.covered ? ' — sent the click to the element itself' : ''}${selectHint(el)}`);
     if (t.defer) return text;
     if (a.coordinate && opaqueSurface(el)) {
+      endWatch();
       const settleMs = await paintSettle(t.settle_ms);
       return t.report ? { text, surface: true, settleMs, coordinate: true, x: a.x, y: a.y } : text;
     }
@@ -3059,7 +3081,11 @@
     if (!t.hover && !a.coordinate && isDisabled(a.el)) a = await enabledAgain(t, a);
     if (t.singleTab && !t.hover) keepInTab(a.el);
     registerShadowAncestors(a.el);
-    begin();
+    // The click tool (arm) refuses a press with an open list or an overlay in the
+    // way, or aims again: no change report follows, so nothing is watched. (A
+    // press on a drawing surface ends its watch in paintSettle.)
+    if (t.arm && !t.hover && (a.popup || (a.block && !t.force))) endWatch();
+    else begin();
     if (!t.hover) fx.ripple(a.x, a.y);
     const r = roleOf(a.el);
     const menuTrigger = !!(r?.startsWith('menuitem') || a.el.hasAttribute('aria-haspopup') || a.el.getAttribute('aria-expanded') === 'false' || /[›▸►▶▾▼]\s*$/.test(nameOf(a.el, r)));
@@ -3217,7 +3243,8 @@
   function dragPoints(t) {
     const { from, to } = dragEnds(t);
     const surfaceEl = opaqueSurface(from.el);
-    if (surfaceEl) dragged = null; else unwire();
+    // The panel reads no change report after a drag on a surface.
+    if (surfaceEl) { dragged = null; endWatch(); } else unwire();
     return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, desc: `${from.desc} to ${to.desc}`, coordinate: t.x != null || t.to_x != null, surface: !!surfaceEl,
       draggable: !!dragSource(from.el), vectorBefore: vectorState(surfaceEl), drawing: !!wired };
   }
@@ -3328,6 +3355,7 @@
     const how = dt ? (dropped ? ' (drag-and-drop: dropped)' : ' (drag-and-drop: target did not accept the drop)') : '';
     if (surface) {
       dragged = null;
+      endWatch();
       const settleMs = t.deferSurface ? 0 : await paintSettle(t.settle_ms);
       const drew = await drawn();
       const vec = t.vectorEvidence !== false ? vectorChange(vectorBefore, vectorState(surface)) : '';
@@ -3730,8 +3758,8 @@
   }
   // Did the page add anything while the text went in (a chip, a tag)?
   function grewDuring() {
-    if (!mo || !added) return false;
-    record(mo.takeRecords());
+    if (!added) return false;
+    if (mo) record(mo.takeRecords());
     for (const n of added) if (n.nodeType === 1 && n.isConnected && n.id !== HOST_ID && shown(n)) return true;
     return false;
   }
@@ -4830,7 +4858,9 @@
     return { w: innerWidth, h: innerHeight, dpr: devicePixelRatio };
   }
 
+  // Only actions on a drawing surface wait this way, and no change report follows.
   async function paintSettle(ms) {
+    endWatch();
     const started = performance.now();
     if (ms != null) {
       const delay = Math.max(0, Math.min(400, +ms || 0));
@@ -5774,10 +5804,13 @@
     settle: (q, c) => finish(q, c),
     // Tests: how long the whole-page walk behind the change report may take.
     screenBudget: (ms) => { SCREEN_MS = ms; },
+    // Tests: how long an unread change watch lasts.
+    watchLife: (ms) => { WATCH_LIFE_MS = ms; },
     quiet: (q, c) => settle(q, c).then(() => true),
     capturePrep, captureDone,
     frames, frameInfo, frameBox, activeFrame, labelProbe, pointerAt, framePrefix: () => PREFIX,
-    overlay: (on, label) => fx.show(on, label),
+    // The run is over: nothing is left watching the page.
+    overlay: (on, label) => { if (!on) endWatch(); return fx.show(on, label); },
     cursorTo: (x, y, track) => fx.cursor(x, y, track),
     hrefs,
   };

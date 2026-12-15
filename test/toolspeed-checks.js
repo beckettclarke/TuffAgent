@@ -264,6 +264,71 @@ window.runToolspeedChecks = async () => {
     } finally { clear(); }
   });
 
+  // ── The change watch an action starts ends when nothing will read it ──
+  // The observers begin() starts (style and class changes, with old values) still
+  // listening: on a page that animates, each one records every frame.
+  const watching = async (fn) => {
+    const Orig = window.MutationObserver, live = new Set();
+    window.MutationObserver = class extends Orig {
+      observe(t, o) { if (o?.attributeOldValue && o.attributeFilter?.includes('class')) live.add(this); return super.observe(t, o); }
+      disconnect() { live.delete(this); return super.disconnect(); }
+    };
+    try { return await fn(() => live.size); } finally { window.MutationObserver = Orig; }
+  };
+  await check('watch: a click on a canvas leaves nothing watching the page', () => watching(async (n) => {
+    build('<canvas width="300" height="200" style="position:fixed;left:20px;top:60px"></canvas>');
+    try {
+      const r = await T.click({ x: 120, y: 120, report: true });
+      return (r.surface === true && n() === 0) || { pass: false, detail: `surface ${r.surface}, ${n()} watching` };
+    } finally { clear(); }
+  }));
+  await check('watch: a real click on a canvas (point, then paint settle) leaves nothing watching', () => watching(async (n) => {
+    build('<canvas width="300" height="200" style="position:fixed;left:20px;top:60px"></canvas>');
+    try {
+      const p = await T.point({ x: 120, y: 120, arm: true });
+      await T.paintSettle();
+      return (p.surface === true && n() === 0) || { pass: false, detail: `surface ${p.surface}, ${n()} watching` };
+    } finally { clear(); }
+  }));
+  await check('watch: a click refused because a dialog covers the target starts no watch', () => watching(async (n) => {
+    build('<button id="under" style="position:fixed;left:20px;top:60px">Under</button><div role="dialog" aria-modal="true" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><p>Modal</p><button>Close</button></div>');
+    try {
+      const p = await T.point({ selector: '#under', arm: true });
+      return (!!p.block && n() === 0) || { pass: false, detail: `block "${p.block}", ${n()} watching` };
+    } finally { clear(); }
+  }));
+  await check('watch: the end of a run (overlay off) ends a watch nobody read', () => watching(async (n) => {
+    build('<button>One</button>');
+    try {
+      T.begin(); T.overlay(true, 'Working');
+      const during = n();
+      T.overlay(false);
+      return (during === 1 && n() === 0) || { pass: false, detail: `${during} watching during, ${n()} after` };
+    } finally { clear(); await sleep(450); }
+  }));
+  await check('watch: an unread watch stops by itself, and its report still has what it heard', () => watching(async (n) => {
+    build('<div id="out"></div>');
+    T.watchLife(300);
+    try {
+      T.begin();
+      setTimeout(() => { stage.querySelector('#out').innerHTML = '<p>Saved your changes.</p>'; }, 60);
+      await sleep(600);
+      const left = n(), r = T.changes();
+      return (left === 0 && has(r, 'Saved your changes.') === true) || { pass: false, detail: `${left} watching\n${r}` };
+    } finally { T.watchLife(120000); clear(); }
+  }));
+  await check('watch: a slow ordinary action still reports what it changed', () => watching(async (n) => {
+    build('<button id="b">Go</button><div id="out"></div>');
+    try {
+      T.begin();
+      await sleep(1500);
+      stage.querySelector('#out').innerHTML = '<p>Results are ready.</p>';
+      await sleep(50);
+      const during = n(), r = T.changes();
+      return (during === 1 && n() === 0 && has(r, 'Results are ready.') === true) || { pass: false, detail: `${during} watching during, ${n()} after\n${r}` };
+    } finally { clear(); }
+  }));
+
   clear();
   await sleep(0);
   return out.sort((a, b) => a.pass - b.pass);
