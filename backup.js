@@ -86,3 +86,52 @@ export function resetSettings(current, defaults, { keepKeys = true } = {}) {
   if ('syncSettings' in current) next.syncSettings = current.syncSettings;
   return next;
 }
+
+// ── Chat export ("Export log", /export) ──
+// A chat export is meant to be shared in a bug report, so it carries no
+// connection details and nothing typed into the form-fill profile: provider
+// keys are dropped, base URLs, MCP servers and the profile become a marker.
+export const REMOVED = '[removed from export]';
+const PROFILE_BLOCK = /<user_profile>[\s\S]*?(?:<\/user_profile>|$)/g;
+
+// The strings typed into the connection settings, longest first, so none of
+// them can leave in an error message, a log entry or the system prompt either.
+export function settingSecrets(s = {}) {
+  const out = new Set();
+  const add = (v) => { v = String(v ?? '').trim(); if (v.length >= 6) { out.add(v); out.add(v.replace(/\/+$/, '')); } };
+  for (const v of Object.values(isObj(s.keys) ? s.keys : {})) add(v);
+  add(s.apiKey);
+  for (const v of Object.values(isObj(s.bases) ? s.bases : {})) add(v);
+  for (const m of Array.isArray(s.mcp) ? s.mcp : []) { add(m?.url); add(m?.token); }
+  return [...out].filter((v) => v.length >= 6).sort((a, b) => b.length - a.length);
+}
+
+// The settings as an export shows them.
+export function exportSettings(s = {}) {
+  const { keys, apiKey, recent, bases, mcp, profile, ...rest } = s;
+  const out = { ...rest };
+  if (isObj(bases) && Object.keys(bases).length) out.bases = REMOVED;
+  if (Array.isArray(mcp) && mcp.length) out.mcp = `${REMOVED} (${mcp.length} server${mcp.length === 1 ? '' : 's'})`;
+  if (profile) out.profile = REMOVED;
+  return out;
+}
+
+// One string with the profile block and every secret taken out.
+export function scrubText(t, secrets = []) {
+  let s = String(t);
+  if (s.includes('<user_profile>')) s = s.replace(PROFILE_BLOCK, `<user_profile>${REMOVED}</user_profile>`);
+  for (const v of secrets) if (s.includes(v)) s = s.split(v).join(REMOVED);
+  return s;
+}
+
+// Every string in an export (messages, log, system prompt) scrubbed.
+export function scrubExport(value, secrets = []) {
+  if (typeof value === 'string') return scrubText(value, secrets);
+  if (Array.isArray(value)) return value.map((v) => scrubExport(v, secrets));
+  if (isObj(value)) {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = scrubExport(v, secrets);
+    return out;
+  }
+  return value;
+}

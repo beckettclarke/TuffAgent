@@ -30,7 +30,7 @@ import { setUserFiles } from './tools.js';
 import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
 import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, PROMPT_MAX } from './prompts.js';
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug, slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary } from './chats.js';
-import { makeBackup, readBackup, importSettings, resetSettings } from './backup.js';
+import { makeBackup, readBackup, importSettings, resetSettings, exportSettings, settingSecrets, scrubExport, scrubText } from './backup.js';
 import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced } from './settingsync.js';
 import { sharedWrites, mergeDrafts, lockFor } from './shared.js';
 import { PROFILE_FIELDS, EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from './profile.js';
@@ -1098,7 +1098,7 @@ function diagnosticsText(error, status) {
   return diagnostics({
     version: VERSION, browser: navigator.userAgent, backend: S.backend, model: S.model, fallback: S.fallback,
     settings: { ...settings, consult: consult?.enabled ? `${consult.backend}:${consult.model}` : 'off' },
-    error, status, log: chatLog, secrets: Object.values(S.keys || {}),
+    error, status, log: chatLog, secrets: settingSecrets(S),
   });
 }
 
@@ -4641,11 +4641,13 @@ async function exportChats(ids) {
   const got = await chrome.storage.local.get(keys);
   const chats = keys.map((k) => got[k]).filter(Boolean);
   if (!chats.length) return toast('Nothing to export');
-  // Keys never leave the device: neither the provider keys nor a legacy apiKey go into the export.
-  const { keys: providerKeys, apiKey, recent, ...settings } = S;
+  // Keys never leave the device. Base URLs, MCP servers and the form-fill
+  // profile become a marker, in the settings and anywhere else they show up.
+  const settings = exportSettings(S);
+  const secrets = settingSecrets(S);
   const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-');
   const slug = ids.length === 1 ? chats[0].title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'chat' : `${chats.length}-chats`;
-  download(`tuffagent-${slug}-${stamp}.json`, {
+  download(`tuffagent-${slug}-${stamp}.json`, scrubExport({
     app: 'TuffAgent',
     version: VERSION,
     exportedAt: new Date().toISOString(),
@@ -4664,7 +4666,7 @@ async function exportChats(ids) {
         return m;
       }),
     })),
-  });
+  }, secrets));
   toast(ids.length === 1 ? 'Log exported' : `Exported ${chats.length} chats`);
 }
 // The chat as Markdown (D8): what was said and each step, no tool output.
@@ -4672,7 +4674,7 @@ async function exportMarkdown(id) {
   if (id === chatId) await saveThread();
   const c = (await chrome.storage.local.get('chat:' + id))['chat:' + id];
   if (!c?.messages?.length) return toast('Nothing to export');
-  downloadText(`tuffagent-${chatSlug(shownTitle(c))}-${stampNow()}.md`, chatMarkdown(c, { version: VERSION }), 'text/markdown');
+  downloadText(`tuffagent-${chatSlug(shownTitle(c))}-${stampNow()}.md`, scrubText(chatMarkdown(c, { version: VERSION }), settingSecrets(S)), 'text/markdown');
   toast('Chat exported as Markdown');
 }
 
