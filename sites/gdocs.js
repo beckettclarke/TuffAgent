@@ -578,7 +578,7 @@ export function markdownChecks(md) {
 }
 // Text as gdocs_read prints it: comment and footnote markers ("[a]", "[1]") left out.
 const isRef = (n) => n.nodeType === 1 && n.matches('a[href^="#cmnt"], a[href^="#ftnt"]');
-const textOf = (el) => {
+const rawTextOf = (el) => {
   let s = '';
   const walk = (n) => {
     if (n.nodeType === 3) { s += n.nodeValue; return; }
@@ -587,8 +587,9 @@ const textOf = (el) => {
     for (const c of n.childNodes) walk(c);
   };
   walk(el);
-  return s.replace(/[ \t ]+/g, ' ').trim();
+  return s;
 };
+const textOf = (el) => rawTextOf(el).replace(/[ \t ]+/g, ' ').trim();
 // A table-of-contents line: all of its text sits in links to headings ("Section One" + its page number).
 const isContents = (el) => {
   const links = [...el.querySelectorAll('a[href^="#h."]')];
@@ -1079,6 +1080,17 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
   return out;
 }
 
+const ATTR_WORDS = /^\s*(?:(?:not\s+)?(?:bold|italic|underline|strike(?:through)?|(?:un)?checked|absent|present|highlight|bg|link|title|subtitle|normal|heading\s*[1-6]|h[1-6]|left|center|right|justif(?:y|ied)|font(?:[-_ ]?(?:family|size))?|size|colou?r|style|align(?:ment)?)\b|#[0-9a-f]{3,6}\b|\d+(?:\.\d+)?\s*(?:pt)?(?:[\s,;]|$))/i;
+function claimColon(s) {
+  const cand = [];
+  for (let i = s.indexOf(':'); i >= 0; i = s.indexOf(':', i + 1)) {
+    if (s.startsWith('//', i + 1) || /\b(?:https?|mailto|tel|ftp)$/i.test(s.slice(0, i)) || (/\d$/.test(s.slice(0, i)) && /^\d/.test(s.slice(i + 1)))) continue;
+    cand.push(i);
+  }
+  for (let k = cand.length - 1; k >= 0; k--) if (ATTR_WORDS.test(s.slice(cand[k] + 1))) return cand[k];
+  return cand.length ? cand[cand.length - 1] : -1;
+}
+
 // Parse shorthand verification claim strings (e.g. "Bold: bold", "Blue:#1155cc",
 // "Merged:r4c1-c2", "TOClinks:3", "Suggestions:3", "Comments:2 (1 resolved, 1 open+reply)")
 // into structured claim objects for verifyDocClaims.
@@ -1087,8 +1099,8 @@ export function parseClaimString(raw) {
   if (!s) return null;
   const idx = s.indexOf(':');
   if (idx < 0) return { text: s, present: true, _raw: s };
-  const key = s.slice(0, idx).trim();
-  const val = s.slice(idx + 1).trim();
+  let key = s.slice(0, idx).trim();
+  let val = s.slice(idx + 1).trim();
   const kl = key.toLowerCase().replace(/[\s_-]+/g, '');
   if (kl === 'merged' || kl === 'merge') return { merged: val, _raw: s };
   if (kl === 'toclinks' || kl === 'toc') return { toc_links: Math.max(0, parseInt(val, 10) || 0), _raw: s };
@@ -1108,7 +1120,11 @@ export function parseClaimString(raw) {
   if (kl === 'images' || kl === 'image') return { images: Math.max(0, parseInt(val, 10) || 0), _raw: s };
   if (kl === 'bookmarks' || kl === 'bookmark') return { bookmarks: Math.max(0, parseInt(val, 10) || 0), _raw: s };
   if (kl === 'pagebreaks' || kl === 'pagebreak') return { page_breaks: Math.max(0, parseInt(val, 10) || 0), _raw: s };
-  // Text formatting claim: "<text>: <attributes>"
+  // Text formatting claim: "<text>: <attributes>". The text may hold colons itself
+  // ("Deadline: Friday: bold"), so split at the last colon followed by attribute
+  // words (or, failing that, the last one), skipping colons in URLs and times.
+  const cut = claimColon(s);
+  if (cut > idx) { key = s.slice(0, cut).trim(); val = s.slice(cut + 1).trim(); }
   const c = { text: key, _raw: s };
   // key=value spellings ("font=Figtree", "size=12", "bold=false", "link=https://…"):
   // one run's "font=Figtree" was taken as a font named "font=Figtree" and failed.
@@ -1141,6 +1157,30 @@ export function parseClaimString(raw) {
   const font = rest.replace(/[,;]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (font) c.font = font;
   return c;
+}
+
+// The runs a piece of text overlaps, once per place it sits in the paragraph's
+// joined runs (whitespace collapsed, case ignored). Runs that only add spaces to
+// the match don't count, so a plain space between two bold words doesn't make it mixed.
+export function runsCovering(runs, needle) {
+  let flat = '';
+  const owner = [];
+  for (let i = 0; i < runs.length; i++) {
+    for (const ch of String(runs[i].raw ?? runs[i].text ?? '').replace(/ /g, ' ').toLowerCase()) {
+      const sp = /\s/.test(ch);
+      if (sp && (flat.endsWith(' ') || !flat)) continue;
+      flat += sp ? ' ' : ch;
+      owner.push(sp ? -1 : i);
+    }
+  }
+  const want = norm(needle).toLowerCase();
+  const out = [];
+  if (!want) return out;
+  for (let at = flat.indexOf(want); at >= 0; at = flat.indexOf(want, at + 1)) {
+    const idx = [...new Set(owner.slice(at, at + want.length).filter((i) => i >= 0))].sort((a, b) => a - b);
+    if (idx.length) out.push(idx.map((i) => runs[i]));
+  }
+  return out;
 }
 
 // Verify a list of claims against the document's HTML export (+ optional Markdown checks,
@@ -1189,6 +1229,7 @@ export function verifyDocClaims(html, rawClaims, st = {}, { checks = null, pdfRe
       const href = aEl && !isRef(aEl) ? aEl.getAttribute('href') : '';
       return {
         text: t,
+        raw: rawTextOf(sp), // untrimmed: "Hello " + "World" joins to "Hello World"
         bold: fw === 'bold' || +fw >= 600,
         italic: inheritedProp(sp, 'font-style', el) === 'italic',
         underline: /underline/.test(deco),
@@ -1370,53 +1411,54 @@ export function verifyDocClaims(html, rawClaims, st = {}, { checks = null, pdfRe
       const sorted = [...candidates].sort((a, b) => Number(norm(b.text).toLowerCase() === needle) - Number(norm(a.text).toLowerCase() === needle));
       let bestFail = null;
       for (const blk of sorted) {
-        const matchRuns = blk.runs.filter((r) => r.text.toLowerCase().includes(needle));
-        const runs = matchRuns.length ? matchRuns : blk.runs;
-        const errs = [];
-        const allRun = (fn) => runs.length > 0 && runs.every(fn);
-        const anyRun = (fn) => runs.some(fn);
-        if (c.style != null && normStyle(blk.kind) !== normStyle(c.style)) errs.push(`style=${blk.kind} (expected ${c.style})`);
-        if (c.bold != null && allRun((r) => r.bold) !== !!c.bold) errs.push(`bold=${allRun((r) => r.bold)}`);
-        if (c.italic != null && allRun((r) => r.italic) !== !!c.italic) errs.push(`italic=${allRun((r) => r.italic)}`);
-        if (c.underline != null && allRun((r) => r.underline) !== !!c.underline) errs.push(`underline=${allRun((r) => r.underline)}`);
-        if (c.strikethrough != null && allRun((r) => r.strikethrough) !== !!c.strikethrough) errs.push(`strikethrough=${allRun((r) => r.strikethrough)}`);
-        if (c.font != null && !anyRun((r) => r.font.toLowerCase() === String(c.font).trim().toLowerCase())) errs.push(`font=${[...new Set(runs.map((r) => r.font))].join('/')} (expected ${c.font})`);
-        if (c.size != null && !anyRun((r) => Math.abs(r.size - +c.size) < 0.5)) errs.push(`size=${[...new Set(runs.map((r) => r.size + 'pt'))].join('/')} (expected ${c.size}pt)`);
-        if (c.color != null) {
-          const wantHex = normCssColor(c.color);
-          if (!anyRun((r) => r.color === wantHex)) errs.push(`color=${[...new Set(runs.map((r) => r.color || '#000000'))].join('/')} (expected ${wantHex})`);
+        // Each place the text sits in the joined runs, and exactly the runs it overlaps:
+        // "Hello " bold + "World" bold italic is bold all through, not italic.
+        const spans = runsCovering(blk.runs, needle);
+        for (const runs of spans.length ? spans : [blk.runs]) {
+          const errs = [];
+          // One value when the runs agree, "mixed" when they don't.
+          const one = (fn) => { const v = [...new Set(runs.map(fn))]; return v.length === 1 ? v[0] : 'mixed'; };
+          const flag = (k) => {
+            if (c[k] == null) return;
+            const v = runs.length ? one((r) => !!r[k]) : false;
+            if (v !== !!c[k]) errs.push(`${k}=${v}`);
+          };
+          const same = (k, want, show, eq = (a, b) => a === b) => {
+            const vals = [...new Set(runs.map((r) => r[k]))];
+            if (!runs.length || !runs.every((r) => eq(r[k], want))) errs.push(`${k}=${vals.length > 1 ? 'mixed ' : ''}${vals.map(show).join('/')} (expected ${show(want)})`);
+          };
+          if (c.style != null && normStyle(blk.kind) !== normStyle(c.style)) errs.push(`style=${blk.kind} (expected ${c.style})`);
+          flag('bold'); flag('italic'); flag('underline'); flag('strikethrough');
+          if (c.font != null) same('font', String(c.font).trim(), (x) => x, (a, b) => a.toLowerCase() === b.toLowerCase());
+          if (c.size != null) same('size', +c.size, (x) => x + 'pt', (a, b) => Math.abs(a - b) < 0.5);
+          if (c.color != null) same('color', normCssColor(c.color), (x) => x || '#000000');
+          if (c.highlight != null) same('highlight', /^(none|clear|transparent|off)$/i.test(String(c.highlight)) ? '' : normCssColor(c.highlight), (x) => x || 'none');
+          if (c.link != null) {
+            const links = [...new Set(runs.map((r) => r.link))];
+            const okLink = runs.length > 0 && runs.every((r) => r.link && (c.link === true || r.link.toLowerCase().includes(String(c.link).toLowerCase())));
+            if (!okLink) errs.push(`link=${links.length > 1 ? 'mixed ' : ''}${links.map((u) => u || 'none').join(', ')} (expected ${c.link})`);
+          }
+          if (c.align != null) {
+            const wantAl = String(c.align).toLowerCase().replace(/^justified$/, 'justify');
+            if (blk.align.replace(/^justified$/, 'justify') !== wantAl) errs.push(`align=${blk.align} (expected ${wantAl})`);
+          }
+          if (c.checked != null) {
+            const md = checks?.get(listKey(blk.text));
+            if (md == null) errs.push('checked=unknown (Markdown export unavailable or not a checklist item)');
+            else if (md !== !!c.checked) errs.push(`checked=${md} (expected ${!!c.checked})`);
+          }
+          const word = (k, w) => { const v = runs.length ? one((r) => !!r[k]) : false; return v === 'mixed' ? `${w} mixed` : v ? w : ''; };
+          const actual = [
+            blk.label,
+            [...new Set(runs.map((r) => `${r.font} ${r.size}pt`))].join('/'),
+            word('bold', 'bold'), word('italic', 'italic'), word('underline', 'underline'), word('strikethrough', 'strike'),
+            runs.some((r) => r.color && r.color !== '#000000') ? `color ${[...new Set(runs.map((r) => r.color || '#000000'))].join('/')}` : '',
+            runs.some((r) => r.highlight) ? `highlight ${[...new Set(runs.map((r) => r.highlight || 'none'))].join('/')}` : '',
+            runs.some((r) => r.link) ? `link ${runs.find((r) => r.link).link}` : '',
+          ].filter(Boolean).join(', ');
+          if (!errs.length) return { ok: true, title, detail: actual };
+          if (!bestFail || errs.length < bestFail.errs.length) bestFail = { errs, actual };
         }
-        if (c.highlight != null) {
-          const wantBg = /^(none|clear|transparent|off)$/i.test(String(c.highlight)) ? '' : normCssColor(c.highlight);
-          if (!anyRun((r) => r.highlight === wantBg)) errs.push(`highlight=${[...new Set(runs.map((r) => r.highlight || 'none'))].join('/')} (expected ${wantBg || 'none'})`);
-        }
-        if (c.link != null) {
-          const links = runs.map((r) => r.link).filter(Boolean);
-          const okLink = c.link === true ? links.length > 0 : links.some((u) => u.toLowerCase().includes(String(c.link).toLowerCase()));
-          if (!okLink) errs.push(`link=${links.join(', ') || 'none'} (expected ${c.link})`);
-        }
-        if (c.align != null) {
-          const wantAl = String(c.align).toLowerCase().replace(/^justified$/, 'justify');
-          if (blk.align.replace(/^justified$/, 'justify') !== wantAl) errs.push(`align=${blk.align} (expected ${wantAl})`);
-        }
-        if (c.checked != null) {
-          const md = checks?.get(listKey(blk.text));
-          if (md == null) errs.push('checked=unknown (Markdown export unavailable or not a checklist item)');
-          else if (md !== !!c.checked) errs.push(`checked=${md} (expected ${!!c.checked})`);
-        }
-        const actual = [
-          blk.label,
-          [...new Set(runs.map((r) => `${r.font} ${r.size}pt`))].join('/'),
-          allRun((r) => r.bold) ? 'bold' : '',
-          allRun((r) => r.italic) ? 'italic' : '',
-          allRun((r) => r.underline) ? 'underline' : '',
-          allRun((r) => r.strikethrough) ? 'strike' : '',
-          runs.some((r) => r.color && r.color !== '#000000') ? `color ${[...new Set(runs.map((r) => r.color).filter((x) => x && x !== '#000000'))].join('/')}` : '',
-          runs.some((r) => r.highlight) ? `highlight ${[...new Set(runs.map((r) => r.highlight).filter(Boolean))].join('/')}` : '',
-          runs.some((r) => r.link) ? `link ${runs.find((r) => r.link).link}` : '',
-        ].filter(Boolean).join(', ');
-        if (!errs.length) return { ok: true, title, detail: actual };
-        if (!bestFail || errs.length < bestFail.errs.length) bestFail = { errs, actual };
       }
       return { ok: false, title, detail: `${bestFail.errs.join('; ')} — actual: ${bestFail.actual}` };
     }

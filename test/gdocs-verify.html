@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runGdocsVerifyChecks">
+<title>Docs pack: verify, tabs and the page fallback</title>
+</head>
+<body>
+<p>Checks for <code>sites/gdocs.js</code> that need a real DOMParser: <code>gdocs_read</code> verify claims over
+several formatting runs, document tabs, and the read-only fallback when export is off.
+Run <code>await runGdocsVerifyChecks()</code> in the console.</p>
+<script>window.__tuff = window.__tuff || { standIn: true };</script>
+<script type="module" src="gdocs-verify-checks.js"></script>
+</body>
+</html>
