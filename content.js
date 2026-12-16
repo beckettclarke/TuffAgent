@@ -5237,13 +5237,10 @@
         box-shadow: 0 12px 32px -8px rgba(0,0,0,.65);
         transition: opacity .25s ease, transform .35s cubic-bezier(.16,1,.3,1), width .32s cubic-bezier(.16,1,.3,1); }
       .pill.on { opacity: 1; transform: translate(-50%, 0); }
-      .pill-halo, .pill-rim { position: absolute; inset: 0; border-radius: 999px; pointer-events: none; }
+      .pill-rim { position: absolute; inset: 0; border-radius: 999px; pointer-events: none; }
       .pill-rim { overflow: hidden; background: rgba(255,255,255,.11); }
-      .pill-halo i, .pill-rim i { position: absolute; top: 0; left: 0; display: block; border-radius: 50%;
+      .pill-rim i { position: absolute; top: 0; left: 0; display: block; border-radius: 50%;
         offset-path: inset(0 round 17px); offset-rotate: 0deg; animation: pillOrbit 3.4s linear infinite; will-change: offset-distance; }
-      .pill-halo i { width: 38px; height: 38px; filter: blur(11px);
-        background: radial-gradient(circle, rgba(255,255,255,.65) 0%, rgba(255,255,255,.22) 48%, transparent 74%); }
-      .pill-halo .t2 { width: 34px; height: 34px; opacity: .55; animation-delay: -.11s; }
       .pill-rim i { width: 52px; height: 52px;
         background: radial-gradient(circle, #ffffff 0%, rgba(255,255,255,.88) 22%, rgba(255,255,255,.32) 52%, transparent 74%); }
       .pill-rim .t2 { width: 46px; height: 46px; opacity: .62; animation-delay: -.09s; }
@@ -5269,7 +5266,7 @@
       .pill:not(.on) .pb, .pill.thru .pb { pointer-events: none; }
       .pill:not(.on) .ctl { visibility: hidden; }
       .pill.held .dot { display: none; }
-      .pill.held .pill-halo i, .pill.held .pill-rim i { animation-play-state: paused; }
+      .pill.held .pill-rim i { animation-play-state: paused; }
       .pill .sep { width: 1px; height: 13px; background: rgba(255,255,255,.14); flex: none; }
       .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9898a0; max-width: min(72ch, calc(100vw - 170px)); min-width: 0;
         font: 450 12px/1.2 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; letter-spacing: 0; }
@@ -5297,7 +5294,7 @@
         border: 1.5px solid rgba(255,255,255,.85); box-shadow: 0 0 0 1px rgba(10,10,10,.45), 0 0 10px rgba(255,255,255,.3);
         animation: rip .56s cubic-bezier(.16,1,.3,1) forwards; }
       @keyframes rip { from { transform: scale(.25); opacity: .95; } to { transform: scale(1.55); opacity: 0; } }
-      @media (prefers-reduced-motion: reduce) { .frame.on, .dot, .pill-halo i, .pill-rim i, .label.swap, .cursor.tap svg, .ripple { animation: none; } .cursor, .pill, .pb { transition: none; } }`;
+      @media (prefers-reduced-motion: reduce) { .frame.on, .dot, .pill-rim i, .label.swap, .cursor.tap svg, .ripple { animation: none; } .cursor, .pill, .pb { transition: none; } }`;
     let curX = null, curY = null;
     function ensure() {
       if (host?.isConnected) return;
@@ -5307,7 +5304,7 @@
       // Closed: the page's scripts can't reach the buttons (the API the walkers use can, and skips HOST_ID).
       root = host.attachShadow({ mode: 'closed' });
       root.innerHTML = `<style>${css}</style><div class="frame"></div>
-        <div class="pill"><span class="pill-halo" aria-hidden="true"><i class="t1"></i><i class="t2"></i></span><span class="pill-rim" aria-hidden="true"><i class="t1"></i><i class="t2"></i><i class="t3"></i></span><div class="pill-in"><svg class="logo" viewBox="0 0 175 158" fill="none" aria-hidden="true"><path d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z" fill="#ececef"/></svg><span class="brand">TuffAgent</span><i class="sep s1"></i><span class="label" role="status">Working</span><span class="dot"></span><span class="ctl"><button type="button" class="pb go"></button><button type="button" class="pb stop" aria-label="Stop TuffAgent">Stop</button></span></div></div>
+        <div class="pill"><span class="pill-rim" aria-hidden="true"><i class="t1"></i><i class="t2"></i><i class="t3"></i></span><div class="pill-in"><svg class="logo" viewBox="0 0 175 158" fill="none" aria-hidden="true"><path d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z" fill="#ececef"/></svg><span class="brand">TuffAgent</span><i class="sep s1"></i><span class="label" role="status">Working</span><span class="dot"></span><span class="ctl"><button type="button" class="pb go"></button><button type="button" class="pb stop" aria-label="Stop TuffAgent">Stop</button></span></div></div>
         <div class="cursor" style="--x:-40px;--y:-40px"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.5l15 8.2-6.6 1.6-3.1 6.3z" fill="#0a0a0a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
         <div class="marks"></div>`;
       marksEl = root.querySelector('.marks');
