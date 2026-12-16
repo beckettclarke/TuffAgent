@@ -2706,9 +2706,18 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .msg-again { display: none; }
 .msg-user.last .msg-again { display: inline-flex; }
 body.running .msg-edit, body.running .msg-again, body.elsewhere .msg-edit, body.elsewhere .msg-again { display: none; }
+/* "‹ 2/3 ›": versions of an edited message (versions.js). Not switchable during a run. */
+.msg-ver { display: inline-flex; align-items: center; font: 500 10.5px var(--font); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.msg-ver span { min-width: 24px; text-align: center; }
+.ver-btn { display: grid; place-items: center; width: 22px; height: 24px; border-radius: 7px; color: var(--fg-3); transition: color .15s, background .15s; }
+.ver-btn .ic { font-size: 10.5px; }
+.ver-btn:hover:not(:disabled) { color: var(--fg-strong); background: var(--hover); }
+.ver-btn:disabled { opacity: .35; cursor: default; }
+.ver-prev .ic { transform: scaleX(-1); }
+body.running .msg-ver, body.elsewhere .msg-ver { display: none; }
 /* The message being edited: a solid ring, its actions hidden (the composer bar
-   says what's happening), and what sending would replace faded. Not "editing",
-   which is the composer bar's own class. */
+   says what's happening), and what sending would set aside as an earlier version
+   faded. Not "editing", which is the composer bar's own class. */
 .msg-user.is-editing .bubble { box-shadow: var(--bubble-shadow), 0 0 0 1.5px var(--focus); }
 .msg-user.is-editing .msg-acts { visibility: hidden; }
 .msg-user.is-editing ~ * { opacity: .4; transition: opacity .2s; }

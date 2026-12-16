@@ -35,6 +35,7 @@ import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced } from '.
 import { sharedWrites, mergeDrafts, lockFor, runClaims } from './shared.js';
 import { headKey, planChat, commitChat, assembleChat, cacheFromRead, chatKeys, keysOf, migrateChat, STORE } from './chatstore.js';
 import { readChatExport, importSummary, IMPORT_LIMITS } from './chatimport.js';
+import { cutVersion, switchVersion, pruneVersions, versionOf } from './versions.js';
 import { PROFILE_FIELDS, EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from './profile.js';
 import { COMMANDS as SLASH_COMMANDS } from './slash.js';
 
@@ -169,6 +170,8 @@ let chatPacks = new Set();
 let chatRules = [];
 // Context files attached to this chat (ids in the contextFiles library).
 let chatFiles = [];
+// Earlier versions of edited messages (versions.js): { id: [messages] }, saved with the chat.
+let chatAlts = {};
 // History's name and star for this chat (kept across saves).
 let chatMeta = { name: '', starred: false };
 // Files picked for this chat that upload may attach ([{ name, type, size, data }],
@@ -239,7 +242,7 @@ async function saveThread() {
       // live: saved while a run works on it. A chat opened with it still set was cut
       // off (the panel closed, the browser quit) and offers Resume.
       meta: { ...meta, packs: [...chatPacks], rules: chatRules, files: chatFiles, live: running || starting || undefined },
-      messages: slimMessagesForStorage(messages), log: chatLog,
+      messages: slimMessagesForStorage(messages), log: chatLog, alts: chatAlts,
     }, cache, stored, { keys });
     try {
       const next = await commitChat(area, id, plan, { chats: [{ ...meta, w: plan.head.w }, ...(got.chats || []).filter((c) => c.id !== id)], currentChat: id });
@@ -319,6 +322,8 @@ function takeChat(c) {
   chatCreated = c?.created || 0;
   chatLog = c?.log || [];
   messages = repair(Array.isArray(c?.messages) ? c.messages : []);
+  // Versions whose stored piece is gone leave their group (versions.js).
+  chatAlts = pruneVersions(messages, c?.alts && typeof c.alts === 'object' ? c.alts : {});
   sentShape = null;
   chatPacks = new Set(c?.packs || []);
   chatRules = Array.isArray(c?.rules) ? c.rules.slice(0, MAX_RULES) : [];
@@ -567,8 +572,9 @@ function attachMsg(w, msg) {
   ed.title = 'Edit and send again';
   ed.onclick = () => startEdit(w._msg);
   const again = acts.appendChild(el('button', 'copy msg-again', `${fa('retry')}<span>Run again</span>`));
-  again.title = 'Send this message again';
+  again.title = 'Send this message again (the reply now is kept as a version)';
   again.onclick = () => runAgain(w._msg);
+  paintVersions(w, msg);
 }
 // Thumbnails of the images a message carried, above its bubble.
 function bubbleImages(w, images) {
@@ -1660,6 +1666,7 @@ async function send(text, { images = [], cut = null, tabs = [], picked = null } 
     // Another window started on this chat since this panel last looked: hand
     // everything back and show that run instead of starting a second one.
     if (await runs.othersRun(chatId)) {
+      if (cut) uncut();
       input.value = text; autosize(); updateSend();
       if (images.length && !pendingImages.length) { pendingImages = images; paintThumbs(); }
       if (tabs.length && !pendingTabs.length) { pendingTabs = tabs; paintMentions(); }
@@ -1671,7 +1678,11 @@ async function send(text, { images = [], cut = null, tabs = [], picked = null } 
     }
     await prepareSend(text, images, tabs, picked);
   }
-  finally { starting = false; }
+  finally {
+    starting = false;
+    // An edit whose message never went out (an error before it was added): the chat goes back as it was.
+    if (cutState) uncut();
+  }
 }
 async function prepareSend(text, images = [], tabs = [], picked = null) {
   // The last run's cleanup (debugger detach, overlay) lands before this one attaches.
@@ -1705,6 +1716,8 @@ async function prepareSend(text, images = [], tabs = [], picked = null) {
   if (refTabs) log('referenced_tabs', { count: tabs.length });
   if (pickedBlk) log('picked_element', { tag: picked.tag, role: picked.role });
   const msg = { role: 'user', content: text + rulesBlock(chatRules) + filesBlock(files) + userFilesBlock(chatUserFiles) + refTabs + pickedBlk + profBlk + (mem?.text || '') + sel + (await contextLine()), _display: text, ...(mem ? { _memory: mem.ids.length } : {}) };
+  // An edit or Run again: the new message is the newest version of the one it replaced.
+  if (cutState) { msg._alt = cutState.alt; cutState = null; }
   messages.push(msg);
   attachMsg(bubble, msg);
   // Images ride in a message of their own just after it (visual.js trims them with screenshots).
@@ -4850,19 +4863,22 @@ async function exportChats(ids) {
     settings,
     systemPrompt: systemPrompt(),
     tools: [...TOOLS, ...PACKS.flatMap((p) => p.tools)].map((t) => t.function.name),
-    chats: chats.map(({ messages: msgs, log: lg, lost, ...meta }) => ({
+    chats: chats.map(({ messages: msgs, log: lg, lost, alts, ...meta }) => ({
       ...meta,
       log: lg || [],
-      messages: (msgs || []).map((m) => {
-        if (m._outputs) return { ...m, _outputs: slimOutputsForExport(m._outputs) };
-        // The user's own images: their names and sizes, not the pixels.
-        if (m._userImg) return { ...m, content: `[${(m._names || []).length || 1} image(s) attached by the user: ${(m._names || []).join(', ')}]` };
-        if (m._thumb) { const { _thumb, ...rest } = m; return rest; }
-        return m;
-      }),
+      messages: (msgs || []).map(exportMessage),
+      // Earlier versions of edited messages (versions.js), each from that message on.
+      ...(alts && Object.keys(alts).length ? { alts: Object.fromEntries(Object.entries(alts).map(([v, list]) => [v, list.map(exportMessage)])) } : {}),
     })),
   }, secrets));
   toast(ids.length === 1 ? 'Log exported' : `Exported ${chats.length} chats`);
+}
+function exportMessage(m) {
+  if (m._outputs) return { ...m, _outputs: slimOutputsForExport(m._outputs) };
+  // The user's own images: their names and sizes, not the pixels.
+  if (m._userImg) return { ...m, content: `[${(m._names || []).length || 1} image(s) attached by the user: ${(m._names || []).join(', ')}]` };
+  if (m._thumb) { const { _thumb, ...rest } = m; return rest; }
+  return m;
 }
 // The chat as Markdown (D8): what was said and each step, no tool output.
 async function exportMarkdown(id) {
@@ -5759,19 +5775,78 @@ function runAgain(msg) {
   const images = messages[at + 1]?._userImg ? userImages(messages[at + 1]) : [];
   send(msg._display ?? '', { images, cut: msg });
 }
-// Drops `msg` and everything after it, and redraws the chat. False when it is gone.
+// Sets `msg` and everything after it aside as an earlier version (versions.js),
+// and redraws the chat. The message sent next takes cutState.alt. False when it is gone.
+let cutState = null;
 function cutChat(msg) {
   const at = messages.indexOf(msg);
   if (at < 0) { toast('That message is no longer in this chat'); return false; }
-  messages = messages.slice(0, at);
+  const before = { messages, alts: chatAlts, resumable };
+  const r = cutVersion(messages, at, chatAlts, newId, slimMessagesForStorage);
+  messages = r.messages;
+  chatAlts = r.alts;
+  cutState = { alt: r.alt, before };
   // The checklist and the prompt-cache shape are rebuilt from what is left.
   sentShape = null;
   restoreChecklist(messages);
   paintPlan();
   resumable = false;
-  log('cut', { at, kept: messages.length });
+  log('cut', { at, kept: messages.length, versions: r.alt.list.length });
   replay();
   return true;
+}
+// The send didn't go ahead after all (another window took the chat): put it back as it was.
+function uncut() {
+  if (!cutState) return;
+  ({ messages, alts: chatAlts, resumable } = cutState.before);
+  cutState = null;
+  sentShape = null;
+  restoreChecklist(messages);
+  paintPlan();
+  replay();
+}
+// "‹ n/m ›" on an edited message: show another version. The one shown now is kept;
+// only the shown one is in the chat's messages (and so goes to the model).
+function showVersion(msg, dir) {
+  if (running || starting) { toast('Wait for the run to finish, or stop it'); return; }
+  if (elsewhere) { toast('This chat is running in another window'); return; }
+  const at = messages.indexOf(msg);
+  if (at < 0 || !msg._alt) return;
+  if (editing) cancelEdit();
+  const r = switchVersion(messages, at, msg._alt.cur + dir, chatAlts, newId, slimMessagesForStorage);
+  if (!r) return;
+  messages = repair(r.messages);
+  chatAlts = r.alts;
+  sentShape = null;
+  restoreChecklist(messages);
+  paintPlan();
+  resumable = false;
+  const v = versionOf(messages[at]);
+  log('version', { at, shown: v.n, of: v.of });
+  replay();
+  saveThread();
+  // Focus stays on the control (on the other arrow at either end).
+  const ctl = [...thread.querySelectorAll('.msg-user')].find((b) => b._msg === messages[at])?.querySelector('.msg-ver');
+  const want = ctl?.querySelector(dir < 0 ? '.ver-prev' : '.ver-next');
+  (want && !want.disabled ? want : ctl?.querySelector('button:not(:disabled)'))?.focus();
+  announce(`Version ${v.n} of ${v.of}`);
+}
+// The control under a message that has versions.
+function paintVersions(w, msg) {
+  w.querySelector('.msg-ver')?.remove();
+  const v = versionOf(msg);
+  const acts = w.querySelector('.msg-acts');
+  if (!v || !acts) return;
+  const box = el('div', 'msg-ver', `<button type="button" class="ver-btn ver-prev" aria-label="Previous version" title="Previous version">${fa('chevron-right')}</button><span aria-hidden="true">${v.n}/${v.of}</span><button type="button" class="ver-btn ver-next" aria-label="Next version" title="Next version">${fa('chevron-right')}</button>`);
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', `Version ${v.n} of ${v.of}`);
+  const prev = box.querySelector('.ver-prev'), next = box.querySelector('.ver-next');
+  prev.disabled = v.n === 1;
+  next.disabled = v.n === v.of;
+  prev.onclick = () => showVersion(w._msg, -1);
+  next.onclick = () => showVersion(w._msg, 1);
+  // Last: always shown, at the bubble's edge; the hover actions appear beside it.
+  acts.appendChild(box);
 }
 
 // ── Saved prompts (D3): storage "savedPrompts", prompts.js ──
