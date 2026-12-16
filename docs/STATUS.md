@@ -37,6 +37,8 @@
 - `node scripts/run-browser-checks.mjs [--chrome /path/to/chrome]` — headless Chrome fixture gate (`/test/fixture.html` + `/test/canva.html`).
 - `node scripts/model-eval.mjs --list` — independent scenario evaluation harness.
 - `node scripts/check-two-panels.mjs` — two panels sharing storage, the chats index lock and debugger claims (live, headless).
-- `node scripts/check-background-cdp.mjs [--headed]` — trusted input on a locked background tab stays bounded (live, headless).
+- `node scripts/check-background-cdp.mjs [--headed] [--harness-flags]` — trusted input on a locked background tab stays bounded (live, headless). Runs with hidden tabs throttled as in a user's browser, and fails unless the tab really is hidden.
+- `node scripts/check-hidden-tab.mjs [--rounds 3] [--max-ms 5000] [--long [75]] [--trusted]` — `read_page`, `get_text`, `click` and `wait` timed on a hidden tab against the active one, throttled as in a user's browser; `--long` adds a tab hidden long enough for Chrome's once-a-minute timer limit. Fails only when a hidden median passes `--max-ms`.
+- The timing benches (`bench-replay.mjs`, `bench-page.mjs`, `run-browser-checks.mjs`) keep hidden-tab throttling off by default so results stay comparable; `--real-throttling` turns it on.
 - `node scripts/bench-replay.mjs --scenario office-flow [--compare /path/to/older/build]` — engine replay: the real panel drives a real tab against a scripted mock model, and the page scores the result (`office-flow` is local; `gauntlet-medium` replays one seed of the Gauntlet). Measures the engine's own time and round count, not a model.
 - Live Medium benchmark (`115/115`, zero wrong submissions, zero skipped tasks) — run manually against Chrome + model credits.

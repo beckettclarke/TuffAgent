@@ -9,9 +9,12 @@
 // Usage:
 //   node scripts/bench-page.mjs [--sizes 5000,20000,50000] [--reps 5] [--compare /path/to/older/build]
 //                               [--ext /path/to/build] [--flags tick=50&meter=1] [--only snapshot,find] [--json out.json]
+//                               [--real-throttling]
 //
 // Prints the best and the median of --reps calls per function (ms). On a busy
-// machine the best run says most about the code.
+// machine the best run says most about the code. --real-throttling launches
+// without the harness flags that keep hidden tabs at full speed (off by default,
+// so results stay comparable).
 
 import http from 'node:http';
 import fs from 'node:fs';
@@ -19,7 +22,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { findBrowser, netNoise } from './bench-replay.mjs';
+import { findBrowser, netNoise, NO_THROTTLE_FLAGS } from './bench-replay.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURE = 'e2e/fixtures/heavy-page.html';
@@ -116,7 +119,7 @@ async function main() {
   const { server, base } = await serve(builds);
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tuffagent-benchpage-'));
   const proc = spawn(bin, ['--headless=new', `--user-data-dir=${userDataDir}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
-    '--window-size=1300,900', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    '--window-size=1300,900', ...(args.includes('--real-throttling') ? [] : NO_THROTTLE_FLAGS), 'about:blank'], { stdio: ['ignore', 'pipe', 'pipe'] });
   const out = [];
   try {
     const port = await new Promise((resolve, reject) => {

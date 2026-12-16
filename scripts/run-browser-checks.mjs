@@ -6,7 +6,7 @@
 // a pass/fail summary from one command. Zero external dependencies.
 //
 // Usage:
-//   node scripts/run-browser-checks.mjs [--chrome /path/to/chrome] [--headed] [--only name[,name]]
+//   node scripts/run-browser-checks.mjs [--chrome /path/to/chrome] [--headed] [--only name[,name]] [--real-throttling]
 
 import http from 'node:http';
 import fs from 'node:fs';
@@ -169,7 +169,8 @@ async function main() {
     '--remote-debugging-port=0',
     '--no-first-run',
     '--no-default-browser-check',
-    '--disable-background-timer-throttling',
+    // Hidden tabs at full speed unless --real-throttling (bench-replay.mjs NO_THROTTLE_FLAGS).
+    ...(args.includes('--real-throttling') ? [] : ['--disable-background-timer-throttling']),
     'about:blank',
   ];
   const proc = spawn(bin, chromeArgs, { stdio: ['ignore', 'pipe', 'pipe'] });

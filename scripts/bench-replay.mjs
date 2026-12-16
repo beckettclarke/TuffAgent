@@ -7,7 +7,7 @@
 // Usage:
 //   node scripts/bench-replay.mjs [--scenario office-flow|gauntlet-medium|research-read|research-tabs|…] [--runs 3] [--compare /path/to/older/build]
 //                                 [--ext /path/to/build] [--chrome /path/to/chrome] [--headed] [--think 0] [--pace 0] [--json out.json] [--shot panel.png]
-//                                 [--dump log.json]
+//                                 [--dump log.json] [--real-throttling]
 //
 // --compare runs another copy of the extension (an older build) turn about with
 //   this one and prints the ratio; --ext replaces "this one".
@@ -17,6 +17,9 @@
 // --dump writes the last run's chat log (every tool result in full, as the model got it).
 // --trace (with --verbose) prints, under each tool call, the page calls, DevTools
 //   commands and waits it made, with their ms (agent.trace in tools.js).
+// --real-throttling launches without the harness flags that keep hidden tabs at
+//   full speed (NO_THROTTLE_FLAGS), as a user's browser runs. Off by default, so
+//   results stay comparable with older ones.
 // Needs a Chromium that still takes --load-extension (Chrome for Testing, Chromium, Edge).
 
 import http from 'node:http';
@@ -266,13 +269,24 @@ export function startMockModel(scenario, { think = 0, pace = 0, keep = false, ch
   });
 }
 
-export async function launch(bin, ext, { headed = false, size = [1500, 1000] } = {}) {
+// Harness flags that keep hidden tabs and their timers at full speed, so timing
+// benches are steady and stay comparable with older results. A user's browser
+// has none of them: it throttles hidden tabs, and after five minutes hidden
+// limits their timers to about once a minute. realThrottling (--real-throttling
+// on the scripts) leaves them off and launches as a real browser does; the
+// background-tab checks (check-background-cdp.mjs, check-hidden-tab.mjs) use it
+// by default.
+export const NO_THROTTLE_FLAGS = ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
+// Chrome's long-hidden timer limit, after `seconds` hidden instead of 5 minutes.
+export const intensiveThrottlingAfter = (seconds) => `--enable-features=IntensiveWakeUpThrottling:grace_period_seconds/${seconds}`;
+
+export async function launch(bin, ext, { headed = false, size = [1500, 1000], realThrottling = false, extraArgs = [] } = {}) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tuffagent-replay-'));
   const proc = spawn(bin, [
     ...(headed ? [] : ['--headless=new']),
     `--user-data-dir=${userDataDir}`, `--disable-extensions-except=${ext}`, `--load-extension=${ext}`,
     '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', `--window-size=${size[0]},${size[1]}`,
-    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+    ...(realThrottling ? [] : NO_THROTTLE_FLAGS), ...extraArgs,
     'about:blank',
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
   const port = await new Promise((resolve, reject) => {
@@ -280,6 +294,11 @@ export async function launch(bin, ext, { headed = false, size = [1500, 1000] } =
     const onData = (buf) => { const m = String(buf).match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//); if (m) { clearTimeout(timer); resolve(+m[1]); } };
     proc.stderr.on('data', onData); proc.stdout.on('data', onData);
     proc.on('exit', (code) => { clearTimeout(timer); reject(new Error(`Browser exited early (${code})`)); });
+  }).catch((e) => {
+    // A browser that never gave its port is still running: don't leave it behind.
+    try { proc.kill('SIGKILL'); } catch {}
+    try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 }); } catch {}
+    throw e;
   });
   const close = () => { try { proc.kill('SIGKILL'); } catch {} setTimeout(() => { try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 }); } catch {} }, 300).unref?.(); };
   return { port, close };
@@ -287,6 +306,19 @@ export async function launch(bin, ext, { headed = false, size = [1500, 1000] } =
 
 export const extensionId = (dir) => [...createHash('sha256').update(fs.realpathSync(dir)).digest('hex').slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
 export const targets = async (port) => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+// The panel page in a window of its own, over a raw DevTools connection to that
+// page only. Its own window keeps it visible, as a side panel is (a panel tab
+// behind another would have its timers throttled too). Not Playwright: its
+// connectOverCDP turns on focus emulation, and then every page says it is visible.
+export async function openPanelWindow(port, extId, { width = 420, height = 900 } = {}) {
+  const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const root = await connectCdp(version.webSocketDebuggerUrl);
+  const { targetId } = await root.send('Target.createTarget', { url: `chrome-extension://${extId}/sidepanel.html`, newWindow: true, width, height });
+  const t = await waitFor(async () => (await targets(port)).find((x) => x.id === targetId && x.webSocketDebuggerUrl), { what: 'the panel page' });
+  const panel = await connectCdp(t.webSocketDebuggerUrl);
+  await waitFor(() => panel.evaluate('return !!document.querySelector("#input") && !!chrome?.storage;'), { what: 'the panel to load', timeout: 30000 });
+  return { root, panel };
+}
 export async function waitFor(fn, { timeout = 15000, gap = 100, what = 'condition' } = {}) {
   const end = Date.now() + timeout;
   for (;;) {
@@ -297,12 +329,12 @@ export async function waitFor(fn, { timeout = 15000, gap = 100, what = 'conditio
   }
 }
 
-async function runOnce({ bin, ext, scenario: given, headed, think, pace, shot, trace }) {
+async function runOnce({ bin, ext, scenario: given, headed, think, pace, shot, trace, realThrottling = false }) {
   // A scenario on a page of the repo's own is served from here.
   const files = given.fixture ? await startStatic(ROOT) : null;
   const scenario = files ? { ...given, url: `${files.base}/${given.fixture}` } : given;
   const mock = await startMockModel(scenario, { think, pace });
-  const browser = await launch(bin, ext, { headed, size: scenario.window || [1500, 1000] });
+  const browser = await launch(bin, ext, { headed, size: scenario.window || [1500, 1000], realThrottling });
   const open = [];
   try {
     const { port } = browser;
@@ -435,7 +467,7 @@ async function main() {
   const pace = Math.max(0, +opt('pace', 0) || 0);
   const verbose = args.includes('--verbose');
   const one = async (dir, i, tag = '') => {
-    const r = await runOnce({ bin, ext: dir, scenario, headed: args.includes('--headed'), think, pace, shot: dir === ext ? opt('shot', null) : null, trace: args.includes('--trace') });
+    const r = await runOnce({ bin, ext: dir, scenario, headed: args.includes('--headed'), think, pace, shot: dir === ext ? opt('shot', null) : null, trace: args.includes('--trace'), realThrottling: args.includes('--real-throttling') });
     const s = summarize(r);
     s.pass = scenario.passed ? !!scenario.passed(s.verdict) && !s.scriptError : null;
     console.log(`${tag}${line(i, runs, s)}`);
