@@ -37,6 +37,7 @@ Rules that must hold across `sidepanel.js`, `tools.js`, `guard.js`, `plan.js`, `
 7. **Waiting for the next step.**
    - After a click on a Submit / Next / Continue-style button, and after Enter in a one-line input whose form has such a button (`entersStep`), the next step's heading is waited for (`headingWait`, cap 1.2 s) and returned with the action. A chat box, search field or combobox never waits.
    - A plain Save gets the short structural watch (`cap: 600, structural: true`): text rewritten in place (a clock, a counter) does not hold it open.
+   - Every page-side wait keeps its length in real time on a hidden tab too. While the page is hidden, `content.js` timers also ask the panel to wake them (`tuffWake`, answered by `tools.js` only for tabs it has called into); the page's own timer stays the fallback, so a closed or reloaded panel costs only the browser's throttling. Active tabs use the plain timer alone.
 
 8. **Final check.**
    - When the check finds nothing to fix, a bare `OK` confirms the answer already given: the check and the `OK` leave the history, and the chat ends on that answer. Any other reply is the new answer, as before. A steering message cancels the pending confirmation.

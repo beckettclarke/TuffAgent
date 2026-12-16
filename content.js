@@ -3,6 +3,67 @@
 (() => {
   if (window.__tuff) return;
 
+  // ── Timers in a hidden tab ──
+  // A tab the user isn't looking at has its timers run at most once a second
+  // (Chrome and Firefox), and once a minute after five minutes hidden (Chrome),
+  // so an 80 ms quiet wait took a second there, and a wait in steps took a
+  // second a step. While the page is hidden, each timer here also asks the panel
+  // (visible, so its own timers run on time) to wake it: tools.js answers
+  // tuffWake after that many ms, for tabs it is working in. One request covers
+  // the earliest timer due, so a quiet wait that restarts on every change sends
+  // no more of them. The page's own timer stays as the fallback, whichever comes
+  // first: with the panel closed or reloaded, nothing waits longer than it would
+  // have without this. Active tabs take the plain timer only. Every setTimeout
+  // in this file is this one.
+  const WAKE_MAX_MS = 65000;
+  const plainSet = globalThis.setTimeout.bind(globalThis), plainClear = globalThis.clearTimeout.bind(globalThis);
+  const wakeDue = new Set(), wakeAsked = new Set();
+  let wakeOffUntil = 0;
+  // A background tab the panel has turned focus emulation on for (trusted input)
+  // says it is visible, and its timers are still throttled: the panel says so
+  // with each call.
+  let emulatedFront = false;
+  const backgroundHint = (v) => { emulatedFront = !!v; };
+  function setTimeout(fn, ms = 0) {
+    ms = Math.max(0, +ms || 0);
+    const h = { fn, done: false, at: 0 };
+    h.t = plainSet(() => fireWake(h), ms);
+    if ((document.hidden || emulatedFront) && ms <= WAKE_MAX_MS && chrome.runtime?.id) {
+      h.at = performance.now() + ms;
+      wakeDue.add(h);
+      askWake();
+    }
+    return h;
+  }
+  function clearTimeout(h) {
+    if (!h || typeof h !== 'object') return;
+    h.done = true;
+    plainClear(h.t);
+    wakeDue.delete(h);
+  }
+  function fireWake(h) {
+    if (h.done) return;
+    clearTimeout(h);
+    try { h.fn(); } catch (e) { queueMicrotask(() => { throw e; }); }
+  }
+  function askWake() {
+    if (!wakeDue.size || performance.now() < wakeOffUntil) return;
+    let next = Infinity;
+    for (const h of wakeDue) if (h.at < next) next = h.at;
+    // A wake for this time or earlier is already on its way.
+    for (const a of wakeAsked) if (a <= next + 2) return;
+    wakeAsked.add(next);
+    let ok = false;
+    chrome.runtime.sendMessage({ tuffWake: Math.ceil(next - performance.now()) }).then((r) => { ok = r === true; }, () => {}).then(() => {
+      wakeAsked.delete(next);
+      // Nobody answers (no panel works this tab): the plain timers carry on alone for a while.
+      if (!ok) { wakeOffUntil = performance.now() + 5000; return; }
+      const now = performance.now();
+      for (const h of [...wakeDue]) if (h.at <= now + 4) fireWake(h);
+      askWake();
+    });
+  }
+
   const HOST_ID = '__tuff_host';
   const DOCUMENT_ID = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
   let refs = new Map();
@@ -5960,7 +6021,7 @@
     snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, elementRect,
     fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, tableRead, tableWrite,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
-    setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock,
+    setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock, backgroundHint,
     comboInfo, optionFind, comboValue, comboDone, comboMiss, lateChanges,
     dragDone: (desc, diff) => { const c = dragCheck(); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },
     text, waitFor, arrived, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext, changeReport, headingWait, entersStep, surfaceAppeared,

@@ -611,6 +611,7 @@ async function cs(at, method, ...args) {
 async function csCall(at, method, args) {
   if (halted()) throw stoppedError();
   const fr = typeof at === 'object' ? at : null, tabId = fr ? fr.tabId : at;
+  wakeTabs.add(tabId);
   const target = fr ? { tabId, frameIds: [fr.frameId] } : { tabId };
   // The pill and glow belong to the page, not to a frame in it.
   const ov = !fr && agent.overlay && !QUIET_CALLS.has(method) ? agent.label || 'Working' : null;
@@ -621,14 +622,15 @@ async function csCall(at, method, args) {
   if (dialogs.has(tabId)) throw dialogError(dialogs.get(tabId));
   const call = () => within(unlessAsleep(tabId, raceDialog(tabId, raceGone(tabId, fr ? fr.frameId : 0, chrome.scripting.executeScript({
     target,
-    func: async (m, a, ov, fx, pre) => {
+    func: async (m, a, ov, fx, pre, bg) => {
       const t = window.__tuff;
       // A named frame answers only as the document that was given that name.
       if (!t || (pre && t.framePrefix?.() !== pre)) return { missing: 1 };
-      try { if (ov) t.overlay(true, ov); if (fx) t.guard(); return { v: await t[m](...a) }; }
+      try { t.backgroundHint?.(bg); if (ov) t.overlay(true, ov); if (fx) t.guard(); return { v: await t[m](...a) }; }
       catch (e) { return { err: String(e?.message || e) }; }
     },
-    args: [method, args, ov, fx, fr?.prefix || null],
+    // bg: focus emulation makes this background tab say it is visible (content.js wakes).
+    args: [method, args, ov, fx, fr?.prefix || null, dbgFocus.has(tabId)],
   })))), ms);
   const attempt = async () => {
     try { return (await call())[0]?.result; }
@@ -996,6 +998,26 @@ if (!CAN_DEBUG) {
   });
   chrome.tabs.onRemoved.addListener((id) => { guarded.delete(id); callAt.delete(id); inflight.delete(id); });
 }
+
+// ── Timers for hidden tabs ──
+// A hidden tab runs its timers at most once a second (once a minute after five
+// minutes hidden), and the waits in content.js are made of timers. While its
+// page is hidden, content.js asks for each wake-up here as well (tuffWake: ms),
+// since the panel is visible and its timers run on time. Answered only for the
+// page runtime of a tab this panel has called into, at most 65 s ahead and 64
+// at a time per tab. Web pages can't send to the extension at all (no
+// externally_connectable), and the page's own timer stays its fallback.
+const wakeTabs = new Set(), wakesOpen = new Map();
+const WAKE_MAX_MS = 65000, WAKES_PER_TAB = 64;
+chrome.runtime?.onMessage?.addListener((m, sender, reply) => {
+  const ms = m?.tuffWake, tabId = sender?.tab?.id;
+  if (typeof ms !== 'number' || sender.id !== chrome.runtime.id || !wakeTabs.has(tabId)) return;
+  const open = wakesOpen.get(tabId) || 0;
+  if (open >= WAKES_PER_TAB) return;
+  wakesOpen.set(tabId, open + 1);
+  setTimeout(() => { wakesOpen.set(tabId, (wakesOpen.get(tabId) || 1) - 1); reply(true); }, Math.max(0, Math.min(ms, WAKE_MAX_MS)));
+  return true;
+});
 
 // Chrome reports a tab's XHR/fetch through the DevTools protocol, but not those
 // of a cross-origin frame (it lives in another process). Once a page's frame
