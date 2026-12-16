@@ -24,6 +24,7 @@ setPdfExtractor(async (bytes, { signal }) => {
   return { text, title: info.title || undefined, pages: info.pages };
 });
 import { createFrames, refPrefix, chainRule } from './frames.js';
+import { TableCollector, rowSpans } from './tables.js';
 import { debuggerClaims } from './shared.js';
 import { recallChats } from './chats.js';
 import { McpClient, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
@@ -588,7 +589,7 @@ function stripBatchMajor(text) {
 }
 
 // Internal page calls that never show the "Working" overlay pill.
-const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'entersStep', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect', 'fullPageSize', 'expectText', 'resolveDownloadLink', 'findFileInput', 'verifyFileInput', 'tableRead',
+const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'entersStep', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect', 'fullPageSize', 'expectText', 'resolveDownloadLink', 'findFileInput', 'verifyFileInput', 'tableRead', 'tableSlice', 'tableRestore',
   'cursorTo', 'quiet', 'changes', 'capturePrep', 'paintSettle', 'begin', 'viewport', 'frames', 'frameInfo', 'frameBox', 'activeFrame', 'labelProbe', 'pointerAt', 'arrived', 'drawn', 'hrefs', 'uncover', 'consentNext', 'caretMark', 'caretCheck']);
 // Page calls whose result can list a cross-origin frame: a snapshot, or an
 // action's report of what came on screen. frames.js writes the frame's contents in.
@@ -609,7 +610,8 @@ async function cs(at, method, ...args) {
   try { return await csCall(at, method, args); } finally { traced(`cs ${method}`, t0); }
 }
 async function csCall(at, method, args) {
-  if (halted()) throw stoppedError();
+  // Putting a scrolled grid back still goes out after a stop (collectTable).
+  if (halted() && method !== 'tableRestore') throw stoppedError();
   const fr = typeof at === 'object' ? at : null, tabId = fr ? fr.tabId : at;
   wakeTabs.add(tabId);
   const target = fr ? { tabId, frameIds: [fr.frameId] } : { tabId };
@@ -997,6 +999,126 @@ if (!CAN_DEBUG) {
     else if (m?.tuffNet) return netQuiet(tabId, callAt.get(tabId) ?? 0);
   });
   chrome.tabs.onRemoved.addListener((id) => { guarded.delete(id); callAt.delete(id); inflight.delete(id); });
+}
+
+// ── Long grids, read by scrolling them (table read with from_row) ──
+// A grid that draws only the rows in view is scrolled a screen at a time
+// through its own scroller, and the screens are joined (tables.js). Bounded by
+// rows (max_rows), characters and time; stops at the run's stop; the grid is
+// put back where it was in every case. "All rows" is said only when it was
+// established: the declared row count reached, or the grid's top and bottom
+// both reached with every screen joined to the one before.
+// The waiting is done here, on the panel's timers: a hidden tab's own run late,
+// by seconds on a busy machine. After a scroll: until a drawn row reaches the
+// foot of the view (draw ms at most); at the grid's end, until it grows with no
+// "Loading…" showing, or `quiet` ms with neither (`lazy` ms at most).
+const tableCollects = new Map(); // tab → the collect running there
+export const TABLE_COLLECT = { chars: 15000, ms: 30000, steps: 400, stalls: 3, poll: 120, draw: 1500, quiet: 700, lazy: 5000 };
+export async function collectTable(id, a, page = (m, o) => cs(id, m, o), limits = TABLE_COLLECT, nap = sleep) {
+  const from = Math.max(1, Math.floor(+a.from_row) || 1), want = Math.max(1, Math.min(Math.floor(+a.max_rows) || 100, 200));
+  const session = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+  const t0 = performance.now(), col = new TableCollector();
+  let steps = 0;
+  const raw = async (o = {}) => {
+    const v = await page('tableSlice', { table: a.table, session, ...o });
+    if (v == null) throw new Error('Page is navigating; try again.');
+    return v;
+  };
+  const slice = async (o = {}) => {
+    const v0 = await raw(o);
+    if (o.to == null && o.by == null) return v0;
+    steps++;
+    let v = v0, loading = false;
+    for (const t1 = performance.now(); ;) {
+      await nap(limits.poll);
+      v = await raw();
+      const waited = performance.now() - t1;
+      if (!v0.end) { if (v.fills || waited >= limits.draw) break; continue; }
+      if (!v.busy && (v.height > v0.height + 2 || waited >= limits.quiet) && (v.fills || waited >= limits.draw)) break;
+      if (waited >= limits.lazy) { loading = v.busy; break; }
+    }
+    return { ...v, loading };
+  };
+  const wanted = () => col.rows().filter((r) => r.n >= from);
+  const size = (rows) => rows.reduce((n, r) => n + r.line.length + 16, 0);
+  let first, cur, stop = '', bottom = false, top = false;
+  try {
+    first = cur = await slice();
+    if (!first.scrolls) { col.add(first.rows); bottom = top = true; }
+    else {
+      const numbered = first.rows.length > 0 && first.rows.every((r) => r.n != null);
+      if (numbered && from > 1) {
+        // Rows that carry their numbers: go straight to from_row, a screen's worth of steps at most.
+        for (let k = 0; k < 12; k++) {
+          const ns = cur.rows.map((r) => r.n).filter((n) => n != null);
+          if (!ns.length || (from >= Math.min(...ns) && from <= Math.max(...ns))) break;
+          const hs = cur.rows.map((r) => r.h).filter((h) => h > 0).sort((x, y) => x - y), h = hs[hs.length >> 1] || 30;
+          const next = await slice({ by: Math.round((from - Math.min(...ns) - 2) * h) });
+          const moved = next.y !== cur.y;
+          cur = next;
+          if (!moved) break;
+        }
+      } else if (!first.atTop) cur = await slice({ to: 0 });
+      top = cur.atTop;
+      col.add(cur.rows);
+      for (let stalls = 0; ;) {
+        const got = wanted();
+        if (col.problem) { stop = col.problem; break; }
+        const total = cur.total;
+        if (col.mode === 'index' && total != null && got.length >= total - from + 1) { bottom = true; break; }
+        if (got.length > want) break;
+        if (size(got) > limits.chars) break;
+        if (cur.atBottom) { if (cur.loading) stop = 'the grid was still loading more rows after 5 s'; else bottom = true; break; }
+        if (performance.now() - t0 > limits.ms || steps >= limits.steps) { stop = `stopped after ${Math.round((performance.now() - t0) / 1000)} s`; break; }
+        const next = await slice({ by: Math.max(20, Math.round(cur.view * 0.8)) });
+        const added = col.add(next.rows);
+        // Nothing new is a stall only when the rows drawn don't reach the foot of
+        // the view: a table that draws all its rows has nothing new to draw.
+        const drawn = next.rows.some((r) => r.top + r.h >= next.y + next.view - 2);
+        stalls = added || drawn ? 0 : stalls + 1;
+        if (!added && next.y === cur.y && !next.atBottom) { stop = 'the grid did not move when scrolled'; cur = next; break; }
+        cur = next;
+        if (stalls >= limits.stalls) { stop = 'the grid drew no new rows when scrolled'; break; }
+      }
+    }
+  } finally {
+    await page('tableRestore', { session }).catch(() => {});
+  }
+  // What to show: from_row on, up to max_rows and the character budget.
+  const got = wanted();
+  const shown = [];
+  let chars = 0, cut = '';
+  for (const r of got) {
+    if (shown.length >= want) { cut = `stopped at max_rows (${want})`; break; }
+    if (chars + r.line.length > limits.chars && shown.length) { cut = `stopped at ${limits.chars} characters`; break; }
+    shown.push(r);
+    chars += r.line.length + 16;
+  }
+  const total = cur.total ?? first.total;
+  const lastN = shown.length ? shown[shown.length - 1].n : from - 1;
+  // Rows between from_row and the last one read that never came: only numbered rows can show these.
+  let missing = [];
+  if (col.mode === 'index') {
+    const have = new Set(got.map((r) => r.n)), end = cut ? lastN : got.length ? got[got.length - 1].n : from - 1;
+    for (let n = from; n <= end && missing.length < 100000; n++) if (!have.has(n)) missing.push(n);
+  }
+  const complete = !cut && !stop && !missing.length && (col.mode === 'index'
+    ? (total != null ? lastN >= total : bottom && (from > 1 || got[0]?.n === 1))
+    : top && bottom);
+  const head = [`Table ${first.idx}${first.caption ? ` ("${first.caption}")` : ''}: ${shown.length ? `rows ${shown[0].n}–${lastN}` : 'no rows'}${total != null ? ` of ${total}` : ''} × ${first.colsDeclared ? `${first.cols} of ${first.colsDeclared} cols drawn` : `${first.cols} cols`}${first.scrolls ? ', collected by scrolling the grid' : ''}`];
+  if (complete) {
+    const how = total != null ? `the grid declares ${total}` : first.scrolls ? 'its top and bottom reached, every screen joined to the last' : 'the table does not scroll, so all are drawn';
+    head.push(from > 1 ? `  Every row from ${from} to the last read (${how}).` : `  All ${shown.length} rows read (${how}).`);
+  }
+  else {
+    const why = [cut, stop, missing.length && `rows ${rowSpans(missing)} were not drawn while scrolling`].filter(Boolean).join('; ') || (total != null && bottom ? `the grid's end came at row ${lastN} though it declares ${total}` : col.mode !== 'index' && !top ? 'the grid\'s top was not reached' : 'the end of the grid was not established');
+    head.push(`  Not all rows: ${why}.${cut || (stop && !col.problem) ? ` Next: table read with from_row:${lastN + 1}.` : ''}`);
+  }
+  if (col.lookAlike) head.push('  Some rows look exactly like their neighbours; they were told apart by where they sit in the grid.');
+  if (shown.some((r) => /"\[(?!ro\])[a-z]+\](?: \||$)/.test(r.line))) head.push('  table write changes only rows drawn now: scroll the row into view and read without from_row first.');
+  if (first.headers.length) head.push(`  Headers: ${first.headers.map((h, i) => `${i + 1}:${h || '(blank)'}`).join(' | ')}`);
+  for (const r of shown) head.push(`  Row ${r.n}${r.label ? ` (${r.label})` : ''}: ${r.line}`);
+  return head.join('\n');
 }
 
 // ── Timers for hidden tabs ──
@@ -3024,6 +3146,7 @@ export const TOOLS = [
     action: { type: 'string', enum: ['read', 'write'] },
     edits: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['column', 'row', 'value'], properties: { column: { description: '1-based column index or exact header name' }, row: { description: '1-based row index or exact row label' }, value: { type: 'string' } } } },
     max_rows: { type: 'integer', minimum: 1, maximum: 200 },
+    from_row: { type: 'integer', minimum: 1, description: 'read: scroll a grid that draws only the rows in view to collect rows from this one on' },
     tab_id: tabId,
     table: { type: 'integer', minimum: 1, description: '1-based table index' },
   }, ['action']),
@@ -4553,6 +4676,14 @@ async function run(name, a, hooks = {}) {
       const id = await resolveTab(a);
       const action = String(a.action || '').toLowerCase();
       if (action === 'read') {
+        if (a.from_row != null) {
+          // Reads run in parallel, and two of these would scroll one grid against each other: one at a time per tab.
+          const before = tableCollects.get(id) || Promise.resolve();
+          const mine = before.catch(() => {}).then(() => collectTable(id, a));
+          tableCollects.set(id, mine);
+          const s = await mine.finally(() => { if (tableCollects.get(id) === mine) tableCollects.delete(id); });
+          return { text: s, label: `Read table${a.table ? ` ${a.table}` : ''} from row ${a.from_row}` };
+        }
         const s = await cs(id, 'tableRead', { table: a.table, maxRows: a.max_rows || 100 });
         return { text: s ?? 'Page is navigating; try again.', label: `Read table${a.table ? ` ${a.table}` : 's'}` };
       }

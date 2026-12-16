@@ -5807,7 +5807,8 @@
         const notRead = ext.total != null && ext.nums ? `Not drawn, so not read: ${rowsWord(2)} ${missingSpans(ext.nums, ext.total)}.`
           : ext.total != null ? `Not drawn, so not read: ${ext.total - n} rows.`
             : `Not drawn, so not read: about ${[ext.roomAbove && `${ext.roomAbove} rows above`, ext.roomBelow && `${ext.roomBelow} below`].filter(Boolean).join(' and ')}${ext.nums ? '' : ' (judged from the empty room the grid keeps for them)'}.`;
-        out.push(`  The grid draws only the rows in view. ${notRead} To read them, scroll the grid (scroll with the ref of a row or of the grid) and read again.`);
+        const from = ext.nums ? (ext.nums[0] > 1 ? 1 : (ext.nums.find((k, i) => ext.nums[i + 1] !== k + 1) || 0) + 1) : 1;
+        out.push(`  The grid draws only the rows in view. ${notRead} To read them: table read with from_row:${from} (scrolls the grid to collect them).`);
       }
       if (grid.headers.length) out.push(`  Headers: ${grid.headers.map((h, i) => `${i + 1}:${h || '(blank)'}`).join(' | ')}`);
       const shown = grid.rows.slice(0, cap);
@@ -5820,6 +5821,118 @@
       if (grid.rows.length > cap) out.push(`  … (${grid.rows.length - cap} more rows omitted)`);
     }
     return out.join('\n');
+  }
+
+  // ── Reading a long grid by scrolling it ──
+  // The panel (tools.js collectTable) asks for one screen of rows at a time,
+  // scrolling the grid's own scroller between them, and joins them up; this
+  // side scrolls and says where each row is. The scroll position the grid had
+  // is kept per session and put back at the end.
+  const tableSessions = new Map();
+  // The box that scrolls the table's rows: the nearest one around them, or
+  // the page when the table runs on below the screen and nothing nearer scrolls.
+  function tableScroller(el, grid) {
+    for (let x = grid.rows[0]?.el.parentElement || el; x && x !== document.documentElement; x = x.parentElement) {
+      if (x === document.body) break;
+      if (scrollsOn(x, 'y')) return { sc: x, page: false };
+    }
+    const page = pageScroller();
+    if (page.scrollHeight <= page.clientHeight + 4) return null;
+    // A table that ends well above the page's end is all on the page: scrolling the page brings no rows.
+    const b = el.getBoundingClientRect();
+    if (!tableExtent(el, grid) && b.bottom + page.scrollTop < page.scrollHeight - 2 * innerHeight) return null;
+    return { sc: page, page: true };
+  }
+  // The range the scroller moves through for this table: all of a box; for
+  // the page, from the table's top to where its bottom is in view.
+  function tableRange(s) {
+    const sc = s.sc, max = Math.max(0, sc.scrollHeight - sc.clientHeight);
+    if (!s.page) return { lo: 0, hi: max };
+    const b = s.el.getBoundingClientRect(), top = b.top + sc.scrollTop;
+    return { lo: Math.min(max, Math.max(0, top - 8)), hi: Math.min(max, Math.max(0, top + b.height - sc.clientHeight + 8)) };
+  }
+  function setTableScroll(s, y) {
+    const sc = s.sc;
+    sc.scrollTop = y;
+    // A hidden tab runs no rendering steps, so the browser sends no scroll
+    // event and a virtual grid would never draw the rows scrolled to.
+    if (document.hidden) (s.page ? document : sc).dispatchEvent(new Event('scroll', { bubbles: s.page }));
+  }
+  // Something says more rows are on their way: a busy mark or a short "Loading…".
+  function tableLoading(s) {
+    const root = s.page ? s.el : s.sc;
+    for (const x of [root, ...root.querySelectorAll('[aria-busy="true"],[role="progressbar"]')]) if (x.getAttribute('aria-busy') === 'true' || x.getAttribute('role') === 'progressbar') { if (visible(x)) return true; }
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n, k = 0; (n = walk.nextNode()) && k < 5000; k++) {
+      const t = n.data.trim();
+      if (t && t.length <= 40 && /^loading\b/i.test(t) && n.parentElement && visible(n.parentElement)) return true;
+    }
+    return false;
+  }
+  // Some row reaches the foot of the view: the grid has drawn the rows scrolled to.
+  function tableFillsView(s) {
+    const r = s.page ? { top: 0, bottom: innerHeight } : s.sc.getBoundingClientRect();
+    const b = s.el.getBoundingClientRect();
+    // The view's foot, or the table's own end if that comes first.
+    const foot = Math.min(r.bottom, b.bottom) - 2;
+    for (const row of s.el.querySelectorAll('tr,[role="row"]')) { const x = row.getBoundingClientRect(); if (x.height > 0 && x.bottom >= foot && x.top < foot) return true; }
+    return false;
+  }
+  async function tableSlice({ table, session, to = null, by = null } = {}) {
+    let s = tableSessions.get(session);
+    if (!s) {
+      const tables = collectTables();
+      const idx = table != null ? Math.floor(+table) : 1;
+      if (!tables.length) throw new Error('No visible HTML data tables or ARIA grids were found on this page.');
+      if (!Number.isInteger(idx) || idx < 1 || idx > tables.length) throw new Error(`Table ${table} out of range (found ${tables.length} table${tables.length === 1 ? '' : 's'}).`);
+      const { el, grid } = tables[idx - 1];
+      const found = tableScroller(el, grid);
+      s = { el, idx, sc: found?.sc || null, page: !!found?.page };
+      if (s.sc) { s.top = s.sc.scrollTop; s.left = s.sc.scrollLeft; }
+      if (tableSessions.size > 8) tableSessions.delete(tableSessions.keys().next().value);
+      tableSessions.set(session, s);
+    }
+    if (!s.el.isConnected) throw new Error(`Table ${s.idx} is no longer on the page.`);
+    // Only scrolls and says what is there: the panel does the waiting for the
+    // grid to draw and for more rows to load (collectTable), on its own timers,
+    // which run on time while this page's are slowed on a hidden tab.
+    let end = false;
+    if (s.sc && (to != null || by != null)) {
+      const r = tableRange(s);
+      const y = Math.max(r.lo, Math.min(r.hi, to != null ? r.lo + +to : s.sc.scrollTop + +by));
+      setTableScroll(s, y);
+      // The end as it was before the scroll (a "Loading…" row added since makes it longer).
+      end = s.sc.scrollTop >= r.hi - 2;
+      // The scroll event comes with the next frame (a background tab shown as visible may draw none: 50 ms at most).
+      for (let k = 0; k < 2; k++) await new Promise((r) => (document.hidden ? r() : (requestAnimationFrame(r), setTimeout(r, 50))));
+    }
+    const grid = parseTableGrid(s.el);
+    // A "Loading…" row is the grid waiting, not one of its rows.
+    grid.rows = grid.rows.filter((row) => !row.cells.every((c) => !c.text || /^loading\b/i.test(c.text)) || row.cells.every((c) => !c.text));
+    const r = s.sc ? tableRange(s) : { lo: 0, hi: 0 };
+    const y = s.sc ? s.sc.scrollTop : 0, base = s.sc ? (s.page ? 0 : s.sc.getBoundingClientRect().top + s.sc.clientTop) : 0;
+    const rc = parseInt(s.el.getAttribute('aria-rowcount'), 10), cc = parseInt(s.el.getAttribute('aria-colcount'), 10);
+    const cols = Math.max(grid.headers.length, ...grid.rows.map((x) => x.cells.length), 0);
+    return {
+      idx: s.idx, caption: grid.caption,
+      headers: grid.headers,
+      total: rc > 0 ? Math.max(0, rc - grid.headOffset) : null,
+      cols, colsDeclared: cc > cols ? cc : null,
+      rows: grid.rows.map((row) => {
+        const b = row.el.getBoundingClientRect();
+        return { n: row.index != null ? row.index - grid.headOffset : null, key: row.key, top: Math.round(b.top - base + y), h: Math.round(b.height), label: row.rowLabel, line: tableRowLine(grid, row) };
+      }),
+      scrolls: !!s.sc, y, atTop: !s.sc || y <= r.lo + 1, atBottom: !s.sc || y >= r.hi - 1, view: s.sc ? s.sc.clientHeight : 0,
+      end, height: s.sc ? s.sc.scrollHeight : 0, fills: !s.sc || tableFillsView(s), busy: !!s.sc && tableLoading(s),
+    };
+  }
+  // Puts the grid back where it was. Also after the run was stopped.
+  async function tableRestore({ session } = {}) {
+    const s = tableSessions.get(session);
+    tableSessions.delete(session);
+    if (!s?.sc || !s.el.isConnected) return false;
+    if (Math.abs(s.sc.scrollTop - s.top) > 1) { setTableScroll(s, s.top); s.sc.scrollLeft = s.left; }
+    return true;
   }
 
   function resolveTableAxis(spec, labels, kind) {
@@ -6128,7 +6241,7 @@
 
   window.__tuff = {
     snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, elementRect,
-    fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, tableRead, tableWrite,
+    fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, tableRead, tableWrite, tableSlice, tableRestore,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock, backgroundHint,
     comboInfo, optionFind, comboValue, comboDone, comboMiss, lateChanges,
