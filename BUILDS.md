@@ -2,6 +2,49 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.36.1f (2026-12-16)
+
+Fixes and features from a full audit of 1.36.1e. Not benchmarked: run the usual set before comparing speeds, and read **Agent behaviour** first if something is slower.
+
+### Agent behaviour
+- Loop guard: a repeated call counts toward the block only when it had no new effect, so a 4th working scroll or Next click goes through. Calls that keep changing the page stop at `maxChangingRepeats` (30). The stall signal also counts a scroll that moved as a change.
+- Hidden tabs: page-side waits are woken by the panel (`tuffWake`, `WAKE_MAX_MS` 65000, `WAKES_PER_TAB` 64) instead of by throttled timers. Trusted input off, medians: read_page 899 → 113 ms, click 976 → 307 ms. The benches ran with throttling switched off and never saw this.
+- Page calls end at once when their page is replaced, and `wait` carries on in the new page; it used to hang for about 20 s. `wait` idle waits for requests that were already open (ignoring ones open over `LONG_OPEN_MS`, 10 s). A selector wait needs something visible.
+- `run_js` no longer runs slow code twice. A leave-page dialog is reported at once.
+- `tab_open` followed by a read in the same reply reads the new tab.
+- `scroll` picks the area that can move in the asked direction, so a carousel no longer catches a page scroll.
+- With "Ask before acting" on, Enter and Space ask before they set off a pay, send or delete control, judged where the focus is right before the key. `type` with `submit` doesn't press Enter once the focus has left the field.
+- `type` with `submit` presses Enter in date and time fields, and says when a field can't submit. Synthetic Enter follows the browser's rule: the default button, or nothing if it is disabled.
+- Site rules apply inside embedded frames, and to every redirect of a background read (`READ.REDIRECT_HOPS` 8, `REDIRECT_LEARN_MS` 1000). Cookies are decided again at each hop.
+- `table` read takes `from_row` and collects a long grid by scrolling it, saying how complete the result is. `upload` drops a file on an area that has no file input (ref, target or x/y).
+- `gsheets_read`: `A:C`, `2:5` and open-ended ranges, named ranges, and `formulas`. `gsheets_write` compares every cell it wrote before saying it is verified. The final check named a tool that didn't exist, so it always failed; it now runs.
+- `gdocs_read` and verify use the open Docs tab, check formatting claims on exactly the text they cover, and fall back to a partial read from the mobile view when export is refused. Pasted markdown keeps `<angle brackets>`.
+- YouTube: the transcript is read from the page's own panel when the caption address answers nothing; if neither works, the result says so.
+- Tool descriptions cut from 33,362 to 30,662 characters: `ref`, `target`, `near` and `tab_id` are explained once, in the system prompt. Commit 0c44d79 holds only this, so it can be reverted alone.
+- After a Take over, refs, views and coordinates are void and the model gets one line saying so. With the overlay on, trusted pointer input first locks the pill's buttons (`PILL_LOCK_MS` 1500): one extra script call per action, not timed.
+
+### Added
+- Stop and Take over on the page's pill, and Take over in the panel. Taking over pauses the run and releases the page; Continue picks it up. The time doesn't count toward the time cap.
+- Import chats from the app's own JSON exports.
+- Editing a message, or Run again, keeps what it replaced as an earlier version ("‹ 2/3 ›").
+
+### Changed
+- Chats are saved in pieces (`chatstore.js`). A save at 150 rounds took 245–419 ms and takes 16–65 ms; searching 250 chats took 3.9–16.5 s and takes about 0.2 s. Older chats are converted in the background a few seconds after the panel opens (`moveOldChats`). Builds before this one read a converted chat as a short digest, so don't go back to one with chats you want to keep.
+- Remote images in answers load only when clicked.
+- The Sync settings note and the privacy policy now say that sync is on by default and what it covers, that earlier chats and the clipboard can reach the provider, and what exports leave out.
+
+### Fixed
+- Chat exports no longer contain MCP tokens, base URLs or the form-fill profile.
+- A chat running in another window shows as running there instead of offering Resume.
+- Editing a message keeps the draft in the composer. Steering messages keep their images, @tab mentions and picked element.
+- A failed first call keeps its error and Retry after the chat is reopened.
+- Links with parentheses or underscores in answers stay whole.
+- The page watcher stops after canvas clicks and at the end of a run.
+
+### Tests
+- New: `scripts/check-hidden-tab.mjs`, `scripts/check-takeover.mjs`, and a check that no build letter is used twice. `scripts/check-background-cdp.mjs` now runs on a tab that is really hidden and throttled.
+- Not tested: Firefox, signed-in Google Docs and Sheets, and live model runs.
+
 ## 1.36.1e (2026-12-15, commit 8e3361b)
 
 This letter was used a second time by mistake: the build from commit 8e3361b on has the 13px label; the 1.36.1e from 722c904 (entry below) does not. Both report v1.36.1e, so tell their run logs apart by date. Never reuse a letter (`test/builds.test.mjs` now fails on it).
