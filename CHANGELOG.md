@@ -2,6 +2,47 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.37.0 (2026-12-16)
+
+### Added
+- **Stop and Take over on the page.** The pill at the bottom of the page the agent is working on has Stop and Take over buttons. Take over pauses the agent so you can log in, solve a captcha or make a choice yourself; Continue lets it carry on, and it looks at the page again first. The panel has a Take over button too.
+- YouTube transcripts: the agent can read a video's transcript from the page when the captions can't be fetched directly.
+- Google Sheets: whole-column and whole-row ranges (`A:C`, `2:5`), named ranges, and reading formulas.
+- Google Docs: the agent reads and checks the tab you have open, and can still read part of a document whose owner has turned off downloads.
+- Long tables that only draw the rows in view can be read in full: the agent scrolls through them and says if any rows are missing.
+- The agent can upload a file to a site that only takes files dropped on an area.
+- Import chats from TuffAgent's own JSON exports (History, or Settings › Data).
+- Editing a message, or running it again, keeps the earlier versions. Switch between them with ‹ 2/3 › under the message.
+- Dragging files over the panel shows where they'll go.
+
+### Changed
+- The agent no longer gets blocked for repeating a step that keeps working, like scrolling or pressing Next a fourth time.
+- Tasks on a tab you aren't looking at run much faster: reading such a page is about 8 times quicker, clicking about 3 times.
+- With "Ask before acting" on, the agent also asks before pressing Enter or Space on a pay, send or delete button.
+- Site rules now apply inside embedded frames and to every redirect when the agent reads a page in the background.
+- Long chats save much faster, and searching earlier chats is quicker. Existing chats are converted in the background the first time the panel opens; earlier versions of TuffAgent can't fully read them afterwards.
+- Images in answers load only when you click them.
+- The privacy policy and the Sync settings note now say that sync is on by default and what it covers, and that the agent can send earlier chats and your clipboard to the model when a task needs them.
+- The pill on the page no longer has a blurred glow around it.
+
+### Fixed
+- Chat exports no longer include MCP tokens, custom addresses or your form-fill profile.
+- A chat running in another window shows as running there instead of offering Resume.
+- Running JavaScript on a slow page no longer runs it twice.
+- Waiting while a page changes to another page no longer hangs for 20 seconds.
+- Reading a tab right after opening it reads the new tab, not the old one.
+- Leaving a page with unsaved changes reports the page's warning at once.
+- Google Sheets' final check works, and writes are checked cell by cell before being called verified.
+- Text in angle brackets is kept when pasting into Google Docs, consecutive lines stay separate paragraphs, and links show their real addresses.
+- Scrolling picks the part of the page that can actually move that way, instead of a carousel.
+- Waiting for an element counts it only once it's shown.
+- Enter in a form behaves the way the browser does, including with a disabled submit button.
+- When a Home or End key press didn't move the cursor in a text field, the agent now notices.
+- Editing a sent message keeps what you were typing; steering messages keep their images and @tab mentions.
+- An error on the first request keeps its Retry button when you reopen the chat.
+- Links with parentheses in answers stay whole.
+- The edit bar and the message being edited look right again.
+
 ## 1.36.1 (2026-12-14)
 
 ### Added
