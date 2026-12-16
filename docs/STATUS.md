@@ -2,7 +2,7 @@
 
 - **Current version:** `1.36.1e` ([`manifest.json`](../manifest.json); updated 2026-12-15)
 - **Architecture:** Self-contained MV3 extension (Chrome trusted CDP + Firefox CDP-free fallbacks, zero build step, zero npm dependencies).
-- **Standing core tool count:** `34`, 33,087 characters of schema (with vision enabled, no site packs active, no MCP servers added; the count is enforced by contract test in [`test/unit.mjs`](../test/unit.mjs)). Tools from MCP servers the user adds join the run as `mcp_<server>__<tool>`.
+- **Standing core tool count:** `34`, 30,662 characters of schema (with vision enabled, no site packs active, no MCP servers added; the count is enforced by contract test in [`test/unit.mjs`](../test/unit.mjs)). Tools from MCP servers the user adds join the run as `mcp_<server>__<tool>`.
 - **System prompt budget:** `18,800` characters for the heaviest setup (vision + expert + largest site pack + context files + ask-first; enforced by [`test/unit.mjs`](../test/unit.mjs)).
 
 ## Subsystem Invariants
@@ -25,7 +25,7 @@
 | 2.7 Plan with revisions + live Plan bar | Shipped (1.20.0–1.21.0) | `expected_revision`, `blocked` + `reason`, `user_input_needed`, `PLAN_LIMITS`, dockbar UI |
 | 2.8 Smaller gaps (`request_help`, `wait`, `tab_switch`, pagination) | Shipped (1.20.0) | `recently_closed` omitted to avoid adding `sessions` manifest permission; range select covered by drag/shift/triple-click |
 | 3.1 Google Docs depth | Shipped (1.20.0–1.21.0) | `gdocs_page_setup`, multi-edit write/format, table count/merge/unmerge/format/bg, read `text`/`html`/pagination, Docs `expect` |
-| 3.2 Hard loop guard & Docs circuit | Shipped (1.20.0) | `guard.js`: 4th mutation `LOOP_DETECTED`, 30 obs, 10 nav keys, 3-failure `DOCS_FAILURE_CIRCUIT` |
+| 3.2 Hard loop guard & Docs circuit | Shipped (1.20.0) | `guard.js`: 4th identical mutation with no new effect `LOOP_DETECTED` (30 for ones that keep changing the page), 30 obs, 10 nav keys, 3-failure `DOCS_FAILURE_CIRCUIT` |
 | 3.3 Menu suffix cleanup & viewport settle | Shipped (1.20.0) | Shortcut/badge stripping, `data-tooltip`, bounded `viewport()` settle on first attach |
 | 3.4 Bounded deltas, stats, UI polish, memory suggestions, routing | Shipped (1.20.0–1.21.0) | Popup-first 20-line delta cap, `longestMs`, Compact/Verbose toggle, opt-in `:nitro`/`:floor`, opt-in post-run memory suggestions |
 | 4.1–4.3 E2E runner, scenario eval, analyzers, invariants, turn recovery | Shipped (1.20.0–1.21.0) | `run-browser-checks.mjs`, `model-eval.mjs`, `e2e/scenarios.js`, `analyze-latency.mjs`, `analyze-failures.mjs` |
@@ -36,7 +36,8 @@
 - `node test/unit.mjs` — unit + contract + reasoning classifier tests.
 - `node scripts/run-browser-checks.mjs [--chrome /path/to/chrome]` — headless Chrome fixture gate (`/test/fixture.html` + `/test/canva.html`).
 - `node scripts/model-eval.mjs --list` — independent scenario evaluation harness.
-- `node scripts/check-two-panels.mjs` — two panels sharing storage, the chats index lock and debugger claims (live, headless).
+- `node scripts/check-two-panels.mjs` — two panels sharing storage, the chats index lock and debugger claims, and that a run in one panel never offers Resume in the other (live, headless).
+- `node scripts/check-takeover.mjs [--shots /dir]` — the pill's Stop and Take over buttons: the agent's own clicks, drags and reads never touch them, a real press pauses and Continue resumes with stale refs refused, across navigation, a second panel and with the overlay off (headless, stand-in model).
 - `node scripts/check-background-cdp.mjs [--headed] [--harness-flags]` — trusted input on a locked background tab stays bounded (live, headless). Runs with hidden tabs throttled as in a user's browser, and fails unless the tab really is hidden.
 - `node scripts/check-hidden-tab.mjs [--rounds 3] [--max-ms 5000] [--long [75]] [--trusted]` — `read_page`, `get_text`, `click` and `wait` timed on a hidden tab against the active one, throttled as in a user's browser; `--long` adds a tab hidden long enough for Chrome's once-a-minute timer limit. Fails only when a hidden median passes `--max-ms`.
 - The timing benches (`bench-replay.mjs`, `bench-page.mjs`, `run-browser-checks.mjs`) keep hidden-tab throttling off by default so results stay comparable; `--real-throttling` turns it on.
