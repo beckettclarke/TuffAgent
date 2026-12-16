@@ -193,6 +193,22 @@ export function diagnostics({ version = '', browser = '', backend = '', model = 
 }
 
 // ── One reply's calls: which start together ──
+// Calls that don't touch the page's state start together when the model sends
+// several in a row: browser lookups, and reads of the page (a research round
+// that reads, greps and finds would otherwise run them one after another).
+// Captures stay in order: a capture draws its ref tags on the page first.
+// get_text urls (other pages, read by the panel itself) touches no tab at all.
+export const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'read_context', 'read_page', 'get_text', 'find', 'output_file', 'gdocs_read', 'gsheets_read']);
+// n, a: the call's normalized name and arguments.
+export function startsTogether(n, a = {}) {
+  // reveal scrolls the page, and so does a table read from_row (it scrolls the
+  // grid and puts it back): actions, in order with the rest.
+  if (n === 'find' && a.reveal) return false;
+  if (PARALLEL.has(n)) return true;
+  if (n === 'table' && a.action === 'read') return a.from_row == null;
+  if (n === 'clipboard' && a.action === 'read') return true;
+  return false;
+}
 // Within a run of parallel calls (lookups, page reads), a tab_open that makes
 // its tab the current one goes first for any later read of "the current tab"
 // (no tab_id): started together, the read got the tab the agent was leaving.

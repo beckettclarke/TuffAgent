@@ -24,7 +24,7 @@ import { confirmMode, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from '.
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
 import { reasoningEffort, escalateReasoning, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, buildHistory, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
 import { wantedUrls } from './reader.js';
-import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, mergeSteers, steerExtras } from './runlife.js';
+import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, startsTogether, PARALLEL, mergeSteers, steerExtras } from './runlife.js';
 import { explainLog } from './explain.js';
 import { setUserFiles } from './tools.js';
 import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
@@ -94,21 +94,8 @@ function pageLabel(name, args) {
 }
 // Retries per model call (rate limits, overloaded providers, dropped streams).
 const RETRIES = 5;
-// Calls that don't touch the page's state start together when the model sends
-// several in a row: browser lookups, and reads of the page (a research round
-// that reads, greps and finds would otherwise run them one after another).
-// Captures stay in order: a capture draws its ref tags on the page first.
-// get_text urls (other pages, read by the panel itself) touches no tab at all.
-const PARALLEL = new Set(['tab_open', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'read_context', 'read_page', 'get_text', 'find', 'output_file', 'gdocs_read', 'gsheets_read']);
 function isParallelCall(tc) {
-  const args = parseArgs(tc.function.arguments) || {};
-  const [n, a] = normalize(tc.function.name, args);
-  // reveal scrolls the page: an action, in order with the rest.
-  if (n === 'find' && a.reveal) return false;
-  if (PARALLEL.has(n)) return true;
-  if (n === 'table' && a.action === 'read') return true;
-  if (n === 'clipboard' && a.action === 'read') return true;
-  return false;
+  return startsTogether(...normalize(tc.function.name, parseArgs(tc.function.arguments) || {}));
 }
 // Always listed first in the model picker.
 const PINNED = ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-1017', 'anthropic/claude-haiku-5.5', 'openai/gpt-6-luna'];

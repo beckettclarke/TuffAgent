@@ -2,7 +2,7 @@
 // after a tab_open waits for it; everything else still starts together.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startInGroup, opensCurrentTab, readsCurrentTab } from '../runlife.js';
+import { startInGroup, opensCurrentTab, readsCurrentTab, startsTogether } from '../runlife.js';
 
 // Runs the calls as the panel's pump does; each takes `ms`. Returns start/end times by index.
 async function schedule(calls) {
@@ -41,4 +41,9 @@ test('order: which calls open the current tab and which read it', () => {
   assert.equal(opensCurrentTab('tab_open', { active: false }), false);
   for (const n of ['read_page', 'get_text', 'find', 'gdocs_read', 'gsheets_read', 'table']) assert.equal(readsCurrentTab(n, {}), true, n);
   assert.equal(readsCurrentTab('tabs_list', {}), false);
+});
+
+test('order: reads start together, but a read that scrolls the page runs in order', () => {
+  for (const [n, a] of [['read_page', {}], ['find', { query: 'x' }], ['table', { action: 'read' }], ['clipboard', { action: 'read' }], ['tabs_list', {}]]) assert.equal(startsTogether(n, a), true, n);
+  for (const [n, a] of [['find', { query: 'x', reveal: true }], ['table', { action: 'read', from_row: 40 }], ['table', { action: 'write' }], ['click', { ref: 'e1' }], ['clipboard', { action: 'write' }]]) assert.equal(startsTogether(n, a), false, `${n} ${JSON.stringify(a)}`);
 });

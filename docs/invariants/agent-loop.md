@@ -11,7 +11,7 @@ Rules that must hold across `sidepanel.js`, `tools.js`, `guard.js`, `plan.js`, `
 
 2. **Streaming tool starts and sequential mutations.**
    - Tools start as soon as their JSON arguments finish streaming (`pump`).
-   - Only explicitly read-only / independent tools (`PARALLEL`, `table` with `action:"read"`, `clipboard` with `action:"read"`) run concurrently; mutations execute strictly in sequence and stop on the first failure or dialog opening (`DIALOG_OPEN`). A `table` read with `from_row` scrolls the grid and puts it back; tools.js runs those one at a time per tab.
+   - Only explicitly read-only / independent tools (`PARALLEL` in runlife.js, `table` with `action:"read"` and no `from_row`, `clipboard` with `action:"read"`) run concurrently; mutations execute strictly in sequence and stop on the first failure or dialog opening (`DIALOG_OPEN`). A `table` read with `from_row` scrolls the grid and puts it back, so it runs in order like `find` with `reveal`; tools.js also runs those one at a time per tab.
 
 3. **Plans with revisions and honest stops (`plan.js`).**
    - `checklist` increments a monotonic `revision` on every state change and refuses updates whose `expected_revision` mismatches (`PLAN_REVISION_CONFLICT`).
