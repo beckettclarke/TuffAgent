@@ -2,6 +2,11 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.36.1h (2026-12-16)
+
+### Added
+- Dragging files over the panel covers it with a drop hint ("Drop to attach"; over Settings, "Drop to add for every chat"). It lets the pointer through, so the drop still lands where it did, and goes away when the drag leaves, ends or is dropped. It replaces the composer's highlight. No change to how runs behave.
+
 ## 1.36.1g (2026-12-16)
 
 ### Changed
