@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runDropChecks">
+<title>TuffAgent drop areas</title>
+<!-- Pages that take files by a drop, not (only) a file input.
+     Open through a local server: node scripts/run-browser-checks.mjs --only drop -->
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 12px 16px 400px; }
+  .zone { border: 2px dashed #888; padding: 24px; margin: 10px 0; width: 360px; text-align: center; }
+  .zone.over { background: #eef; }
+  .list { font-size: 12px; color: #333; min-height: 1em; }
+</style>
+</head>
+<body>
+<h1>Drop areas</h1>
+
+<!-- react-dropzone style: the root takes drops, and keeps a hidden file input inside it. -->
+<div id="rdz" class="zone" role="presentation" tabindex="0">
+  <input id="rdzInput" type="file" style="display:none" tabindex="-1">
+  <p>Drag a resume here, or click to choose</p>
+</div>
+<div id="rdzList" class="list"></div>
+
+<!-- A drop area and nothing else: no file input anywhere near it. -->
+<div id="pure" class="zone">Drop files here to attach</div>
+<div id="pureList" class="list"></div>
+
+<!-- An area that looks like one but takes nothing (dragover not cancelled). -->
+<div id="dead" class="zone">Release to upload (does nothing)</div>
+
+<!-- Opens the browser's own picker when clicked, and takes no drops. -->
+<button id="picker" type="button">Choose a photo</button>
+<div id="pickerList" class="list"></div>
+
+<!-- A drop area in a same-origin frame. -->
+<iframe id="inner" style="width:420px;height:130px;border:1px solid #aaa" srcdoc="<body style='font:14px system-ui;margin:8px'><div id='fz' style='border:2px dashed #888;padding:24px'>Drop a receipt in the frame</div><div id='fl'></div><script>const z=document.getElementById('fz');z.addEventListener('dragover',(e)=>e.preventDefault());z.addEventListener('drop',(e)=>{e.preventDefault();document.getElementById('fl').textContent='Frame got: '+[...e.dataTransfer.files].map((f)=>f.name).join(', ');parent.D.frame.push(...[...e.dataTransfer.files].map((f)=>f.name));});</script></body>"></iframe>
+
+<script>
+// What each area received, for the checks to compare with what the tool said.
+const D = window.D = { rdz: [], pure: [], pureText: [], items: [], dead: 0, picker: 0, frame: [] };
+const names = (files) => [...files].map((f) => `${f.name} (${f.size} B)`);
+{
+  const z = document.getElementById('rdz'), input = document.getElementById('rdzInput');
+  const show = (files) => { D.rdz.push(...names(files)); document.getElementById('rdzList').textContent = 'Accepted: ' + D.rdz.join(', '); };
+  z.addEventListener('dragover', (e) => e.preventDefault());
+  z.addEventListener('drop', (e) => { e.preventDefault(); show(e.dataTransfer.files); });
+  z.addEventListener('click', () => input.click());
+  input.addEventListener('change', () => show(input.files));
+}
+{
+  const z = document.getElementById('pure');
+  z.addEventListener('dragenter', (e) => { e.preventDefault(); z.classList.add('over'); });
+  z.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  z.addEventListener('dragleave', () => z.classList.remove('over'));
+  z.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    z.classList.remove('over');
+    D.items.push(...[...e.dataTransfer.items].map((i) => `${i.kind}:${i.type}`));
+    for (const f of e.dataTransfer.files) { D.pure.push(`${f.name} (${f.size} B)`); D.pureText.push(await f.text()); }
+    document.getElementById('pureList').textContent = 'Attached: ' + D.pure.join(', ');
+  });
+}
+document.getElementById('dead').addEventListener('drop', () => { D.dead++; });
+document.getElementById('picker').addEventListener('click', async () => {
+  D.picker++;
+  try { await window.showOpenFilePicker?.(); } catch {}
+});
+</script>
+<script src="../keys.js"></script>
+<script src="../content.js"></script>
+<script src="drop-checks.js"></script>
+</body>
+</html>

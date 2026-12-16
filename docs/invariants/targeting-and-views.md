@@ -24,7 +24,7 @@ Rules that must hold across `visual.js`, `tools.js`, `content.js`, and `expect.j
    - Attaching `chrome.debugger` displays Chrome's infobar and shrinks the viewport. `ready()` samples `viewport()` across consecutive gaps up to `VIEWPORT_SETTLE_MS` (500ms) so coordinates are measured after the resize settles.
 
 6. **Cross-browser honesty.**
-   - Chrome uses trusted CDP input where enabled; Firefox preserves CDP-free fallbacks and explicitly reports synthetic/untrusted paths (e.g. `DataTransfer` uploads) or unsupported CDP-only paths (`scope:"full_page"`).
+   - Chrome uses trusted CDP input where enabled; Firefox preserves CDP-free fallbacks and explicitly reports synthetic/untrusted paths (e.g. `DataTransfer` uploads, and files dropped on a drop area from the page's side; a drop is reported by what the page did, never as verified like a file input) or unsupported CDP-only paths (`scope:"full_page"`).
 
 7. **Refs mean a control in a row on a route, never whatever node now sits there (`content.js`).**
    - A ref to one of several same-named controls remembers its row text (`rowBox`/`chunksOf`) and the route (`routeKey()`: path, plus a routing fragment). Resolving it finds that row again (`sameRow`) wherever it moved; a recycled node showing another record is reissued a new ref, and the old ref fails closed with a stale message naming what it was (and, when known, the ref the node now has).

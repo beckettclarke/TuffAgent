@@ -589,7 +589,7 @@ function stripBatchMajor(text) {
 }
 
 // Internal page calls that never show the "Working" overlay pill.
-const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'entersStep', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect', 'fullPageSize', 'expectText', 'resolveDownloadLink', 'findFileInput', 'verifyFileInput', 'tableRead', 'tableSlice', 'tableRestore',
+const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'entersStep', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect', 'fullPageSize', 'expectText', 'resolveDownloadLink', 'findFileInput', 'dropWatch', 'dropSeen', 'dropRelease', 'verifyFileInput', 'tableRead', 'tableSlice', 'tableRestore',
   'cursorTo', 'quiet', 'changes', 'capturePrep', 'paintSettle', 'begin', 'viewport', 'frames', 'frameInfo', 'frameBox', 'activeFrame', 'labelProbe', 'pointerAt', 'arrived', 'drawn', 'hrefs', 'uncover', 'consentNext', 'caretMark', 'caretCheck']);
 // Page calls whose result can list a cross-origin frame: a snapshot, or an
 // action's report of what came on screen. frames.js writes the frame's contents in.
@@ -1537,6 +1537,52 @@ async function cdpDrag(tabId, p, modifiers = 0, hold = 0) {
       await cdp(tabId, 'Input.setInterceptDrags', { enabled: false }).catch(() => {});
     }
   }
+}
+
+// A file dropped on a drop area (upload where the page has no file input for
+// it). A disk path in Chrome: the drag a user's drop sends, through the DevTools
+// protocol, file and all. Otherwise (a file the agent made or the user
+// attached, and always in Firefox): the same drag sent from the page's side,
+// with the file in dataTransfer.files and .items. Reported is only what the
+// page shows: whether it took the drag (cancelled dragover), whether it handled
+// the drop, and what changed. Unlike a file input, nothing can be read back.
+async function dropUpload(id, at, t0, info, { synth = null, filePath = '', dlInfo = null } = {}) {
+  const name = synth ? synth.name : filePath.split(/[\\/]/).pop() || filePath;
+  await FR.watch(at);
+  let seen;
+  if (synth) seen = await cs(at, 'dropFiles', { token: info.token, files: [synth] });
+  else {
+    const p = await cs(at, 'dropWatch', { token: info.token });
+    if (!p) throw new Error('Page is navigating; no file was dropped.');
+    const top = await FR.dragToTop(at, { x1: p.x, y1: p.y, x2: p.x, y2: p.y });
+    await ready(id);
+    const data = { items: [], files: [filePath], dragOperationsMask: 1 };
+    const drag = (type) => cdp(id, 'Input.dispatchDragEvent', { type, x: top.x1, y: top.y1, data });
+    let dropped = false;
+    try {
+      await drag('dragEnter');
+      await drag('dragOver');
+      await sleep(50);
+      await drag('dragOver');
+      if ((await cs(at, 'dropSeen', { token: info.token }))?.accepted) { await drag('drop'); dropped = true; }
+    } finally {
+      if (!dropped) await drag('dragCancel').catch(() => {});
+    }
+    seen = await cs(at, 'dropSeen', { token: info.token, end: true });
+  }
+  const diff = await settleAfter(at, t0, 100, 900);
+  if (!seen?.accepted) {
+    throw new Error(`${info.label} did not take a dragged file (${seen?.over ? 'its dragover was not cancelled' : 'it got no dragover'}), so nothing was dropped. ` +
+      'If clicking it opens the browser\'s own file picker, that picker can\'t be driven from here: look for a file input or another way in, or ask the user to choose the file.');
+  }
+  const how = synth ? 'sent from the page\'s side, not as trusted input' : 'sent as a real drag through DevTools';
+  const took = seen.handled ? 'the page took the drag and handled the drop' : 'the page took the drag, but did not cancel the drop (it may not have used the file)';
+  const where = seen.onArea === false ? ' The drag landed on another element at that point.' : '';
+  const src = dlInfo ? ` Source: download [${dlInfo.id}].` : '';
+  return {
+    text: await afterAction(id, t0, `Dropped "${name}" on ${info.label} (${how}): ${took}.${where}${src} A drop can't be read back like a file input: only what changed on the page shows whether it has the file.${diff}`),
+    label: `Dropped ${clip(name, 36)}`,
+  };
 }
 
 // Page JS through the DevTools protocol: no CSP / Trusted Types limits.
@@ -3125,7 +3171,7 @@ export const TOOLS = [
     view_id: { type: 'integer', description: 'With region/regions: measured screenshot view_id' },
     ...aimBy, selector: { type: 'string' }, tab_id: tabId,
   }),
-  fn('upload', 'Attach a file to an <input type="file"> (including hidden inputs, shadow roots, and same-origin iframes) without opening the native picker. Pass download_id (from download/downloads), output_file (a file you made), user_file (a file the user attached), or content + filename for synthetic text upload. Any other disk path waits for the user\'s approval. Attachment to the input is verified by readback; server upload is not.', {
+  fn('upload', 'Attach a file to an <input type="file"> (including hidden inputs, shadow roots, and same-origin iframes) without opening the native picker; where a page has none, aim ref, target or x/y at its drop area to drop the file there. Pass download_id (from download/downloads), output_file (a file you made), user_file (a file the user attached), or content + filename for synthetic text upload. Any other disk path waits for the user\'s approval. Attachment to the input is verified by readback; server upload is not.', {
     content: { type: 'string', description: 'Text content for synthetic file upload (works in Firefox too)' },
     download_id: { type: 'integer', description: 'Id from download/downloads to attach that downloaded file' },
     filename: { type: 'string', description: 'Filename when uploading synthetic content' },
@@ -3135,6 +3181,7 @@ export const TOOLS = [
     path: { type: 'string', description: 'Full local file path on disk (Chrome only; the user must approve it)' },
     user_file: { type: 'string', description: 'Name of a file the user attached' },
     ...aimBy, selector: { type: 'string' }, tab_id: tabId,
+    x: { type: 'number' }, y: { type: 'number' },
   }),
   fn('download', 'Download an http(s) URL, a direct link, or click a Download control, wait for completion, and verify the saved file size and path. Fails closed if zero or multiple downloads start.', {
     filename: { type: 'string', description: 'Optional relative filename under Downloads' },
@@ -4446,9 +4493,10 @@ async function run(name, a, hooks = {}) {
       if (!filePath && !hasSynthetic) {
         throw new Error('upload needs download_id (from download/downloads), output_file, user_file, or content + filename for synthetic text upload (or a local path, which the user must approve).');
       }
-      const targetInfo = await cs(at, 'findFileInput', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, index: a.index });
+      const targetInfo = await cs(at, 'findFileInput', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, index: a.index, x: a.x, y: a.y });
       if (!targetInfo) throw new Error('Page is navigating; no file was uploaded.');
-      const release = () => cs(at, 'verifyFileInput', { token: targetInfo.token }).catch(() => {});
+      const drop = targetInfo.kind === 'drop';
+      const release = () => cs(at, drop ? 'dropRelease' : 'verifyFileInput', { token: targetInfo.token }).catch(() => {});
       if (!hasSynthetic && CAN_DEBUG && askPath) {
         if (!agent.approve) { await release(); throw new Error(`Uploading a file from a disk path needs the user's approval, and there is no one to ask. Nothing was uploaded: use download_id, output_file, user_file or content.`); }
         try { await askUser(id, `Upload the file ${clip(filePath, 90)}`, `The user denied uploading ${clip(filePath, 90)}, so nothing was uploaded.`); }
@@ -4458,11 +4506,12 @@ async function run(name, a, hooks = {}) {
         try { await askUser(id, `Upload “${clip(what, 60)}” to “${clip(targetInfo.label || 'file input', 40)}”`, `The user denied uploading “${clip(what, 60)}”, so nothing was uploaded.`); }
         catch (e) { await release(); throw e; }
       }
-      if (hasSynthetic || !CAN_DEBUG) {
-        if (!hasSynthetic) {
-          await release();
-          throw new Error('Firefox has no DevTools protocol to read local disk paths directly. Pass content and filename for synthetic DataTransfer attachment, or use Chrome for local files.');
-        }
+      if (!hasSynthetic && !CAN_DEBUG) {
+        await release();
+        throw new Error('Firefox has no DevTools protocol to read local disk paths directly. Pass content and filename for synthetic DataTransfer attachment, or use Chrome for local files.');
+      }
+      if (drop) return dropUpload(id, at, t0, targetInfo, hasSynthetic ? { synth } : { filePath, dlInfo });
+      if (hasSynthetic) {
         const name = synth.name;
         await FR.watch(at);
         const res = await cs(at, 'assignFileInputSynthetic', { token: targetInfo.token, ...synth });

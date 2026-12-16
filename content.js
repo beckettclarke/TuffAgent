@@ -5462,11 +5462,11 @@
     return clip(clean(n || el.name || el.id || 'file input'), 80);
   }
 
-  function findFileInput(t = {}) {
+  function pickFileInput(t = {}) {
     // Clear previous upload tokens
     const all = collectFileInputs(document);
     for (const { el } of all) el.removeAttribute('data-tuff-upload');
-    if (!all.length) throw new Error('No <input type="file"> element was found on this page (checked main document, shadow roots, and same-origin iframes).');
+    if (!all.length) throw new Error('No <input type="file"> element was found on this page (checked main document, shadow roots, and same-origin iframes). If the page takes files dropped on an area, pass that area as ref, target or x/y.');
 
     let matched = all;
     if (t.ref) {
@@ -5572,13 +5572,7 @@
   function assignFileInputSynthetic({ token, name, content, base64, mimeType = 'text/plain' } = {}) {
     const el = findTaggedFileInput(token);
     if (!el) throw new Error('File input was replaced before the file could be attached.');
-    let body = String(content ?? '');
-    if (base64 != null) {
-      const bin = atob(String(base64).replace(/^data:[^,]*,/, ''));
-      body = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) body[i] = bin.charCodeAt(i);
-    }
-    const file = new File([body], String(name || 'upload.txt'), { type: mimeType });
+    const file = fileOf({ name, content, base64, mimeType });
     const dt = new DataTransfer();
     dt.items.add(file);
     el.files = dt.files;
@@ -5587,6 +5581,133 @@
     const files = [...(el.files || [])].map((f) => ({ name: f.name, size: f.size, type: f.type || '' }));
     el.removeAttribute('data-tuff-upload');
     return { replaced: !el.isConnected, files };
+  }
+
+  // ── Files dropped on an area (upload where the page has no file input for it) ──
+  // Some sites take files only by a drop on an area (or through the browser's
+  // own picker, which can't be driven). upload aims at the area; a file input
+  // that belongs to it (react-dropzone keeps a hidden one inside its root, others
+  // put one beside it) is used instead when there is exactly one around it.
+  const dropAreas = new Map(); // token → { el, x, y }
+  function nearFileInput(el) {
+    for (let x = el, k = 0; x && x !== document.body && k < 4; x = x.parentElement, k++) {
+      const found = collectFileInputs(x);
+      if (found.length === 1) return found[0].el;
+      if (found.length > 1) return null;
+    }
+    return null;
+  }
+  function tagFileInput(chosen) {
+    for (const { el } of collectFileInputs(document)) el.removeAttribute('data-tuff-upload');
+    const token = `tuff-up-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    chosen.setAttribute('data-tuff-upload', token);
+    return { kind: 'input', token, label: fileInputLabel(chosen), accept: chosen.accept || '', multiple: !!chosen.multiple, hidden: !visible(chosen), inIframe: chosen.ownerDocument !== document,
+      beforeFiles: [...(chosen.files || [])].map((f) => ({ name: f.name, size: f.size })) };
+  }
+  // A file input, or the drop area and the point to drop on.
+  function findFileInput(t = {}) {
+    const point = t.x != null && t.y != null;
+    let area = null;
+    if (point) {
+      const x = +t.x, y = +t.y;
+      if (!(x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight)) throw new Error(`(${x}, ${y}) is outside the ${innerWidth}×${innerHeight} viewport; no file was sent.`);
+      area = hitDeep(x, y).el;
+      if (!area) throw new Error(`Nothing at (${x}, ${y}); no file was sent.`);
+    } else if (t.ref || t.target || t.selector) {
+      try { return { kind: 'input', ...pickFileInput(t) }; }
+      catch (e) {
+        // Only "that is not a file input" turns into a drop: an ambiguous or out-of-range pick stands.
+        if (!/is not a file input|did not match a file input|No file input matched|No <input type="file">/.test(e.message)) throw e;
+        area = t.selector ? document.querySelector(t.selector) : resolve(t);
+        if (!area) throw e;
+      }
+    } else return { kind: 'input', ...pickFileInput(t) };
+    if (/^i?frame$/.test(tag(area)) && !frameDoc(area)) throw new Error(`${describe(area)} is an embedded frame: pass the ref of the drop area inside it. No file was sent.`);
+    const input = nearFileInput(area);
+    if (input) return tagFileInput(input);
+    if (inertOf(area)) throw new Error(`${describe(area)} is inert: the page has switched this part off (usually while a dialog is open). No file was sent.`);
+    // The point to drop on: the one given, or the middle of the area's part in view.
+    let x = +t.x, y = +t.y;
+    if (!point) {
+      if (!viewRect(area)) area.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      const r = viewRect(area) || rectOf(area);
+      x = Math.round(r.cx ?? r.x + r.w / 2); y = Math.round(r.cy ?? r.y + r.h / 2);
+    }
+    const token = `tuff-drop-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    if (dropAreas.size > 8) dropAreas.delete(dropAreas.keys().next().value);
+    dropAreas.set(token, { el: area, x, y });
+    return { kind: 'drop', token, label: clip(describe(area), 90), x, y };
+  }
+  // The file a panel source stands for. content: text; base64: a binary file.
+  function fileOf({ name, content, base64, mimeType = 'text/plain' } = {}) {
+    let body = String(content ?? '');
+    if (base64 != null) {
+      const bin = atob(String(base64).replace(/^data:[^,]*,/, ''));
+      body = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) body[i] = bin.charCodeAt(i);
+    }
+    return new File([body], String(name || 'upload.txt'), { type: mimeType });
+  }
+  // What the page did with the drag: the events it got, kept so whether its own
+  // handlers cancelled them can be read once they have all run.
+  function dropWatch({ token } = {}) {
+    const d = dropAreas.get(token);
+    if (!d) throw new Error('The drop area went away before the file could be dropped.');
+    const view = d.el.ownerDocument.defaultView;
+    d.seen = { dragenter: [], dragover: [], drop: [] };
+    d.off?.();
+    // The path is read now: an event's path is gone once it has been dispatched.
+    const on = (e) => { if (e.isTrusted || d.ours?.has(e)) { d.seen[e.type]?.push(e); if (e.type !== 'dragenter' && e.composedPath().includes(d.el)) d.seen.onArea = true; } };
+    for (const k of Object.keys(d.seen)) view.addEventListener(k, on, true);
+    d.off = () => { for (const k of Object.keys(d.seen)) view.removeEventListener(k, on, true); d.off = null; };
+    return { x: d.x, y: d.y };
+  }
+  function dropSeen({ token, end = false } = {}) {
+    const d = dropAreas.get(token);
+    if (!d?.seen) return null;
+    const s = d.seen;
+    const out = {
+      entered: s.dragenter.length > 0, over: s.dragover.length > 0,
+      // The page takes a drag by cancelling dragover (or dragenter) where it is.
+      accepted: s.dragover.some((e) => e.defaultPrevented) || (!s.dragover.length && s.dragenter.some((e) => e.defaultPrevented)),
+      onArea: !!s.onArea,
+      dropped: s.drop.length > 0, handled: s.drop.some((e) => e.defaultPrevented),
+      gone: !d.el.isConnected,
+    };
+    if (end) { d.off?.(); dropAreas.delete(token); }
+    return out;
+  }
+  function dropRelease({ token } = {}) { dropAreas.get(token)?.off?.(); dropAreas.delete(token); return true; }
+  // Without the DevTools protocol (Firefox, or a file with no disk path): the
+  // drag a user's drop sends, from the page's own side, with the file in
+  // dataTransfer.files and .items.
+  async function dropFiles({ token, files = [] } = {}) {
+    const d = dropAreas.get(token);
+    if (!d || !d.el.isConnected) throw new Error('The drop area went away before the file could be dropped.');
+    dropWatch({ token });
+    const h = hitDeep(d.x, d.y);
+    if (!h.el) throw new Error(`Nothing at (${d.x}, ${d.y}) to drop on; no file was sent.`);
+    if (h.el !== d.el && !within(d.el, h.el)) { d.off?.(); throw new Error(`${describe(h.el)} covers ${describe(d.el)} at (${d.x}, ${d.y}); no file was sent. Close or move what covers it first.`); }
+    const dt = new DataTransfer();
+    const data = pageSide(dt);
+    for (const f of files) data.items.add(fileOf(f));
+    data.effectAllowed = 'all';
+    const view = h.el.ownerDocument.defaultView;
+    d.ours = new WeakSet();
+    const send = (type) => {
+      const e = new view.DragEvent(type, { bubbles: true, cancelable: type !== 'dragleave', composed: true, view, clientX: h.lx, clientY: h.ly, dataTransfer: dt });
+      d.ours.add(e);
+      h.el.dispatchEvent(e);
+      return e;
+    };
+    send('dragenter');
+    send('dragover');
+    // A beat between, as a hand gives: some areas switch their "drop here" state on first.
+    await new Promise((r) => (document.hidden ? r() : (requestAnimationFrame(r), setTimeout(r, 50))));
+    const over = send('dragover');
+    if (over.defaultPrevented || d.seen.dragover.some((e) => e.defaultPrevented)) send('drop');
+    else send('dragleave');
+    return dropSeen({ token, end: true });
   }
 
   // ── HTML & ARIA data tables by cell address ──
@@ -6241,7 +6362,7 @@
 
   window.__tuff = {
     snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, elementRect,
-    fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, tableRead, tableWrite, tableSlice, tableRestore,
+    fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, dropWatch, dropSeen, dropRelease, dropFiles, tableRead, tableWrite, tableSlice, tableRestore,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock, backgroundHint,
     comboInfo, optionFind, comboValue, comboDone, comboMiss, lateChanges,
