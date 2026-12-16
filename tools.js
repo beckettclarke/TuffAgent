@@ -61,9 +61,9 @@ export const agent = {
   // user didn't give) happen whatever `confirm` says. null (tests, no panel):
   // nothing asks, and an upload from a disk path is refused.
   approve: null,
-  // async (questions) => answers (one { picked, other } per question), { reply }
-  // when the user typed in the chat instead, or null when they skipped. The
-  // run waits on the user. null (tests, no panel): ask_user is refused.
+  // async (questions) => answers (one { picked, other } per question), or null
+  // when the user skipped them. The run waits on the user. null (tests, no
+  // panel): ask_user is refused.
   ask: null,
   // Settings › Agent › Ask before acting: 'off' | 'risky' | 'all' (safety.js).
   confirm: 'risky',
@@ -4923,7 +4923,7 @@ async function run(name, a, hooks = {}) {
       const n = questions.length;
       return {
         text: answerText(questions, answers),
-        label: answers?.reply != null ? 'You replied in the chat' : answers ? `You answered ${n > 1 ? `${n} questions` : 'a question'}` : 'You skipped the question' + (n > 1 ? 's' : ''),
+        label: answers ? `You answered ${n > 1 ? `${n} questions` : 'a question'}` : 'You skipped the question' + (n > 1 ? 's' : ''),
         asked: { questions, answers: answers || null },
       };
     }

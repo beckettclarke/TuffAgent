@@ -4,12 +4,16 @@
 //
 //   node scripts/check-ask.mjs [--ext /build] [--shots /dir]
 //
-// 1. Two questions: a pick moves on to the next one, a multi-select takes picks
-//    and an Other answer, Submit sends them; the model gets them worded, the
-//    wait is held time, and the card shows what was answered (also after a reload).
-// 2. A reply typed in the composer while the card is open answers it.
-// 3. Skip tells the model the user skipped; Stop ends the run with the card closed.
-// --shots writes pictures of the card (open, answered).
+// 1. Two questions in the bottom bar, in place of the composer (the status row
+//    stays): a pick moves on to the next one, a multi-select takes picks and an
+//    Other answer, Submit sends them; the model gets them worded, the wait is
+//    held time, the composer comes back, and the chat keeps what was answered
+//    (also after a reload).
+// 2. Skip tells the model the user skipped; the card's Stop ends the run.
+// 3. request_help: the reply box is in the bottom bar; Send starts the next run,
+//    and Dismiss gives the composer back.
+// 4. Ask before acting: Approve / Deny is in the bottom bar too.
+// --shots writes pictures (open, answered, waiting).
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -46,9 +50,9 @@ try {
   panel.on('Runtime.exceptionThrown', (e) => errors.push(e.exceptionDetails?.exception?.description || e.exceptionDetails?.text));
   await panel.send('Runtime.enable');
 
-  const setup = async () => {
+  const setup = async (extra = {}) => {
     const settings = { backend: 'custom', model: 'replay-model', keys: { custom: 'replay' }, bases: { custom: mock.base }, prices: {}, consult: { enabled: false }, reasoning: 'auto', fast: true,
-      capPrice: false, overlay: false, trusted: false, confirm: false, mode: 'tab', unlimited: true, maxSteps: 100, instructions: '', memSuggest: false, syncSettings: false, v: 4 };
+      capPrice: false, overlay: false, trusted: false, confirm: false, mode: 'tab', unlimited: true, maxSteps: 100, instructions: '', memSuggest: false, syncSettings: false, v: 4, ...extra };
     await panel.evaluate(`await chrome.storage.sync.clear(); await chrome.storage.local.clear(); await chrome.storage.local.set({ settings: ${JSON.stringify(settings)} }); location.reload(); return true;`).catch(() => {});
     await sleep(400);
     await waitFor(() => panel.evaluate('return document.readyState === "complete" && !!document.querySelector("#sendBtn") && document.querySelector("#onboard").hidden;'), { what: 'the panel to reload' });
@@ -59,17 +63,19 @@ try {
   const type = (text) => panel.evaluate(`const i = document.querySelector('#input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#sendBtn').click(); return true;`);
   const send = async (text) => { await type(text); await waitFor(running, { what: 'the run to start', timeout: 30000, gap: 30 }); };
   const ended = () => waitFor(async () => !(await running()), { what: 'the run to end', timeout: 60000, gap: 50 });
-  const card = () => panel.evaluate(`const c = [...document.querySelectorAll('.ask-card')].at(-1); if (!c) return null;
-    return { title: c.querySelector('.aq-title')?.textContent, q: c.querySelector('.aq-q')?.textContent || null, state: c.querySelector('.ap-state')?.textContent || null,
+  // The open card in the bottom bar, or else the newest record of one in the chat.
+  const card = () => panel.evaluate(`const c = document.querySelector('#dockCard .dk-q') || [...document.querySelectorAll('.ask-rec')].at(-1); if (!c) return null;
+    const vis = (sel) => { const e = document.querySelector(sel); return !!e && e.getClientRects().length > 0; };
+    return { docked: !!c.closest('#dockCard'), input: vis('#input'), status: vis('#activity .act-in'), stop: !!c.querySelector('.dk-stop'),
+      title: (c.querySelector('.dk-head b') || c.querySelector('.ap-text b'))?.textContent, q: c.querySelector('.aq-q')?.textContent || null, state: c.querySelector('.ap-state')?.textContent || null,
       opts: [...c.querySelectorAll('.aq-opt')].map((o) => ({ text: o.innerText.trim(), on: o.getAttribute('aria-checked') })), next: c.querySelector('.aq-next')?.textContent, nextOff: c.querySelector('.aq-next')?.disabled,
       sum: [...c.querySelectorAll('.aq-sum li')].map((l) => l.innerText.trim()), tabs: c.querySelector('.aq-tabs')?.hidden ? [] : [...c.querySelectorAll('.aq-tab')].map((t) => t.textContent + (t.classList.contains('done') ? ' ✓' : '')),
       cls: c.className, w: c.getBoundingClientRect().width, scrollW: c.scrollWidth };`);
-  const pick = (label) => panel.evaluate(`const c = [...document.querySelectorAll('.ask-card')].at(-1); [...c.querySelectorAll('.aq-opt:not(.aq-other)')].find((o) => o.querySelector('.aq-l span').textContent === ${JSON.stringify(label)}).click(); return true;`);
-  const press = (sel) => panel.evaluate(`[...document.querySelectorAll('.ask-card')].at(-1).querySelector(${JSON.stringify(sel)}).click(); return true;`);
+  const pick = (label) => panel.evaluate(`const c = document.querySelector('#dockCard .dk-q'); [...c.querySelectorAll('.aq-opt:not(.aq-other)')].find((o) => o.querySelector('.aq-l span').textContent === ${JSON.stringify(label)}).click(); return true;`);
+  const press = (sel) => panel.evaluate(`document.querySelector('#dockCard').querySelector(${JSON.stringify(sel)}).click(); return true;`);
   const shot = async (name) => {
     if (!shots) return;
     fs.mkdirSync(shots, { recursive: true });
-    await panel.evaluate(`[...document.querySelectorAll('.ask-card')].at(-1)?.scrollIntoView({ block: 'center' }); return true;`);
     await sleep(350);
     const { data } = await panel.send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, 'base64'));
@@ -86,6 +92,7 @@ try {
   await send('Order me a pizza');
   await waitFor(card, { what: 'the question card' });
   let c = await card();
+  check(c.docked && !c.input && c.status && c.stop, 'the card stands in for the composer, under the status row, with its own Stop', JSON.stringify(c));
   check(c.title === 'Question 1 of 2' && c.q === 'Which size?', 'the first of two questions shows', JSON.stringify(c));
   check(c.opts.length === 3 && c.opts.at(-1).text === '' && c.tabs.join() === 'Size,Toppings', 'its two choices, an Other box, and a tab per question', JSON.stringify(c));
   check(c.nextOff === true, 'Next waits for an answer', JSON.stringify(c));
@@ -100,7 +107,7 @@ try {
   await pick('Olives');
   await pick('Ham');
   await pick('Ham');
-  await panel.evaluate(`const i = [...document.querySelectorAll('.ask-card')].at(-1).querySelector('.aq-other input'); i.value = 'extra cheese'; i.dispatchEvent(new Event('input', { bubbles: true })); return true;`);
+  await panel.evaluate(`const i = document.querySelector('#dockCard .aq-other input'); i.value = 'extra cheese'; i.dispatchEvent(new Event('input', { bubbles: true })); return true;`);
   c = await card();
   check(c.opts.map((o) => o.on).join() === 'true,false,true' && c.next === 'Submit' && !c.nextOff, 'several picks, one taken back, and an Other answer', JSON.stringify(c));
   await shot('ask-multi');
@@ -108,6 +115,7 @@ try {
   await ended();
   check(/The user answered:\n1\. Which size\?\n   → “Large”\n2\. Toppings\?\n   → “Olives”, their own answer: “extra cheese”/.test(result), 'the model gets the answers, worded', result);
   c = await card();
+  check(!c.docked && c.input, 'the composer comes back', JSON.stringify(c));
   check(c.state === 'Answered' && c.sum.length === 2 && /Large/.test(c.sum[0]) && /Olives, extra cheese/.test(c.sum[1]), 'the card shows what was answered', JSON.stringify(c));
   check(c.scrollW <= Math.ceil(c.w) + 1, 'the card fits the panel', JSON.stringify(c));
   await shot('ask-answered');
@@ -124,41 +132,63 @@ try {
   c = await card();
   check(c?.state === 'Answered' && /Olives, extra cheese/.test(c.sum[1] || ''), 'a reopened chat shows the answered card', JSON.stringify(c));
 
-  // ── 2. A reply in the composer answers the card ──
+  // ── 2. Skip, and the card's Stop ──
   await setup();
-  steps = [() => ({ calls: [{ name: 'ask_user', args: ONE }] }), (ctx) => { result = ctx.last; return { content: 'Using the one on Main St.' }; }];
-  result = '';
-  await send('Book a pickup');
-  await waitFor(card, { what: 'the question card' });
-  c = await card();
-  check(c.title === 'Question' && c.tabs.length === 0, 'one question: no tabs', JSON.stringify(c));
-  const hint = await panel.evaluate('return document.querySelector("#input").placeholder;');
-  check(/type your answer/i.test(hint), 'the composer says a reply there answers', hint);
-  await type('The one on Main St');
-  await ended();
-  check(/replied in the chat instead: “The one on Main St”/.test(result), 'a reply typed in the composer answers the card', result);
-  c = await card();
-  check(c.state === 'Replied in the chat' && c.sum.some((s) => /You replied: The one on Main St/.test(s)), 'the card says so', JSON.stringify(c));
-  const queued = await panel.evaluate('return document.querySelector("#queued").hidden;');
-  check(queued === true, 'the reply was not also queued as a steering message');
-
-  // ── 3. Skip, and Stop ──
   steps = [() => ({ calls: [{ name: 'ask_user', args: ONE }] }), (ctx) => { result = ctx.last; return { content: 'Picked Downtown.' }; }];
   result = '';
-  await send('Book another');
-  await waitFor(async () => (await card())?.q === 'Which store?', { what: 'a new question card' });
+  await send('Book a pickup');
+  await waitFor(async () => (await card())?.docked, { what: 'the question card' });
+  c = await card();
+  check(c.title === 'Question' && c.tabs.length === 0, 'one question: no tabs', JSON.stringify(c));
   await press('.aq-skip');
   await ended();
   check(/skipped the question without answering/.test(result), 'Skip tells the model the user skipped', result);
-  check((await card()).state === 'Skipped', 'the card says Skipped');
+  c = await card();
+  check(c.state === 'Skipped' && !c.docked && c.input, 'the chat says Skipped and the composer is back', JSON.stringify(c));
   steps = [() => ({ calls: [{ name: 'ask_user', args: ONE }] }), () => ({ content: 'should not get here' })];
-  await send('And another');
-  await waitFor(async () => (await card())?.q === 'Which store?', { what: 'a new question card' });
-  // The send button is Stop while a run works and the composer is empty.
-  await panel.evaluate(`const i = document.querySelector('#input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#sendBtn').click(); return true;`);
+  await send('Book another');
+  await waitFor(async () => (await card())?.docked, { what: 'a new question card' });
+  await press('.dk-stop');
   await waitFor(async () => !(await running()), { what: 'the run to stop', timeout: 20000, gap: 50 }).catch(() => {});
   c = await card();
-  check(!(await running()) && c.state === 'Stopped', 'Stop ends the run and closes the card', JSON.stringify(c));
+  check(!(await running()) && c.state === 'Stopped' && !c.docked && c.input, 'the card\'s Stop ends the run and gives the composer back', JSON.stringify(c));
+
+  // ── 3. request_help in the bottom bar ──
+  const wait = () => panel.evaluate(`const d = document.querySelector('#dockCard .dk-wait'); const r = [...document.querySelectorAll('.wait-rec')].at(-1);
+    return { docked: !!d, text: d?.querySelector('.dk-body span')?.textContent || null, input: document.querySelector('#input').getClientRects().length > 0, rec: r?.querySelector('.ap-state')?.textContent || null };`);
+  steps = [() => ({ calls: [{ name: 'request_help', args: { reason: 'Sign-in needed', needed_from_user: 'Sign in to the store, then reply' } }] }), (ctx) => { result = ctx.last; return { content: 'Signed in, carrying on.' }; }];
+  result = '';
+  await send('Check my orders');
+  await ended();
+  let w = await wait();
+  check(w.docked && w.text === 'Sign in to the store, then reply' && !w.input && w.rec === 'Waiting', 'request_help puts its reply box in the bottom bar and a record in the chat', JSON.stringify(w));
+  await shot('wait-open');
+  await panel.evaluate(`const t = document.querySelector('#dockCard textarea'); t.value = 'Signed in'; document.querySelector('#dockCard .ap-ok').click(); return true;`);
+  await waitFor(running, { what: 'the reply to start a run', timeout: 30000, gap: 30 });
+  await ended();
+  w = await wait();
+  check(/Signed in/.test(result) && !w.docked && w.input && w.rec === 'Answered', 'Send answers it, and the composer is back', JSON.stringify({ w, result }));
+  steps = [() => ({ calls: [{ name: 'request_help', args: { reason: 'Code needed', needed_from_user: 'Type the code from your email' } }] })];
+  await send('Log in');
+  await ended();
+  await panel.evaluate(`document.querySelector('#dockCard .w-later').click(); return true;`);
+  w = await wait();
+  check(!w.docked && w.input && w.rec === 'Waiting', 'Dismiss gives the composer back and leaves the record', JSON.stringify(w));
+  // ── 4. Approve / Deny in the bottom bar ──
+  await setup({ confirm: 'risky' });
+  steps = [(ctx) => ({ calls: [{ name: 'click', args: { target: 'Delete', near: 'Alice' } }] }), (ctx) => { result = ctx.last; return { content: 'Left it.' }; }];
+  result = '';
+  await send('Delete Alice');
+  const ap = await waitFor(() => panel.evaluate(`const d = document.querySelector('#dockCard .dock-card[role="alertdialog"]'); if (!d) return null;
+    return { title: d.querySelector('.dk-head b').textContent, detail: d.querySelector('.dk-body span').textContent, buttons: [...d.querySelectorAll('.ap-acts button')].map((b) => b.textContent),
+      focus: document.activeElement?.textContent || null, input: document.querySelector('#input').getClientRects().length > 0 };`), { what: 'the approval card', timeout: 30000 });
+  check(ap.title === 'Approve this action?' && /Delete/.test(ap.detail) && ap.buttons.join() === 'Deny,Approve' && ap.focus === 'Deny' && !ap.input,
+    'Approve / Deny stands in for the composer, with Deny focused', JSON.stringify(ap));
+  await shot('approve-open');
+  await press('.ap-acts button');
+  await ended();
+  const rec = await panel.evaluate(`const r = [...document.querySelectorAll('.approve-card.rec')].at(-1); return { state: r?.querySelector('.ap-state')?.textContent, denied: r?.classList.contains('denied'), input: document.querySelector('#input').getClientRects().length > 0 };`);
+  check(/denied/i.test(result) && rec.state === 'Denied' && rec.input, 'Deny is final, the chat keeps it, and the composer is back', JSON.stringify({ rec, result: result.slice(0, 200) }));
   check(!errors.length, 'no errors in the panel', errors.join('\n'));
 } catch (e) {
   failed++;

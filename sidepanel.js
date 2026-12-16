@@ -1176,43 +1176,89 @@ class Turn {
     follow();
   }
 
-  // A card asking the user something, with buttons; resolves with the id of the
-  // one pressed, or null when the run is stopped. The steering composer keeps
-  // focus if the user is typing there, so a keypress can't answer the card.
-  ask({ icon = 'hand', title, detail = '', sub = '', buttons, cls = '' }, signal) {
+  // A card asking the user something, with buttons, in the bottom bar in place
+  // of the composer; resolves with the id of the one pressed, or null when the
+  // run is stopped. The chat keeps a record of what was decided.
+  ask({ icon = 'hand', title, detail = '', sub = '', buttons }, signal) {
     return new Promise((resolve) => {
-      const card = el('div', `approve-card ${cls}`.trim(), `<div class="ap-text"><b>${fa(icon)}</b><span></span><small></small></div><div class="ap-acts"></div>`);
+      const card = dockCard({ icon, title });
       card.setAttribute('role', 'alertdialog');
-      card.querySelector('b').append(title);
-      card.querySelector('span').textContent = detail;
-      card.querySelector('small').textContent = sub;
-      const head = card.querySelector('b'), body = card.querySelector('span');
+      const body = el('div', 'dk-body', '<span></span><small></small>');
+      body.querySelector('span').textContent = detail;
+      body.querySelector('small').textContent = sub;
+      const acts = el('div', 'ap-acts');
+      card.append(body, acts);
+      const head = card.querySelector('.dk-head b');
       head.id = 'ask-' + newId(); body.id = head.id + 'd';
       card.setAttribute('aria-labelledby', head.id);
       card.setAttribute('aria-describedby', body.id);
       const done = (id, label) => {
         signal?.removeEventListener('abort', onAbort);
-        // Focus was on the card's buttons: it goes back to the composer, not to the page body.
-        if (card.contains(document.activeElement)) input.focus();
         if (badgeOn === 'wait') badge('');
-        card.classList.add(id ? 'approved' : 'denied');
-        card.querySelector('.ap-acts').innerHTML = `<span class="ap-state">${esc(label || 'Stopped')}</span>`;
+        dockClose(card);
+        this.root.appendChild(recordCard({ icon, title, detail, sub, state: label || 'Stopped', ok: !!id }));
+        follow();
         resolve(id);
       };
       const onAbort = () => done(null);
       signal?.addEventListener('abort', onAbort, { once: true });
-      const acts = card.querySelector('.ap-acts');
       for (const b of buttons) {
         const btn = el('button', `btn sm ${b.primary ? 'ap-ok' : 'ghost'}`, esc(b.label));
         btn.type = 'button';
         btn.onclick = () => done(b.id, b.done || b.label);
         acts.appendChild(btn);
       }
-      this.root.appendChild(card);
+      dockOpen(card);
       follow(true);
       attention(card, `${title}. ${detail}`);
     });
   }
+}
+
+// ── The bottom bar: a card that needs the user takes the composer's place ──
+// Questions (ask_user), approvals, caps and request_help. The newest shows; the
+// one under it comes back when it closes. The status row above stays.
+const composerBox = $('#composer'), dockSlot = $('#dockCard');
+const docked = [];
+function dockOpen(card) {
+  docked.push(card);
+  paintDock();
+}
+function dockClose(card) {
+  const i = docked.indexOf(card);
+  if (i < 0) return;
+  const hadFocus = card.contains(document.activeElement);
+  docked.splice(i, 1);
+  card.remove();
+  paintDock();
+  // Focus was on the card: it goes back to the composer, not to the page body.
+  if (hadFocus) (docked.at(-1)?.querySelector('button, input, textarea') || input).focus();
+}
+function paintDock() {
+  const top = docked.at(-1);
+  if (top) { if (dockSlot.firstChild !== top) dockSlot.replaceChildren(top); }
+  else dockSlot.replaceChildren();
+  dockSlot.hidden = !top;
+  composerBox.classList.toggle('asking', !!top);
+  if (top) { closeSlash(); closeMention(); }
+}
+// A bottom-bar card: its head (icon, title, and Stop while a run waits on it);
+// the caller adds the body and buttons.
+function dockCard({ icon, title, cls = '', canStop = false }) {
+  const card = el('div', `dock-card ${cls}`.trim(), `<div class="dk-head">${fa(icon)}<b></b>${canStop ? '<button type="button" class="dk-stop" title="Stop the agent (Esc)" aria-label="Stop the agent"><span class="sq"></span></button>' : ''}</div>`);
+  card.querySelector('.dk-head b').textContent = title;
+  card.querySelector('.dk-stop')?.addEventListener('click', () => stop());
+  return card;
+}
+// What a bottom-bar card leaves in the chat: what was asked and how it ended.
+function recordCard({ icon, title, detail = '', sub = '', state = '', ok = true, cls = '', silent = false }) {
+  const rec = el('div', `approve-card rec ${ok ? 'approved' : 'denied'} ${cls}`.trim(), `<div class="ap-text"><b>${fa(icon)}</b><span></span><small></small></div><div class="ap-acts"><span class="ap-state"></span></div>`);
+  rec.querySelector('b').append(title);
+  rec.querySelector('span').textContent = detail;
+  rec.querySelector('small').textContent = sub;
+  rec.querySelector('.ap-state').textContent = state;
+  if (silent) rec.style.animation = 'none';
+  return rec;
 }
 
 // The text "Copy diagnostics" puts on the clipboard (runlife.js diagnostics).
@@ -1226,14 +1272,14 @@ function diagnosticsText(error, status) {
   });
 }
 
-// A card that needs the user: announced, badged, and focused only when focus
-// isn't in the composer (the user may be typing a steer message).
+// A card that needs the user: announced, badged, and focused. It stands in for
+// the composer, so focus that was there (a steer message being typed) goes to it.
 function attention(card, text, { focus = true } = {}) {
   badge('wait');
   notifyRun('wait', text);
   announce(text);
   // The first button is always the safe one (Deny, Stop).
-  if (focus && document.activeElement !== input) card.querySelector('.ap-acts button')?.focus();
+  if (focus || (composerBox.contains(document.activeElement) && !card.contains(document.activeElement))) card.querySelector('.ap-acts button')?.focus();
 }
 
 // ── Toolbar badge: "!" waiting on you, "✓" done, "×" failed (runlife.js BADGE) ──
@@ -1369,6 +1415,7 @@ function loadMoreReplay() {
   scroller.scrollTop = prevTop + (scroller.scrollHeight - prevH);
 }
 function replay() {
+  waitDock?.close();
   thread.innerHTML = '';
   replayCursor = 0;
   replayState = null;
@@ -1417,22 +1464,40 @@ function replayReply(m, turn, results, { open, host = thread }) {
   return turn;
 }
 
-// request_help: what the agent needs, with a reply box and "Done, continue".
-// The run has ended; the answer is sent as the user's next message. open: still
-// waiting (the live card, or a reopened chat's last reply).
+// request_help: what the agent needs. The chat keeps a record; while it is
+// still waiting, the bottom bar has a reply box, "Done, continue" and Dismiss
+// (back to the composer, where any message answers it too). The run has ended;
+// the answer is sent as the user's next message. open: still waiting (the live
+// card, or a reopened chat's last reply).
+let waitDock = null;
 function waitCard(turn, w, { open = true, quiet = false } = {}) {
-  const card = el('div', 'approve-card wait-card', `<div class="ap-text"><b>${fa('hand')}Waiting for you</b><span></span><small></small></div>`);
   const needed = String(w?.needed_from_user || w?.reason || 'Reply to continue.');
-  card.querySelector('span').textContent = needed;
-  card.querySelector('small').textContent = w?.reason && w.reason !== needed ? w.reason : '';
-  if (!open) { card.classList.add('approved'); card.style.animation = 'none'; turn.root.appendChild(card); return; }
+  const sub = w?.reason && w.reason !== needed ? w.reason : '';
+  const rec = recordCard({ icon: 'hand', title: 'Waiting for you', detail: needed, sub, state: open ? 'Waiting' : 'Answered', cls: 'wait-rec', silent: quiet });
+  turn.root.appendChild(rec);
+  if (!open) return;
+  waitDock?.close();
+  const card = dockCard({ icon: 'hand', title: 'Waiting for you', cls: 'dk-wait' });
+  card.setAttribute('role', 'group');
+  card.setAttribute('aria-label', 'Waiting for you');
+  const body = el('div', 'dk-body', '<span></span><small></small>');
+  body.querySelector('span').textContent = needed;
+  body.querySelector('small').textContent = sub;
   const form = el('form', 'wait-reply', `<textarea rows="1" placeholder="Reply to the agent" aria-label="Reply to the agent"></textarea>
-    <div class="ap-acts"><button type="button" class="btn ghost sm w-done">Done, continue</button><button type="submit" class="btn sm ap-ok">Send</button></div>`);
+    <div class="ap-acts"><button type="button" class="btn ghost sm w-later">Dismiss</button><span class="aq-gap"></span><button type="button" class="btn ghost sm w-done">Done, continue</button><button type="submit" class="btn sm ap-ok">Send</button></div>`);
+  card.append(body, form);
   const box = form.querySelector('textarea');
+  const api = {
+    close(state) {
+      if (waitDock === api) waitDock = null;
+      if (state) rec.querySelector('.ap-state').textContent = state;
+      dockClose(card);
+    },
+  };
+  waitDock = api;
   const answer = (text) => {
     if (running || starting || !text.trim()) return;
-    form.remove();
-    card.classList.add('approved');
+    api.close('Answered');
     badge('');
     send(text);
   };
@@ -1440,32 +1505,31 @@ function waitCard(turn, w, { open = true, quiet = false } = {}) {
   box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); answer(box.value); } };
   box.oninput = () => { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 120) + 'px'; };
   form.querySelector('.w-done').onclick = () => answer('Done. Continue.');
-  card.appendChild(form);
-  card.setAttribute('role', 'group');
-  card.setAttribute('aria-label', 'Waiting for you');
-  turn.root.appendChild(card);
+  form.querySelector('.w-later').onclick = () => { api.close(); input.focus(); };
+  const hadFocus = composerBox.contains(document.activeElement);
+  dockOpen(card);
   follow(true);
+  if (hadFocus) box.focus();
   if (!quiet) attention(card, `Waiting for you: ${needed}`, { focus: false });
 }
 
-// ask_user: the agent's questions, one at a time when there are several (tabs
-// to move between them), each with its choices and an Other box for the
-// user's own words. Resolves with one { picked, other } per question, null when
-// skipped or stopped, or { reply } when the user answers in the composer.
-let askOpen = null;
+// ask_user: the agent's questions in the bottom bar, one at a time when there
+// are several (tabs to move between them), each with its choices and an Other
+// box for the user's own words. Resolves with one { picked, other } per
+// question, or null when skipped or stopped. The chat keeps what was answered.
 function askCard(turn, questions, signal) {
   return new Promise((resolve) => {
     const n = questions.length;
     const state = questions.map(() => ({ picked: [], other: '', useOther: false }));
     let at = 0, moving = 0;
-    const card = el('div', 'approve-card ask-card', `<div class="ap-text"><b>${fa('circle-question')}<span class="aq-title"></span></b></div>
-      <div class="aq-tabs" role="tablist" aria-label="Questions"></div>
+    const card = dockCard({ icon: 'circle-question', title: '', cls: 'dk-q', canStop: true });
+    card.insertAdjacentHTML('beforeend', `<div class="aq-tabs" role="tablist" aria-label="Questions"></div>
       <div class="aq-body"><div class="aq-q"></div><small class="aq-hint"></small><div class="aq-opts"></div></div>
       <div class="ap-acts"><button type="button" class="btn ghost sm aq-skip">Skip</button><span class="aq-gap"></span><button type="button" class="btn ghost sm aq-back">Back</button><button type="button" class="btn sm ap-ok aq-next">Next</button></div>`);
     card.setAttribute('role', 'group');
     card.setAttribute('aria-label', n > 1 ? `${n} questions from the agent` : 'Question from the agent');
-    const $c = (s) => card.querySelector(s);
-    const tabs = $c('.aq-tabs'), opts = $c('.aq-opts'), nextB = $c('.aq-next'), backB = $c('.aq-back');
+    const $c = (sel) => card.querySelector(sel);
+    const title = $c('.dk-head b'), tabs = $c('.aq-tabs'), opts = $c('.aq-opts'), nextB = $c('.aq-next'), backB = $c('.aq-back');
     tabs.hidden = n < 2;
     const done = (i) => state[i].picked.length > 0 || (state[i].useOther && !!state[i].other.trim());
     const allDone = () => state.every((_, i) => done(i));
@@ -1473,8 +1537,7 @@ function askCard(turn, questions, signal) {
     const refresh = () => {
       const q = questions[at], st = state[at];
       opts.querySelectorAll('.aq-opt:not(.aq-other)').forEach((b, i) => b.setAttribute('aria-checked', String(st.picked.includes(q.options[i].label))));
-      const other = opts.querySelector('.aq-other');
-      other?.setAttribute('aria-checked', String(st.useOther && !!st.other.trim()));
+      opts.querySelector('.aq-other')?.setAttribute('aria-checked', String(st.useOther && !!st.other.trim()));
       tabs.querySelectorAll('button').forEach((t, i) => { t.setAttribute('aria-selected', String(i === at)); t.classList.toggle('done', done(i)); });
       backB.hidden = at === 0;
       const last = at === n - 1;
@@ -1483,7 +1546,7 @@ function askCard(turn, questions, signal) {
     };
     const paint = () => {
       const q = questions[at], st = state[at];
-      $c('.aq-title').textContent = n > 1 ? `Question ${at + 1} of ${n}` : 'Question';
+      title.textContent = n > 1 ? `Question ${at + 1} of ${n}` : 'Question';
       $c('.aq-q').textContent = q.question;
       $c('.aq-hint').textContent = !q.options.length ? 'Type your answer.' : q.multi ? 'Pick any that apply, or add your own.' : 'Pick one, or type your own.';
       opts.innerHTML = '';
@@ -1527,7 +1590,7 @@ function askCard(turn, questions, signal) {
         const from = at;
         clearTimeout(moving);
         moving = setTimeout(() => {
-          if (at !== from || askOpen !== api) return;
+          if (at !== from || !card.isConnected) return;
           const open = state.findIndex((_, j) => j > from && !done(j));
           go(open < 0 ? from + 1 : open);
         }, 220);
@@ -1545,10 +1608,9 @@ function askCard(turn, questions, signal) {
     const finish = (answers, label) => {
       clearTimeout(moving);
       signal?.removeEventListener('abort', onAbort);
-      if (askOpen === api) { askOpen = null; updateSend(); }
-      if (card.contains(document.activeElement)) input.focus();
       if (badgeOn === 'wait') badge('');
-      askSettled(card, questions, answers, label);
+      dockClose(card);
+      turn.root.appendChild(askRecord(questions, answers, label));
       follow();
       resolve(answers);
     };
@@ -1567,42 +1629,34 @@ function askCard(turn, questions, signal) {
       const i = +e.key - 1;
       if (i < questions[at].options.length) { e.preventDefault(); pick(i); }
     });
-    const api = { reply: (text) => finish({ reply: text }, 'Replied in the chat') };
-    askOpen = api;
-    updateSend();
     paint();
-    turn.root.appendChild(card);
+    dockOpen(card);
     follow(true);
     attention(card, `${n > 1 ? `${n} questions` : 'A question'} from the agent: ${questions[0].question}`, { focus: false });
-    if (document.activeElement !== input) opts.querySelector('.aq-opt')?.focus();
+    opts.querySelector('.aq-opt')?.focus();
   });
 }
-// The card once answered (or skipped): each question with what the user chose.
-function askSettled(card, questions, answers, label) {
-  card.classList.add(Array.isArray(answers) || answers?.reply != null ? 'approved' : 'denied');
-  card.querySelector('.aq-title').textContent = questions.length > 1 ? `${questions.length} questions` : 'Question';
-  card.querySelector('.aq-tabs')?.remove();
+// What the chat keeps of the questions: each with what the user chose.
+function askRecord(questions, answers, label, { silent = false } = {}) {
+  const n = questions.length;
+  const rec = recordCard({ icon: 'circle-question', title: n > 1 ? `${n} questions` : 'Question', state: label, ok: Array.isArray(answers), cls: 'ask-rec', silent });
   const sum = el('ul', 'aq-sum');
   questions.forEach((q, i) => {
     const li = el('li', '', '<span class="aq-sq"></span><span class="aq-sa"></span>');
     li.querySelector('.aq-sq').textContent = q.question;
     const a = Array.isArray(answers) ? answers[i] : null;
     const said = a ? [...a.picked, ...(a.other ? [a.other] : [])].join(', ') : '';
-    li.querySelector('.aq-sa').textContent = said || (answers?.reply != null ? '' : '—');
-    if (!said && answers?.reply == null) li.querySelector('.aq-sa').classList.add('none');
+    li.querySelector('.aq-sa').textContent = said || '—';
+    if (!said) li.querySelector('.aq-sa').classList.add('none');
     sum.appendChild(li);
   });
-  if (answers?.reply != null) sum.appendChild(el('li', 'aq-reply')).textContent = `You replied: ${answers.reply}`;
-  card.querySelector('.aq-body').replaceWith(sum);
-  card.querySelector('.ap-acts').innerHTML = `<span class="ap-state">${esc(label)}</span>`;
+  rec.querySelector('.ap-text').replaceChildren(rec.querySelector('.ap-text b'), sum);
+  return rec;
 }
 // A reopened chat: the questions as they were answered.
 function askReplay(turn, { questions = [], answers = null } = {}) {
   if (!Array.isArray(questions) || !questions.length) return;
-  const card = el('div', 'approve-card ask-card', `<div class="ap-text"><b>${fa('circle-question')}<span class="aq-title"></span></b></div><div class="aq-body"></div><div class="ap-acts"></div>`);
-  card.style.animation = 'none';
-  askSettled(card, questions, answers, Array.isArray(answers) ? 'Answered' : answers?.reply != null ? 'Replied in the chat' : 'Skipped');
-  turn.root.appendChild(card);
+  turn.root.appendChild(askRecord(questions, answers, Array.isArray(answers) ? 'Answered' : 'Skipped', { silent: true }));
 }
 
 // Take over: the run is paused while the user works on the page. The same
@@ -1872,7 +1926,8 @@ async function prepareSend(text, images = [], tabs = [], picked = null) {
   agent.shown = null;
   remember(text);
   // A message answers whatever was waiting: the request_help card, or Resume.
-  for (const f of thread.querySelectorAll('.wait-reply')) { f.closest('.wait-card')?.classList.add('approved'); f.remove(); }
+  waitDock?.close();
+  for (const st of thread.querySelectorAll('.wait-rec .ap-state')) if (st.textContent === 'Waiting') st.textContent = 'Answered';
   thread.querySelector('.resume-card')?.closest('.turn')?.remove();
   resumable = false;
   const bubble = userBubble(text, { images });
@@ -1968,7 +2023,7 @@ async function run({ resume = false } = {}) {
     const h0 = performance.now();
     const answers = await askCard(turn, questions, signal);
     heldMs += performance.now() - h0;
-    log('ask', { questions: questions.length, answered: Array.isArray(answers), replied: answers?.reply != null, ms: Math.round(performance.now() - h0) });
+    log('ask', { questions: questions.length, answered: Array.isArray(answers), ms: Math.round(performance.now() - h0) });
     activity.set('act', answers ? 'Answered' : 'Skipped');
     return answers;
   };
@@ -3391,7 +3446,7 @@ function updateSend() {
   sendBtn.disabled = !running && !has;
   sendBtn.classList.toggle('steer', steer);
   sendBtn.title = steer ? 'Add to the run (⏎)' : running ? 'Stop (Esc)' : sendBtn.getAttribute('aria-label') === 'Apply edit' ? 'Apply edit (⏎)' : 'Send (⏎)';
-  input.placeholder = hold ? 'Paused: type to tell the agent, then Continue' : running && askOpen ? 'Or type your answer here' : running ? 'Steer: type to redirect the agent' : elsewhere ? 'This chat is running in another window' : 'Tell it what to do';
+  input.placeholder = hold ? 'Paused: type to tell the agent, then Continue' : running ? 'Steer: type to redirect the agent' : elsewhere ? 'This chat is running in another window' : 'Tell it what to do';
 }
 // ── Approve / Deny for an irreversible action (Settings › Agent) ──
 // Focus stays in the composer if the user is typing there (a Space or Enter meant
@@ -4078,12 +4133,6 @@ function submit() {
   if (slashCommand(v)) { input.value = ''; autosize(); updateSend(); draftChanged(); return; }
   // A saved prompt's {slots} left as they were: point at the first, once (D3).
   if (slotsWarn(v)) return;
-  // A plain reply while the agent's questions are open answers them.
-  if (running && askOpen && !pendingImages.length && !pendingTabs.length && !pickedElement) {
-    askOpen.reply(v.trim());
-    input.value = ''; autosize(); updateSend(); draftChanged();
-    return;
-  }
   if (running || starting) {
     // A message sent while the run works takes its attachments with it.
     queueSteer(v, { images: pendingImages, tabs: pendingTabs, picked: pickedElement, parts: captureInputParts() });
@@ -4176,7 +4225,7 @@ document.addEventListener('keydown', (e) => {
     else if (document.querySelector('.sheet.show')) closeSheets();
     // A draft in the composer goes first: Esc while typing a steer message
     // clears it, and stops the run only once the composer is empty.
-    else if (running && input.value.trim()) { input.value = ''; autosize(); updateSend(); closeSlash(); recall.i = -1; draftChanged(); }
+    else if (running && input.value.trim() && !docked.length) { input.value = ''; autosize(); updateSend(); closeSlash(); recall.i = -1; draftChanged(); }
     // Esc while editing a message gives up the edit.
     else if (editing) $('#editCancel').click();
     else if (running) stop();
@@ -4221,6 +4270,7 @@ async function newChat({ ask = true } = {}) {
   loadChat(null);
   checkElsewhere();
   if (!isPrivateWindow) chrome.storage.local.set({ currentChat: null });
+  waitDock?.close();
   thread.innerHTML = '';
   paintTotals();
   const em = $('#empty');

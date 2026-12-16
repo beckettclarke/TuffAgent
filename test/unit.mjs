@@ -3280,11 +3280,10 @@ await test('ask_user: questions are checked, the run waits on the panel, and ans
   assert.throws(() => cleanQuestions({ questions: [{ question: 'q', options: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }] }), /at most 6/);
   assert.throws(() => cleanQuestions({ questions: [{ options: ['a', 'b'] }] }), /no question text/);
   assert.ok(answered({ picked: ['a'], other: '' }) && answered({ picked: [], other: 'x' }) && !answered({ picked: [], other: '  ' }));
-  // The worded result: picks, their own words, a skip, a reply in the chat.
+  // The worded result: picks, their own words, a skip.
   const said = answerText(qs, [{ picked: ['Large'], other: '' }, { picked: ['Olives', 'Ham'], other: 'extra cheese' }, { picked: [], other: 'Ring twice' }]);
   assert.match(said, /^The user answered:\n1\. Which size\?\n   → “Large”\n2\. Toppings\?\n   → “Olives”, “Ham”, their own answer: “extra cheese”\n3\. Anything else\?\n   → their own answer: “Ring twice”/);
   assert.match(answerText(qs, null), /skipped the questions[^\n]*Don't ask again/);
-  assert.match(answerText(qs.slice(0, 1), { reply: 'the big one' }), /replied in the chat instead: “the big one”/);
   // Bookkeeping, not a page action: allowed on Read-only sites, not counted by the loop guard, the user's own text.
   assert.equal(mutates('ask_user', {}), false);
   assert.equal(isObservationCall('ask_user', {}), true);

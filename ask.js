@@ -57,12 +57,8 @@ export function answerLine(ans) {
   return parts.join(', ') || '(no answer)';
 }
 
-// The tool result: each question with its answer, that the user skipped, or
-// what they typed in the chat instead ({ reply }).
+// The tool result: each question with its answer, or that the user skipped.
 export function answerText(questions, answers) {
-  if (answers?.reply != null) {
-    return `The user didn't pick from the card; they replied in the chat instead: “${String(answers.reply).slice(0, ASK.OTHER)}”\nTake that as their answer to your question${questions.length > 1 ? 's' : ''} and go on.`;
-  }
   if (!Array.isArray(answers)) {
     return 'The user skipped the question' + (questions.length > 1 ? 's' : '') + ' without answering. Don\'t ask again: go on with the most sensible choice and say which you made, or stop and say what you need.';
   }
