@@ -713,7 +713,10 @@ async function pillGuard(tabId, method, p) {
   if (l && l.until - now > 400 && (l.thru || !pts.some(on))) return;
   const r = await within(chrome.scripting.executeScript({ target: { tabId }, func: (pts, ms) => window.__tuff?.pillLock?.(pts, ms) ?? null, args: [pts, PILL_LOCK_MS] }), 1500)
     .then((x) => x?.[0]?.result, () => null);
-  pillLocks.set(tabId, { until: now + PILL_LOCK_MS, rect: r?.rect || null, thru: !!r?.thru });
+  // No band (the pill not drawn yet, or the page too busy to answer) is no lock:
+  // ask again soon, or a release on the band after it would land on a button.
+  // 200ms, not every event, so a drag's moves on a tab without a pill stay quick.
+  pillLocks.set(tabId, r?.rect ? { until: now + PILL_LOCK_MS, rect: r.rect, thru: !!r.thru } : { until: now + 600, rect: null, thru: false });
 }
 // The agent's own trusted presses and keys of the last moments, per tab, so a
 // press on a pill button that was really the agent's (the lock above missed:

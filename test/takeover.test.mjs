@@ -11,7 +11,7 @@ const { exec, agent, bindRun, pauseTools, resumeTools, clearPause, pillPress, ow
 const { runClaims } = await import('../shared.js');
 
 // A tab whose page answers every call at once, except `slow` (held until released).
-function page({ slow = null, trusted = false } = {}) {
+function page({ slow = null, trusted = false, locks = [] } = {}) {
   const calls = [], sent = [];
   let release = null;
   globalThis.chrome = {
@@ -23,7 +23,7 @@ function page({ slow = null, trusted = false } = {}) {
       executeScript: async ({ target, func, args }) => {
         const m = typeof args?.[0] === 'string' ? args[0] : /forgetRefs/.test(String(func)) ? 'forgetRefs' : /pillLock/.test(String(func)) ? 'pillLock' : 'func';
         calls.push({ m, tabId: target.tabId, allFrames: !!target.allFrames, ctl: args?.[6] });
-        if (m === 'pillLock') return [{ result: { rect: { l: 600, t: 860, r: 760, b: 900 }, thru: true } }];
+        if (m === 'pillLock') return [{ result: locks.length ? locks.shift() : { rect: { l: 600, t: 860, r: 760, b: 900 }, thru: true } }];
         // A page button that sits right under the pill.
         if (m === 'point') return [{ result: { v: { x: 700, y: 880, desc: 'button "Pay"' } } }];
         if (slow && m === slow) await new Promise((r) => { release = r; });
@@ -131,6 +131,17 @@ test('take over: the agent’s own trusted press or key on the pill is told apar
   assert.equal(ownPress(1, { via: 'mouse', x: 700, y: 880 }, performance.now() + 5000), false, 'only for a moment');
   await exec('key', { keys: 'Enter' }).catch(() => {});
   assert.equal(pillPress({ tuffPill: { op: 'pause', key: 'run-key', via: 'key' } }, sender), null, 'a key the agent just sent');
+});
+
+test('take over: a lock the page could not give (pill not up yet, or no answer) is asked for again', async (t) => {
+  t.after(() => { clearPause(); return detachAll(); });
+  // The first click's lock finds no pill (it was still being drawn); the pill is
+  // up by the second click, right under its point.
+  const p = page({ trusted: true, locks: [{ rect: null, thru: false }] });
+  await exec('click', { ref: 'e3' }).catch(() => {});
+  await tick(250);
+  await exec('click', { ref: 'e3' }).catch(() => {});
+  assert.equal(p.calls.filter((c) => c.m === 'pillLock').length, 2, 'the second click asked the page to let it through');
 });
 
 test('take over: another window sees the run paused, and going again', async () => {
