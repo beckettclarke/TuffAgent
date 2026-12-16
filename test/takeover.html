@@ -34,6 +34,9 @@
     dragging = false;
   });
   document.addEventListener('keydown', () => { hits.keys++; });
+  // Where presses and releases landed, for a failed drag's report (capture: before the pill hears them).
+  hits.seen = [];
+  for (const t of ['mousedown', 'mouseup']) addEventListener(t, (e) => { hits.seen = [...hits.seen, `${t} ${e.target.id || e.target.tagName} ${e.clientX},${e.clientY}`].slice(-6); }, true);
   // What a hostile page can try on the pill.
   window.fake = () => {
     const h = document.getElementById('__tuff_host');

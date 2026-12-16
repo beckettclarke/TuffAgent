@@ -132,6 +132,28 @@ try {
     return { ...p[which], label };
   };
 
+  // ── 0. A lock asked for off the band keeps a lock already on ──
+  // A drag asks first where it picks up (off the band) and is let through only by
+  // the lock its last click left; that lock must last as long as the panel is told.
+  {
+    const r = await pg.iso(`(async () => {
+      const T = window.__tuff, thru = () => T.pillRoot().querySelector('.pill').classList.contains('thru');
+      T.overlay(true, 'Clicking', { key: 'probe' });
+      await new Promise((r) => setTimeout(r, 400));
+      const b = T.pillRoot().querySelector('.go').getBoundingClientRect();
+      T.pillLock([{ x: b.left + 4, y: b.top + 4 }], 600);
+      await new Promise((r) => setTimeout(r, 300));
+      const off = T.pillLock([{ x: 40, y: 40 }], 600);
+      await new Promise((r) => setTimeout(r, 450));
+      const out = { told: off.thru, still: thru() };
+      T.pillLock([], 0);
+      T.overlay(false);
+      return out;
+    })()`);
+    await sleep(500);
+    check(!r.told || r.still, 'a lock asked for off the band lasts as long as the page said it would', JSON.stringify(r));
+  }
+
   // ── 1. The agent's own input under the pill ──
   for (const trusted of [true, false]) {
     await pg.c.send('Page.reload');
@@ -156,7 +178,7 @@ try {
     const mode = trusted ? 'trusted' : 'synthetic';
     check(hits.under === 2, `${mode}: a ref click and a coordinate click on the Stop button's spot both reach the page button under the pill`, JSON.stringify({ hits, stopAt }));
     check(trusted ? hits.trusted === 2 : true, `${mode}: those clicks were trusted ones`, JSON.stringify(hits));
-    check(hits.dropped === 1, `${mode}: a drag onto the Take over button's spot drops on the page`, JSON.stringify({ hits, goAt }));
+    check(hits.dropped === 1, `${mode}: a drag onto the Take over button's spot drops on the page`, JSON.stringify({ hits, goAt, drag: log.findLast((e) => e.type === 'tool' && e.name === 'drag')?.result?.slice?.(0, 600) }));
     check(!end?.stopped && !log.some((e) => e.type === 'pill' || e.type === 'takeover'), `${mode}: neither Stop nor Take over was pressed by the agent`, JSON.stringify(end));
     check(seen.length - before === 4, `${mode}: the run went through all four replies`, String(seen.length - before));
     const reads = log.filter((e) => e.type === 'tool').map((e) => String(e.result || '')).join('\n');

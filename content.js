@@ -5430,7 +5430,9 @@
         // eases there), so the buttons may still be moving under a point.
         const b = pill.getBoundingClientRect(), pad = 16;
         const rect = { l: 0, t: b.top - pad, r: innerWidth, b: b.bottom + pad };
-        const on = (Array.isArray(pts) ? pts : []).some((p) => p && p.x >= rect.l && p.x <= rect.r && p.y >= rect.t && p.y <= rect.b);
+        // A lock already on is renewed by any point: the panel takes the answer as
+        // lasting `ms` from now, and a drag that picked up off the band drops on it.
+        const on = pill.classList.contains('thru') || (Array.isArray(pts) ? pts : []).some((p) => p && p.x >= rect.l && p.x <= rect.r && p.y >= rect.t && p.y <= rect.b);
         if (on || !ms) {
           clearTimeout(thruT);
           pill.classList.toggle('thru', on && ms > 0);
