@@ -8,7 +8,7 @@ What has shipped is in [DONE.md](DONE.md), and the per-version detail is in
 Items keep the section numbers of the old plans (2.8, A4, D13), so notes and
 changelog entries that cite them still line up. The full text of each item is in
 git history. Checked against the code on 1.35.0e (2026-12-13); A4, 2.9, B4 and
-Phase 5 updated on 1.36.1e (2026-12-15). Items closed in
+Phase 5 updated after 1.36.1e (2026-12-16). Items closed in
 1.35.0e are listed in [DONE.md](DONE.md). Everything left needs a live model
 benchmark (the user's key and credits), a decision from the user, or a large
 piece of work that hasn't been started.
@@ -38,9 +38,11 @@ piece of work that hasn't been started.
   shipped in 1.34.11.) Also A/B the normal capture width (1440 now) against
   1280 on Count the shapes and Drop a pin.
 - [ ] **2.9 Tool schemas.** Trim the descriptions that repeat the system prompt.
-  On 1.36.1e the standing schema is 33,087 characters (JSON) for 34 tools
-  (`toolsFor(true, [])`: vision on, no site packs, no MCP servers); at 1.16.0 it
-  was 20,623 for 28. See also B4 below.
+  The repeated `ref`, `target`, `near` and `tab_id` descriptions went after
+  1.36.1e: the standing schema is now 30,662 characters (JSON) for 34 tools
+  (`toolsFor(true, [])`: vision on, no site packs, no MCP servers), held under
+  31,000 by `test/tool-size.test.mjs`; at 1.16.0 it was 20,623 for 28. Not
+  benchmarked yet. What is left is B4 below.
 - [ ] **3.1 Capture scale.** Capture full frames at 1:1 CSS scale, so every
   coordinate is in one unit. This reverses an earlier Retina choice, so it needs
   an A/B first.
@@ -50,22 +52,16 @@ piece of work that hasn't been started.
   Gate on 115/115 across 3–5 runs.
 - [ ] **3.6 Duplicate labels.** A/B requiring `near` or `nth` when a risky
   control's label matches more than one element.
-- [ ] **Phase 5, trusted input on a hidden tab.** The 1.35.0e pass of
-  `scripts/check-background-cdp.mjs` checked nothing: it launched with
-  background throttling switched off and drove the panel through Playwright,
-  whose focus emulation makes every page say it is visible, so the "background"
-  tab was never hidden. The check now launches as a user's browser does, talks
-  to the panel over raw DevTools in its own window, and fails unless the tab is
-  hidden. On 1.36.1e (2026-12-15, machine heavily loaded) it fails: type,
-  click, key, scroll and screenshot on the hidden locked tab each end after
-  about 25 s with "The page did not respond in 15s" (with throttling switched
-  off, type passes and the rest fail the same way). `scripts/check-hidden-tab.mjs`
-  times read_page, get_text, click and wait hidden against active. Its medians
-  on 1.36.1e, Trusted input off: read_page 68 ms active, 899 hidden; click 93
-  and 976; one hidden click and, after 75 s hidden with the once-a-minute
-  timer limit, a read_page failed at 15–30 s. Trusted input on: hidden medians
-  13–54 s, some calls never answered. Fix the hidden-tab path, then make both
-  pass.
+- [ ] **Phase 5, hidden tabs on an overloaded machine.** Page-side waits on a
+  hidden tab are now woken by the panel (`tuffWake`). Measured 2026-12-16 with
+  real throttling, medians, active then hidden: Trusted input off, read_page 71
+  and 113 ms, click 97 and 307 (899 and 976 hidden on 1.36.1e); Trusted input
+  on, read_page 80 and 164, click 198 and 998. With the once-a-minute timer
+  limit on, read_page 531 and click 436 (one call each).
+  `scripts/check-background-cdp.mjs` and `scripts/check-hidden-tab.mjs` both
+  pass. On 1.36.1e, with the Mac at a load of 60 to 450, the same checks
+  stalled for 15 to 90 s. They have not stalled since, but the cause was not
+  isolated: if one shows up in a real run, look at the machine's load first.
 
 ## Speed and cost (`IMPROVEMENT-PLAN-2.md`)
 
@@ -74,8 +70,8 @@ piece of work that hasn't been started.
   new tier must not cut the base that snapshot deltas point at, so do this with a
   benchmark export in hand.
 - [ ] **B4 Tool descriptions.** Remove the descriptions that repeat the system
-  prompt (`batch`, `click`, `scroll`, `drag`): about 2–3k characters of the
-  33,087-character standing schema (34 tools, 1.36.1e) on every request.
+  prompt (`batch`, `click`, `scroll`, `drag`): part of the
+  30,662-character standing schema (34 tools) on every request.
   Wording is behaviour, so this needs a minor bump and a benchmark run.
 - [ ] **B5 Expert effort.** Default the expert's effort to `medium` instead of
   the model's default (`consultEffort` in [consult.js](consult.js)). Measure
