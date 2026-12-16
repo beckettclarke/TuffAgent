@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.37.0b (2026-12-16)
+
+### Changed
+- Cards that need the user now take the composer's place in the bottom bar instead of sitting in the chat: `ask_user` questions (with their own Stop), Approve / Deny, the spending and time cap's Continue / Stop, and `request_help`'s reply box (with a new Dismiss that brings the composer back). The status row with Take over stays above. The chat keeps a grey record of each with how it ended.
+- The question card and those records are greys, black and white; no yellow.
+- A reply typed in the composer no longer answers an open question (the composer is hidden while one is open), so `ask_user` results no longer have a "replied in the chat" form. No change to prompts or tools.
+
 ## 1.37.0a (2026-12-16)
 
 ### Agent behaviour
