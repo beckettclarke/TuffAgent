@@ -435,7 +435,8 @@ async function replayInSidebar(browser, ext, name, baseUrl) {
     await sleep(400);
     const chat = await bidi.evaluate(ext.panel, `${SB}
       const all = await chrome.storage.local.get(null);
-      const chats = Object.entries(all).filter(([k]) => k.startsWith('chat:')).map(([, v]) => v).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+      const full = (h) => (h?.store === 2 ? { ...h, messages: (h.segs?.m || []).flatMap(([key]) => all[key] || []), log: (h.segs?.l || []).flatMap(([key]) => all[key] || []) } : h);
+      const chats = Object.entries(all).filter(([k]) => k.startsWith('chat:')).map(([, v]) => full(v)).sort((a, b) => (b.updated || 0) - (a.updated || 0));
       return { log: chats[0]?.log || [], width: sb.innerWidth, tab: (await sb.chrome.tabs.query({ active: true, windowId: (await sb.chrome.windows.getCurrent()).id })).map((t) => t.url) };`);
     const verdict = scenario.verify ? await bidi.evaluate(page, `return (${scenario.verify})();`) : null;
     const s = summarize({ wall, log: chat.log, requests: mock.state.requests, scriptError: mock.state.error, verdict, manifest: JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8')).version });

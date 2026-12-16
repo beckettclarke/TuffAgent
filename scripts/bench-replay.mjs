@@ -398,7 +398,8 @@ async function runOnce({ bin, ext, scenario: given, headed, think, pace, shot, t
     await new Promise((r) => setTimeout(r, 300));
     const chat = await panel.evaluate(`
       const all = await chrome.storage.local.get(null);
-      const chats = Object.entries(all).filter(([k]) => k.startsWith('chat:')).map(([, v]) => v).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+      const full = (h) => (h?.store === 2 ? { ...h, messages: (h.segs?.m || []).flatMap(([key]) => all[key] || []), log: (h.segs?.l || []).flatMap(([key]) => all[key] || []) } : h);
+      const chats = Object.entries(all).filter(([k]) => k.startsWith('chat:')).map(([, v]) => full(v)).sort((a, b) => (b.updated || 0) - (a.updated || 0));
       const m = chats[0]?.messages || [];
       return chats[0] ? { log: chats[0].log, last: m.length ? { role: m.at(-1).role, hidden: !!m.at(-1)._hidden, text: String(m.at(-1).content || '').slice(0, 200) } : null } : null;`);
     const verdict = scenario.verify ? await page.evaluate(`return (${scenario.verify})();`) : null;

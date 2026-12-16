@@ -78,8 +78,9 @@ const PROBE = `(() => {
   try {
     const area = chrome.storage.local, realSet = area.set.bind(area);
     area.set = (obj) => {
-      const rec = { t: performance.now(), keys: Object.keys(obj).map((k) => k.replace(/^chat:.*/, 'chat:*')), bytes: 0 };
-      for (const k of Object.keys(obj)) rec[k.startsWith('chat:') ? 'chat' : k] = JSON.stringify(obj[k])?.length || 0;
+      // A chat's head ("chat:<id>") and its pieces ("chatseg:…", chatstore.js) count as "chat".
+      const rec = { t: performance.now(), keys: [...new Set(Object.keys(obj).map((k) => k.replace(/^chat:.*/, 'chat:*').replace(/^chatseg:.*/, 'chatseg:*')))], bytes: 0 };
+      for (const k of Object.keys(obj)) { const n = /^chat(seg)?:/.test(k) ? 'chat' : k; rec[n] = (rec[n] || 0) + (JSON.stringify(obj[k])?.length || 0); }
       rec.bytes = Object.entries(rec).filter(([k, v]) => typeof v === 'number' && !['t', 'bytes'].includes(k)).reduce((n, [, v]) => n + v, 0);
       const t0 = performance.now();
       const p = realSet(obj);
@@ -323,13 +324,15 @@ async function runOnce(b, scenario, { pace, chunk, profile, restores, trace, idl
     // The run's last act is to save the chat.
     await waitFor(() => panel.evaluate(`
       const all = await chrome.storage.local.get(null);
-      return Object.entries(all).some(([k, v]) => k.startsWith('chat:') && v.log?.at(-1)?.type === 'end');`), { what: 'the chat to be saved', timeout: 20000 * SLOW, gap: 200 });
+      const full = (h) => (h?.store === 2 ? { ...h, messages: (h.segs?.m || []).flatMap(([key]) => all[key] || []), log: (h.segs?.l || []).flatMap(([key]) => all[key] || []) } : h);
+      return Object.entries(all).some(([k, v]) => k.startsWith('chat:') && full(v).log?.at(-1)?.type === 'end');`), { what: 'the chat to be saved', timeout: 20000 * SLOW, gap: 200 });
     await sleep(300);
     const heap1 = await heapOf(panel);
     const probe = await panel.evaluate('return window.__probe;');
     const chat = await panel.evaluate(`
       const all = await chrome.storage.local.get(null);
-      const c = Object.entries(all).filter(([k]) => k.startsWith('chat:')).map(([, v]) => v)[0];
+      const full = (h) => (h?.store === 2 ? { ...h, messages: (h.segs?.m || []).flatMap(([key]) => all[key] || []), log: (h.segs?.l || []).flatMap(([key]) => all[key] || []) } : h);
+      const c = Object.entries(all).filter(([k]) => k.startsWith('chat:')).map(([, v]) => full(v))[0];
       return c ? { log: c.log, messages: c.messages.length, bytes: JSON.stringify(c).length, logBytes: JSON.stringify(c.log).length } : null;`);
     const dom = await panel.evaluate(`return {
       steps: document.querySelectorAll('.step').length, bodies: [...document.querySelectorAll('.step-body > div')].filter((d) => d.childNodes.length).length,

@@ -95,15 +95,23 @@ export function slimMessagesForStorage(messages = [], { maxThumbs = MAX_SAVED_TH
   const dropBefore = thumbIdx.length > maxThumbs ? thumbIdx[thumbIdx.length - maxThumbs] : -1;
   return messages.map((m, i) => {
     if (!m || typeof m !== 'object') return m;
+    const shot = m._img && !m._userImg && m.content !== '[screenshot]';
+    const thumb = !!m._thumb && i < dropBefore;
+    if (!shot && !thumb) return m;
+    // The same copy each save, so storage can tell an unchanged message by identity (chatstore.js).
+    const memo = slimMemo.get(m);
+    if (memo?.thumb === thumb) return memo.out;
     let out = m;
-    if (m._img && !m._userImg) out = { ...out, content: '[screenshot]' };
-    if (m._thumb && i < dropBefore) {
+    if (shot) out = { ...out, content: '[screenshot]' };
+    if (thumb) {
       const { _thumb, ...rest } = out;
       out = rest;
     }
+    slimMemo.set(m, { thumb, out });
     return out;
   });
 }
+const slimMemo = new WeakMap();
 
 // ── Virtualized long-chat replay (G5) ──
 // Partitions messages into renderable slices so long chats mount only the tail

@@ -33,6 +33,7 @@ import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown,
 import { makeBackup, readBackup, importSettings, resetSettings, exportSettings, settingSecrets, scrubExport, scrubText } from './backup.js';
 import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced } from './settingsync.js';
 import { sharedWrites, mergeDrafts, lockFor, runClaims } from './shared.js';
+import { headKey, planChat, commitChat, assembleChat, cacheFromRead, chatKeys, keysOf, migrateChat, STORE } from './chatstore.js';
 import { PROFILE_FIELDS, EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from './profile.js';
 import { COMMANDS as SLASH_COMMANDS } from './slash.js';
 
@@ -212,9 +213,6 @@ async function saveThread() {
   if (!messages.length || isPrivateWindow || (elsewhere && elsewhere === chatId)) return;
   chatId ||= newId();
   chatCreated ||= Date.now();
-  // Images the user attached stay (downscaled, at most a few): the chat shows them and can send them again.
-  // Full model-turn screenshots are stripped, while up to MAX_SAVED_THUMBS small step thumbnails (_thumb) stay for reopened chats (A8).
-  const slim = slimMessagesForStorage(messages);
   const meta = {
     id: chatId, title: chatTitle(messages), created: chatCreated, updated: Date.now(), model: S.model,
     steps: messages.filter((m) => m.role === 'tool').length,
@@ -223,20 +221,56 @@ async function saveThread() {
   };
   const id = chatId;
   await chatsLocked(async () => {
-  const { chats = [] } = await chrome.storage.local.get('chats');
-  await chrome.storage.local.set({
-    chats: [meta, ...chats.filter((c) => c.id !== id)],
-    // live: saved while a run works on it. A chat opened with it still set was cut
-    // off (the panel closed, the browser quit) and offers Resume.
-    ['chat:' + id]: { ...meta, messages: slim, log: chatLog, packs: [...chatPacks], rules: chatRules, files: chatFiles, live: running || starting || undefined },
-    currentChat: id,
-  }).catch(() => {});
+    const area = chrome.storage.local;
+    const got = await area.get('chats');
+    const cache = storeCache.id === id ? storeCache.cache : null;
+    // The index row carries the head's write stamp: when it is the one this panel
+    // wrote, the head needn't be read (it is rewritten below anyway).
+    const row = (got.chats || []).find((c) => c.id === id);
+    const stored = cache && row?.w === cache.w ? { store: STORE, w: row.w } : (await area.get(headKey(id)))[headKey(id)];
+    // First save of this chat here: strays of an interrupted save are swept up too.
+    const keys = !cache && area.getKeys ? await area.getKeys().catch(() => null) : null;
+    // Images the user attached stay (downscaled, at most a few): the chat shows them and can send them again.
+    // Full model-turn screenshots are stripped, while up to MAX_SAVED_THUMBS small step thumbnails (_thumb) stay for reopened chats (A8).
+    // Written in pieces: only what changed since the last save (chatstore.js).
+    const plan = planChat({
+      id,
+      // live: saved while a run works on it. A chat opened with it still set was cut
+      // off (the panel closed, the browser quit) and offers Resume.
+      meta: { ...meta, packs: [...chatPacks], rules: chatRules, files: chatFiles, live: running || starting || undefined },
+      messages: slimMessagesForStorage(messages), log: chatLog,
+    }, cache, stored, { keys });
+    try {
+      const next = await commitChat(area, id, plan, { chats: [{ ...meta, w: plan.head.w }, ...(got.chats || []).filter((c) => c.id !== id)], currentChat: id });
+      storeCache = { id, cache: next };
+    } catch (e) {
+      // Storage unchanged for this chat (chatstore.js): the next save tries again.
+      saveFailed(e);
+    }
   });
 }
+// What this panel last wrote for the open chat (chatstore.js planChat), so a save writes only what changed.
+let storeCache = { id: null, cache: null };
+let saveWarned = 0;
+function saveFailed(e) {
+  if (Date.now() - saveWarned < 60000) return;
+  saveWarned = Date.now();
+  toast(`Couldn’t save this chat: ${String(e?.message || e).slice(0, 80)}`, 4000);
+}
+// A saved chat, whole, from its head (chatstore.js). Remembers where its pieces are,
+// so the first save after opening it rewrites only what changes.
+async function readStoredChat(id) {
+  const area = chrome.storage.local;
+  const head = (await area.get(headKey(id)).catch(() => ({})))[headKey(id)];
+  const c = await assembleChat(area, head).catch(() => null);
+  if (c) readCaches.set(c, cacheFromRead(head, c));
+  return c;
+}
+const readCaches = new WeakMap();
 // Saved after every round of a run, so closing the panel loses at most one. The
 // write waits for idle time (the next request is already out), one at a time; a
-// round that ends while one is queued rides along with it. Measured with
-// scripts/bench-panel.mjs: one set of the whole chat, as at the end of a run.
+// round that ends while one is queued rides along with it. Each save writes only
+// the pieces of the chat that changed (chatstore.js).
 let saveQueued = false, saveChain = Promise.resolve();
 function saveSoon() {
   if (saveQueued || !messages.length) return;
@@ -276,9 +310,11 @@ function loadChat(c) {
   takeChat(c);
   paintThumbs();
   restoreDraft();
+  if (c?.lost) toast('Part of this chat couldn’t be read back from storage. The gap is marked.', 4000);
 }
 // The chat's stored state, without touching the composer.
 function takeChat(c) {
+  storeCache = { id: c?.id || null, cache: (c && readCaches.get(c)) || null };
   chatCreated = c?.created || 0;
   chatLog = c?.log || [];
   messages = repair(Array.isArray(c?.messages) ? c.messages : []);
@@ -326,7 +362,7 @@ async function checkElsewhere() {
 async function reloadChat() {
   const id = chatId;
   if (!id) return;
-  const c = (await chrome.storage.local.get('chat:' + id).catch(() => ({})))['chat:' + id];
+  const c = await readStoredChat(id);
   if (!c || chatId !== id || running || starting) return;
   chatMeta = { name: typeof c.name === 'string' ? c.name : '', starred: !!c.starred };
   takeChat(c);
@@ -672,9 +708,8 @@ async function loadStats() {
   }
   const acc = { ...EMPTY_STATS };
   if (chats.length) {
-    const got = await chrome.storage.local.get(chats.map((c) => 'chat:' + c.id));
     for (const c of chats) {
-      const rec = got['chat:' + c.id];
+      const rec = await readStoredChat(c.id);
       const ends = (rec?.log || []).filter((e) => e.type === 'end');
       if (ends.length) {
         for (const e of ends) {
@@ -1298,7 +1333,7 @@ function renderReplayRange(slices, from, to, results, { lastTyped, lastReply }) 
         if (m._error) {
           turn ||= new Turn(frag);
           turn.root.style.animation = 'none';
-          turn.error(m._error.text, at === messages.length - 1 && !running ? retryRun : null, m._error.status, { progress: m._error.progress });
+          turn.error(m._error.text, at === messages.length - 1 && !running && !m._gap ? retryRun : null, m._error.status, { progress: m._error.progress });
           turn.root.lastElementChild.style.animation = 'none';
         }
       }
@@ -4466,12 +4501,14 @@ histQ.addEventListener('keydown', (e) => {
 });
 
 // Message text of saved chats, for search (D9): { id → { updated, text } }, read on the first search.
+// From the heads only: a head's messages are its search digest (chatstore.js); a chat
+// saved before pieces is still one record and is read whole until it moves over.
 const histText = new Map();
 async function loadHistText(all) {
   const need = all.filter((c) => histText.get(c.id)?.updated !== c.updated);
   if (!need.length) return;
-  const got = await chrome.storage.local.get(need.map((c) => 'chat:' + c.id)).catch(() => ({}));
-  for (const c of need) histText.set(c.id, { updated: c.updated, text: chatText(got['chat:' + c.id]?.messages) });
+  const got = await chrome.storage.local.get(need.map((c) => headKey(c.id))).catch(() => ({}));
+  for (const c of need) histText.set(c.id, { updated: c.updated, text: chatText(got[headKey(c.id)]?.messages) });
 }
 async function renderHistory() {
   document.querySelector('.hist-menu')?.remove();
@@ -4570,7 +4607,8 @@ function renameRow(row, c) {
 // A history-only change (name, star) to a saved chat, in the list and in the chat itself.
 async function patchChat(id, patch) {
   if (id === chatId) Object.assign(chatMeta, patch);
-  const key = 'chat:' + id;
+  // The head only: its pieces and their write stamp stay as they are (chatstore.js).
+  const key = headKey(id);
   const apply = (o) => {
     const n = { ...o, ...patch };
     for (const [k, v] of Object.entries(patch)) if (v === '' || v === false || v == null) delete n[k];
@@ -4605,8 +4643,7 @@ async function openChat(id) {
   if (running && !(await confirmStop())) return;
   await halt();
   await savesDone();
-  const key = 'chat:' + id;
-  const c = (await chrome.storage.local.get(key))[key];
+  const c = await readStoredChat(id);
   if (!c) { toast('Chat not found'); return renderHistory(); }
   loadChat(c);
   chrome.storage.local.set({ currentChat: id });
@@ -4619,15 +4656,20 @@ async function openChat(id) {
 async function deleteChat(id) {
   // The run's own last save would otherwise write the deleted chat back.
   if (id === chatId) { await halt(); await savesDone(); }
-  const key = 'chat:' + id;
+  const key = headKey(id);
   const draft = drafts[id];
-  const { got, meta } = await chatsLocked(async () => {
-    const got = await chrome.storage.local.get(['chats', key, userFilesKey(id)]);
+  const { got, meta, saved } = await chatsLocked(async () => {
+    const area = chrome.storage.local;
+    const got = await area.get(['chats', key, userFilesKey(id)]);
     const chats = got.chats || [];
-    await chrome.storage.local.set({ chats: chats.filter((c) => c.id !== id) });
-    await chrome.storage.local.remove(key);
-    return { got, meta: chats.find((c) => c.id === id) };
+    // The head, every piece it names and any stray (chatstore.js), kept for Undo.
+    const keys = await chatKeys(area, id, got[key]);
+    const saved = await area.get(keys);
+    await area.set({ chats: chats.filter((c) => c.id !== id) });
+    await area.remove(keys);
+    return { got, meta: chats.find((c) => c.id === id), saved };
   });
+  if (storeCache.id === id) storeCache = { id: null, cache: null };
   const files = forgetChatExtras([id]);
   if (id === chatId) newChat({ ask: false });
   if (!meta || !got[key]) return null;
@@ -4636,7 +4678,10 @@ async function deleteChat(id) {
     await chatsLocked(async () => {
       const { chats: now = [] } = await chrome.storage.local.get('chats');
       const list = [...now.filter((c) => c.id !== id), meta].sort((a, b) => (b.updated || 0) - (a.updated || 0));
-      await chrome.storage.local.set({ chats: list, [key]: got[key], ...(got[userFilesKey(id)] ? { [userFilesKey(id)]: got[userFilesKey(id)] } : {}) });
+      // The pieces first, then the head that names them.
+      const { [key]: head, ...pieces } = saved;
+      if (Object.keys(pieces).length) await chrome.storage.local.set(pieces);
+      await chrome.storage.local.set({ chats: list, [key]: head, ...(got[userFilesKey(id)] ? { [userFilesKey(id)]: got[userFilesKey(id)] } : {}) });
     });
     if (draft) { drafts = setDraft(drafts, id, draft); putShared('drafts', drafts); }
   };
@@ -4777,9 +4822,9 @@ function renderOutputCard(file) {
 
 async function exportChats(ids) {
   if (ids.includes(chatId)) await saveThread();
-  const keys = ids.map((id) => 'chat:' + id);
-  const got = await chrome.storage.local.get(keys);
-  const chats = keys.map((k) => got[k]).filter(Boolean);
+  // Each read whole from its pieces (chatstore.js).
+  const chats = [];
+  for (const id of ids) { const c = await readStoredChat(id); if (c) chats.push(c); }
   if (!chats.length) return toast('Nothing to export');
   // Keys never leave the device. Base URLs, MCP servers and the form-fill
   // profile become a marker, in the settings and anywhere else they show up.
@@ -4795,7 +4840,7 @@ async function exportChats(ids) {
     settings,
     systemPrompt: systemPrompt(),
     tools: [...TOOLS, ...PACKS.flatMap((p) => p.tools)].map((t) => t.function.name),
-    chats: chats.map(({ messages: msgs, log: lg, ...meta }) => ({
+    chats: chats.map(({ messages: msgs, log: lg, lost, ...meta }) => ({
       ...meta,
       log: lg || [],
       messages: (msgs || []).map((m) => {
@@ -4812,7 +4857,7 @@ async function exportChats(ids) {
 // The chat as Markdown (D8): what was said and each step, no tool output.
 async function exportMarkdown(id) {
   if (id === chatId) await saveThread();
-  const c = (await chrome.storage.local.get('chat:' + id))['chat:' + id];
+  const c = await readStoredChat(id);
   if (!c?.messages?.length) return toast('Nothing to export');
   downloadText(`tuffagent-${chatSlug(shownTitle(c))}-${stampNow()}.md`, scrubText(chatMarkdown(c, { version: VERSION }), settingSecrets(S)), 'text/markdown');
   toast('Chat exported as Markdown');
@@ -6350,10 +6395,17 @@ clearBtn.onclick = async () => {
   await halt();
   // Chats only: the prompt history (↑ in the composer) is kept, as the button says.
   const chats = await chatsLocked(async () => {
-    const { chats = [] } = await chrome.storage.local.get('chats');
-    await chrome.storage.local.remove(['chats', ...chats.map((c) => 'chat:' + c.id)]);
+    const area = chrome.storage.local;
+    const { chats = [] } = await area.get('chats');
+    // Heads, their pieces, and pieces of chats no head names any more.
+    const heads = await area.get(chats.map((c) => headKey(c.id)));
+    const keys = new Set(['chats', ...chats.map((c) => headKey(c.id))]);
+    for (const c of chats) for (const k of keysOf(heads[headKey(c.id)])) keys.add(k);
+    if (area.getKeys) for (const k of await area.getKeys().catch(() => [])) if (k.startsWith('chatseg:')) keys.add(k);
+    await area.remove([...keys]);
     return chats;
   });
+  storeCache = { id: null, cache: null };
   // With their drafts and the files picked for them.
   forgetChatExtras(chats.map((c) => c.id));
   recall.i = -1;
@@ -6481,7 +6533,7 @@ $('#obForm').onsubmit = async (e) => {
   agent.follow = S.mode === 'monitor';
   if (S.mode === 'tab' && activeTabId != null) await setLockedTab(activeTabId);
   if (!isPrivateWindow) {
-    if (currentChat) loadChat((await chrome.storage.local.get('chat:' + currentChat))['chat:' + currentChat]);
+    if (currentChat) loadChat(await readStoredChat(currentChat));
     else if (Array.isArray(legacy) && legacy.length) {
       loadChat({ messages: legacy });
       await saveThread();
@@ -6504,4 +6556,20 @@ $('#obForm').onsubmit = async (e) => {
   updateSend();
   // A right-click "Ask TuffAgent about…" that opened the panel (D2).
   checkHandoff();
+  if (!isPrivateWindow) setTimeout(moveOldChats, 5000);
 })();
+
+// Chats saved before pieces (one record each) are moved over in idle time, one at
+// a time, so search reads heads only (chatstore.js). Not a chat being run, here or
+// in another window (its saves move it); "chatStore" notes when none is left.
+async function moveOldChats() {
+  if ((await chrome.storage.local.get('chatStore').catch(() => ({}))).chatStore >= 2) return;
+  const { chats = [] } = await chrome.storage.local.get('chats').catch(() => ({}));
+  let left = 0;
+  for (const c of chats) {
+    await new Promise((r) => (globalThis.requestIdleCallback ? requestIdleCallback(r, { timeout: 5000 }) : setTimeout(r, 200)));
+    if ((c.id === chatId && (running || starting)) || (await runs.othersRun(c.id))) { left++; continue; }
+    try { await chatsLocked(() => migrateChat(chrome.storage.local, c.id)); } catch { left++; }
+  }
+  if (!left) chrome.storage.local.set({ chatStore: 2 }).catch(() => {});
+}
