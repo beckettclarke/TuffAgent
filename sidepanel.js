@@ -5631,15 +5631,37 @@ document.addEventListener('click', (e) => {
 });
 // A file dropped anywhere on the panel is attached to this chat (in Settings:
 // added for every chat), rather than the panel navigating away to show it.
+// While files are dragged over the panel, a veil over all of it says so. It
+// lets the pointer through, so the drop still lands on what is under it (Settings).
 {
-  const box = $('#composer');
+  const veil = el('div', 'drop-veil', `<div class="dv-box">${fa('file-arrow-up', 'dv-ic')}<b class="dv-title"></b><span class="dv-sub"></span></div>`);
+  veil.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(veil);
+  const title = veil.querySelector('.dv-title'), sub = veil.querySelector('.dv-sub');
+  let where = '', offT = 0;
+  const hide = () => { clearTimeout(offT); veil.classList.remove('on'); };
+  const show = (e) => {
+    const every = !!e.target.closest?.('#settings');
+    const now = every ? 'every' : 'chat';
+    if (now !== where) {
+      where = now;
+      title.textContent = every ? 'Drop to add for every chat' : 'Drop to attach';
+      sub.textContent = every ? 'They’re added for every chat.' : 'They’re added to this chat.';
+    }
+    veil.classList.add('on');
+    // dragover repeats while the drag is over the panel, even standing still: when
+    // it stops (dropped elsewhere, Esc, left the window) the veil goes.
+    clearTimeout(offT);
+    offT = setTimeout(hide, 350);
+  };
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
-  document.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); box.classList.add('drop'); });
-  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) box.classList.remove('drop'); });
+  document.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); show(e); });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) hide(); });
+  document.addEventListener('dragend', hide);
   document.addEventListener('drop', (e) => {
+    hide();
     if (!hasFiles(e)) return;
     e.preventDefault();
-    box.classList.remove('drop');
     if (e.target.closest?.('#settings')) addContextFiles([...e.dataTransfer.files], { everyChat: true });
     else addFiles([...e.dataTransfer.files]);
   });
