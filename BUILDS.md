@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.37.0a (2026-12-16)
+
+### Agent behaviour
+- New standing tool `ask_user`: 1–4 questions in one call, each with up to 6 choices (one or several) and an Other box the panel always adds. The run waits on the card and the answers come back as the tool result; the wait counts as held time, not toward the time cap. Standing tools 34 → 35, 30,663 → 31,489 characters (`TOOLS_CEILING` 31,000 → 31,500).
+- System prompt: "ask_user when only the user can decide; request_help when they must act (sign-in, CAPTCHA)" replaces "request_help when genuinely blocked on the user" (18,754 → 18,797 of 18,800). With Ask before acting off, sensitive actions are confirmed "with ask_user first" instead of stopping to ask in chat.
+- `ask_user` is bookkeeping for the loop guard, stall signals and convergence (not an action), allowed on Read-only sites, and runs long on purpose. Not benchmarked.
+
+### Added
+- The question card: tabs when there are several questions, a pick on a single-choice question moves on to the next, 1–9 pick a choice, Back / Next / Submit, and Skip. A reply typed in the composer while it is open answers it (the composer says so). Once answered it shows each question with its answer, also in a reopened chat.
+- `scripts/check-ask.mjs`: the card in a real panel with a stand-in model (answer, composer reply, Skip, Stop, reload).
+
 ## 1.36.1h (2026-12-16)
 
 ### Added
