@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runTableChecks">
+<title>TuffAgent long tables</title>
+<!-- Long tables the way data-grid libraries draw them: only the rows in view.
+     Open through a local server: node scripts/run-browser-checks.mjs --only tables -->
+<style>
+  body { font: 13px system-ui, sans-serif; margin: 0 16px 400px; }
+  h2 { font-size: 15px; margin: 14px 0 4px; }
+  .scroller { overflow-y: auto; border: 1px solid #aaa; position: relative; }
+  .cell { display: inline-block; padding: 0 6px; overflow: hidden; white-space: nowrap; box-sizing: border-box; }
+  .row { position: absolute; left: 0; right: 0; display: flex; align-items: center; border-bottom: 1px solid #eee; box-sizing: border-box; }
+  .hdr { display: flex; font-weight: 600; border: 1px solid #aaa; border-bottom: 0; }
+  #ag .body { display: flex; }
+  #ag .left { position: relative; width: 60px; flex: none; border-right: 2px solid #999; }
+  #ag .center { position: relative; flex: 1; }
+  #rw .inner, #rwk .inner { position: relative; }
+  table { border-collapse: collapse; }
+  td, th { border: 1px solid #ccc; padding: 2px 6px; }
+</style>
+</head>
+<body>
+<h1>Long tables</h1>
+
+<h2>Plain</h2>
+<table id="plain">
+  <caption>Fruit</caption>
+  <thead><tr><th>Name</th><th>Colour</th></tr></thead>
+  <tbody><tr><td>Apple</td><td>Red</td></tr><tr><td>Banana</td><td>Yellow</td></tr><tr><td>Lime</td><td>Green</td></tr></tbody>
+</table>
+
+<h2>Orders (AG Grid style: pinned ID column, aria-rowindex, columns 7–8 not drawn)</h2>
+<div id="ag" role="grid" aria-label="Orders" aria-rowcount="1001" aria-colcount="8" style="width:560px">
+  <div role="rowgroup" class="hdr">
+    <div role="row" aria-rowindex="1" style="width:60px;display:flex"><div role="columnheader" aria-colindex="1" class="cell" style="width:60px">ID</div></div>
+    <div role="row" aria-rowindex="1" style="display:flex"></div>
+  </div>
+  <div class="scroller" style="height:300px"><div class="body"><div class="left" role="rowgroup"></div><div class="center" role="rowgroup"></div></div></div>
+</div>
+
+<h2>Log (react-window style: no row numbers, rows of different heights, a run of identical rows)</h2>
+<div id="rw" role="table" aria-label="Log" style="width:420px">
+  <div role="row" class="hdr"><div role="columnheader" class="cell" style="width:120px">Time</div><div role="columnheader" class="cell" style="width:280px">Message</div></div>
+  <div class="scroller" style="height:240px"><div class="inner" role="rowgroup"></div></div>
+</div>
+
+<h2>Events (TanStack style: a table with spacer rows, data-index on rows)</h2>
+<div id="tvbox" class="scroller" style="height:200px;width:420px">
+  <table id="tv" aria-label="Events" style="width:400px">
+    <thead><tr><th>Event</th><th>Count</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<h2>Payments (loads 30 more rows from the network when scrolled to its end)</h2>
+<div id="lazybox" class="scroller" style="height:200px;width:420px">
+  <table id="lazy" aria-label="Payments" style="width:400px">
+    <thead><tr><th>Payment</th><th>Amount</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p id="lazyEnd" hidden>No more payments.</p>
+</div>
+
+<h2>Contacts (keyed rows, no aria-rowindex; two people with the same name)</h2>
+<div id="rwk" role="grid" aria-label="Contacts" style="width:420px">
+  <div role="row" class="hdr"><div role="columnheader" class="cell" style="width:200px">Name</div><div role="columnheader" class="cell" style="width:200px">City</div></div>
+  <div class="scroller" style="height:200px"><div class="inner" role="rowgroup"></div></div>
+</div>
+
+<script>
+// What each grid holds, so checks can compare a read with the truth.
+const G = window.G = {};
+const REGIONS = ['North', 'South', 'East', 'West'];
+
+// ── AG Grid style ──
+G.ag = {
+  n: 1000, h: 28,
+  row: (n) => [String(n), n >= 500 && n <= 505 ? 'Same item' : `Item ${n}`, REGIONS[n % 4], String(n % 7), String((n * 3) % 50), n % 5 ? 'Open' : 'Hold'],
+  renders: 0,
+};
+{
+  const root = document.getElementById('ag'), sc = root.querySelector('.scroller'), left = root.querySelector('.left'), center = root.querySelector('.center');
+  const hdr = root.querySelectorAll('.hdr [role=row]')[1];
+  ['Name', 'Region', 'Qty', 'Price', 'Status'].forEach((t, i) => { const c = document.createElement('div'); c.setAttribute('role', 'columnheader'); c.setAttribute('aria-colindex', i + 2); c.className = 'cell'; c.style.width = '90px'; c.textContent = t; hdr.append(c); });
+  left.style.height = center.style.height = `${G.ag.n * G.ag.h}px`;
+  const part = (n, cells, from) => {
+    const r = document.createElement('div');
+    r.setAttribute('role', 'row'); r.setAttribute('aria-rowindex', n + 1); r.setAttribute('row-id', `o${n}`); r.className = 'row';
+    r.style.top = `${(n - 1) * G.ag.h}px`; r.style.height = `${G.ag.h}px`;
+    cells.forEach((t, i) => { const c = document.createElement('div'); c.setAttribute('role', 'gridcell'); c.setAttribute('aria-colindex', from + i); c.className = 'cell'; c.style.width = from === 1 ? '60px' : '90px'; c.textContent = t; r.append(c); });
+    return r;
+  };
+  G.ag.render = () => {
+    G.ag.renders++;
+    const first = Math.max(1, Math.floor(sc.scrollTop / G.ag.h) + 1 - 2), last = Math.min(G.ag.n, Math.ceil((sc.scrollTop + sc.clientHeight) / G.ag.h) + 2);
+    left.replaceChildren(); center.replaceChildren();
+    // The grid reuses its row elements: their order in the page is not the rows' order.
+    for (let n = last; n >= first; n--) {
+      const v = G.ag.row(n);
+      left.append(part(n, v.slice(0, 1), 1));
+      center.append(part(n, v.slice(1), 2));
+    }
+  };
+  let t = 0;
+  sc.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(G.ag.render, 20); });
+  G.ag.render();
+  G.ag.scroller = sc;
+}
+
+// ── react-window style, rows of different heights ──
+G.rw = {
+  n: 300,
+  height: (n) => 24 + (n % 3) * 12,
+  row: (n) => (n >= 100 && n <= 107 ? ['12:00:00', 'heartbeat ok'] : [`12:${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`, `event ${n}`]),
+};
+{
+  const root = document.getElementById('rw'), sc = root.querySelector('.scroller'), inner = root.querySelector('.inner');
+  const tops = [0];
+  for (let n = 1; n <= G.rw.n; n++) tops[n] = tops[n - 1] + G.rw.height(n);
+  inner.style.height = `${tops[G.rw.n]}px`;
+  G.rw.render = () => {
+    let first = 1;
+    while (first < G.rw.n && tops[first] <= sc.scrollTop) first++;
+    let last = first;
+    while (last < G.rw.n && tops[last - 1] < sc.scrollTop + sc.clientHeight) last++;
+    first = Math.max(1, first - 2); last = Math.min(G.rw.n, last + 2);
+    inner.replaceChildren();
+    for (let n = first; n <= last; n++) {
+      const r = document.createElement('div');
+      r.setAttribute('role', 'row'); r.className = 'row';
+      r.style.top = `${tops[n - 1]}px`; r.style.height = `${G.rw.height(n)}px`;
+      G.rw.row(n).forEach((t, i) => { const c = document.createElement('div'); c.setAttribute('role', 'cell'); c.className = 'cell'; c.style.width = i ? '280px' : '120px'; c.textContent = t; r.append(c); });
+      inner.append(r);
+    }
+  };
+  sc.addEventListener('scroll', G.rw.render);
+  G.rw.render();
+  G.rw.scroller = sc;
+}
+
+// ── TanStack Virtual style: a real <table>, spacer rows above and below ──
+G.tv = { n: 500, h: 30, row: (n) => [`Event ${n}`, String((n * 7) % 13)] };
+{
+  const sc = document.getElementById('tvbox'), body = document.querySelector('#tv tbody');
+  G.tv.render = () => {
+    const first = Math.max(1, Math.floor(sc.scrollTop / G.tv.h) - 1), last = Math.min(G.tv.n, Math.ceil((sc.scrollTop + sc.clientHeight) / G.tv.h) + 1);
+    const pad = (h) => { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 2; td.style.cssText = `height:${h}px;padding:0;border:0`; tr.append(td); return tr; };
+    body.replaceChildren();
+    if (first > 1) body.append(pad((first - 1) * G.tv.h));
+    for (let n = first; n <= last; n++) {
+      const tr = document.createElement('tr'); tr.dataset.index = n - 1; tr.style.height = `${G.tv.h}px`;
+      G.tv.row(n).forEach((t) => { const td = document.createElement('td'); td.textContent = t; tr.append(td); });
+      body.append(tr);
+    }
+    if (last < G.tv.n) body.append(pad((G.tv.n - last) * G.tv.h));
+  };
+  sc.addEventListener('scroll', G.tv.render);
+  G.tv.render();
+  G.tv.scroller = sc;
+}
+
+// ── Loads more from the network at its end ──
+G.lazy = { n: 90, page: 30, loaded: 0, loads: 0, row: (n) => [`Payment ${n}`, `$${n * 5}.00`] };
+{
+  const sc = document.getElementById('lazybox'), body = document.querySelector('#lazy tbody');
+  let loading = null;
+  const add = () => {
+    for (let k = 0; k < G.lazy.page && G.lazy.loaded < G.lazy.n; k++) {
+      const n = ++G.lazy.loaded, tr = document.createElement('tr');
+      G.lazy.row(n).forEach((t) => { const td = document.createElement('td'); td.textContent = t; tr.append(td); });
+      body.append(tr);
+    }
+    if (G.lazy.loaded >= G.lazy.n) document.getElementById('lazyEnd').hidden = false;
+  };
+  add();
+  sc.addEventListener('scroll', () => {
+    if (loading || G.lazy.loaded >= G.lazy.n || sc.scrollTop + sc.clientHeight < sc.scrollHeight - 40) return;
+    loading = document.createElement('tr');
+    loading.innerHTML = '<td colspan="2">Loading…</td>';
+    body.append(loading);
+    G.lazy.loads++;
+    fetch(`tables.html?delay=${G.lazy.delay ?? 500}&page=${G.lazy.loads}`).then((r) => r.text()).then(() => { loading.remove(); loading = null; add(); });
+  });
+  G.lazy.scroller = sc;
+}
+
+// ── Keyed rows (data-id), no aria-rowindex; two rows read the same ──
+G.rwk = { n: 120, h: 32, row: (n) => (n === 40 || n === 41 ? ['Sam Lee', 'Leeds'] : [`Person ${n}`, ['Oslo', 'Lima', 'Pune'][n % 3]]) };
+{
+  const root = document.getElementById('rwk'), sc = root.querySelector('.scroller'), inner = root.querySelector('.inner');
+  inner.style.height = `${G.rwk.n * G.rwk.h}px`;
+  G.rwk.render = () => {
+    const first = Math.max(1, Math.floor(sc.scrollTop / G.rwk.h)), last = Math.min(G.rwk.n, Math.ceil((sc.scrollTop + sc.clientHeight) / G.rwk.h) + 1);
+    inner.replaceChildren();
+    for (let n = first; n <= last; n++) {
+      const r = document.createElement('div');
+      r.setAttribute('role', 'row'); r.dataset.id = `c${n * 17}`; r.className = 'row';
+      r.style.top = `${(n - 1) * G.rwk.h}px`; r.style.height = `${G.rwk.h}px`;
+      G.rwk.row(n).forEach((t) => { const c = document.createElement('div'); c.setAttribute('role', 'gridcell'); c.className = 'cell'; c.style.width = '200px'; c.textContent = t; r.append(c); });
+      inner.append(r);
+    }
+  };
+  sc.addEventListener('scroll', G.rwk.render);
+  G.rwk.render();
+  G.rwk.scroller = sc;
+}
+</script>
+<script src="../keys.js"></script>
+<script src="../content.js"></script>
+<script src="tables-checks.js"></script>
+</body>
+</html>

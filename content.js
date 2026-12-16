@@ -5637,27 +5637,53 @@
   // covers (only its first slot is editable), so a value is read under the
   // header it sits under: a row below a rowspan has fewer cells than columns.
   // Two or three header rows (a year over its quarters) name a column together.
+  // Data grids (AG Grid, MUI DataGrid) draw a row as several row elements, one
+  // per pinned part, sharing its aria-rowindex (or row id), keep their row
+  // elements in no particular order, and draw only the columns in view: rows
+  // are put together and ordered by aria-rowindex, and cells placed by
+  // aria-colindex, where the grid gives them.
+  const ROW_KEYS = ['row-id', 'data-id', 'data-row-key', 'data-rowid', 'data-key', 'row-index', 'data-rowindex', 'data-index'];
+  const ariaIndex = (el, name) => { const n = parseInt(el.getAttribute(name), 10); return n > 0 ? n : null; };
+  const rowKeyOf = (row) => { for (const k of ROW_KEYS) { const v = row.getAttribute(k); if (v != null && v !== '') return `${k}=${v}`; } return null; };
   function parseTableGrid(tableEl) {
     const isHtml = tag(tableEl) === 'table';
-    const rawRows = isHtml
+    const found = isHtml
       ? [...tableEl.querySelectorAll('tr')].filter((tr) => tr.closest('table') === tableEl && visible(tr))
       : [...tableEl.querySelectorAll('[role="row"]')].filter((row) => row.closest('[role="table"],[role="grid"]') === tableEl && visible(row));
+    const cellsOf = (tr) => (isHtml
+      ? [...tr.children].filter((c) => (tag(c) === 'th' || tag(c) === 'td') && visible(c))
+      : [...tr.querySelectorAll('[role="columnheader"],[role="rowheader"],[role="cell"],[role="gridcell"]')].filter((c) => c.closest('[role="row"]') === tr && visible(c)));
+    // One entry per row, its parts joined.
+    const byId = new Map(), rawRows = [];
+    for (const tr of found) {
+      const index = ariaIndex(tr, 'aria-rowindex'), key = rowKeyOf(tr);
+      const id = index != null ? `i${index}` : !isHtml && key ? `k${key}` : null;
+      const had = id && byId.get(id);
+      if (had) { had.parts.push(tr); continue; }
+      const r = { el: tr, parts: [tr], index, key };
+      if (id) byId.set(id, r);
+      rawRows.push(r);
+    }
+    if (rawRows.length > 1 && rawRows.every((r) => r.index != null)) rawRows.sort((a, b) => a.index - b.index);
     const headRows = [];
+    const headIndex = [];
     const dataRows = [];
     const carry = [];
-    for (let i = 0; i < rawRows.length; i++) {
-      const tr = rawRows[i];
-      const cells = isHtml
-        ? [...tr.children].filter((c) => (tag(c) === 'th' || tag(c) === 'td') && visible(c))
-        : [...tr.querySelectorAll('[role="columnheader"],[role="rowheader"],[role="cell"],[role="gridcell"]')].filter((c) => c.closest('[role="row"]') === tr && visible(c));
+    for (const raw of rawRows) {
+      const tr = raw.el;
+      let cells = raw.parts.flatMap(cellsOf);
       if (!cells.length) continue;
+      // Placed by aria-colindex when every cell has one.
+      const byCol = cells.every((c) => ariaIndex(c, 'aria-colindex') != null);
+      if (byCol) cells = cells.sort((a, b) => ariaIndex(a, 'aria-colindex') - ariaIndex(b, 'aria-colindex'));
       const allHeaders = cells.every((c) => tag(c) === 'th' || c.getAttribute('role') === 'columnheader');
       const inThead = isHtml && !!tr.closest('thead');
       const isHead = (allHeaders || inThead) && !dataRows.length && headRows.length < 3;
       const slots = [];
       const down = () => { while (carry[slots.length]?.left > 0) { const c = carry[slots.length]; c.left--; slots.push(c.cell); } };
       for (const c of cells) {
-        down();
+        if (byCol) { const at = Math.min(ariaIndex(c, 'aria-colindex') - 1, 200); while (slots.length < at) slots.push({ el: null, text: '', control: null, gap: true }); }
+        else down();
         const control = isHead ? null : cellControl(c);
         const text = isHead ? clip(clean(c.innerText || c.getAttribute('aria-label') || ''), 60) : control ? control.value : clip(clean(c.innerText || c.textContent || ''), 120);
         const cell = { el: c, text, control, isRowHeader: tag(c) === 'th' || c.getAttribute('role') === 'rowheader' };
@@ -5666,20 +5692,93 @@
         for (let k = 0; k < cs && slots.length < 200; k++) {
           // The slots a span covers beyond its first: the same words under a header, blank in the data, never a second control.
           const slot = k === 0 ? cell : { ...cell, control: null, text: head ? text : '' };
-          if (rs > 1) carry[slots.length] = { left: rs - 1, cell: { ...slot, control: null } };
+          if (rs > 1 && !byCol) carry[slots.length] = { left: rs - 1, cell: { ...slot, control: null } };
           slots.push(slot);
         }
       }
-      down();
-      if (isHead) { headRows.push(slots.map((x) => x.text)); continue; }
-      const rowLabel = slots[0]?.isRowHeader ? slots[0].text : (slots[0] && !slots[0].control ? slots[0].text : '');
-      dataRows.push({ el: tr, rowLabel, cells: slots });
+      if (!byCol) down();
+      if (isHead) { headRows.push(slots.map((x) => x.text)); headIndex.push(raw.index); continue; }
+      const first = slots.find((x) => !x.gap);
+      const rowLabel = first?.isRowHeader ? first.text : (first && first === slots[0] && !first.control ? first.text : '');
+      dataRows.push({ el: tr, parts: raw.parts, rowLabel, cells: slots, index: raw.index, key: raw.key });
+    }
+    // A virtualised <table> keeps the room for its undrawn rows with an empty
+    // row as tall as they are (TanStack Virtual): not a row of the table.
+    const blank = (r) => r.cells.every((c) => !c.text && !c.control);
+    if (dataRows.some(blank) && dataRows.some((r) => !blank(r))) {
+      const hs = dataRows.filter((r) => !blank(r)).map((r) => r.el.getBoundingClientRect().height).sort((a, b) => a - b);
+      const med = hs[hs.length >> 1];
+      for (let i = dataRows.length - 1; i >= 0 && med > 0; i--) if (blank(dataRows[i]) && dataRows[i].el.getBoundingClientRect().height > med * 3) dataRows.splice(i, 1);
     }
     // A column's name: its header cells top to bottom ("2024 H1"), a repeat said once.
     const width = Math.max(0, ...headRows.map((r) => r.length));
     const headers = Array.from({ length: width }, (_, c) => clip([...new Set(headRows.map((r) => r[c] || '').filter(Boolean))].join(' '), 60));
     const caption = clip(clean(tableEl.querySelector?.('caption')?.innerText || tableEl.getAttribute('aria-label') || ''), 80);
-    return { caption, headers, rows: dataRows };
+    // aria-rowindex counts the header rows too: the rows before the first data row.
+    const headOffset = headIndex.length && headIndex.every((n) => n != null) ? Math.max(...headIndex) : headRows.length;
+    return { caption, headers, rows: dataRows, headOffset };
+  }
+
+  // How much of the table these rows are. A grid that draws only the rows in
+  // view says how many it has (aria-rowcount, counting header rows) and where
+  // each drawn row sits (aria-rowindex); one that doesn't still leaves empty
+  // room for the rest in the box its rows sit in. null: nothing says rows are
+  // missing.
+  function tableExtent(tableEl, grid) {
+    const rows = grid.rows;
+    const rc = parseInt(tableEl.getAttribute('aria-rowcount'), 10), cc = parseInt(tableEl.getAttribute('aria-colcount'), 10);
+    const total = rc > 0 ? Math.max(0, rc - grid.headOffset) : null;
+    const nums = rows.every((r) => r.index != null) && rows.length ? rows.map((r) => r.index - grid.headOffset) : null;
+    const width = Math.max(grid.headers.length, ...rows.map((r) => r.cells.length), 0);
+    const cols = cc > 0 && cc > width ? cc : null;
+    // Room left for undrawn rows: the box the rows sit in, less what they fill.
+    let roomAbove = 0, roomBelow = 0, rowH = 0;
+    const box = rows[0]?.el.parentElement;
+    if (box && box !== tableEl.ownerDocument.body) {
+      const mine = new Set(rows.flatMap((r) => r.parts));
+      const hs = [...mine].filter((r) => r.parentElement === box).map((r) => r.getBoundingClientRect().height).filter((h) => h > 0).sort((a, b) => a - b);
+      // What fills the box: its rows, and anything else in it with words (a
+      // footer, a "Loading…" row); an empty spacer is the room itself.
+      const used = [...box.children].filter((k) => mine.has(k) || clean(k.textContent)).map((k) => k.getBoundingClientRect()).filter((b) => b.height > 0);
+      if (hs.length && used.length) {
+        rowH = hs[hs.length >> 1];
+        const bb = box.getBoundingClientRect();
+        const top = Math.min(...used.map((b) => b.top)), bottom = Math.max(...used.map((b) => b.bottom));
+        // Less than three rows' room is padding, not rows.
+        if (top - bb.top >= rowH * 3) roomAbove = Math.round((top - bb.top) / rowH);
+        if (bb.bottom - bottom >= rowH * 3) roomBelow = Math.round((bb.bottom - bottom) / rowH);
+      }
+    }
+    const partial = (total != null && rows.length < total) || (nums && (nums[0] > 1 || nums.some((n, i) => i && n !== nums[i - 1] + 1))) || roomAbove > 0 || roomBelow > 0;
+    if (!partial && !cols) return null;
+    return { total, nums, cols, roomAbove, roomBelow, partial: !!partial };
+  }
+
+  // "rows 3–7, 9 and 12–14" from sorted row numbers.
+  function spans(nums) {
+    const out = [];
+    for (let i = 0; i < nums.length; i++) {
+      let j = i;
+      while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+      out.push(i === j ? `${nums[i]}` : `${nums[i]}–${nums[j]}`);
+      i = j;
+    }
+    return out.length > 1 ? `${out.slice(0, -1).join(', ')} and ${out[out.length - 1]}` : out[0] || '';
+  }
+  // The rows of 1..total that are not in nums (sorted), as spans.
+  function missingSpans(nums, total) {
+    const have = new Set(nums), miss = [];
+    for (let n = 1; n <= total && miss.length < 100000; n++) if (!have.has(n)) miss.push(n);
+    return spans(miss);
+  }
+
+  // One row's cells as the read shows them.
+  function tableRowLine(grid, row) {
+    return row.cells.map((c, ci) => {
+      const h = grid.headers[ci] ? `${grid.headers[ci]}=` : `c${ci + 1}=`;
+      const mode = c.control ? (c.control.readonly ? '[ro]' : `[${c.control.kind}]`) : '[ro]';
+      return `${h}${JSON.stringify(c.text)}${mode}`;
+    }).join(' | ');
   }
 
   function tableRead({ table, maxRows = 100 } = {}) {
@@ -5695,19 +5794,28 @@
       : tables.map((t, i) => ({ ...t, idx: i + 1 }));
 
     const out = [];
-    for (const { idx, grid } of list) {
+    for (const { idx, el, grid } of list) {
       const cols = Math.max(grid.headers.length, ...grid.rows.map((r) => r.cells.length), 0);
-      out.push(`Table ${idx}${grid.caption ? ` ("${grid.caption}")` : ''}: ${grid.rows.length} row${grid.rows.length === 1 ? '' : 's'} × ${cols} col${cols === 1 ? '' : 's'}`);
+      const ext = tableExtent(el, grid);
+      const n = grid.rows.length, rowsWord = (k) => `row${k === 1 ? '' : 's'}`;
+      const rowsPart = !ext?.partial ? `${n} ${rowsWord(n)}`
+        : ext.total != null ? `${n} of ${ext.total} rows drawn${ext.nums ? ` (${rowsWord(n)} ${spans(ext.nums)})` : ''}`
+          : `${n} ${rowsWord(n)} drawn${ext.nums ? ` (${rowsWord(n)} ${spans(ext.nums)})` : ''}`;
+      const colsPart = ext?.cols ? `${cols} of ${ext.cols} cols drawn` : `${cols} col${cols === 1 ? '' : 's'}`;
+      out.push(`Table ${idx}${grid.caption ? ` ("${grid.caption}")` : ''}: ${rowsPart} × ${colsPart}`);
+      if (ext?.partial) {
+        const notRead = ext.total != null && ext.nums ? `Not drawn, so not read: ${rowsWord(2)} ${missingSpans(ext.nums, ext.total)}.`
+          : ext.total != null ? `Not drawn, so not read: ${ext.total - n} rows.`
+            : `Not drawn, so not read: about ${[ext.roomAbove && `${ext.roomAbove} rows above`, ext.roomBelow && `${ext.roomBelow} below`].filter(Boolean).join(' and ')}${ext.nums ? '' : ' (judged from the empty room the grid keeps for them)'}.`;
+        out.push(`  The grid draws only the rows in view. ${notRead} To read them, scroll the grid (scroll with the ref of a row or of the grid) and read again.`);
+      }
       if (grid.headers.length) out.push(`  Headers: ${grid.headers.map((h, i) => `${i + 1}:${h || '(blank)'}`).join(' | ')}`);
       const shown = grid.rows.slice(0, cap);
+      // A row's place among all of them (#n), where the grid gives it and the drawn rows aren't simply 1, 2, 3…
+      const place = ext?.nums && ext.partial;
       for (let r = 0; r < shown.length; r++) {
         const row = shown[r];
-        const cells = row.cells.map((c, ci) => {
-          const h = grid.headers[ci] ? `${grid.headers[ci]}=` : `c${ci + 1}=`;
-          const mode = c.control ? (c.control.readonly ? '[ro]' : `[${c.control.kind}]`) : '[ro]';
-          return `${h}${JSON.stringify(c.text)}${mode}`;
-        });
-        out.push(`  Row ${r + 1}${row.rowLabel ? ` (${row.rowLabel})` : ''}: ${cells.join(' | ')}`);
+        out.push(`  Row ${r + 1}${place ? ` #${ext.nums[r]}` : ''}${row.rowLabel ? ` (${row.rowLabel})` : ''}: ${tableRowLine(grid, row)}`);
       }
       if (grid.rows.length > cap) out.push(`  … (${grid.rows.length - cap} more rows omitted)`);
     }
@@ -5761,6 +5869,7 @@
       const cIdx = resolveTableAxis(e.column, colLabels, 'column');
       const cell = row.cells[cIdx];
       if (!cell) throw new Error(`edits[${i}]: cell (row ${rIdx + 1}, col ${cIdx + 1}) does not exist. Nothing was changed.`);
+      if (cell.gap) throw new Error(`edits[${i}]: column ${cIdx + 1} is not drawn in row ${rIdx + 1} (the grid draws only the columns in view): scroll it into view and read the table again. Nothing was changed.`);
       if (!cell.control || cell.control.readonly) {
         throw new Error(`edits[${i}]: cell (row ${rIdx + 1}, col ${cIdx + 1}) is read-only and has no editable control. Nothing was changed.`);
       }
