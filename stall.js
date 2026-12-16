@@ -40,6 +40,7 @@ const SELF_EVIDENT = new Set(['type', 'paste', 'select_option', 'navigate', 'tab
 // way. (Counted as "changed nothing", five sums done in run_js told a quiz run
 // that was answering every question that its actions had no effect.)
 const VALUE_ONLY = new Set(['run_js']);
+const MOVED_SCROLL = /^Scrolled [^\n]*; position /;
 const FOCUS_CLICK = /^Clicked \[(?:f\d+)?e\d+\] (?:textbox|searchbox|combobox)\b[^\n]*$/;
 // true: the page reacted. false: it visibly didn't. null: unknown, which is
 // not the same as "changed nothing" and doesn't count toward that signal.
@@ -48,6 +49,9 @@ export function changedSomething(name, ok, text, args = null) {
   const t = String(text || '');
   if (NOTHING.test(t)) return false;
   if (CHANGED.test(t) || SELF_EVIDENT.has(name) || /^(gdocs|canva)_/.test(name)) return true;
+  // A scroll that moved reports its new position, not "New on screen" (one
+  // that didn't says "did not move", caught above).
+  if (name === 'scroll' && MOVED_SCROLL.test(t)) return true;
   if (UNKNOWN.test(t) || VALUE_ONLY.has(name)) return null;
   // A click into a text field puts the caret there; nothing on the page shows it.
   if (name === 'click' && FOCUS_CLICK.test(t)) return null;

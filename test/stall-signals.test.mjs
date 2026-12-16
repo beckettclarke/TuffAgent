@@ -92,3 +92,18 @@ test('selection keystrokes (Shift+Arrow / Meta+Shift+Arrow) do not trigger no-ch
   const sel = ['key', 'Pressed Meta+Shift+ArrowRight*5', { keys: 'Meta+Shift+ArrowRight*5' }];
   assert.equal(feed(w, Array(8).fill(sel)), null);
 });
+
+test('a scroll that moved changed something; one that did not move changed nothing', () => {
+  const moved = 'Scrolled the page down; position 1400/20000\n\nOn screen now:\n[e41] article "Post 2"';
+  const stuck = 'Scrolled the page down; position 20000/20000 (at bottom) — it did not move (nothing more that way, or the wrong scroll area: pass ref of the list to scroll it)';
+  assert.equal(changedSomething('scroll', true, moved, { direction: 'down' }), true);
+  assert.equal(changedSomething('scroll', true, stuck, { direction: 'down' }), false);
+  assert.equal(changedSomething('scroll', true, 'Scrolled [e3] list down; position 300/900 — DOM position did not move; sent a 3 wheel to [e3] list (visual outcome is not proven)'), false);
+  // Eight scrolls down a feed, each moving: no "changed nothing" advice.
+  const w = new StallWatch({ now: () => 0 });
+  const calls = Array.from({ length: 8 }, (_, i) => ['scroll', `Scrolled the page down; position ${700 * (i + 1)}/20000\n\nOn screen now:\n[e${40 + i}] article "Post ${i}"`]);
+  assert.equal(feed(w, calls), null);
+  // The same eight at the bottom, not moving, are.
+  const w2 = new StallWatch({ now: () => 0 });
+  assert.equal(feed(w2, Array(8).fill(['scroll', stuck])).kind, 'no-change');
+});

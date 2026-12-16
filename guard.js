@@ -176,9 +176,7 @@ export function createCallGuard({
     if (!obs && ok && typeof text === 'string' && !DOCS_EDIT_TOOLS.has(name) && !/^gdocs_/.test(name)) {
       const fp = fingerprintOf(name, args), seen = mutSeen.get(fp);
       const sig = text.length > 4000 ? `${text.length}:${text.slice(0, 2000)}${text.slice(-2000)}` : text;
-      // A scroll that moved shows its new position (its report has no "New on screen").
-      const moved = name === 'scroll' && /^Scrolled [^\n]*; position /.test(text) && !/did not move|nothing moved/i.test(text);
-      const fresh = (moved || changedSomething(name, true, text, args) === true) && !!seen && !seen.results.has(sig);
+      const fresh = changedSomething(name, true, text, args) === true && !!seen && !seen.results.has(sig);
       if (seen) { seen.results.add(sig); if (seen.results.size > 64) seen.results.delete(seen.results.values().next().value); }
       if (fresh && mutCounts.has(fp)) mutCounts.set(fp, Math.max(0, mutCounts.get(fp) - 1));
     }
