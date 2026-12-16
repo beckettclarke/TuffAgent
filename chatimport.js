@@ -147,9 +147,31 @@ function cleanLog(list) {
     try { json = JSON.stringify(e); } catch { continue; }
     if (json.length > IMPORT_LIMITS.logEntry) continue;
     // Data only: a copy through JSON (no prototypes, no functions).
-    out.push(JSON.parse(json));
+    const c = JSON.parse(json);
+    c.type = c.type.slice(0, 40);
+    c.t = num(c.t) ?? 0;
+    if (c.type === 'end') cleanEnd(c);
+    if (c.type === 'tool') for (const k of ['name', 'label', 'url']) if (k in c && typeof c[k] !== 'string') delete c[k];
+    out.push(c);
   }
   return out;
+}
+// A run's 'end' entry is summed and drawn by the panel (totals, tooltips, stats):
+// its figures must be numbers, its nested parts only numbers too.
+const nums = (o, keys) => (isObj(o) ? compact(Object.fromEntries(keys.map((k) => [k, num(o[k])]))) : undefined);
+function cleanEnd(e) {
+  for (const k of ['cost', 'ms', 'tokens', 'steps', 'slow_resends']) if (k in e && num(e[k]) === undefined) delete e[k];
+  for (const k of ['estimated', 'stopped', 'hitLimit']) if (k in e && typeof e[k] !== 'boolean') delete e[k];
+  if ('effort' in e && !['minimal', 'low', 'medium', 'high', 'xhigh', 'auto', 'none'].includes(e.effort)) delete e.effort;
+  if ('version' in e) e.version = plainStr(e.version, 40);
+  if ('consult' in e) e.consult = nums(e.consult, ['calls', 'cost', 'tokens', 'ms']);
+  if ('perf' in e) e.perf = nums(e.perf, ['n', 'ln', 'tok', 'ms', 'min', 'max', 'lat', 'latMin', 'latMax', 'ttft']);
+  if ('providers' in e) {
+    const p = {};
+    for (const [k, v] of Object.entries(isObj(e.providers) ? e.providers : {}).slice(0, 20)) { const o = nums(v, ['calls', 'cost', 'tokens']); if (o) p[plainStr(k, 80)] = o; }
+    e.providers = p;
+  }
+  compact(e);
 }
 
 // Earlier versions of edited messages (versions.js): the chat's alts, { vid: [the

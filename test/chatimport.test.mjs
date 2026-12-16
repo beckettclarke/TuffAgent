@@ -122,3 +122,16 @@ test('import: an export from 1.7.0 (the same shape) reads', () => {
   assert.ok(r.chats[0].messages.length > 1);
   assert.equal(r.dropped, 0);
 });
+
+test('import: a run’s figures are numbers, as the panel sums and draws them', async () => {
+  const { chatTotals } = await import('../chats.js');
+  const { explainLog } = await import('../explain.js');
+  const r = readChatExport(exported([chat({ log: [
+    { t: 1, type: 'run', model: 'x' },
+    { t: 'x', type: 'end', cost: '1e9', ms: 1000, tokens: { a: 1 }, effort: '<b>', perf: { n: '<img>', tok: 5 }, providers: { '<img src=x>': { cost: '9', calls: 1 } }, consult: { cost: 'free', calls: 2 } },
+  ] })]), opts());
+  const end = r.chats[0].log[1];
+  assert.deepEqual(end, { t: 0, type: 'end', ms: 1000, perf: { tok: 5 }, providers: { '<img src=x>': { calls: 1 } }, consult: { calls: 2 } });
+  assert.deepEqual(chatTotals(r.chats[0].log), { cost: 0, ms: 1000 });
+  assert.equal(typeof explainLog(r.chats[0].log), 'string');
+});
