@@ -7,7 +7,8 @@ What has shipped is in [DONE.md](DONE.md), and the per-version detail is in
 
 Items keep the section numbers of the old plans (2.8, A4, D13), so notes and
 changelog entries that cite them still line up. The full text of each item is in
-git history. Checked against the code on 1.35.0e (2026-12-13). Items closed in
+git history. Checked against the code on 1.35.0e (2026-12-13); A4, 2.9, B4 and
+Phase 5 updated on 1.36.1e (2026-12-15). Items closed in
 1.35.0e are listed in [DONE.md](DONE.md). Everything left needs a live model
 benchmark (the user's key and credits), a decision from the user, or a large
 piece of work that hasn't been started.
@@ -37,7 +38,9 @@ piece of work that hasn't been started.
   shipped in 1.34.11.) Also A/B the normal capture width (1440 now) against
   1280 on Count the shapes and Drop a pin.
 - [ ] **2.9 Tool schemas.** Trim the descriptions that repeat the system prompt.
-  At 1.16.0 the schema was 20,623 characters for 28 tools. See also B4 below.
+  On 1.36.1e the standing schema is 33,087 characters (JSON) for 34 tools
+  (`toolsFor(true, [])`: vision on, no site packs, no MCP servers); at 1.16.0 it
+  was 20,623 for 28. See also B4 below.
 - [ ] **3.1 Capture scale.** Capture full frames at 1:1 CSS scale, so every
   coordinate is in one unit. This reverses an earlier Retina choice, so it needs
   an A/B first.
@@ -47,22 +50,32 @@ piece of work that hasn't been started.
   Gate on 115/115 across 3–5 runs.
 - [ ] **3.6 Duplicate labels.** A/B requiring `near` or `nth` when a risky
   control's label matches more than one element.
-- [ ] **Phase 5, CDP timeout in a real window.** Headless passes
-  (`scripts/check-background-cdp.mjs`, 1.35.0e). Run it once with `--headed`,
-  where background throttling is closer to a real window.
+- [ ] **Phase 5, trusted input on a hidden tab.** The 1.35.0e pass of
+  `scripts/check-background-cdp.mjs` checked nothing: it launched with
+  background throttling switched off and drove the panel through Playwright,
+  whose focus emulation makes every page say it is visible, so the "background"
+  tab was never hidden. The check now launches as a user's browser does, talks
+  to the panel over raw DevTools in its own window, and fails unless the tab is
+  hidden. On 1.36.1e (2026-12-15, machine heavily loaded) it fails: type,
+  click, key, scroll and screenshot on the hidden locked tab each end after
+  about 25 s with "The page did not respond in 15s" (with throttling switched
+  off, type passes and the rest fail the same way). `scripts/check-hidden-tab.mjs`
+  times read_page, get_text, click and wait hidden against active. Its medians
+  on 1.36.1e, Trusted input off: read_page 68 ms active, 899 hidden; click 93
+  and 976; one hidden click and, after 75 s hidden with the once-a-minute
+  timer limit, a read_page failed at 15–30 s. Trusted input on: hidden medians
+  13–54 s, some calls never answered. Fix the hidden-tab path, then make both
+  pass.
 
 ## Speed and cost (`IMPROVEMENT-PLAN-2.md`)
 
-- [ ] **A4 Step reasoning back down** after leaving a visual section, on
-  backends where effort is a request parameter and not part of the prompt.
-  Measure the cache cost first. Effort still only rises within a run
-  (`escalateReasoning` in [visual.js](visual.js)).
 - [ ] **B2 History tier.** Add a 6,000-character tier for results 4–12, or lower
   `KEEP_FULL` from 12 to 8 (it is `[12, 6, 2, 1]` in [visual.js](visual.js)). A
   new tier must not cut the base that snapshot deltas point at, so do this with a
   benchmark export in hand.
 - [ ] **B4 Tool descriptions.** Remove the descriptions that repeat the system
-  prompt (`batch`, `click`, `scroll`, `drag`): about 2–3k characters a request.
+  prompt (`batch`, `click`, `scroll`, `drag`): about 2–3k characters of the
+  33,087-character standing schema (34 tools, 1.36.1e) on every request.
   Wording is behaviour, so this needs a minor bump and a benchmark run.
 - [ ] **B5 Expert effort.** Default the expert's effort to `medium` instead of
   the model's default (`consultEffort` in [consult.js](consult.js)). Measure
@@ -101,6 +114,15 @@ Noted in the plans, with no change proposed:
 - **E6 Context compaction.** History is trimmed in blocks, never summarised.
   Prompts grow from 17k to 72k tokens over a long run and 89–94% of that is read
   from cache, so the plan rates this low value.
+- **A4 Step reasoning back down** after leaving a visual section. Closed on
+  measurement (2026-12-15): changing effort mid-run costs a full cache miss. In
+  both exported runs of 2026-12-14/15 where Auto stepped up (Nanoleaf on 1.36.1,
+  low → medium; G12 biology notes on 1.36.1b, minimal → medium), the very next
+  call read nothing from cache: 35,058 and 32,162 prompt tokens, same provider
+  before and after (Tenstorrent, Wafer), where the call just before read all but
+  the newest 1,838 and 267 tokens. Stepping back down would cost
+  a second full miss for a cheaper level on the rounds left, so effort keeps
+  rising only (`escalateReasoning` in [visual.js](visual.js)).
 - **H6 API keys** are stored in plain text in `chrome.storage.local`. Normal for
   a bring-your-own-key extension.
 - **H3 Firefox gaps are the platform's.** Firefox has no DevTools protocol for
