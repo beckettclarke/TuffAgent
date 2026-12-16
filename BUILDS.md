@@ -2,6 +2,11 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.37.0c (2026-12-16)
+
+### Added
+- Question card keys: Enter is Next / Submit (on a focused choice of a single-choice question it picks that one first). In the Other box, which is now a growing text area, Enter is a new line and ⌘⏎ (Ctrl+Enter off a Mac) is Next / Submit. The button shows the key (⏎, or ⌘⏎ / Ctrl ⏎ while typing in the Other box). No change to prompts or tools.
+
 ## 1.37.0b (2026-12-16)
 
 ### Changed
