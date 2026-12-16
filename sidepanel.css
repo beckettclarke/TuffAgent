@@ -2732,6 +2732,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .dock-card .aq-gap { flex: 1; }
 .dock-card .ap-acts [hidden] { display: none; }
 .dock-card .ap-acts button:disabled { opacity: .45; cursor: default; }
+.aq-key { margin-left: 3px; font: 500 12px var(--font); opacity: .5; }
 .dk-wait .wait-reply { flex: none; }
 .dk-wait .wait-reply textarea { background: var(--surface); }
 /* ask_user */
@@ -2769,8 +2770,8 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .aq-opt kbd { flex: none; font: 10px var(--mono); color: var(--fg-4); }
 .aq-other { cursor: text; }
 .aq-other .aq-mark { cursor: pointer; }
-.aq-other input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: transparent; color: var(--fg-strong); font: inherit; }
-.aq-other input::placeholder { color: var(--fg-3); }
+.aq-other textarea { flex: 1; min-width: 0; height: 17px; max-height: 120px; resize: none; overflow-y: auto; border: 0; outline: 0; padding: 0; background: transparent; color: var(--fg-strong); font: inherit; }
+.aq-other textarea::placeholder { color: var(--fg-3); }
 /* What the chat keeps of a bottom-bar card: plain greys, no warning colour. */
 .approve-card.rec .ap-text b { color: var(--fg-2); }
 .approve-card.rec .ap-text span:empty, .approve-card.rec .ap-text small:empty { display: none; }

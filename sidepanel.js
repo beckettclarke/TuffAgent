@@ -1525,7 +1525,7 @@ function askCard(turn, questions, signal) {
     const card = dockCard({ icon: 'circle-question', title: '', cls: 'dk-q', canStop: true });
     card.insertAdjacentHTML('beforeend', `<div class="aq-tabs" role="tablist" aria-label="Questions"></div>
       <div class="aq-body"><div class="aq-q"></div><small class="aq-hint"></small><div class="aq-opts"></div></div>
-      <div class="ap-acts"><button type="button" class="btn ghost sm aq-skip">Skip</button><span class="aq-gap"></span><button type="button" class="btn ghost sm aq-back">Back</button><button type="button" class="btn sm ap-ok aq-next">Next</button></div>`);
+      <div class="ap-acts"><button type="button" class="btn ghost sm aq-skip">Skip</button><span class="aq-gap"></span><button type="button" class="btn ghost sm aq-back">Back</button><button type="button" class="btn sm ap-ok aq-next"><span class="aq-next-l">Next</span><kbd class="aq-key" aria-hidden="true">⏎</kbd></button></div>`);
     card.setAttribute('role', 'group');
     card.setAttribute('aria-label', n > 1 ? `${n} questions from the agent` : 'Question from the agent');
     const $c = (sel) => card.querySelector(sel);
@@ -1541,7 +1541,8 @@ function askCard(turn, questions, signal) {
       tabs.querySelectorAll('button').forEach((t, i) => { t.setAttribute('aria-selected', String(i === at)); t.classList.toggle('done', done(i)); });
       backB.hidden = at === 0;
       const last = at === n - 1;
-      nextB.textContent = last ? 'Submit' : 'Next';
+      nextB.querySelector('.aq-next-l').textContent = last ? 'Submit' : 'Next';
+      keyHint();
       nextB.disabled = last ? !allDone() : !done(at);
     };
     const paint = () => {
@@ -1561,32 +1562,34 @@ function askCard(turn, questions, signal) {
         b.onclick = () => pick(i);
         opts.appendChild(b);
       });
-      const row = el('label', `aq-opt aq-other${q.multi ? ' multi' : ''}`, '<span class="aq-mark"></span><input type="text" maxlength="2000" autocomplete="off">');
+      const row = el('label', `aq-opt aq-other${q.multi ? ' multi' : ''}`, '<span class="aq-mark"></span><textarea rows="1" maxlength="2000" autocomplete="off"></textarea>');
       row.setAttribute('role', q.multi ? 'checkbox' : 'radio');
-      const box = row.querySelector('input');
+      const box = row.querySelector('textarea');
+      const fit = () => { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 120) + 'px'; };
       box.placeholder = q.options.length ? 'Other: type your own answer' : 'Your answer';
       box.setAttribute('aria-label', q.options.length ? 'Other answer' : 'Your answer');
       box.value = st.other;
       box.oninput = () => {
+        fit();
         st.other = box.value;
         st.useOther = !!box.value.trim();
         if (st.useOther && !q.multi) st.picked = [];
         refresh();
       };
-      box.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!nextB.disabled) nextB.click(); } };
       // In a multi-select, the mark turns the typed answer on and off.
       row.querySelector('.aq-mark').onclick = (e) => { if (q.multi && st.other.trim()) { e.preventDefault(); st.useOther = !st.useOther; refresh(); } };
       opts.appendChild(row);
+      fit();
       refresh();
     };
     const go = (i) => { clearTimeout(moving); at = Math.max(0, Math.min(n - 1, i)); paint(); opts.querySelector('[aria-checked="true"], .aq-opt')?.focus(); };
-    const pick = (i) => {
+    const pick = (i, { advance = true } = {}) => {
       const q = questions[at], st = state[at], label = q.options[i].label;
       if (q.multi) st.picked = st.picked.includes(label) ? st.picked.filter((l) => l !== label) : [...st.picked, label];
       else { st.picked = [label]; st.useOther = false; }
       refresh();
       // One pick answers a single-choice question: on to the next one still open.
-      if (!q.multi && at < n - 1) {
+      if (advance && !q.multi && at < n - 1) {
         const from = at;
         clearTimeout(moving);
         moving = setTimeout(() => {
@@ -1623,9 +1626,35 @@ function askCard(turn, questions, signal) {
       if (!allDone()) { go(state.findIndex((_, i) => !done(i))); return; }
       finish(state.map((st) => ({ picked: [...st.picked], other: st.useOther ? st.other.trim() : '' })), 'Answered');
     };
+    // Enter is Next / Submit (on a choice of a single-choice question, it picks
+    // that one first); Skip, Back, Stop and the tabs keep Enter for themselves.
+    // In the Other box Enter is a new line, and ⌘⏎ (Ctrl+Enter off a Mac) is
+    // Next / Submit: the hint on the button says which.
     // 1–9 pick a choice, unless the user is typing in the Other box.
+    const keyHint = () => {
+      const typing = document.activeElement?.tagName === 'TEXTAREA' && card.contains(document.activeElement);
+      nextB.querySelector('.aq-key').textContent = typing ? (MAC ? '⌘⏎' : 'Ctrl ⏎') : '⏎';
+      nextB.title = `${nextB.querySelector('.aq-next-l').textContent} (${typing ? (MAC ? '⌘⏎' : 'Ctrl+Enter') : '⏎'})`;
+    };
+    card.addEventListener('focusin', keyHint);
+    card.addEventListener('focusout', () => setTimeout(keyHint));
     card.addEventListener('keydown', (e) => {
-      if (e.target.tagName === 'INPUT' || e.metaKey || e.ctrlKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
+      if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !e.altKey) {
+        const typing = e.target.tagName === 'TEXTAREA';
+        const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+        if (typing ? !mod : (e.metaKey || e.ctrlKey) && !mod) return;
+        if (e.target.closest('.aq-skip, .aq-back, .dk-stop, .aq-tab')) return;
+        e.preventDefault();
+        const q = questions[at], opt = e.target.closest('.aq-opt:not(.aq-other)');
+        if (opt && !q.multi) {
+          const i = [...opts.querySelectorAll('.aq-opt:not(.aq-other)')].indexOf(opt);
+          if (i >= 0 && !state[at].picked.includes(q.options[i].label)) pick(i, { advance: false });
+        }
+        clearTimeout(moving);
+        if (!nextB.disabled) nextB.click();
+        return;
+      }
+      if (e.target.tagName === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
       const i = +e.key - 1;
       if (i < questions[at].options.length) { e.preventDefault(); pick(i); }
     });

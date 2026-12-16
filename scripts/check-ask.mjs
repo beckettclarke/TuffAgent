@@ -9,7 +9,9 @@
 //    Other answer, Submit sends them; the model gets them worded, the wait is
 //    held time, the composer comes back, and the chat keeps what was answered
 //    (also after a reload).
-// 2. Skip tells the model the user skipped; the card's Stop ends the run.
+// 2. Skip tells the model the user skipped; the card's Stop ends the run; Enter
+//    on a choice picks it and submits; in the Other box Enter is a new line
+//    and ⌘⏎ / Ctrl+Enter submits.
 // 3. request_help: the reply box is in the bottom bar; Send starts the next run,
 //    and Dismiss gives the composer back.
 // 4. Ask before acting: Approve / Deny is in the bottom bar too.
@@ -68,11 +70,16 @@ try {
     const vis = (sel) => { const e = document.querySelector(sel); return !!e && e.getClientRects().length > 0; };
     return { docked: !!c.closest('#dockCard'), input: vis('#input'), status: vis('#activity .act-in'), stop: !!c.querySelector('.dk-stop'),
       title: (c.querySelector('.dk-head b') || c.querySelector('.ap-text b'))?.textContent, q: c.querySelector('.aq-q')?.textContent || null, state: c.querySelector('.ap-state')?.textContent || null,
-      opts: [...c.querySelectorAll('.aq-opt')].map((o) => ({ text: o.innerText.trim(), on: o.getAttribute('aria-checked') })), next: c.querySelector('.aq-next')?.textContent, nextOff: c.querySelector('.aq-next')?.disabled,
+      opts: [...c.querySelectorAll('.aq-opt')].map((o) => ({ text: o.innerText.trim(), on: o.getAttribute('aria-checked') })), next: c.querySelector('.aq-next-l')?.textContent, key: c.querySelector('.aq-next .aq-key')?.textContent, nextOff: c.querySelector('.aq-next')?.disabled,
       sum: [...c.querySelectorAll('.aq-sum li')].map((l) => l.innerText.trim()), tabs: c.querySelector('.aq-tabs')?.hidden ? [] : [...c.querySelectorAll('.aq-tab')].map((t) => t.textContent + (t.classList.contains('done') ? ' ✓' : '')),
       cls: c.className, w: c.getBoundingClientRect().width, scrollW: c.scrollWidth };`);
   const pick = (label) => panel.evaluate(`const c = document.querySelector('#dockCard .dk-q'); [...c.querySelectorAll('.aq-opt:not(.aq-other)')].find((o) => o.querySelector('.aq-l span').textContent === ${JSON.stringify(label)}).click(); return true;`);
   const press = (sel) => panel.evaluate(`document.querySelector('#dockCard').querySelector(${JSON.stringify(sel)}).click(); return true;`);
+  // A real Enter key press; modifiers as CDP counts them (Ctrl 2, Meta 4).
+  const enter = async (modifiers = 0) => {
+    await panel.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers, ...(modifiers ? {} : { text: '\r' }) });
+    await panel.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers });
+  };
   const shot = async (name) => {
     if (!shots) return;
     fs.mkdirSync(shots, { recursive: true });
@@ -107,11 +114,19 @@ try {
   await pick('Olives');
   await pick('Ham');
   await pick('Ham');
-  await panel.evaluate(`const i = document.querySelector('#dockCard .aq-other input'); i.value = 'extra cheese'; i.dispatchEvent(new Event('input', { bubbles: true })); return true;`);
+  await panel.evaluate(`const i = document.querySelector('#dockCard .aq-other textarea'); i.value = 'extra cheese'; i.dispatchEvent(new Event('input', { bubbles: true })); return true;`);
   c = await card();
   check(c.opts.map((o) => o.on).join() === 'true,false,true' && c.next === 'Submit' && !c.nextOff, 'several picks, one taken back, and an Other answer', JSON.stringify(c));
+  check(c.key === '⏎', 'Submit shows its Enter hint', JSON.stringify(c));
   await shot('ask-multi');
-  await press('.aq-next');
+  // In the Other box Enter is a new line and the hint says ⌘⏎ (Ctrl ⏎ off a Mac), which submits (real key presses).
+  await panel.evaluate(`const t = document.querySelector('#dockCard .aq-other textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); return true;`);
+  await enter();
+  c = await card();
+  const mac = await panel.evaluate('return /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);');
+  check(c.docked && (mac ? c.key === '⌘⏎' : c.key === 'Ctrl ⏎'), 'in the Other box, Enter doesn\'t submit and the hint changes', JSON.stringify(c));
+  await shot('ask-other');
+  await enter(mac ? 4 : 2);
   await ended();
   check(/The user answered:\n1\. Which size\?\n   → “Large”\n2\. Toppings\?\n   → “Olives”, their own answer: “extra cheese”/.test(result), 'the model gets the answers, worded', result);
   c = await card();
@@ -152,6 +167,16 @@ try {
   await waitFor(async () => !(await running()), { what: 'the run to stop', timeout: 20000, gap: 50 }).catch(() => {});
   c = await card();
   check(!(await running()) && c.state === 'Stopped' && !c.docked && c.input, 'the card\'s Stop ends the run and gives the composer back', JSON.stringify(c));
+
+  steps = [() => ({ calls: [{ name: 'ask_user', args: ONE }] }), (ctx) => { result = ctx.last; return { content: 'Uptown it is.' }; }];
+  result = '';
+  await send('Book one more');
+  await waitFor(async () => (await card())?.docked, { what: 'a new question card' });
+  // Focus starts on the first choice; the arrow-free way to the second is Tab.
+  await panel.evaluate(`[...document.querySelectorAll('#dockCard .aq-opt')][1].focus(); return true;`);
+  await enter();
+  await ended();
+  check(/→ “Uptown”/.test(result), 'Enter on a choice picks it and submits', result);
 
   // ── 3. request_help in the bottom bar ──
   const wait = () => panel.evaluate(`const d = document.querySelector('#dockCard .dk-wait'); const r = [...document.querySelectorAll('.wait-rec')].at(-1);
