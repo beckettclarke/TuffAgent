@@ -23,7 +23,7 @@ export function canonicalJson(value) {
 export const OBSERVATION_TOOLS = new Set([
   'screenshot', 'read_page', 'get_text', 'wait', 'downloads',
   'tabs_list', 'bookmarks', 'history_search', 'read_context',
-  'surface_inspect', 'checklist', 'consult',
+  'surface_inspect', 'checklist', 'consult', 'ask_user',
 ]);
 
 export const NAVIGATION_KEYS = new Set([

@@ -29,6 +29,7 @@ import { debuggerClaims } from './shared.js';
 import { recallChats } from './chats.js';
 import { McpClient, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
 import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
+import { cleanQuestions, answerText } from './ask.js';
 import { confirmMode, labelAsks, enterAsks, keyChunks, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from './safety.js';
 
 export const agent = {
@@ -60,6 +61,10 @@ export const agent = {
   // user didn't give) happen whatever `confirm` says. null (tests, no panel):
   // nothing asks, and an upload from a disk path is refused.
   approve: null,
+  // async (questions) => answers (one { picked, other } per question), { reply }
+  // when the user typed in the chat instead, or null when they skipped. The
+  // run waits on the user. null (tests, no panel): ask_user is refused.
+  ask: null,
   // Settings › Agent › Ask before acting: 'off' | 'risky' | 'all' (safety.js).
   confirm: 'risky',
   // Settings › Agent › Site rules, [{ host, rule: 'blocked' | 'readonly' }].
@@ -150,7 +155,7 @@ async function approveCrossSite(name, a) {
   crossOk.add(`${from}>${dest}`);
 }
 // After a call: the page text it brought back, under the site it came from.
-const NO_PAGE_TEXT = new Set(['checklist', 'output_file', 'read_context', 'request_help', 'tabs_list', 'downloads', 'history_search', 'bookmarks', 'consult', 'tab_close', 'tab_group', 'clipboard']);
+const NO_PAGE_TEXT = new Set(['checklist', 'output_file', 'read_context', 'request_help', 'ask_user', 'tabs_list', 'downloads', 'history_search', 'bookmarks', 'consult', 'tab_close', 'tab_group', 'clipboard']);
 async function noteRead(name, a, r) {
   if (NO_PAGE_TEXT.has(name) || typeof r?.text !== 'string' || r.text.length < 40) return;
   if (name === 'get_text' && Array.isArray(a.urls)) { for (const u of a.urls) crossSite.remember(siteOfUrl(toUrl(u)), r.text); return; }
@@ -2060,6 +2065,7 @@ const ALIAS = {
   create_file: 'output_file', write_file: 'output_file', save_file: 'output_file', export_file: 'output_file',
   upload_file: 'upload', browser_upload: 'upload', download_file: 'download', browser_download: 'download',
   browser_clipboard: 'clipboard', browser_table: 'table', browser_plan: 'checklist', agent_request_help: 'request_help',
+  ask_user_question: 'ask_user', ask_question: 'ask_user', ask_questions: 'ask_user', AskUserQuestion: 'ask_user', ask: 'ask_user',
 };
 // "12", 12, "[e12]", "ref=e12" → "e12".
 const normRef = (v) => {
@@ -3395,6 +3401,14 @@ export const TOOLS = [
     todo: { type: 'array', items: { type: 'string' } },
     user_input_needed: { type: 'boolean', description: 'Pause honestly for user input without marking open items done' },
   }),
+  fn('ask_user', 'Ask the user 1-4 questions at once and wait for the answers, then carry on. For choices only the user can make (which match, a preference, a missing detail) instead of guessing. They can always type their own answer.', {
+    questions: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'object', required: ['question', 'options'], properties: {
+      header: { type: 'string', description: '1-3 word label' },
+      multi_select: { type: 'boolean' },
+      options: { type: 'array', maxItems: 6, items: { type: 'object', required: ['label'], properties: { description: { type: 'string' }, label: { type: 'string' } } }, description: '2-6 choices, no "Other" ([] for free text)' },
+      question: { type: 'string' },
+    } } },
+  }, ['questions']),
   fn('request_help', 'Signal that you are genuinely blocked and the user must act (sign-in, 2FA, CAPTCHA, missing info, or a decision). Puts the chat into a waiting-for-user state and ends the run cleanly.', {
     needed_from_user: { type: 'string', description: 'Exactly what you need the user to do or provide' },
     reason: { type: 'string', description: 'Why the agent cannot proceed on its own' },
@@ -3491,6 +3505,7 @@ export function preLabel(name, a = {}) {
     case 'clipboard': return { copy: `Copying${at}`, read: 'Reading clipboard', write: 'Writing clipboard', paste: `Pasting${at}`, clear: 'Clearing clipboard' }[a.action] || 'Clipboard';
     case 'table': return a.action === 'write' ? `Editing table${a.table ? ` ${a.table}` : ''}` : `Reading table${a.table ? ` ${a.table}` : ''}`;
     case 'request_help': return 'Waiting for user';
+    case 'ask_user': { const n = Array.isArray(a.questions) ? a.questions.length : 1; return n > 1 ? `Asking you ${n} questions` : 'Asking you a question'; }
     case 'surface_inspect': return `Inspecting ${a.operation || 'surface'}`;
     case 'run_js': return 'Running JavaScript';
     case 'bookmarks': return { search: `Searching bookmarks ${q(a.query)}`, recent: 'Recent bookmarks', tree: 'Reading bookmarks', create: `Bookmarking ${q(a.title)}`, remove: 'Removing bookmark' }[a.action] || 'Bookmarks';
@@ -3560,7 +3575,7 @@ export async function exec(name, a = {}, hooks = {}) {
 
 // An action that ended on a blocked site (a link, a redirect, a new tab) shows
 // nothing of it. Tools that touch no page are left as they are.
-const NO_PAGE = new Set(['checklist', 'output_file', 'read_context', 'request_help', 'tabs_list', 'downloads', 'history_search', 'bookmarks', 'consult', 'tab_close', 'tab_group']);
+const NO_PAGE = new Set(['checklist', 'output_file', 'read_context', 'request_help', 'ask_user', 'tabs_list', 'downloads', 'history_search', 'bookmarks', 'consult', 'tab_close', 'tab_group']);
 async function withheldIfBlocked(name, a, r, tabBefore) {
   if (NO_PAGE.has(name) || !r || !agent.siteRules?.some((x) => x.rule === 'blocked')) return r;
   const id = agent.tabId !== tabBefore ? agent.tabId : a.tab_id != null ? +a.tab_id : agent.tabId;
@@ -4899,6 +4914,18 @@ async function run(name, a, hooks = {}) {
         return { text: await afterAction(id, t0, s), label: firstLine(s) };
       }
       throw new Error('table action must be "read" or "write".');
+    }
+
+    case 'ask_user': {
+      const questions = cleanQuestions(a);
+      if (!agent.ask) throw new Error('There is no one to ask right now. Go on with the most sensible choice and say which you made, or stop and say what you need.');
+      const answers = await agent.ask(questions);
+      const n = questions.length;
+      return {
+        text: answerText(questions, answers),
+        label: answers?.reply != null ? 'You replied in the chat' : answers ? `You answered ${n > 1 ? `${n} questions` : 'a question'}` : 'You skipped the question' + (n > 1 ? 's' : ''),
+        asked: { questions, answers: answers || null },
+      };
     }
 
     case 'request_help': {

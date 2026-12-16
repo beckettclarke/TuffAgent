@@ -135,6 +135,7 @@ On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the
 | **Past chats** | `history_search` with `source: "chats"`: earlier chats' requests, answers and the steps that worked or failed on each site |
 | **MCP servers** | tools from remote MCP servers you add (Streamable HTTP, optional bearer token), as `mcp_<server>__<tool>` |
 | **Planning** | a requirements checklist for long tasks |
+| **Asking you** | `ask_user`: 1–4 questions in one card, each with choices (pick one or several) and an Other box for your own words; the run waits for your answers, then carries on. Typing a reply in the composer answers too, and Skip lets it choose |
 | **Expert** | `consult`: ask a stronger model one or many questions in a single call, attaching cropped screenshots, the latest view or page text (optional, off by default) |
 
 ## Site packs

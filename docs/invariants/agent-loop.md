@@ -17,6 +17,7 @@ Rules that must hold across `sidepanel.js`, `tools.js`, `guard.js`, `plan.js`, `
    - `checklist` increments a monotonic `revision` on every state change and refuses updates whose `expected_revision` mismatches (`PLAN_REVISION_CONFLICT`).
    - Blocking an item requires a non-empty `reason`; dropping open items with `expected_revision` set requires `acknowledge_open_removal: true` + `reason`.
    - `checklist(user_input_needed: true)` and `request_help` pause the run cleanly without consuming completion nudges or running a final check.
+   - `ask_user` waits inside the run instead (`agent.ask`, the panel's question card) and returns the answers as its result; the wait counts as held time, not working time, and a reply typed in the composer while it is open answers it.
    - Stale-plan reminders and completion nudges obey `PLAN_LIMITS` per-stretch and lifetime budgets.
 
 4. **Turn recovery.**

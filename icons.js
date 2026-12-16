@@ -163,6 +163,7 @@ export function toolIcon(name, a = {}) {
     case 'clipboard': return a.action === 'copy' ? 'copy' : a.action === 'paste' ? 'paste' : 'clipboard';
     case 'table': return 'table';
     case 'request_help': return 'circle-question';
+    case 'ask_user': return 'list-checks';
     case 'surface_inspect': return 'vector-square';
     case 'run_js': return 'code';
     case 'bookmarks': return BOOKMARK[a.action] || 'bookmark';

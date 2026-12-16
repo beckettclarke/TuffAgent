@@ -1408,6 +1408,7 @@ function replayReply(m, turn, results, { open, host = thread }) {
     const stepArgs = tc.function.name === 'output_file' && typeof args?.content === 'string' && args.content.length > 600
       ? { ...args, content: args.content.slice(0, 600) + `\n…(${args.content.length} chars)` } : args;
     st.done(r?._ok !== false, { label: r?._label, args: stepArgs, result: r?.content, ms: r?._ms, image: r?._thumb });
+    if (r?._ask) askReplay(turn, r._ask);
   }
   if (m._wait) waitCard(turn, m._wait, { open, quiet: true });
   if (m._outputs?.length) turn.outputs(m._outputs, { silent: true });
@@ -1445,6 +1446,163 @@ function waitCard(turn, w, { open = true, quiet = false } = {}) {
   turn.root.appendChild(card);
   follow(true);
   if (!quiet) attention(card, `Waiting for you: ${needed}`, { focus: false });
+}
+
+// ask_user: the agent's questions, one at a time when there are several (tabs
+// to move between them), each with its choices and an Other box for the
+// user's own words. Resolves with one { picked, other } per question, null when
+// skipped or stopped, or { reply } when the user answers in the composer.
+let askOpen = null;
+function askCard(turn, questions, signal) {
+  return new Promise((resolve) => {
+    const n = questions.length;
+    const state = questions.map(() => ({ picked: [], other: '', useOther: false }));
+    let at = 0, moving = 0;
+    const card = el('div', 'approve-card ask-card', `<div class="ap-text"><b>${fa('circle-question')}<span class="aq-title"></span></b></div>
+      <div class="aq-tabs" role="tablist" aria-label="Questions"></div>
+      <div class="aq-body"><div class="aq-q"></div><small class="aq-hint"></small><div class="aq-opts"></div></div>
+      <div class="ap-acts"><button type="button" class="btn ghost sm aq-skip">Skip</button><span class="aq-gap"></span><button type="button" class="btn ghost sm aq-back">Back</button><button type="button" class="btn sm ap-ok aq-next">Next</button></div>`);
+    card.setAttribute('role', 'group');
+    card.setAttribute('aria-label', n > 1 ? `${n} questions from the agent` : 'Question from the agent');
+    const $c = (s) => card.querySelector(s);
+    const tabs = $c('.aq-tabs'), opts = $c('.aq-opts'), nextB = $c('.aq-next'), backB = $c('.aq-back');
+    tabs.hidden = n < 2;
+    const done = (i) => state[i].picked.length > 0 || (state[i].useOther && !!state[i].other.trim());
+    const allDone = () => state.every((_, i) => done(i));
+    // Checks, tabs and buttons, without redrawing the question (the Other box keeps focus).
+    const refresh = () => {
+      const q = questions[at], st = state[at];
+      opts.querySelectorAll('.aq-opt:not(.aq-other)').forEach((b, i) => b.setAttribute('aria-checked', String(st.picked.includes(q.options[i].label))));
+      const other = opts.querySelector('.aq-other');
+      other?.setAttribute('aria-checked', String(st.useOther && !!st.other.trim()));
+      tabs.querySelectorAll('button').forEach((t, i) => { t.setAttribute('aria-selected', String(i === at)); t.classList.toggle('done', done(i)); });
+      backB.hidden = at === 0;
+      const last = at === n - 1;
+      nextB.textContent = last ? 'Submit' : 'Next';
+      nextB.disabled = last ? !allDone() : !done(at);
+    };
+    const paint = () => {
+      const q = questions[at], st = state[at];
+      $c('.aq-title').textContent = n > 1 ? `Question ${at + 1} of ${n}` : 'Question';
+      $c('.aq-q').textContent = q.question;
+      $c('.aq-hint').textContent = !q.options.length ? 'Type your answer.' : q.multi ? 'Pick any that apply, or add your own.' : 'Pick one, or type your own.';
+      opts.innerHTML = '';
+      opts.setAttribute('role', q.multi ? 'group' : 'radiogroup');
+      opts.setAttribute('aria-label', q.question);
+      q.options.forEach((o, i) => {
+        const b = el('button', `aq-opt${q.multi ? ' multi' : ''}`, `<span class="aq-mark"></span><span class="aq-l"><span></span><small></small></span>${i < 9 ? `<kbd>${i + 1}</kbd>` : ''}`);
+        b.type = 'button';
+        b.setAttribute('role', q.multi ? 'checkbox' : 'radio');
+        b.querySelector('.aq-l span').textContent = o.label;
+        b.querySelector('.aq-l small').textContent = o.description || '';
+        b.onclick = () => pick(i);
+        opts.appendChild(b);
+      });
+      const row = el('label', `aq-opt aq-other${q.multi ? ' multi' : ''}`, '<span class="aq-mark"></span><input type="text" maxlength="2000" autocomplete="off">');
+      row.setAttribute('role', q.multi ? 'checkbox' : 'radio');
+      const box = row.querySelector('input');
+      box.placeholder = q.options.length ? 'Other: type your own answer' : 'Your answer';
+      box.setAttribute('aria-label', q.options.length ? 'Other answer' : 'Your answer');
+      box.value = st.other;
+      box.oninput = () => {
+        st.other = box.value;
+        st.useOther = !!box.value.trim();
+        if (st.useOther && !q.multi) st.picked = [];
+        refresh();
+      };
+      box.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!nextB.disabled) nextB.click(); } };
+      // In a multi-select, the mark turns the typed answer on and off.
+      row.querySelector('.aq-mark').onclick = (e) => { if (q.multi && st.other.trim()) { e.preventDefault(); st.useOther = !st.useOther; refresh(); } };
+      opts.appendChild(row);
+      refresh();
+    };
+    const go = (i) => { clearTimeout(moving); at = Math.max(0, Math.min(n - 1, i)); paint(); opts.querySelector('[aria-checked="true"], .aq-opt')?.focus(); };
+    const pick = (i) => {
+      const q = questions[at], st = state[at], label = q.options[i].label;
+      if (q.multi) st.picked = st.picked.includes(label) ? st.picked.filter((l) => l !== label) : [...st.picked, label];
+      else { st.picked = [label]; st.useOther = false; }
+      refresh();
+      // One pick answers a single-choice question: on to the next one still open.
+      if (!q.multi && at < n - 1) {
+        const from = at;
+        clearTimeout(moving);
+        moving = setTimeout(() => {
+          if (at !== from || askOpen !== api) return;
+          const open = state.findIndex((_, j) => j > from && !done(j));
+          go(open < 0 ? from + 1 : open);
+        }, 220);
+      }
+    };
+    questions.forEach((q, i) => {
+      const t = el('button', 'aq-tab', `${fa('check')}<span></span>`);
+      t.type = 'button';
+      t.setAttribute('role', 'tab');
+      t.querySelector('span').textContent = q.header || `Q${i + 1}`;
+      t.title = q.question;
+      t.onclick = () => go(i);
+      tabs.appendChild(t);
+    });
+    const finish = (answers, label) => {
+      clearTimeout(moving);
+      signal?.removeEventListener('abort', onAbort);
+      if (askOpen === api) { askOpen = null; updateSend(); }
+      if (card.contains(document.activeElement)) input.focus();
+      if (badgeOn === 'wait') badge('');
+      askSettled(card, questions, answers, label);
+      follow();
+      resolve(answers);
+    };
+    const onAbort = () => finish(null, 'Stopped');
+    signal?.addEventListener('abort', onAbort, { once: true });
+    $c('.aq-skip').onclick = () => finish(null, 'Skipped');
+    backB.onclick = () => go(at - 1);
+    nextB.onclick = () => {
+      if (at < n - 1) { go(at + 1); return; }
+      if (!allDone()) { go(state.findIndex((_, i) => !done(i))); return; }
+      finish(state.map((st) => ({ picked: [...st.picked], other: st.useOther ? st.other.trim() : '' })), 'Answered');
+    };
+    // 1–9 pick a choice, unless the user is typing in the Other box.
+    card.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.metaKey || e.ctrlKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
+      const i = +e.key - 1;
+      if (i < questions[at].options.length) { e.preventDefault(); pick(i); }
+    });
+    const api = { reply: (text) => finish({ reply: text }, 'Replied in the chat') };
+    askOpen = api;
+    updateSend();
+    paint();
+    turn.root.appendChild(card);
+    follow(true);
+    attention(card, `${n > 1 ? `${n} questions` : 'A question'} from the agent: ${questions[0].question}`, { focus: false });
+    if (document.activeElement !== input) opts.querySelector('.aq-opt')?.focus();
+  });
+}
+// The card once answered (or skipped): each question with what the user chose.
+function askSettled(card, questions, answers, label) {
+  card.classList.add(Array.isArray(answers) || answers?.reply != null ? 'approved' : 'denied');
+  card.querySelector('.aq-title').textContent = questions.length > 1 ? `${questions.length} questions` : 'Question';
+  card.querySelector('.aq-tabs')?.remove();
+  const sum = el('ul', 'aq-sum');
+  questions.forEach((q, i) => {
+    const li = el('li', '', '<span class="aq-sq"></span><span class="aq-sa"></span>');
+    li.querySelector('.aq-sq').textContent = q.question;
+    const a = Array.isArray(answers) ? answers[i] : null;
+    const said = a ? [...a.picked, ...(a.other ? [a.other] : [])].join(', ') : '';
+    li.querySelector('.aq-sa').textContent = said || (answers?.reply != null ? '' : '—');
+    if (!said && answers?.reply == null) li.querySelector('.aq-sa').classList.add('none');
+    sum.appendChild(li);
+  });
+  if (answers?.reply != null) sum.appendChild(el('li', 'aq-reply')).textContent = `You replied: ${answers.reply}`;
+  card.querySelector('.aq-body').replaceWith(sum);
+  card.querySelector('.ap-acts').innerHTML = `<span class="ap-state">${esc(label)}</span>`;
+}
+// A reopened chat: the questions as they were answered.
+function askReplay(turn, { questions = [], answers = null } = {}) {
+  if (!Array.isArray(questions) || !questions.length) return;
+  const card = el('div', 'approve-card ask-card', `<div class="ap-text"><b>${fa('circle-question')}<span class="aq-title"></span></b></div><div class="aq-body"></div><div class="ap-acts"></div>`);
+  card.style.animation = 'none';
+  askSettled(card, questions, answers, Array.isArray(answers) ? 'Answered' : answers?.reply != null ? 'Replied in the chat' : 'Skipped');
+  turn.root.appendChild(card);
 }
 
 // Take over: the run is paused while the user works on the page. The same
@@ -1803,6 +1961,17 @@ async function run({ resume = false } = {}) {
     activity.set('act', ok ? 'Approved' : 'Denied');
     return ok;
   };
+  // ask_user: the run waits for the answers; the time isn't the run's working time.
+  agent.ask = async (questions) => {
+    watch.hold();
+    activity.set('wait', questions.length > 1 ? 'Waiting for your answers' : 'Waiting for your answer');
+    const h0 = performance.now();
+    const answers = await askCard(turn, questions, signal);
+    heldMs += performance.now() - h0;
+    log('ask', { questions: questions.length, answered: Array.isArray(answers), replied: answers?.reply != null, ms: Math.round(performance.now() - h0) });
+    activity.set('act', answers ? 'Answered' : 'Skipped');
+    return answers;
+  };
   const t0 = performance.now(), logStart = chatLog.length;
   // Time spent waiting on the user (approval, a cap's pause) or offline: not the run's working time.
   let heldMs = 0;
@@ -2159,14 +2328,14 @@ async function run({ resume = false } = {}) {
         activity.set('act', stepLabel(name, args || {}), icon(name, args || {}));
         agent.label = pageLabel(name, args || {});
         const s0 = performance.now();
-        let content, label, ok = true, image, imageText, multiImages, metrics, preview, ctxName, outputFile;
+        let content, label, ok = true, image, imageText, multiImages, metrics, preview, ctxName, outputFile, asked;
         try {
           if (!args) {
             throw new Error(`Invalid JSON arguments: ${tc.function.arguments?.slice(0, 200)}` +
               (cutOff ? ' — your response hit the output token limit mid-call. Send long content in smaller pieces.' : ''));
           }
           const r = await exec(name, args, { onProgress: (p) => sv.stream?.(p), view: viewSlot(k) });
-          content = r.text; label = r.label; image = r.image; imageText = r.imageText; multiImages = r.images; metrics = r.metrics; preview = r.preview; ctxName = r.context; outputFile = r.outputFile;
+          content = r.text; label = r.label; image = r.image; imageText = r.imageText; multiImages = r.images; metrics = r.metrics; preview = r.preview; ctxName = r.context; outputFile = r.outputFile; asked = r.asked;
           if (r.requestHelp) waitingForUser = r.requestHelp;
           else if (r.userInputNeeded) waitingForUser = { reason: args?.reason || args?.note || 'User input needed', needed_from_user: args?.reason || args?.note || 'Please reply to continue.' };
         } catch (e) {
@@ -2254,7 +2423,7 @@ async function run({ resume = false } = {}) {
           for (const im of multiImages) images.push({ url: im.url, text: im.text || `${name} returned a cropped image.`, view_id: im.view_id ?? metrics?.view_id });
         } else if (image) images.push({ url: image, text: imageText || `${name} returned a viewport image.`, view_id: metrics?.view_id });
         const keepCap = ok && name === 'gdocs_read' && !['text', 'html'].includes(String(args?.format || '').toLowerCase()) ? 8000 : 0;
-        const toolMsg = { role: 'tool', tool_call_id: tc.id, content: said, _label: label, _ok: ok, _ms: Math.round(ms), ...(ctxName ? { _ctx: ctxName } : {}), ...(keepCap ? { _keepCap: keepCap } : {}), ...(metrics?.consult_model ? { _model: metrics.consult_model } : {}) };
+        const toolMsg = { role: 'tool', tool_call_id: tc.id, content: said, _label: label, _ok: ok, _ms: Math.round(ms), ...(ctxName ? { _ctx: ctxName } : {}), ...(asked ? { _ask: asked } : {}), ...(keepCap ? { _keepCap: keepCap } : {}), ...(metrics?.consult_model ? { _model: metrics.consult_model } : {}) };
         results[k] = toolMsg;
         const stepImg = (Array.isArray(multiImages) && multiImages[0]?.url) || image || '';
         if (stepImg) makeStepThumb(stepImg).then((thumb) => { if (thumb) { toolMsg._thumb = thumb; saveSoon(); } }).catch(() => {});
@@ -2626,6 +2795,7 @@ async function run({ resume = false } = {}) {
     agent.consult = null;
     agent.contextFiles = [];
     agent.approve = null;
+    agent.ask = null;
     agent.pill = null;
     dropHold();
     runSpec = null;
@@ -3221,7 +3391,7 @@ function updateSend() {
   sendBtn.disabled = !running && !has;
   sendBtn.classList.toggle('steer', steer);
   sendBtn.title = steer ? 'Add to the run (⏎)' : running ? 'Stop (Esc)' : sendBtn.getAttribute('aria-label') === 'Apply edit' ? 'Apply edit (⏎)' : 'Send (⏎)';
-  input.placeholder = hold ? 'Paused: type to tell the agent, then Continue' : running ? 'Steer: type to redirect the agent' : elsewhere ? 'This chat is running in another window' : 'Tell it what to do';
+  input.placeholder = hold ? 'Paused: type to tell the agent, then Continue' : running && askOpen ? 'Or type your answer here' : running ? 'Steer: type to redirect the agent' : elsewhere ? 'This chat is running in another window' : 'Tell it what to do';
 }
 // ── Approve / Deny for an irreversible action (Settings › Agent) ──
 // Focus stays in the composer if the user is typing there (a Space or Enter meant
@@ -3908,6 +4078,12 @@ function submit() {
   if (slashCommand(v)) { input.value = ''; autosize(); updateSend(); draftChanged(); return; }
   // A saved prompt's {slots} left as they were: point at the first, once (D3).
   if (slotsWarn(v)) return;
+  // A plain reply while the agent's questions are open answers them.
+  if (running && askOpen && !pendingImages.length && !pendingTabs.length && !pickedElement) {
+    askOpen.reply(v.trim());
+    input.value = ''; autosize(); updateSend(); draftChanged();
+    return;
+  }
   if (running || starting) {
     // A message sent while the run works takes its attachments with it.
     queueSteer(v, { images: pendingImages, tabs: pendingTabs, picked: pickedElement, parts: captureInputParts() });

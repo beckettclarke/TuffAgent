@@ -32,7 +32,7 @@ const LOOK = new Set(['read_page', 'get_text', 'find', 'screenshot', 'scroll', '
   'history_search', 'bookmarks', 'downloads', 'download', 'consult', 'read_context', 'surface_inspect']);
 // Bookkeeping, and calls whose result says nothing either way (a script can be
 // a calculator, a read or an edit).
-const NEUTRAL = new Set(['checklist', 'request_help', 'run_js', 'tab_close']);
+const NEUTRAL = new Set(['checklist', 'request_help', 'ask_user', 'run_js', 'tab_close']);
 const MOVE_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Escape', 'Tab']);
 // Shortcuts that select, copy or search, and change nothing.
 const LOOK_SHORTCUTS = new Set(['a', 'c', 'f', 'g']);

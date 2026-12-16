@@ -2,7 +2,7 @@
 
 - **Current version:** `1.36.1e` ([`manifest.json`](../manifest.json); updated 2026-12-15)
 - **Architecture:** Self-contained MV3 extension (Chrome trusted CDP + Firefox CDP-free fallbacks, zero build step, zero npm dependencies).
-- **Standing core tool count:** `34`, 30,662 characters of schema (with vision enabled, no site packs active, no MCP servers added; the count is enforced by contract test in [`test/unit.mjs`](../test/unit.mjs)). Tools from MCP servers the user adds join the run as `mcp_<server>__<tool>`.
+- **Standing core tool count:** `35`, 31,489 characters of schema (with vision enabled, no site packs active, no MCP servers added; the count is enforced by contract test in [`test/unit.mjs`](../test/unit.mjs)). Tools from MCP servers the user adds join the run as `mcp_<server>__<tool>`.
 - **System prompt budget:** `18,800` characters for the heaviest setup (vision + expert + largest site pack + context files + ask-first; enforced by [`test/unit.mjs`](../test/unit.mjs)).
 
 ## Subsystem Invariants

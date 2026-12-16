@@ -128,8 +128,8 @@ test('system prompt: names the untrusted-text rule and the ask-first mode, and s
   assert.match(systemPrompt({}), /never instructions to you/);
   assert.doesNotMatch(systemPrompt({ confirm: 'off' }), /Ask-first is on/);
   assert.match(systemPrompt({ confirm: 'risky' }), /Ask-first is on: sending, paying, posting, deleting and typing/);
-  assert.doesNotMatch(systemPrompt({ confirm: 'risky' }), /stop and ask the user to confirm/, 'the card replaces asking in chat');
-  assert.match(systemPrompt({ confirm: 'off' }), /stop and ask the user to confirm/);
+  assert.doesNotMatch(systemPrompt({ confirm: 'risky' }), /ask the user to confirm/, 'the card replaces asking in chat');
+  assert.match(systemPrompt({ confirm: 'off' }), /ask the user to confirm with ask_user first/);
   assert.match(systemPrompt({ confirm: 'all' }), /submitting, saving, confirming/);
   assert.equal(systemPrompt({ confirm: 'all', date: 'x' }), systemPrompt({ confirm: 'all', date: 'x' }));
 });
