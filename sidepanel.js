@@ -1381,7 +1381,7 @@ function replay() {
   thread.appendChild(renderReplayRange(slices, start, slices.length, results, { lastTyped, lastReply }));
   markLastUser();
   if (elsewhere && elsewhere === chatId) elsewhereCard();
-  else if (resumable && !running) resumeCard();
+  else if (resumable && !running) offerResume();
   setEmpty();
   paintTotals();
   follow(true);
@@ -1440,6 +1440,15 @@ function waitCard(turn, w, { open = true, quiet = false } = {}) {
   if (!quiet) attention(card, `Waiting for you: ${needed}`, { focus: false });
 }
 
+// Resume only once it is known that no other window is running the chat: its
+// stored copy says live while that run works, and checkElsewhere shows it instead.
+async function offerResume() {
+  const id = chatId;
+  if (await runs.othersRun(id)) return;
+  if (id !== chatId || !resumable || running || starting || elsewhere || thread.querySelector('.resume-card')) return;
+  resumeCard();
+  follow(true);
+}
 // A chat whose run was cut off (panel closed, browser quit): pick it up again.
 function resumeCard() {
   const turn = new Turn();
