@@ -1,5 +1,5 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
-import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp } from './tools.js';
+import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
 import { cleanServers, serverSlug } from './mcp.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
@@ -332,7 +332,9 @@ async function checkElsewhere() {
   const id = chatId;
   if (elsewhere && elsewhere !== id) { elsewhere = null; clearInterval(elsewhereT); document.body.classList.remove('elsewhere'); }
   const busy = !!id && !running && !starting && await runs.othersRun(id);
+  const paused = busy && await runs.pausedThere(id);
   if (id !== chatId || running || starting) return;
+  if (paused !== elsewherePaused) { elsewherePaused = paused; paintElsewhere(); }
   if (busy && elsewhere !== id) {
     elsewhere = id;
     document.body.classList.add('elsewhere');
@@ -364,7 +366,18 @@ async function reloadChat() {
 function elsewhereCard() {
   const turn = new Turn();
   turn.root.style.animation = 'none';
-  turn.root.appendChild(el('div', 'approve-card elsewhere-card', `<div class="ap-text"><b>${fa('app-window')}Running in another window</b><span>This chat is being worked on in another window. It shows the result here when that run ends.</span></div>`));
+  turn.root.appendChild(el('div', 'approve-card elsewhere-card', `<div class="ap-text"><b>${fa('app-window')}<span class="ew-title"></span></b><span class="ew-text"></span></div>`));
+  paintElsewhere();
+}
+// Paused there (Take over): say so, and where to go on with it.
+let elsewherePaused = false;
+function paintElsewhere() {
+  const card = thread.querySelector('.elsewhere-card');
+  if (!card) return;
+  card.querySelector('.ew-title').textContent = elsewherePaused ? 'Paused in another window' : 'Running in another window';
+  card.querySelector('.ew-text').textContent = elsewherePaused
+    ? 'The run on this chat is paused while someone works on the page. Continue or Stop it in that window.'
+    : 'This chat is being worked on in another window. It shows the result here when that run ends.';
 }
 
 // ── Pinned rules (/pin, /unpin, /rules) ──
@@ -1434,6 +1447,29 @@ function waitCard(turn, w, { open = true, quiet = false } = {}) {
   if (!quiet) attention(card, `Waiting for you: ${needed}`, { focus: false });
 }
 
+// Take over: the run is paused while the user works on the page. The same
+// choices as the pill on the page; settle() closes it with what happened.
+function holdCard(turn) {
+  const card = el('div', 'approve-card hold-card', `<div class="ap-text"><b>${fa('hand')}You’re in control</b><span>The agent is paused and sends nothing to the page. Do what you need there, then Continue.</span></div>
+    <div class="ap-acts"><button type="button" class="btn ghost sm">Stop</button><button type="button" class="btn sm ap-ok">Continue</button></div>`);
+  card.setAttribute('role', 'group');
+  card.setAttribute('aria-label', 'Paused: you’re in control');
+  const [stopB, goB] = card.querySelectorAll('button');
+  stopB.onclick = () => stop();
+  goB.onclick = () => letGo();
+  turn.root.appendChild(card);
+  follow(true);
+  // The user paused it: no notification, just said for a screen reader.
+  announce('Paused. You’re in control of the page');
+  return {
+    settle(label) {
+      if (card.contains(document.activeElement)) input.focus();
+      card.classList.add(label === 'Stopped' ? 'denied' : 'approved');
+      card.querySelector('.ap-acts').innerHTML = `<span class="ap-state">${esc(label)}</span>`;
+    },
+  };
+}
+
 // Resume only once it is known that no other window is running the chat: its
 // stored copy says live while that run works, and checkElsewhere shows it instead.
 async function offerResume() {
@@ -1742,6 +1778,8 @@ async function run({ resume = false } = {}) {
   bindRun(signal);
   agent.trusted = S.trusted && CAN_DEBUG;
   agent.overlay = S.overlay;
+  // The pill's Stop and Take over answer to this run alone: its key, checked on every press.
+  agent.pill = S.overlay ? { key: crypto.randomUUID(), paused: false } : null;
   agent.consent = cookieChoice();
   agent.search = searchChoice();
   agent.vision = modelInfo()?.vision !== false;
@@ -1756,9 +1794,11 @@ async function run({ resume = false } = {}) {
   agent.approve = async (req) => {
     watch.hold();
     activity.set('wait', 'Waiting for your approval');
-    const h0 = performance.now();
-    const ok = await askApproval(turn, req, signal);
+    const h0 = performance.now(), seq0 = holdSeq;
+    const ok0 = await askApproval(turn, req, signal);
     heldMs += performance.now() - h0;
+    // Asked before the user took over: the page it was about may be another now.
+    const ok = ok0 && holdSeq === seq0;
     log('approval', { action: req.action, site: req.site, ok });
     activity.set('act', ok ? 'Approved' : 'Denied');
     return ok;
@@ -1794,6 +1834,31 @@ async function run({ resume = false } = {}) {
   // calls on repeat, a long stretch failing on one page): model-only advice,
   // never a stop or popup banner.
   const watch = new StallWatch({ consult: !!consultInfo() });
+  // Take over (see takeOver): the card and the line for the model on Continue.
+  let pendingHold = '';
+  holdHooks = {
+    chat: runChat,
+    begin(h) {
+      watch.hold();
+      log('takeover', { via: h.via, round: steps });
+      activity.set('wait', 'Paused: you’re in control');
+      h.card = holdCard(turn);
+    },
+    end(h, ms) {
+      heldMs += ms;
+      const closed = [...h.closed];
+      pendingHold = holdNote(closed);
+      log('takeover', { continued: true, ms: Math.round(ms), closed: closed.length || undefined });
+      h.card?.settle('Continued');
+      activity.set('wait', waitingOn());
+    },
+  };
+  // Waits while the user has the page; true if it did.
+  const held = async () => {
+    if (!hold) return false;
+    await Promise.race([hold.done, new Promise((r) => (signal.aborted ? r() : signal.addEventListener('abort', r, { once: true })))]);
+    return true;
+  };
   // Small steps repeated toward one goal (arrow-key nudges, drags that move
   // nothing, probing the page with run_js), counted since the checklist last
   // changed. Past a limit the model is told to change approach.
@@ -1983,7 +2048,12 @@ async function run({ resume = false } = {}) {
   try {
     await capReady;
     for (let i = 0; i < limit; i++) {
+      await held();
       if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
+      // Back from a Take over: the model looks again before it acts.
+      if (pendingHold) { messages.push({ role: 'user', _hidden: true, content: pendingHold }); pendingHold = ''; }
+      // A reply asked for before a Take over that ends after it was planned on a page the user has changed.
+      const roundHold = holdSeq;
       // Something the user typed while the agent worked: it goes in now, as
       // their own message, so the next step already follows it.
       if (steerQueue.length) {
@@ -2057,6 +2127,19 @@ async function run({ resume = false } = {}) {
           sv.done(false, { label: 'Cancelled' });
           return;
         }
+        // The user took over while this reply was coming: none of its calls that
+        // hadn't started run (they were planned on the page as it was).
+        if (hold || holdSeq !== roundHold) {
+          await held();
+          if (signal.aborted) {
+            results[k] = { role: 'tool', tool_call_id: tc.id, content: 'Cancelled: the user stopped the agent.', _label: 'Cancelled', _ok: false };
+            sv.done(false, { label: 'Cancelled' });
+            return;
+          }
+          results[k] = { role: 'tool', tool_call_id: tc.id, content: 'Not run: the user took over the page before this call started.', _label: 'Not run (you took over)', _ok: false };
+          sv.done(false, { label: 'Not run (you took over)' });
+          return;
+        }
         const args = parseArgs(tc.function.arguments);
         const [normName, normArgs] = normalize(name, args || {});
         if (failed && !isIndependentAfterFailure(failedInfo, normName, normArgs)) {
@@ -2098,8 +2181,10 @@ async function run({ resume = false } = {}) {
           } else if (failedInfo && !noSideEffects) {
             failedInfo.noSideEffects = false;
           }
-          content = signal.aborted ? 'Cancelled: the user stopped the agent.' : dialog ? e.message : `Error: ${e.message}`;
-          label = signal.aborted ? 'Cancelled' : dialog ? `${stepLabel(name, args || {})} — page opened a ${e.dialog?.type === 'beforeunload' ? 'leave-page' : e.dialog?.type || ''} dialog` : `${stepLabel(name, args || {})} — failed`;
+          // Cut off by a Take over: it may have partly happened.
+          const cut = e?.paused && !signal.aborted;
+          content = signal.aborted ? 'Cancelled: the user stopped the agent.' : cut ? 'Cut off: the user took over the page while this ran, so it may have partly happened.' : dialog ? e.message : `Error: ${e.message}`;
+          label = signal.aborted ? 'Cancelled' : cut ? `${stepLabel(name, args || {})} — cut off (you took over)` : dialog ? `${stepLabel(name, args || {})} — page opened a ${e.dialog?.type === 'beforeunload' ? 'leave-page' : e.dialog?.type || ''} dialog` : `${stepLabel(name, args || {})} — failed`;
           image = e.image; imageText = e.imageText; metrics = e.metrics; preview = e.preview;
         }
         const ms = performance.now() - s0;
@@ -2110,7 +2195,7 @@ async function run({ resume = false } = {}) {
         const stepArgs = name === 'output_file' && typeof args?.content === 'string' && args.content.length > 600
           ? { ...args, content: args.content.slice(0, 600) + `\n…(${args.content.length} chars)` } : args;
         sv.done(ok, { label, args: stepArgs, result: content, ms, image: preview || image });
-        if (!--acting) activity.set('wait', waitingOn());
+        if (!--acting) activity.set('wait', hold ? 'Paused: you’re in control' : waitingOn());
         // Same call, same result, again: the model is stuck in a loop. Say so (to the
         // model only) so it changes approach instead of burning rounds.
         const sig = name + ' ' + JSON.stringify(args);
@@ -2456,6 +2541,8 @@ async function run({ resume = false } = {}) {
       if (!msg.tool_calls?.length) {
         if (signal.aborted) { hitLimit = false; stopped = true; turn.notice('Stopped.'); break; }
         if (steerQueue.length) continue;
+        // The user took over before this answer: it goes on after Continue, looking again.
+        if (hold || holdSeq !== roundHold) continue;
         // A reply cut off by the output limit isn't an answer.
         if (cutOff && nudges > 0) {
           nudge('Your last reply was cut off by the output token limit. Continue from where it stopped, in shorter pieces.');
@@ -2539,6 +2626,8 @@ async function run({ resume = false } = {}) {
     agent.consult = null;
     agent.contextFiles = [];
     agent.approve = null;
+    agent.pill = null;
+    dropHold();
     runSpec = null;
     liveTotals(false);
     steerUrgent = false;
@@ -2629,6 +2718,83 @@ addEventListener('pagehide', () => { stop(); overlayOff(); detachAll(); if (runn
 function stop() { ctrl?.abort(); }
 // Abort and let the run finish writing to its own chat before switching.
 async function halt() { if (running) { stop(); await runEnded; } }
+
+// ── Take over: the user pauses the run to work on the page, then lets it go on ──
+// From the pill on the page (its Take over button) or the panel's. Built on the
+// run's own waits, as a cap's pause is: a call that hasn't started waits and is
+// then not run; the one in progress is cut off at its next step (tools.js
+// pauseTools), and nothing goes to any page; the debugger and focus emulation let
+// go, so the page is the user's. The time doesn't count toward the time cap or a
+// slow tool (heldMs). Continue tells the model in one line to look again, and
+// tools.js has made its refs, views and coordinates stale. Stop works throughout.
+// hold: { at, done, go, via, tabs, closed, card } while paused.
+let hold = null, holdSeq = 0;
+// The running run's part: begin(hold), end(hold, ms).
+let holdHooks = null;
+// The tabs the pause concerns: the pill's, and the one the agent was on.
+const holdTabs = () => [...new Set([...agent.touched, agent.tabId].filter((id) => id != null))];
+function takeOver(via = 'panel') {
+  if (!running || !ctrl || ctrl.signal.aborted || hold || !holdHooks) return false;
+  let go;
+  const done = new Promise((r) => { go = r; });
+  hold = { at: performance.now(), done, go, via, tabs: new Set(holdTabs()), closed: new Set() };
+  holdSeq++;
+  document.body.classList.add('paused');
+  holdHooks.begin(hold);
+  hold.pausing = pauseTools().catch(() => {});
+  pillState({ paused: true }).catch(() => {});
+  runs.state(holdHooks.chat, { paused: true });
+  updateSend();
+  return true;
+}
+async function letGo() {
+  const h = hold;
+  if (!h || h.going) return false;
+  h.going = true;
+  await h.pausing;
+  await resumeTools([...h.tabs].filter((id) => !h.closed.has(id)));
+  if (hold !== h) return false;
+  hold = null;
+  document.body.classList.remove('paused');
+  holdHooks?.end(h, performance.now() - h.at);
+  if (holdHooks) runs.state(holdHooks.chat, { paused: false });
+  pillState({ paused: false }).catch(() => {});
+  updateSend();
+  h.go();
+  return true;
+}
+// The run ended (Stop, an error): nothing is held any more.
+function dropHold() {
+  const h = hold;
+  hold = null;
+  holdHooks = null;
+  clearPause();
+  document.body.classList.remove('paused');
+  if (h) { h.card?.settle('Stopped'); h.go(); }
+}
+// A press on the pill's buttons: only this run's pill, on a tab it works in, in
+// the top frame, and never the agent's own input (tools.js pillPress). Anything
+// else gets no answer, so the pill says the panel is gone instead of pretending.
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (!m?.tuffPill || !running) return;
+  const p = pillPress(m, sender);
+  if (!p) return;
+  log('pill', { op: p.op });
+  if (p.op === 'stop') { stop(); reply({ ok: true, stopped: true }); return; }
+  if (p.op === 'pause') takeOver('page');
+  else letGo();
+  reply({ ok: true, paused: p.op === 'pause' });
+});
+// The user went to another page of a paused tab (logged in, say): the pill comes back there as it was.
+chrome.tabs.onUpdated.addListener((id, info) => {
+  if (hold && info.status === 'complete' && hold.tabs.has(id)) pillState({ paused: true }, [id]).catch(() => {});
+});
+chrome.tabs.onRemoved.addListener((id) => { if (hold?.tabs.has(id)) hold.closed.add(id); });
+// What the model is told on Continue: one line, plus any tab the user closed.
+function holdNote(closed = []) {
+  return 'The user took over and worked on the page while you were paused. Look at it again before acting: earlier refs, views and coordinates are void.' +
+    (closed.length ? ` The user closed ${closed.length === 1 ? 'tab' : 'tabs'} ${closed.join(', ')}.` : '');
+}
 
 // ── Composer ──
 // `#input` is a plain-text contenteditable with inline `.ctx-pill` nodes for
@@ -3055,7 +3221,7 @@ function updateSend() {
   sendBtn.disabled = !running && !has;
   sendBtn.classList.toggle('steer', steer);
   sendBtn.title = steer ? 'Add to the run (⏎)' : running ? 'Stop (Esc)' : sendBtn.getAttribute('aria-label') === 'Apply edit' ? 'Apply edit (⏎)' : 'Send (⏎)';
-  input.placeholder = running ? 'Steer: type to redirect the agent' : elsewhere ? 'This chat is running in another window' : 'Tell it what to do';
+  input.placeholder = hold ? 'Paused: type to tell the agent, then Continue' : running ? 'Steer: type to redirect the agent' : elsewhere ? 'This chat is running in another window' : 'Tell it what to do';
 }
 // ── Approve / Deny for an irreversible action (Settings › Agent) ──
 // Focus stays in the composer if the user is typing there (a Space or Enter meant
@@ -3762,6 +3928,7 @@ function submit() {
   send(v, { images, cut, tabs, picked });
 }
 sendBtn.onclick = () => (running && !input.value.trim() ? stop() : submit());
+$('#takeOver').onclick = () => takeOver('panel');
 document.querySelectorAll('.sugg').forEach((b) => {
   b.onclick = () => {
     if (b.getAttribute('aria-disabled') === 'true') { toast('Open a web page first: TuffAgent can’t work on this one', 3000); return; }

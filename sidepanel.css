@@ -1235,6 +1235,16 @@ body[data-phase="act"] .act-icon {
 }
 .act-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 32px; color: var(--fg); }
 .act-time { font: 10px var(--mono); color: var(--fg-3); font-variant-numeric: tabular-nums; flex: none; }
+/* Take over: pause the run and use the page; the card in the chat has Continue and Stop. */
+.act-take {
+  flex: none; height: 22px; padding: 0 9px; margin-right: -6px; border-radius: 7px;
+  font-family: inherit; font-size: 11px; font-weight: 500; line-height: 20px; color: var(--fg-2);
+  background: transparent; border: 1px solid var(--line-2); cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.act-take:hover { color: var(--fg); border-color: var(--line-3); background: var(--selected); }
+.act-take:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+body.paused .act-take, body:not(.running) .act-take { display: none; }
 
 /* Line loader: luminous monochrome line tracing the 22px composer rim */
 .tracer, .bouncer { position: absolute; pointer-events: none; opacity: 0; transition: opacity .35s; }

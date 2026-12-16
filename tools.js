@@ -49,6 +49,9 @@ export const agent = {
   editSeq: 0,
   // What the page pill says while a tool runs (set by the panel per step).
   label: '',
+  // The pill's Stop and Take over buttons (content.js fx): { key, paused } for
+  // this run, key a random one the panel checks presses against; null: none.
+  pill: null,
   touched: new Set(),
   // The expert model the consult tool asks (set by the panel per run; null when off).
   consult: null,
@@ -391,14 +394,28 @@ async function bringUser(id) {
 // The current run's stop signal. Once it fires, every tool call stops at its
 // next step (sleep, page call or DevTools command) instead of finishing.
 let runSignal = null;
-const stoppedError = () => new DOMException('Stopped', 'AbortError');
-const halted = () => !!runSignal?.aborted;
+// Take over (the user has the page, pauseTools … resumeTools): the same, and
+// nothing at all goes to a page until the user lets the run go on. haltCtrl
+// fires on a stop or a pause; a new one is made for each stretch of work.
+let haltCtrl = null, paused = false, pausing = null;
+// Pauses so far: a page call or DevTools command sent before one and answered
+// after it belongs to a call that was cut off, and its caller must not go on.
+let haltGen = 0;
+const pausedError = () => Object.assign(new DOMException('Cut off: the user took over the page', 'AbortError'), { paused: true });
+const stoppedError = () => (paused && !runSignal?.aborted ? pausedError() : new DOMException('Stopped', 'AbortError'));
+const halted = () => !!runSignal?.aborted || paused;
 // Hard per-run loop guard and Docs failure circuit (guard.js).
 const callGuard = createCallGuard();
 export function resetCallGuard() { callGuard.reset(); }
 
 export function bindRun(signal) {
   runSignal = signal;
+  paused = false;
+  haltCtrl = new AbortController();
+  signal.addEventListener('abort', () => haltCtrl?.abort(), { once: true });
+  ownInput.clear();
+  pillLocks.clear();
+  lookFirst.clear();
   cancelIdleDetach();
   viewCtx = null; // the last run's final tool position means nothing to this one
   agent.gdocsSelectAllTab = null;
@@ -412,7 +429,7 @@ export function bindRun(signal) {
   signal.addEventListener('abort', () => { killJs(); }, { once: true });
 }
 const sleep = (ms) => new Promise((r, j) => {
-  const s = runSignal;
+  const s = haltCtrl?.signal || runSignal;
   if (s?.aborted) return j(stoppedError());
   const t0 = performance.now();
   const on = () => { clearTimeout(t); j(stoppedError()); };
@@ -624,15 +641,15 @@ async function csCall(at, method, args) {
   if (dialogs.has(tabId)) throw dialogError(dialogs.get(tabId));
   const call = () => within(unlessAsleep(tabId, raceDialog(tabId, raceGone(tabId, fr ? fr.frameId : 0, chrome.scripting.executeScript({
     target,
-    func: async (m, a, ov, fx, pre, bg) => {
+    func: async (m, a, ov, fx, pre, bg, ctl) => {
       const t = window.__tuff;
       // A named frame answers only as the document that was given that name.
       if (!t || (pre && t.framePrefix?.() !== pre)) return { missing: 1 };
-      try { t.backgroundHint?.(bg); if (ov) t.overlay(true, ov); if (fx) t.guard(); return { v: await t[m](...a) }; }
+      try { t.backgroundHint?.(bg); if (ov) t.overlay(true, ov, ctl); if (fx) t.guard(); return { v: await t[m](...a) }; }
       catch (e) { return { err: String(e?.message || e) }; }
     },
     // bg: focus emulation makes this background tab say it is visible (content.js wakes).
-    args: [method, args, ov, fx, fr?.prefix || null, dbgFocus.has(tabId)],
+    args: [method, args, ov, fx, fr?.prefix || null, dbgFocus.has(tabId), ov && agent.pill ? { key: agent.pill.key, paused: !!agent.pill.paused } : null],
   })))), ms);
   const attempt = async () => {
     try { return (await call())[0]?.result; }
@@ -648,6 +665,7 @@ async function csCall(at, method, args) {
     }
   };
   let res;
+  const gen = haltGen;
   // A named frame that was removed, or whose document went away mid-call: like
   // a page that navigates under a call, there is no answer (and no frame any more).
   try { res = await attempt(); }
@@ -659,6 +677,7 @@ async function csCall(at, method, args) {
     catch (e) { if (e.late) throw new Error('The page did not respond (frozen or busy).'); const f = friendly(e); if (f) throw f; return null; }
     res = await attempt();
   }
+  if (gen !== haltGen) throw stoppedError();
   if (ov) agent.touched.add(tabId);
   if (res == null) return null;
   if (res.err) throw new Error(res.err);
@@ -675,6 +694,124 @@ async function csCall(at, method, args) {
   if (typeof v === 'string' && v.includes(MAJOR)) return deltaTail(tabId, v, kind);
   if (v && typeof v.text === 'string' && v.text.includes(MAJOR)) return { ...v, text: await deltaTail(tabId, v.text, kind) };
   return v;
+}
+
+// ── The pill's Stop and Take over buttons (content.js fx) ──
+// A trusted click goes wherever its point is, buttons included. Before the
+// agent sends pointer input to a tab, the page is told (pillLock): a point in
+// the pill's band goes through the buttons to the page for PILL_LOCK_MS.
+// tabId → { until, rect, thru } as the page last answered. Keys need no lock:
+// a keyboard press on a button right after the agent's own key is the agent's (ownPress).
+const PILL_LOCK_MS = 1500;
+const pillLocks = new Map();
+async function pillGuard(tabId, method, p) {
+  if (!agent.pill || !method.startsWith('Input.') || !agent.touched.has(tabId)) return;
+  const pts = (p.touchPoints?.length ? p.touchPoints : Number.isFinite(p.x) && Number.isFinite(p.y) ? [p] : []).map(({ x, y }) => ({ x, y }));
+  if (!pts.length) return;
+  const now = performance.now(), l = pillLocks.get(tabId);
+  const on = (q) => !!l?.rect && q.x >= l.rect.l && q.x <= l.rect.r && q.y >= l.rect.t && q.y <= l.rect.b;
+  if (l && l.until - now > 400 && (l.thru || !pts.some(on))) return;
+  const r = await within(chrome.scripting.executeScript({ target: { tabId }, func: (pts, ms) => window.__tuff?.pillLock?.(pts, ms) ?? null, args: [pts, PILL_LOCK_MS] }), 1500)
+    .then((x) => x?.[0]?.result, () => null);
+  pillLocks.set(tabId, { until: now + PILL_LOCK_MS, rect: r?.rect || null, thru: !!r?.thru });
+}
+// The agent's own trusted presses and keys of the last moments, per tab, so a
+// press on a pill button that was really the agent's (the lock above missed:
+// a page too busy to answer) is never taken for the user's.
+const ownInput = new Map(); // tabId → { keyAt, presses: [{ at, x, y }] }
+const OWN_INPUT_MS = 2000;
+function noteOwnInput(tabId, method, p) {
+  const key = method === 'Input.insertText' || (method === 'Input.dispatchKeyEvent' && p.type !== 'keyUp');
+  const pt = method === 'Input.dispatchMouseEvent' && p.type === 'mousePressed' ? p
+    : method === 'Input.dispatchTouchEvent' && p.type === 'touchStart' ? p.touchPoints?.[0] : null;
+  if (!key && !pt) return;
+  const o = ownInput.get(tabId) || { keyAt: -Infinity, presses: [] };
+  const now = performance.now();
+  if (key) o.keyAt = now;
+  if (pt) o.presses = [...o.presses.filter((q) => now - q.at < OWN_INPUT_MS), { at: now, x: +pt.x, y: +pt.y }].slice(-20);
+  ownInput.set(tabId, o);
+}
+export function ownPress(tabId, { via, x, y } = {}, now = performance.now()) {
+  const o = ownInput.get(tabId);
+  if (!o) return false;
+  if (via !== 'mouse') return now - o.keyAt < OWN_INPUT_MS;
+  return o.presses.some((q) => now - q.at < OWN_INPUT_MS && Math.abs(q.x - x) <= 2 && Math.abs(q.y - y) <= 2);
+}
+// A press on a pill button, as the panel receives it: { op, tabId } when it came
+// from this run's pill (its key) in the top frame of a tab the run shows it on,
+// and was not the agent's own input. Anything else: null, and no answer.
+export function pillPress(m, sender) {
+  const p = m?.tuffPill;
+  if (!p || typeof p !== 'object' || sender?.id !== chrome.runtime.id || sender.frameId !== 0) return null;
+  const tabId = sender.tab?.id;
+  if (!agent.pill?.key || p.key !== agent.pill.key || !agent.touched.has(tabId)) return null;
+  if (!['stop', 'pause', 'continue'].includes(p.op)) return null;
+  if (ownPress(tabId, p)) return null;
+  return { op: p.op, tabId };
+}
+// The pill on the run's tabs in this state (paused: "You're in control" with
+// Continue and Stop). A UI change only, so it goes out while paused too; a page
+// the user navigated to gets the runtime first.
+export async function pillState({ paused = false } = {}, tabIds = [...agent.touched]) {
+  if (!agent.overlay || !agent.pill) return;
+  agent.pill.paused = !!paused;
+  const ctl = { key: agent.pill.key, paused: !!paused };
+  const label = paused ? '' : agent.label || 'Working';
+  await Promise.all(tabIds.map(async (tabId) => {
+    const call = () => chrome.scripting.executeScript({ target: { tabId }, func: (l, c) => (window.__tuff ? window.__tuff.overlay(true, l, c) : 'missing'), args: [label, ctl] });
+    let r = await within(call(), 3000).catch(() => null);
+    if (r?.[0]?.result !== 'missing') return;
+    await within(chrome.scripting.executeScript({ target: { tabId }, files: ['keys.js', 'obstacles.js', 'content.js'] }), 3000).catch(() => {});
+    r = await within(call(), 3000).catch(() => null);
+  }));
+}
+
+// ── Take over: the run paused while the user works on the page ──
+// pauseTools cuts the call in progress at its next step (as a stop does), then
+// hands the tabs back: the debugger goes (focus emulation, dialog handling and
+// drag interception with it; Firefox's dialog stand-ins are put back), so the
+// user types, clicks and answers dialogs as without TuffAgent. Nothing goes to a
+// page until resumeTools, which makes what the agent knew of the pages stale:
+// refs are forgotten, captures dropped, the next read is whole, and an action
+// aimed by coordinates waits for a fresh look (lookFirst).
+const working = new Set();
+const settled = (ms) => Promise.race([Promise.allSettled([...working]), new Promise((r) => setTimeout(r, ms))]);
+const lookFirst = new Set();
+const AIMED_AT = ['x', 'y', 'start_x', 'start_y', 'from_x', 'from_y', 'to_x', 'to_y', 'points', 'paths'];
+export const isPaused = () => paused;
+export function pauseTools() {
+  if (paused || !haltCtrl) return pausing || Promise.resolve();
+  paused = true;
+  haltGen++;
+  haltCtrl.abort();
+  killJs().catch(() => {});
+  pausing = settled(3000).then(() => detachAll()).catch(() => {});
+  return pausing;
+}
+// The run ended while paused: the next run starts clean (bindRun) either way.
+export function clearPause() { paused = false; pausing = null; }
+export async function resumeTools(tabIds = []) {
+  if (!paused) return;
+  await pausing;
+  await settled(5000);
+  views.tabs.clear();
+  resetSnapshots();
+  pillLocks.clear();
+  for (const id of tabIds) lookFirst.add(id);
+  await Promise.all(tabIds.map((tabId) => within(chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => window.__tuff?.forgetRefs?.() }), 3000).catch(() => {})));
+  haltCtrl = new AbortController();
+  if (runSignal?.aborted) haltCtrl.abort();
+  paused = false;
+}
+const SEES = new Set(['read_page', 'get_text', 'find', 'screenshot', 'surface_inspect']);
+function lookedFirst(name, a) {
+  const id = a.tab_id != null ? +a.tab_id : agent.tabId;
+  if (!lookFirst.has(id)) return;
+  // A read or a capture of the page is the fresh look.
+  if (SEES.has(name) || /_read$/.test(name) || (name === 'table' && a.action === 'read')) { lookFirst.delete(id); return; }
+  if (AIMED_AT.some((k) => a[k] != null)) {
+    throw Object.assign(new Error('The user worked on this page while you were paused, so coordinates from before may point at something else now. Take a screenshot or read the page first. Nothing was done.'), { noSideEffects: true });
+  }
 }
 
 // ── Trusted input via the DevTools protocol (opt-in; shows Chrome's debug bar) ──
@@ -880,6 +1017,10 @@ async function cdpCall(tabId, method, params = {}, timeout = CDP_TIMEOUT_MS) {
   if (halted() && !releases.has(params.type) && method !== 'Input.setInterceptDrags' && params.enabled !== false) throw stoppedError();
   cancelIdleDetach();
   await inputGate(tabId, method, params);
+  // Paused: the tab is the user's; a leftover release has nothing to let go of.
+  if (paused && !dbg.has(tabId)) throw stoppedError();
+  if (!halted()) await pillGuard(tabId, method, params);
+  noteOwnInput(tabId, method, params);
   if (!dbg.has(tabId)) await attach(tabId);
   // Cleanup (a held button, drag interception) must still go out while a
   // dialog is open, or the page is left mid-drag; it is bounded instead.
@@ -890,8 +1031,12 @@ async function cdpCall(tabId, method, params = {}, timeout = CDP_TIMEOUT_MS) {
     : cleanup && dialogs.has(tabId) ? raw()
       : raceDialog(tabId, raw()));
   const timedOut = () => new Error(`DevTools command ${method} did not respond in ${Math.round(timeoutMs / 1000)}s.`);
+  const gen = haltGen;
   try {
-    return await send();
+    const r = await send();
+    // Answered after a Take over: the call it belonged to was cut off.
+    if (gen !== haltGen && !cleanup) throw stoppedError();
+    return r;
   } catch (e) {
     if (e.code === 'DIALOG_OPEN') throw e;
     if (e.late) throw timedOut();
@@ -1849,10 +1994,13 @@ async function typeRich(id, f, s, a, at = id) {
 
 // Run a function in a tab's top frame (or given frames) and return its result.
 async function page(tabId, func, args = [], world = 'ISOLATED', frameIds) {
+  if (paused) throw pausedError();
+  const gen = haltGen;
   try {
     const [r] = await chrome.scripting.executeScript({ target: frameIds ? { tabId, frameIds } : { tabId }, func, args, world });
+    if (gen !== haltGen) throw stoppedError();
     return r?.result;
-  } catch (e) { const f = friendly(e); if (f) throw f; return null; }
+  } catch (e) { if (e?.name === 'AbortError') throw e; const f = friendly(e); if (f) throw f; return null; }
 }
 
 // ── Checklist / Plan: requirement tracking with revisions & reminder budgets ──
@@ -3374,8 +3522,12 @@ export async function exec(name, a = {}, hooks = {}) {
   let r;
   const tr = agent.trace && guarded ? (tracing = []) : null;
   try {
+    if (guarded) lookedFirst(name, a);
     if (guarded) await approveCrossSite(name, a);
-    r = await Promise.race([run(name, a, hooks), whenStopped(runSignal)]);
+    const work = run(name, a, hooks);
+    working.add(work);
+    work.catch(() => {}).finally(() => working.delete(work));
+    r = await Promise.race([work, whenStopped(haltCtrl?.signal || runSignal)]);
     // An explicit view:"none"/"compact" asked for no image.
     if (AUTO_SHOT_TOOLS.has(name) && a.view !== 'none' && a.view !== 'compact') await surfaceShot(r);
     r = clean(r);

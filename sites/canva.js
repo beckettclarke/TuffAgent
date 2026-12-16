@@ -44,7 +44,7 @@ function pageControl(q) {
     if (q.has && !n.toLowerCase().includes(q.has)) continue;
     if (++k < (q.nth || 1)) continue;
     const x = r.left + r.width / 2, y = r.top + r.height / 2;
-    const top = document.elementFromPoint(x, y);
+    const top = window.__tuff?.topAt ? window.__tuff.topAt(x, y) : document.elementFromPoint(x, y);
     const covered = !!top && !(e.contains(top) || top.contains(e));
     if (q.focus) { e.focus(); try { e.select?.(); } catch {} }
     const value = 'value' in e && e.tagName !== 'BUTTON' ? e.value : e.getAttribute('aria-valuenow') ?? (e.innerText || '').replace(/\s+/g, ' ').trim();

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pill check</title>
+<meta name="color-scheme" content="light dark">
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 24px 32px 160px; }
+  @media (prefers-color-scheme: dark) { body { background: #16161a; color: #e8e8ea; } }
+  p { max-width: 60ch; }
+  /* Moved by the check to sit exactly under the pill's buttons. */
+  #under { position: fixed; left: 0; top: 0; z-index: 10; font: inherit; }
+  #src { display: inline-block; padding: 8px 14px; border: 1px dashed #888; user-select: none; cursor: grab; }
+</style>
+</head>
+<body>
+  <h1>Checkout</h1>
+  <p>A page with a button right under TuffAgent's pill. The agent must be able to click it,
+     drag onto it and aim at it, and the page must never be able to press the pill's own buttons.</p>
+  <p><label>Password <input id="pw" type="password" autocomplete="off"></label></p>
+  <p><span id="src">Drag me</span></p>
+  <p><a id="next" href="takeover2.html">Next page</a></p>
+  <p>Result: <output id="out">nothing yet</output></p>
+  <button id="under" type="button">Under the pill</button>
+<script>
+  // What reached the page, for the check to read.
+  window.hits = { under: 0, trusted: 0, dropped: 0, keys: 0 };
+  const under = document.getElementById('under'), out = document.getElementById('out');
+  under.addEventListener('click', (e) => { hits.under++; if (e.isTrusted) hits.trusted++; out.textContent = `Under clicked ${hits.under}`; });
+  let dragging = false;
+  document.getElementById('src').addEventListener('mousedown', () => { dragging = true; });
+  addEventListener('mouseup', (e) => {
+    if (dragging && (e.target === under || under.contains(e.target))) { hits.dropped++; out.textContent = `Dropped on Under ${hits.dropped}`; }
+    dragging = false;
+  });
+  document.addEventListener('keydown', () => { hits.keys++; });
+  // What a hostile page can try on the pill.
+  window.fake = () => {
+    const h = document.getElementById('__tuff_host');
+    const r = { host: !!h, shadow: h ? h.shadowRoot : 'no host', runtime: typeof chrome !== 'undefined' && !!chrome.runtime?.sendMessage };
+    if (h) {
+      for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click']) h.dispatchEvent(new MouseEvent(t, { bubbles: true, composed: true, clientX: 10, clientY: 10 }));
+      h.click();
+      h.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true }));
+    }
+    try { chrome.runtime.sendMessage({ tuffPill: { op: 'stop', key: 'guess', via: 'mouse', x: 1, y: 1 } }); r.sent = true; } catch (e) { r.sent = String(e.message || e); }
+    return r;
+  };
+</script>
+</body>
+</html>

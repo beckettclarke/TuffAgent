@@ -516,9 +516,15 @@
     return el.childNodes;
   }
 
+  // The topmost element at a point of doc, never the pill's own buttons (fx):
+  // what lies under them is what the agent aims at, sees covering a target, or clicks.
+  function topAt(doc, x, y) {
+    const el = doc.elementFromPoint(x, y);
+    return el && el.id === HOST_ID && doc === document ? fx.under(x, y) : el;
+  }
   // Topmost element at a viewport point, descending into shadow roots and same-origin frames.
   function hitDeep(x, y) {
-    let doc = document, lx = x, ly = y, el = doc.elementFromPoint(lx, ly);
+    let doc = document, lx = x, ly = y, el = topAt(doc, lx, ly);
     for (;;) {
       for (let sr = el && shadowOf(el); sr; sr = shadowOf(el)) { const inner = sr.elementFromPoint(lx, ly); if (!inner || inner === el) break; el = inner; }
       if (el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) {
@@ -526,7 +532,7 @@
         if (!d) break;
         const fr = el.getBoundingClientRect(), inset = frameInset(el);
         lx -= fr.left + inset.x; ly -= fr.top + inset.y;
-        doc = d; el = d.elementFromPoint(lx, ly);
+        doc = d; el = topAt(d, lx, ly);
         continue;
       }
       break;
@@ -713,7 +719,7 @@
 
   // Not hidden behind a dialog, sticky header, etc.
   function onTop(el, r) {
-    const hit = el.ownerDocument.elementFromPoint(r.cx - r.ox, r.cy - r.oy);
+    const hit = topAt(el.ownerDocument, r.cx - r.ox, r.cy - r.oy);
     return !hit || within(el, hit) || within(hit, el);
   }
   // A drawn line's box centre is seldom on the line (a curve, an elbow): for
@@ -726,7 +732,7 @@
       const len = el.getTotalLength(), m = el.getScreenCTM();
       if (!(len > 0) || !m) return false;
       const p = el.getPointAtLength(len / 2);
-      const hit = el.ownerDocument.elementFromPoint(p.x * m.a + p.y * m.c + m.e, p.x * m.b + p.y * m.d + m.f);
+      const hit = topAt(el.ownerDocument, p.x * m.a + p.y * m.c + m.e, p.x * m.b + p.y * m.d + m.f);
       return !!hit && (within(el, hit) || within(hit, el));
     } catch { return false; }
   }
@@ -1196,7 +1202,7 @@
       if (box && (x >= box.right - 1 || x + r.w <= box.left + 1 || y >= box.bottom - 1 || y + r.h <= box.top + 1)) {
         const cx = x + r.w / 2, cy = y + r.h / 2;
         if (cx < 0 || cy < 0 || cx > innerWidth || cy > innerHeight) return false;
-        const hit = el.ownerDocument.elementFromPoint(cx, cy);
+        const hit = topAt(el.ownerDocument, cx, cy);
         return !(hit && (within(el, hit) || (hit !== p && within(p, hit) && within(hit, el))));
       }
     }
@@ -5202,8 +5208,18 @@
   function captureDone() { fx.capture(false); return true; }
 
   // ── Visual feedback: soft edge glow + animated pill + ghost cursor, all pointer-events: none ──
+  // The pill's two small buttons are the exception: Stop, and Take over (pause
+  // the run so the user can work on the page; then Continue). They answer only a
+  // real user's press (isTrusted, in a closed shadow root the page can't reach)
+  // and only send to the panel, which checks the run's key and the tab. The
+  // agent's own input never reaches them: hit tests look through them (topAt),
+  // and the panel locks them (lock) before it sends trusted pointer input, so a
+  // click aimed under the pill goes to the page. The panel also drops a press
+  // that matches the agent's own last click or key (tools.js ownPress).
   const fx = (() => {
-    let host, root, cursorEl, frame, pill, pillIn, labelEl, marksEl, hideT, widthT, shown = false, curLabel = 'Working';
+    let host, root, cursorEl, frame, pill, pillIn, labelEl, marksEl, goBtn, stopBtn, hideT, widthT, thruT, orphanT, shown = false, curLabel = 'Working';
+    // key: the run’s (the panel checks it); held: paused for the user; keyUntil: the agent is sending input.
+    let pillKey = '', held = false, keyUntil = 0, sending = false;
     // Soft diffused edge glow (no hard square hairline) so it wraps cleanly inside
     // rounded browser viewports (Arc, Zen, Tuff) and reads on both light and dark pages.
     const css = `
@@ -5238,9 +5254,27 @@
         font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; letter-spacing: -.01em;
         color: #ececef; background: rgba(14,14,17,.94); backdrop-filter: blur(12px); }
       .pill .logo { width: 15px; height: 13.5px; flex: none; display: block; }
+      .ctl { display: none; align-items: center; gap: 4px; margin-right: -8px; flex: none; }
+      .pill.has-ctl .ctl { display: flex; }
+      .pill.has-ctl .brand, .pill.has-ctl .s1 { display: none; }
+      .pb { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px;
+        pointer-events: auto; cursor: pointer; white-space: nowrap; color: #ececef; background: rgba(255,255,255,.1);
+        font: 600 11.5px/1 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; letter-spacing: -.01em;
+        transition: background .15s ease; }
+      .pb:hover { background: rgba(255,255,255,.2); }
+      .pb.stop:hover { background: rgba(255,92,92,.34); }
+      .pb:active { background: rgba(255,255,255,.28); }
+      .pb:focus-visible { outline: 2px solid #ececef; outline-offset: 1px; }
+      .pb[aria-disabled="true"] { opacity: .55; cursor: default; }
+      .pill:not(.on) .pb, .pill.thru .pb { pointer-events: none; }
+      .pill:not(.on) .ctl { visibility: hidden; }
+      .pill.held .dot { display: none; }
+      .pill.held .pill-halo i, .pill.held .pill-rim i { animation-play-state: paused; }
       .pill .sep { width: 1px; height: 13px; background: rgba(255,255,255,.14); flex: none; }
       .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9898a0; max-width: min(72ch, calc(100vw - 170px)); min-width: 0;
         font: 450 12px/1.2 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; letter-spacing: 0; }
+      .pill.has-ctl .label { max-width: min(60ch, calc(100vw - 230px)); }
+      .pill.held .label { color: #ececef; }
       .label.swap { animation: labelIn .26s cubic-bezier(.16,1,.3,1) both; }
       @keyframes labelIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
       .dot { width: 5.5px; height: 5.5px; border-radius: 50%; background: #ececef; flex: none; animation: blink 1s steps(2) infinite; }
@@ -5263,16 +5297,17 @@
         border: 1.5px solid rgba(255,255,255,.85); box-shadow: 0 0 0 1px rgba(10,10,10,.45), 0 0 10px rgba(255,255,255,.3);
         animation: rip .56s cubic-bezier(.16,1,.3,1) forwards; }
       @keyframes rip { from { transform: scale(.25); opacity: .95; } to { transform: scale(1.55); opacity: 0; } }
-      @media (prefers-reduced-motion: reduce) { .frame.on, .dot, .pill-halo i, .pill-rim i, .label.swap, .cursor.tap svg, .ripple { animation: none; } .cursor, .pill { transition: none; } }`;
+      @media (prefers-reduced-motion: reduce) { .frame.on, .dot, .pill-halo i, .pill-rim i, .label.swap, .cursor.tap svg, .ripple { animation: none; } .cursor, .pill, .pb { transition: none; } }`;
     let curX = null, curY = null;
     function ensure() {
       if (host?.isConnected) return;
       host = document.createElement('div');
       host.id = HOST_ID;
       host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
-      root = host.attachShadow({ mode: 'open' });
+      // Closed: the page's scripts can't reach the buttons (the API the walkers use can, and skips HOST_ID).
+      root = host.attachShadow({ mode: 'closed' });
       root.innerHTML = `<style>${css}</style><div class="frame"></div>
-        <div class="pill" role="status"><span class="pill-halo" aria-hidden="true"><i class="t1"></i><i class="t2"></i></span><span class="pill-rim" aria-hidden="true"><i class="t1"></i><i class="t2"></i><i class="t3"></i></span><div class="pill-in"><svg class="logo" viewBox="0 0 175 158" fill="none" aria-hidden="true"><path d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z" fill="#ececef"/></svg><span>TuffAgent</span><i class="sep"></i><span class="label">Working</span><span class="dot"></span></div></div>
+        <div class="pill"><span class="pill-halo" aria-hidden="true"><i class="t1"></i><i class="t2"></i></span><span class="pill-rim" aria-hidden="true"><i class="t1"></i><i class="t2"></i><i class="t3"></i></span><div class="pill-in"><svg class="logo" viewBox="0 0 175 158" fill="none" aria-hidden="true"><path d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z" fill="#ececef"/></svg><span class="brand">TuffAgent</span><i class="sep s1"></i><span class="label" role="status">Working</span><span class="dot"></span><span class="ctl"><button type="button" class="pb go"></button><button type="button" class="pb stop" aria-label="Stop TuffAgent">Stop</button></span></div></div>
         <div class="cursor" style="--x:-40px;--y:-40px"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.5l15 8.2-6.6 1.6-3.1 6.3z" fill="#0a0a0a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
         <div class="marks"></div>`;
       marksEl = root.querySelector('.marks');
@@ -5281,8 +5316,55 @@
       pillIn = root.querySelector('.pill-in');
       labelEl = root.querySelector('.label');
       cursorEl = root.querySelector('.cursor');
+      goBtn = root.querySelector('.go');
+      stopBtn = root.querySelector('.stop');
+      for (const b of [goBtn, stopBtn]) for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'keydown', 'keyup', 'keypress']) b.addEventListener(t, press);
+      paintPill();
       curX = curY = null;
       document.documentElement.appendChild(host);
+    }
+    function paintPill() {
+      if (!pill) return;
+      pill.classList.toggle('has-ctl', !!pillKey);
+      pill.classList.toggle('held', held);
+      goBtn.textContent = held ? 'Continue' : 'Take over';
+      goBtn.setAttribute('aria-label', held ? 'Continue: let TuffAgent carry on' : 'Take over: pause TuffAgent and use the page yourself');
+      for (const b of [goBtn, stopBtn]) b.setAttribute('aria-disabled', String(sending));
+      if (held) frame.classList.remove('on');
+    }
+    // A press on Stop, Take over or Continue. The page hears nothing of it, and a
+    // mouse press takes no focus from the page. Only a real user's counts: a
+    // keyboard press (detail 0) while the agent types is the agent's.
+    function press(e) {
+      e.stopPropagation();
+      if (e.type === 'pointerdown' || e.type === 'mousedown') e.preventDefault();
+      if (e.type !== 'click') return;
+      e.preventDefault();
+      const via = e.detail === 0 ? 'key' : 'mouse';
+      if (!e.isTrusted || !pillKey || sending || !shown || !pill.classList.contains('on')) return;
+      if (via === 'key' ? performance.now() < keyUntil : pill.classList.contains('thru')) return;
+      const op = e.currentTarget === stopBtn ? 'stop' : held ? 'continue' : 'pause';
+      sending = true;
+      paintPill();
+      const done = (r) => {
+        sending = false;
+        // No panel answered for this run (closed, reloaded, or the run is over): say so, don't pretend.
+        if (!r?.ok) return orphan();
+        if (op === 'stop') { labelEl.textContent = curLabel = 'Stopped'; pillKey = ''; }
+        else held = !!r.paused;
+        if (held) setLabel(HELD);
+        paintPill();
+      };
+      let sent;
+      try { sent = chrome.runtime.sendMessage({ tuffPill: { op, key: pillKey, via, x: Math.round(e.clientX), y: Math.round(e.clientY) } }); } catch { sent = Promise.reject(); }
+      Promise.resolve(sent).then(done, () => done(null));
+    }
+    function orphan() {
+      pillKey = ''; held = false;
+      labelEl.textContent = curLabel = 'The TuffAgent panel is closed';
+      paintPill();
+      clearTimeout(orphanT);
+      orphanT = setTimeout(() => api.show(false), 3000);
     }
     function setLabel(next) {
       if (!next || next === curLabel) return;
@@ -5304,21 +5386,57 @@
       pill.style.width = nextW + 'px';
       widthT = setTimeout(() => { if (pill) pill.style.width = ''; }, 360);
     }
-    return {
-      show(on, label) {
+    const HELD = 'You’re in control';
+    const api = {
+      // ctl: { key, paused } puts the buttons on (key: the run's), null takes them
+      // off, undefined leaves them as they are.
+      show(on, label, ctl) {
         clearTimeout(hideT);
+        clearTimeout(orphanT);
         shown = !!on;
         if (on) {
+          if (ctl !== undefined) { pillKey = ctl?.key ? String(ctl.key) : ''; held = !!(pillKey && ctl.paused); }
           ensure();
-          if (label) setLabel(label);
-          if (document.hidden) { frame.classList.add('on'); pill.classList.add('on'); }
-          else requestAnimationFrame(() => { frame.classList.add('on'); pill.classList.add('on'); });
+          paintPill();
+          if (held) { setLabel(HELD); cursorEl.classList.remove('on'); }
+          else if (label) setLabel(label);
+          const lit = () => { if (!held) frame.classList.add('on'); pill.classList.add('on'); };
+          if (document.hidden) lit();
+          else requestAnimationFrame(lit);
         } else if (host) {
           clearTimeout(widthT);
+          pillKey = ''; held = false;
           frame.classList.remove('on'); pill.classList.remove('on'); cursorEl.classList.remove('on');
           hideT = setTimeout(() => { curLabel = 'Working'; curX = curY = null; host?.remove(); }, 400);
         }
         return true;
+      },
+      root: () => root || null,
+      // The element at a point with the buttons out of the way (topAt).
+      under(x, y) {
+        if (!pill) return document.elementFromPoint(x, y);
+        const was = pill.classList.contains('thru');
+        pill.classList.add('thru');
+        try { return document.elementFromPoint(x, y); } finally { if (!was) pill.classList.remove('thru'); }
+      },
+      // The panel is about to send trusted input for `ms`: if a point is in the
+      // pill's band the buttons let it through to the page, and a keyboard press
+      // on them is ignored meanwhile. Returns the band, for the panel to know when to ask again.
+      lock(pts = [], ms = 0) {
+        ms = Math.max(0, Math.min(+ms || 0, 5000));
+        keyUntil = performance.now() + ms;
+        if (!pill || !shown || !pillKey) return { rect: null, thru: false };
+        // The whole band the pill sits in: its width changes with each label (and
+        // eases there), so the buttons may still be moving under a point.
+        const b = pill.getBoundingClientRect(), pad = 16;
+        const rect = { l: 0, t: b.top - pad, r: innerWidth, b: b.bottom + pad };
+        const on = (Array.isArray(pts) ? pts : []).some((p) => p && p.x >= rect.l && p.x <= rect.r && p.y >= rect.t && p.y <= rect.b);
+        if (on || !ms) {
+          clearTimeout(thruT);
+          pill.classList.toggle('thru', on && ms > 0);
+          if (on && ms > 0) thruT = setTimeout(() => pill?.classList.remove('thru'), ms);
+        }
+        return { rect, thru: pill.classList.contains('thru') };
       },
       // track: ms per hop. Short linear hops make the ghost cursor follow a live mouse (drags)
       // instead of gliding on a 260ms+ ease-out that lags behind it. Returns the glide's ms.
@@ -5387,6 +5505,7 @@
         return true;
       },
     };
+    return api;
   })();
 
   function elementRect(t = {}) {
@@ -6377,7 +6496,14 @@
     capturePrep, captureDone,
     frames, frameInfo, frameBox, activeFrame, labelProbe, pointerAt, framePrefix: () => PREFIX,
     // The run is over: nothing is left watching the page.
-    overlay: (on, label) => { if (!on) endWatch(); return fx.show(on, label); },
+    overlay: (on, label, ctl) => { if (!on) endWatch(); return fx.show(on, label, ctl); },
+    pillLock: (pts, ms) => fx.lock(pts, ms),
+    // Tests and frames.js: the element at a point, never the pill's buttons.
+    topAt: (x, y) => topAt(document, x, y),
+    // Tests: the pill's closed root (this object lives in the extension's own world).
+    pillRoot: () => fx.root(),
+    // The user worked on the page (Take over): every ref read before means nothing now.
+    forgetRefs: () => { refs = new Map(); ids = new WeakMap(); return true; },
     cursorTo: (x, y, track) => fx.cursor(x, y, track),
     hrefs,
   };

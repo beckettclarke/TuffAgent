@@ -60,3 +60,9 @@ Rules that must hold across `sidepanel.js`, `tools.js`, `guard.js`, `plan.js`, `
    - Screenshots count toward a signal (`looking`) only when they outnumber every other call in the window: reading a canvas between actions that work is not a loop.
    - A tool whose result is a value (`run_js`) and a click that only puts the caret in a text field are unknown, not "changed nothing".
 
+
+12. **Take over (`takeOver` in `sidepanel.js`, `pauseTools` / `resumeTools` in `tools.js`).**
+   - While paused nothing is sent to a page: the call in progress is cut off at its next step (as at a stop), a call that hasn't started waits and is then not run, and so is every call of a reply asked for before the pause. A page call or DevTools command answered after a pause can't carry its cut-off call on (`haltGen`). The debugger lets go, so focus emulation, dialog handling and drag interception end with it (Firefox: the dialog stand-ins are put back).
+   - The paused time is held time (`heldMs`): it counts toward neither the time cap nor a slow tool. Stop works throughout.
+   - Continue: one hidden line tells the model to look again (and which tabs the user closed). Refs are forgotten in every frame, captures dropped, the next read is whole, and an action aimed by coordinates is refused until a read or a capture of that tab.
+   - The pill's buttons (content.js `fx`) answer only a trusted press, in a closed shadow root, sent with the run's key; the panel takes it only from the top frame of a tab the run shows its pill on, and not when it matches the agent's own last click or key (`pillPress`, `ownPress`). The agent's hit tests look through the buttons (`topAt`), and before trusted pointer input in the pill's band they let it through (`pillLock`).

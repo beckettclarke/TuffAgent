@@ -105,9 +105,11 @@ export function debuggerClaims(locks = globalThis.navigator?.locks) {
 // store: { get(key), set(obj), remove(key) } promise-returning (a chrome.storage area).
 export function runClaims({ locks = globalThis.navigator?.locks, store = null, me = Math.random().toString(36).slice(2), priv = false, now = () => Date.now(), beat = 5000, stale = 75000 } = {}) {
   const mine = new Map(); // chat id → { release, timer }
+  // What the heartbeat also says about a run of ours: { paused } while the user has taken over.
+  const extra = new Map();
   const name = (id) => `tuff-run-${id}`;
   const key = (id) => `liveRun:${id}`;
-  const stamp = (id) => store?.set({ [key(id)]: { at: now(), by: me, priv } })?.catch?.(() => {});
+  const stamp = (id) => store?.set({ [key(id)]: { at: now(), by: me, priv, ...(extra.get(id) || {}) } })?.catch?.(() => {});
   return {
     me, key,
     hold(id) {
@@ -129,6 +131,7 @@ export function runClaims({ locks = globalThis.navigator?.locks, store = null, m
       h.release();
       clearInterval(h.timer);
       mine.delete(id);
+      extra.delete(id);
       store?.remove(key(id))?.catch?.(() => {});
     },
     // True while another live panel runs this chat.
@@ -144,6 +147,18 @@ export function runClaims({ locks = globalThis.navigator?.locks, store = null, m
       // A panel whose locks this one sees (same kind of window) is judged by its lock alone,
       // so its window closing shows Resume at once.
       return !(canLock && !!beatNow.priv === !!priv);
+    },
+    // A run of ours changed state (paused, going again): the heartbeat says so at once.
+    state(id, s = {}) {
+      if (!mine.has(id)) return;
+      extra.set(id, { ...s });
+      stamp(id);
+    },
+    // True while another panel's run of this chat is paused for its user (state).
+    async pausedThere(id) {
+      if (!id || !store || mine.has(id)) return false;
+      const b = (await store.get(key(id)).catch(() => ({})))?.[key(id)];
+      return !!b?.paused && b.by !== me && now() - b.at < stale;
     },
     // Resolves when the run's lock comes free (or at once without Web Locks).
     // The other panel's heartbeat, where locks can't be seen, is the caller's to poll.

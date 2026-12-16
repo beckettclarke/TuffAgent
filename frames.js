@@ -76,7 +76,8 @@ export function focusProbe() {
 // Runs in one frame: the child frame at a point of its viewport, as
 // [child number, the point inside that frame], or null when no frame is there.
 export function pointProbe(x, y) {
-  let el = document.elementFromPoint(x, y);
+  // Never the agent's own pill buttons (content.js topAt): what is under them.
+  let el = window.__tuff?.topAt ? window.__tuff.topAt(x, y) : document.elementFromPoint(x, y);
   for (let d = 0; el?.shadowRoot && d < 20; d++) { const n = el.shadowRoot.elementFromPoint(x, y); if (!n || n === el) break; el = n; }
   if (!el || !/^I?FRAME$/.test(el.tagName)) return null;
   let i = -1;

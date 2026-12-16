@@ -114,7 +114,8 @@ window.runToolspeedChecks = async () => {
     build('<label for="lg">Legend field</label><input type="text" id="lg"><button>Legend button</button>');
     try {
       const prep = await T.capturePrep({});
-      const marks = document.getElementById('__tuff_host')?.shadowRoot.querySelectorAll('.mk').length || 0;
+      // The pill's root is closed: the runtime hands it to tests.
+      const marks = T.pillRoot()?.querySelectorAll('.mk').length || 0;
       T.captureDone();
       const ok = has(prep.legend, 'textbox "Legend field"', 'button "Legend button"');
       return ok !== true ? ok : marks >= 2 || { pass: false, detail: `${marks} tags drawn` };
