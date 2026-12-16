@@ -2,6 +2,11 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.36.1g (2026-12-16)
+
+### Changed
+- The page pill no longer has a blurred glow around it (`.pill-halo` removed). The light running along its outline stays. No change to how runs behave.
+
 ## 1.36.1f (2026-12-16)
 
 Fixes and features from a full audit of 1.36.1e. Not benchmarked: run the usual set before comparing speeds, and read **Agent behaviour** first if something is slower.
