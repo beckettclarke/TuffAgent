@@ -3026,11 +3026,13 @@ const BATCH_STEP = {
   value: { type: 'string', description: 'select_option' },
   where: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'] },
 };
-const ref = { type: 'string', description: 'Ref e.g. "e12"' };
-const tabId = { type: 'integer', description: 'Other tab id (omit for current)' };
-// Every element tool can aim by label instead of ref.
-const target = { type: 'string', description: 'Visible label instead of ref' };
-const near = { type: 'string', description: 'With target: text in same row/card' };
+// Every element tool can aim by ref or by label. What ref, target and near
+// mean, and that tab_id is left out for the current tab, the system prompt says
+// once (prompt.js, "Aim with a ref…" and "omit tab_id…"), not in every tool.
+const ref = { type: 'string' };
+const tabId = { type: 'integer' };
+const target = { type: 'string' };
+const near = { type: 'string' };
 const nth = { type: 'integer', description: 'With target: 1-based match index' };
 const aimBy = { ref, target, near, nth };
 const spatialView = {
