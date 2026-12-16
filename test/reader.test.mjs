@@ -737,7 +737,8 @@ test('tool: stopping the run ends a read in flight', async () => {
 
 test('loop: reads run in parallel with other reads, and a background read is not a read of the page for the final check', () => {
   const panel = readFileSync(new URL('../sidepanel.js', import.meta.url), 'utf8');
-  const parallel = /const PARALLEL = new Set\(\[([^\]]*)\]\)/.exec(panel)?.[1] || '';
+  const life = readFileSync(new URL('../runlife.js', import.meta.url), 'utf8');
+  const parallel = /const PARALLEL = new Set\(\[([^\]]*)\]\)/.exec(life)?.[1] || '';
   assert.match(parallel, /'get_text'/);
   assert.match(panel, /const isUrlRead = name === 'get_text' && wantedUrls\(args\)\.length > 0;/);
   assert.match(panel, /const read = ok && !isTableWrite && !isUrlRead && \(READ_TOOLS\.has\(name\)/);
