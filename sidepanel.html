@@ -245,9 +245,14 @@
       <div class="grab"></div>
       <div class="sheet-title bar">
         <span>History</span>
-        <button class="btn ghost sm" id="exportAll" type="button">
-          <i class="ic" aria-hidden="true"><svg><use href="#i-file-output"/></svg></i>Export all
-        </button>
+        <span class="bar-acts">
+          <button class="btn ghost sm" id="histImport" type="button" title="Add chats from an Export log (JSON) file">
+            <i class="ic" aria-hidden="true"><svg><use href="#i-file-down"/></svg></i>Import
+          </button>
+          <button class="btn ghost sm" id="exportAll" type="button">
+            <i class="ic" aria-hidden="true"><svg><use href="#i-file-output"/></svg></i>Export all
+          </button>
+        </span>
       </div>
       <div class="sheet-head">
         <div class="search">
@@ -256,7 +261,7 @@
         </div>
       </div>
       <div id="histList" class="hist-list"></div>
-      <p class="hist-hint">Exports are JSON logs with every message, tool call, result and timing, or Markdown from a chat’s ⋯ menu. API keys are never included.</p>
+      <p class="hist-hint">Exports are JSON logs with every message, tool call, result and timing, or Markdown from a chat’s ⋯ menu. API keys are never included. Import reads those JSON logs back as new chats.</p>
     </section>
 
     <section id="settings" class="sheet" role="dialog" aria-modal="true" aria-label="Settings" aria-hidden="true">
@@ -535,8 +540,10 @@
         </div>
         <div class="set-row">
           <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-archive"/></svg></i><div><b>Chat history</b><small id="setChats">—</small></div>
+          <button class="btn ghost sm" id="importChats" type="button" title="Add chats from an Export log (JSON) file">Import…</button>
           <button class="btn ghost sm danger" id="clearChats" type="button">Delete all</button>
         </div>
+        <p class="set-note import-note" id="chatImportMsg" role="status" hidden></p>
         <label class="set-row">
           <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-refresh-cw"/></svg></i><div><b>Sync settings</b><small>Preferences follow you to your other browsers signed in to the same account. Keys, the model, the panel mode and your form-fill profile stay on this browser.</small></div>
           <input type="checkbox" class="switch" id="setSync">

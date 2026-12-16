@@ -41,7 +41,7 @@ export function makeBackup({ settings = {}, memory = [], savedPrompts = [], cont
 // Returns { settings, memory, savedPrompts, contextFiles, exportedAt, version } or { error }.
 export function readBackup(data, defaults) {
   if (!isObj(data) || data.app !== 'TuffAgent' || data.kind !== 'backup') {
-    return { error: isObj(data) && Array.isArray(data.chats) ? 'That is a chat export, not a settings backup.' : 'That isn’t a TuffAgent backup file.' };
+    return { error: isObj(data) && Array.isArray(data.chats) ? 'That is a chat export, not a settings backup. Import it under Chat history, above.' : 'That isn’t a TuffAgent backup file.' };
   }
   const list = (v, ok) => (Array.isArray(v) ? v.filter(ok) : null);
   const str = (v) => typeof v === 'string';

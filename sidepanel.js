@@ -34,6 +34,7 @@ import { makeBackup, readBackup, importSettings, resetSettings, exportSettings, 
 import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced } from './settingsync.js';
 import { sharedWrites, mergeDrafts, lockFor, runClaims } from './shared.js';
 import { headKey, planChat, commitChat, assembleChat, cacheFromRead, chatKeys, keysOf, migrateChat, STORE } from './chatstore.js';
+import { readChatExport, importSummary, IMPORT_LIMITS } from './chatimport.js';
 import { PROFILE_FIELDS, EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from './profile.js';
 import { COMMANDS as SLASH_COMMANDS } from './slash.js';
 
@@ -4925,6 +4926,7 @@ function paintSettings() {
 }
 function openSettings() {
   paintSettings();
+  if ($('#chatImportMsg')) $('#chatImportMsg').hidden = true;
   let cat = 'model';
   try { cat = sessionStorage.getItem('setCat') || cat; } catch {}
   if ($('#setQ')) $('#setQ').value = '';
@@ -5905,14 +5907,66 @@ $('#promptForm').onsubmit = (e) => {
 // One file input for the JSON imports (saved prompts, backups); `onJson` says which.
 const jsonFile = $('#jsonFile');
 let onJson = null;
-function pickJson(fn) { onJson = fn; jsonFile.value = ''; jsonFile.click(); }
+let jsonMax = 0;
+// maxBytes: a file larger than this isn't read at all (an untrusted file, read whole into memory).
+function pickJson(fn, { maxBytes = 0 } = {}) { onJson = fn; jsonMax = maxBytes; jsonFile.value = ''; jsonFile.click(); }
 jsonFile.onchange = async () => {
   const f = jsonFile.files?.[0];
   if (!f || !onJson) return;
+  if (jsonMax && f.size > jsonMax) { onJson(null, f, `That file is too large to import (over ${Math.round(jsonMax / 1048576)} MB).`); return; }
   let data;
-  try { data = JSON.parse(await f.text()); } catch { toast('That file isn’t valid JSON', 2600); return; }
+  try { data = JSON.parse(await f.text()); } catch { if (jsonMax) onJson(null, f, 'That file isn’t a TuffAgent chat export (it isn’t JSON).'); else toast('That file isn’t valid JSON', 2600); return; }
   onJson(data, f);
 };
+
+// ── Import chats (Settings › Data, History): chatimport.js checks the file ──
+// Imported chats are written like any saved chat (chatstore.js), with new ids, and
+// their rows go into the index in the same lock as every other index change.
+async function importChats(data) {
+  const area = chrome.storage.local;
+  let rows = [];
+  const r = await chatsLocked(async () => {
+    const { chats = [] } = await area.get('chats');
+    const res = readChatExport(data, { existing: chats, newId, packs: PACKS.map((p) => p.id) });
+    if (res.error || !res.chats.length) return res;
+    try {
+      for (const c of res.chats) {
+        const { messages: msgs, log: lg, alts, ...meta } = c;
+        const plan = planChat({ id: c.id, meta, messages: msgs, log: lg, alts }, null, null);
+        await commitChat(area, c.id, plan);
+        rows.push({ id: c.id, title: c.title, created: c.created, updated: c.updated, model: c.model, steps: c.steps, print: c.print, w: plan.head.w,
+          ...(c.name ? { name: c.name } : {}), ...(c.starred ? { starred: true } : {}), ...chatTotals(lg) });
+      }
+    } catch (e) {
+      res.failed = String(e?.message || e);
+    } finally {
+      // Whatever was written is listed (a full disk stops the rest).
+      if (rows.length) await area.set({ chats: [...chats, ...rows].sort((a, b) => (b.updated || 0) - (a.updated || 0)) });
+    }
+    res.chats = res.chats.slice(0, rows.length);
+    return res;
+  });
+  return r;
+}
+function showImport(text, { error = false } = {}) {
+  const m = $('#chatImportMsg');
+  if (m && document.querySelector('#settings.show')) { m.textContent = text; m.hidden = false; m.classList.toggle('err', error); }
+  toast(text, error ? 4000 : 3200);
+  announce(text);
+}
+function pickChats() {
+  if (isPrivateWindow) { showImport('Chats aren’t saved in a private window, so they can’t be imported here.', { error: true }); return; }
+  pickJson(async (data, f, err) => {
+    if (err) { showImport(err, { error: true }); return; }
+    const r = await importChats(data);
+    if (r.error) { showImport(r.error, { error: true }); return; }
+    showImport(importSummary(r) + (r.failed ? ` Storage refused the rest: ${r.failed.slice(0, 80)}` : ''), { error: !r.chats.length });
+    paintStorage();
+    if (document.querySelector('#history.show')) renderHistory();
+  }, { maxBytes: IMPORT_LIMITS.fileBytes });
+}
+$('#importChats').onclick = pickChats;
+$('#histImport').onclick = pickChats;
 function downloadText(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = el('a');
