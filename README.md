@@ -56,7 +56,7 @@ It reads pages, clicks, types, drags and works your tabs, with any tool-calling 
   </tr>
   <tr>
     <td width="190"><b>Site packs</b></td>
-    <td>Dedicated tools for Google Docs and Canva that check their own work.</td>
+    <td>Dedicated tools for Google Docs, Google Sheets and Canva that check their own work.</td>
   </tr>
   <tr>
     <td width="190"><b>Full logs</b></td>
@@ -88,7 +88,7 @@ git clone https://github.com/beckettclarke/TuffAgent.git
 4. Paste an [OpenRouter key](https://openrouter.ai/keys).
 
 > [!IMPORTANT]
-> Firefox gives extensions no DevTools protocol, so TuffAgent does those jobs another way there: page dialogs are answered from inside the page, actions wait on the network through `webRequest`, and the clipboard paste goes through the page's own paste command (Firefox asks for clipboard access once, with your first message). Three things can't be rebuilt without it and stay Chrome-only: **Trusted input** (Firefox always uses in-page events, which a few stubborn sites ignore), the **Google Docs and Canva packs**, and `run_js` on pages whose CSP blocks eval. Tab grouping needs Firefox 138 or later. If the shortcut clashes with one of Firefox's own, change it under `about:addons` › ⚙ › **Manage Extension Shortcuts**.
+> Firefox gives extensions no DevTools protocol, so TuffAgent does those jobs another way there: page dialogs are answered from inside the page, actions wait on the network through `webRequest`, and the clipboard paste goes through the page's own paste command (Firefox asks for clipboard access once, with your first message). Three things can't be rebuilt without it and stay Chrome-only: **Trusted input** (Firefox always uses in-page events, which a few stubborn sites ignore), the **Google Docs, Sheets and Canva packs**, and `run_js` on pages whose CSP blocks eval. Tab grouping needs Firefox 138 or later. If the shortcut clashes with one of Firefox's own, change it under `about:addons` › ⚙ › **Manage Extension Shortcuts**.
 
 <table>
   <tr>
@@ -127,8 +127,8 @@ On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the
 | --- | --- |
 | **Tabs** | list, open, switch, close, group |
 | **Navigation** | go to a URL, back, forward, reload |
-| **Reading** | page snapshots with element refs, strict all-term `get_text` queries (optional partial matches), `find` |
-| **Acting** | click/repeat, drag/path bursts, full-list reorder, type, keys, paste (text, markdown or HTML), menu paths, scroll, hover, native selects, `batch` (2–20 known actions in one call, refs checked first, stops at the first failure) |
+| **Reading** | page snapshots with element refs, strict all-term `get_text` queries (optional partial matches), `find`, YouTube video details and transcripts through `get_text`, HTML tables and grids by cell (`table`; a grid that draws only the rows in view is scrolled from `from_row`) |
+| **Acting** | click/repeat, drag/path bursts, full-list reorder, type, keys, paste (text, markdown or HTML), menu paths, scroll, hover, native selects, `upload` (to a file input, or dropped on a page's drop area when it has none), an agent clipboard kept apart from yours (`clipboard`; it uses the system one only when asked), `batch` (2–20 known actions in one call, refs checked first, stops at the first failure) |
 | **Vision** | automatic canvas views; structured canvas/SVG inspection; cropped surface captures; fast/normal/high screenshots with ref tags, view ids and image-to-CSS scale; fresh views from spatial actions |
 | **Scripting** | JavaScript in the page or any iframe, run through the DevTools protocol so strict CSP pages work (Chrome) |
 | **Browser data** | bookmarks (search, tree, create, remove), history search, downloads |
@@ -139,7 +139,7 @@ On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the
 
 ## Site packs
 
-Some sites get extra tools (Chrome only: both packs drive their apps through the DevTools protocol). A pack's tools and prompt notes are sent to the model only once a matching page is open in the chat, so every other site keeps the lean core tool list. Once on, a pack stays on for the rest of that chat, so the tool list (and the provider's prompt cache) doesn't change mid-task. Packs live in [`sites/`](sites); register a new one in [`sites/index.js`](sites/index.js).
+Some sites get extra tools (Chrome only: the packs drive their apps through the DevTools protocol). A pack's tools and prompt notes are sent to the model only once a matching page is open in the chat, so every other site keeps the lean core tool list. Once on, a pack stays on for the rest of that chat, so the tool list (and the provider's prompt cache) doesn't change mid-task. Packs live in [`sites/`](sites); register a new one in [`sites/index.js`](sites/index.js).
 
 <details>
 <summary><b>Google Docs</b> &nbsp;<code>docs.google.com/document/…</code></summary>
@@ -154,8 +154,21 @@ Some sites get extra tools (Chrome only: both packs drive their apps through the
 | `gdocs_mode` | Switches between editing, suggesting and viewing. |
 | `gdocs_rename` | Renames the document and checks that the new title took. |
 | `gdocs_equation` | Inserts an equation and types it with real keystrokes, paced so the equation box doesn't drop keys. |
+| `gdocs_table` · `gdocs_header` · `gdocs_image` · `gdocs_page_setup` · `gdocs_share` | Edit table cells, merges and colors, header, footer and page numbers, image size, alt text and wrapping, paper size and margins, and link sharing. Each checks the result. |
 | `gdocs_command` | Runs any menu command by name through Docs' menu search (Merge cells, Page numbers, Name current version…). Only an exact label match runs; otherwise the error lists the results. |
-| `gdocs_read` | Returns the document's structure from Docs' own HTML export: page size and margins, each paragraph's style, alignment and inline formatting runs, tables with merges and colors, images, links, bookmarks, page breaks, header and footer, and open comments with replies. It also includes the comment and suggestion cards on screen, the save status and the mode. |
+| `gdocs_read` | Reads one document tab at a time (`tab`, by title; default the open one) and returns its structure from Docs' own HTML export: page size and margins, each paragraph's style, alignment and inline formatting runs, tables with merges and colors, images, links, bookmarks, page breaks, header and footer, and open comments with replies. It also includes the comment and suggestion cards on screen, the save status and the mode. |
+
+</details>
+
+<details>
+<summary><b>Google Sheets</b> &nbsp;<code>docs.google.com/spreadsheets/…</code></summary>
+<br>
+
+| Tool | What it does |
+| --- | --- |
+| `gsheets_read` | Reads the sheet from its export with A1 coordinates, any sheet tab without switching to it. `range` takes `B5`, `A1:F30`, `Sheet2!A1:D10`, whole columns or rows (`B:D`, `2:5`), open ranges (`A2:C`) and named ranges; `formulas:true` lists the formulas in it too. |
+| `gsheets_write` | Pastes a table of rows at a cell, sets up to 50 cells (values or formulas such as `=SUM(B3:B10)`), or clears a range, then checks the values against the export. |
+| `gsheets_format` · `gsheets_sheet` | Bold, italic, alignment, wrapping and number formats on a range; switch, add or rename sheet tabs, rename the spreadsheet, freeze rows and columns. |
 
 </details>
 
@@ -262,7 +275,7 @@ After a click in a Canva design, the result says what got selected, for example 
 
 The panel is monochrome, with icons from [Lucide](https://lucide.dev) (ISC License, bundled in `iconset.js` as inline SVG symbols, so the panel makes no outside request for them). It follows the system light or dark theme, or the one picked in Settings.
 
-On the page, the agent shows the same look: an ink frame with a paper hairline (so it reads on light and dark sites), a black cursor, and a pill at the bottom with the TuffAgent mark and the current step ("Clicking “Add to cart”"). Typed text never appears in the pill; it just says "Typing".
+On the page, the agent shows the same look: an ink frame with a paper hairline (so it reads on light and dark sites), a black cursor, and a pill at the bottom with the TuffAgent mark and the current step ("Clicking “Add to cart”"). Typed text never appears in the pill; it just says "Typing". The pill has two small buttons. **Stop** ends the run. **Take over** pauses it so you can use the page yourself: the step under way finishes or is cut off, nothing more is sent to any page, and the debugging bar goes so you can type. **Continue** (on the pill or in the panel) carries on; the agent is told you worked on the page and looks at it again first. **Take over** is also next to the timer in the panel. Only a real press counts: the page and the agent's own clicks can't press them.
 
 Behind the panel is an ASCII field. Glyph brightness comes from slow noise, a soft lens under the pointer, and ripples sent from what happens (keystrokes, sending, each tool step starting and finishing, errors, the run ending). While the agent works, whatever it's busy with pulses, faster when it's acting than when it's thinking.
 
@@ -274,7 +287,7 @@ Every tool, and most of their variants (scroll up vs down, Enter vs Escape, Canv
 
 The line under the composer shows totals for the whole chat: time the agent spent working (time waiting on you doesn't count), tokens and cost. The numbers update live during a run.
 
-The clock button opens your chat history. Search by title or model, click a chat to reopen it, use the download icon to export that chat's log, or use **Export all**. **Settings › Chat history** shows how much is saved and can delete everything at once. An export is a JSON file with every message and tool call (input and result), the page URL after each action, model timings (time to first token and total), token use and cost, and errors. Each run ends with per-task aggregates for model rounds/time, tool time, captures, failures, tokens and cost. It also includes the settings and system prompt in effect. **API keys are never included.**
+The clock button opens your chat history. Search chats and their messages, click a chat to reopen it, export one from its ⋯ menu (a JSON log, or Markdown), or use **Export all**. **Import** reads exported JSON logs back as new chats. Editing a sent message, or running it again, keeps the earlier version: switch between them with ‹ 2/3 › under the message. Only the version shown goes to the model. **Settings › Chat history** shows how much is saved and can delete everything at once. An export is a JSON file with every message and tool call (input and result), the page URL after each action, model timings (time to first token and total), token use and cost, and errors. Each run ends with per-task aggregates for model rounds/time, tool time, captures, failures, tokens and cost. It also includes the settings and system prompt in effect. **API keys are never included.**
 
 ## Settings
 
@@ -289,18 +302,19 @@ The clock button opens your chat history. Search by title or model, click a chat
 | Loader | Line | A soft line on the composer's edge, or an ASCII meter. |
 | Fastest providers | On | Routes to the lowest-latency host. A run also leaves a host that starts queueing or is far slower than the model usually is on it. |
 | OpenRouter routing suffix | Default | Nitro (`:nitro`) picks hosts by how fast they write, which matters most when the model thinks a lot; the fast tiers cost more, so they are only used with Block pricey providers off. Floor (`:floor`) picks the cheapest. |
-| Page highlight | On | Glow and cursor on pages the agent controls. |
+| Page highlight | On | Glow, cursor and the pill with **Stop** and **Take over** on pages the agent controls. Off, those buttons go too; **Take over** stays in the panel. |
 | Technical details | Off | Steps read `Clicked "Save"`; on, they show element refs and roles too (`Clicked [e12] button "Save"`). |
 | Trusted input | On | Real mouse and keyboard events through the DevTools protocol. Chrome shows a debugging bar while the agent acts. Hidden in Firefox, which doesn't have it. A leftover attachment of TuffAgent's own is replaced; DevTools or another extension attached to the tab gives a clear error. |
-| Ask before irreversible actions | Off | Before clicking a send, pay, submit or delete control (or such a menu item), the run waits on an Approve/Deny card. A denied click is refused. It also asks, once per pair of sites a run, before text read on one site is typed into or sent to another, and before a tool on an MCP server that isn't marked read-only. |
+| Ask before acting | Pay, send, delete | Before clicking a send, pay or delete control (or such a menu item), the run waits on an Approve/Deny card. A denied click is refused. **Everything** also asks before submitting, saving, confirming, downloads, uploads, checkout pages and canvas clicks. Even when **Off**, it asks before uploading a file from disk, or typing a password, card number or code you didn't give it. It also asks, once per pair of sites a run, before text read on one site is typed into or sent to another, and before a tool on an MCP server that isn't marked read-only. |
 | Site rules | — | Blocked or Read-only sites. After a provider is first connected, a one-time note offers to block banks and keep webmail read-only. |
 | MCP servers | — | Remote MCP servers (Settings › Agent). Their tools join the agent's when a run starts. Tokens stay on this device: never synced or backed up. |
 | Notify when a run ends | Off | A desktop notification when a run finishes, fails or needs you while the panel isn't in view. Asks for the `notifications` permission when turned on. |
 | Step limit | Off (300) | Model rounds per request. Off by default; turned on, it stops a run at 300 rounds unless you change the number. |
 | Spending and time caps | $0.50 a run, $5 a day, 30 minutes | A run that reaches one pauses with **Continue** / **Stop**. 0 turns a cap off. |
-| Sync settings | On | Preferences follow you to your other browsers signed in to the same account. Keys, the chosen models and expert, MCP servers and the form-fill profile stay on each device. |
+| Sync settings | On | Preferences follow you to your other browsers signed in to the same account. Keys, MCP servers, every model choice, the panel mode and the form-fill profile stay on each device. |
 | Memory | — | **Everywhere**: custom instructions, added to the system prompt. **On specific sites**: notes (500 characters each) given when a run starts on a matching site, or moves to one; matched on the tab's address, never on page text, about 3,000 characters per run at most. Notes that look like secrets or attempts to override the agent's rules are refused. **Files**: Markdown or text files (up to 20, 100,000 characters each), such as a guide to how you write. On for every chat, or attached to one with the paperclip. Each message lists only their names and first lines; the agent reads one in full with `read_context` when the task needs it, and that text stays whole for the rest of the run. |
-| Chat history | — | How many chats are saved and how much space they use, with **Delete all**. |
+| Chat history | — | How many chats are saved and how much space they use, with **Import…** and **Delete all**. |
+| Backup | — | Settings, notes, prompts and files as one JSON file, to export or import. Provider keys are never included. |
 | Lifetime usage | — | Input, cached, output and reasoning tokens, cost and runs since counting began, with the expert's usage apart. Deleting chat history keeps it. |
 
 The microphone button in the composer (Chrome) turns speech into text with the browser's own speech recognition; the first time, a tab opens to allow the microphone. An attached PDF that is a scan comes to the model as page pictures (up to 6) when it reads the file.
@@ -399,7 +413,7 @@ python3 -m http.server
 | [`keys.js`](keys.js) | Key-sequence parsing shared by the page and the panel |
 | [`md.js`](md.js) · [`docmd.js`](docmd.js) | Markdown for the panel, and markdown to HTML for pasting into rich editors |
 | [`activity.js`](activity.js) · [`icons.js`](icons.js) · [`iconset.js`](iconset.js) | Activity strip, tool icons, bundled Lucide icon set |
-| [`sites/`](sites) | Site packs (Google Docs, Canva) |
+| [`sites/`](sites) | Site packs (Google Docs, Google Sheets, Canva) |
 | [`test/`](test) | Unit tests and browser fixtures |
 | [`scripts/pack.mjs`](scripts/pack.mjs) | Builds the Chrome and Firefox store zips |
 | [`scripts/analyze-log.mjs`](scripts/analyze-log.mjs) | Prompt-token breakdown of exported chats |
@@ -408,8 +422,9 @@ python3 -m http.server
 ## Privacy
 
 - Your API keys are kept in the extension's local storage on this device, and each is sent only to its own provider.
-- Page content goes to the model you choose, on the provider you chose, only while the agent is working on a task. With expert consult on, the questions and any screenshots or page text you let it attach also go to the expert's provider.
+- Page content goes to the model you choose, on the provider you chose, only while the agent is working on a task. With expert consult on, the questions and any screenshots or page text you let it attach also go to the expert's provider. What the agent reads with its tools goes there too: earlier chats it searches (`history_search` with `source: "chats"`) and, when it asks for it, your system clipboard.
 - Chats and logs stay in the browser unless you export them.
+- With **Sync settings** on (the default), preferences go through your browser account's sync to your other browsers. Keys, MCP servers, model choices and the form-fill profile don't.
 - The full policy is in [`PRIVACY.md`](PRIVACY.md).
 
 > [!WARNING]
