@@ -649,6 +649,7 @@ window.runChecks = async () => {
     return has(r, 'Found "ORD-1095"', 'ORD-1095', 'button "Flag"');
   });
   await check('surface inspect: unfiltered components include by_color breakdown', () => {
+    $('#pad').scrollIntoView({ block: 'center' });
     const r = T.surfaceInspect({ selector: '#pad', operation: 'components', min_area: 20 });
     return r.count >= 2 && Array.isArray(r.by_color) && r.by_color.length >= 1 && r.by_color[0].shapes?.square >= 2 ? true : { pass: false, detail: JSON.stringify(r) };
   });
