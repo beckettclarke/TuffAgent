@@ -77,6 +77,19 @@ jobs:
       - run: node scripts/pack.mjs chrome
       - name: Upload to the Chrome Web Store
         run: npx --yes chrome-webstore-upload-cli@4 upload --source dist/tuffagent-${TAG#v}-chrome.zip
+      # The CLI doesn't say why Google called a package invalid, so on failure
+      # ask the API directly and print its answer (no secrets in it).
+      - name: Why did the upload fail?
+        if: failure()
+        run: |
+          tok=$(curl -s https://oauth2.googleapis.com/token -d client_id="$CLIENT_ID" -d client_secret="$CLIENT_SECRET" -d refresh_token="$REFRESH_TOKEN" -d grant_type=refresh_token | jq -r .access_token)
+          echo "::add-mask::$tok"
+          base=https://chromewebstore.googleapis.com
+          item="publishers/$PUBLISHER_ID/items/$EXTENSION_ID"
+          echo "--- upload response"
+          curl -s -X POST -H "Authorization: Bearer $tok" -T dist/tuffagent-${TAG#v}-chrome.zip "$base/upload/v2/$item:upload"
+          echo; echo "--- item status"
+          curl -s -H "Authorization: Bearer $tok" "$base/v2/$item:fetchStatus"
       - name: Submit for review
         if: env.STORE_SUBMIT == 'true'
         run: npx --yes chrome-webstore-upload-cli@4 publish
