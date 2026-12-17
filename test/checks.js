@@ -879,10 +879,10 @@ window.runChecks = async () => {
 
   await check('caretCheck: a swallowed Home/End is reported, a real or needless one is not', () => {
     const wrap = document.createElement('div');
-    wrap.innerHTML = '<input id="caretIn" value="Cellular Biology"><div id="caretCe" contenteditable>hello world</div>';
+    wrap.innerHTML = '<input id="caretIn" value="Cellular Biology"><textarea id="caretTa">first line\nsecond line</textarea><div id="caretCe" contenteditable>hello world</div>';
     document.body.appendChild(wrap);
     try {
-      const inp = $('#caretIn'), ce = $('#caretCe');
+      const inp = $('#caretIn'), ta = $('#caretTa'), ce = $('#caretCe');
       if (T.caretMark({ keys: 'Enter' }) !== false) return { pass: false, detail: 'Enter was marked' };
       // Swallowed: the page kept the caret mid-word.
       inp.focus(); inp.setSelectionRange(10, 10);
@@ -896,6 +896,14 @@ window.runChecks = async () => {
       // Already at the line start: Home has nowhere to go.
       T.caretMark({ keys: 'Home' });
       if (T.caretCheck()) return { pass: false, detail: 'reported Home at the line start' };
+      // Textarea: Home mid-line reports, Home at line start does not.
+      ta.focus(); ta.setSelectionRange(15, 15);
+      T.caretMark({ keys: 'Home' });
+      const msgTa = T.caretCheck() || '';
+      if (!msgTa.includes("Home didn't move the caret") || ta.selectionStart !== 15) return { pass: false, detail: `textarea mid-line: ${msgTa} (pos ${ta.selectionStart})` };
+      ta.setSelectionRange(11, 11);
+      T.caretMark({ keys: 'Home' });
+      if (T.caretCheck()) return { pass: false, detail: 'reported textarea Home at line start' };
       // Contenteditable, End swallowed.
       ce.focus(); getSelection().setBaseAndExtent(ce.firstChild, 5, ce.firstChild, 5);
       T.caretMark({ keys: 'End' });

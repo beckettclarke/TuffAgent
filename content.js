@@ -4385,6 +4385,22 @@
     caretMarked = { el, c, moves, keys: String(t.keys).trim() };
     return true;
   }
+  // Selection.modify does not move the caret inside <input> or <textarea> in
+  // Gecko (they keep their own editor selection). Compute the expected move on
+  // text controls directly when needed.
+  function textControlWouldMove(el, c, moves) {
+    const val = String(el.value || ''), len = val.length, multi = tag(el) === 'textarea';
+    let s = c.s, e = c.e, anchor = c.d === 'backward' ? e : s, focus = c.d === 'backward' ? s : e;
+    for (const [alter, dir, unit] of moves) {
+      let to;
+      if (unit === 'documentboundary' || !multi) to = dir === 'backward' ? 0 : len;
+      else if (dir === 'backward') to = focus === 0 ? 0 : val.lastIndexOf('\n', focus - 1) + 1;
+      else { const nl = val.indexOf('\n', focus); to = nl < 0 ? len : nl; }
+      if (alter === 'move') s = e = anchor = focus = to;
+      else { focus = to; s = Math.min(anchor, focus); e = Math.max(anchor, focus); }
+    }
+    return s !== c.s || e !== c.e;
+  }
   function caretCheck() {
     const m = caretMarked;
     caretMarked = null;
@@ -4392,12 +4408,22 @@
     if (!caretSame(caretRead(m.el), m.c)) return null;
     // Would the browser have moved it? Try the same moves, then put the caret back.
     let moved = false;
-    try {
-      const s = selOf(m.el);
-      for (const [alter, dir, unit] of m.moves) s.modify(alter, dir, unit);
-      moved = !caretSame(caretRead(m.el), m.c);
-    } catch { return null; } finally {
-      try { caretRestore(m.el, m.c); } catch {}
+    if (textControl(m.el) && tag(m.el) === 'input') {
+      moved = textControlWouldMove(m.el, m.c, m.moves);
+    } else {
+      try {
+        const s = selOf(m.el);
+        for (const [alter, dir, unit] of m.moves) s.modify(alter, dir, unit);
+        moved = !caretSame(caretRead(m.el), m.c);
+        // Gecko's Selection.modify ignores <textarea> too: probe once to tell
+        // "already at line edge" from "Selection.modify does not control it".
+        if (!moved && textControl(m.el) && m.el.value.length > 0) {
+          s.modify('move', m.c.e < m.el.value.length ? 'forward' : 'backward', 'character');
+          if (caretSame(caretRead(m.el), m.c)) moved = textControlWouldMove(m.el, m.c, m.moves);
+        }
+      } catch { return null; } finally {
+        try { caretRestore(m.el, m.c); } catch {}
+      }
     }
     if (!moved) return null;
     return `${m.keys} didn't move the caret in ${describe(m.el)}: the page took the key and the caret is still ${caretContext(m.el, m.c)}, so text typed now would go there. ` +
