@@ -566,8 +566,9 @@
   const frameLine = (el, f) => `[${refOf(el)}] frame (cross-origin${f.host ? ' ' + f.host : ''}: ${f.ad ? 'advertisement, not read' : `contents hidden; run_js frame:"${f.host}" or screenshot`})`;
   // Which child of its window an <iframe>'s document is (window[i]). The frame
   // finds the same number for itself (frameInfo), which is how the panel tells
-  // which frame id belongs to which element. -1 in a shadow tree: a window
-  // doesn't list those frames.
+  // which frame id belongs to which element. -1 on the parent's side in a shadow
+  // tree (a same-origin window omits shadow-tree frames; Gecko still numbers them
+  // on the frame's own cross-origin parent view).
   function childIndex(el) {
     try {
       const w = el.ownerDocument.defaultView, c = el.contentWindow;

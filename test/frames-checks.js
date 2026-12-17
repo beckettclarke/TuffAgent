@@ -78,9 +78,13 @@ window.runFrameChecks = async () => {
     }
     return true;
   });
-  await check('frames(): a frame in a shadow tree has no child number on either side', async () => {
+  await check('frames(): a frame in a shadow tree has no child number on the parent side', async () => {
     const info = await callIn(shadowFrame, 'frameInfo', {});
-    return eq([by('shadow').path, info.index], [[-1], -1]);
+    const parentIndexes = new Set(listed.filter((f) => f.path.length === 1 && f.path[0] >= 0).map((f) => f.path[0]));
+    // Blink gives -1 on both sides; Gecko gives the frame a child number on its own side
+    // that does not collide with any document-tree frame's index.
+    return (JSON.stringify(by('shadow').path) === '[-1]' && (info.index === -1 || !parentIndexes.has(info.index)))
+      || { pass: false, detail: JSON.stringify({ path: by('shadow').path, index: info.index, parentIndexes: [...parentIndexes] }) };
   });
   await check('matchFrames: the real frames resolve, the shadow-tree one by its size', async () => {
     // Stand-in frame ids, with what each frame reports about itself.
