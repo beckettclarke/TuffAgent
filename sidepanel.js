@@ -3989,6 +3989,46 @@ const micBtn = $('#micBtn');
 let voice = null;
 // The not-yet-final words in the composer: { start, end, text } offsets.
 let voiceDraft = null;
+// How it looks, drawn with CSS highlights so the composer's DOM stays plain
+// text: words still being revised are grey (voice-draft), and each new word
+// blurs in through five steps (voice-in-1…5) before settling.
+const voiceHl = globalThis.Highlight && globalThis.CSS?.highlights
+  ? { draft: new Highlight(), tiers: [1, 2, 3, 4, 5].map(() => new Highlight()) }
+  : null;
+if (voiceHl) {
+  CSS.highlights.set('voice-draft', voiceHl.draft);
+  voiceHl.tiers.forEach((h, i) => { h.priority = 1; CSS.highlights.set(`voice-in-${i + 1}`, h); });
+}
+const VOICE_FADE_MS = 380;
+const voiceFades = [];
+let voiceFadeRaf = 0;
+function voiceRange(a, b) {
+  const s = offsetToDomPos(a), e = offsetToDomPos(b), r = document.createRange();
+  try { r.setStart(s.node, s.offset); r.setEnd(e.node, e.offset); } catch { return null; }
+  return r;
+}
+function stepVoiceFade(now) {
+  voiceFadeRaf = 0;
+  for (const h of voiceHl.tiers) h.clear();
+  for (let i = voiceFades.length - 1; i >= 0; i--) {
+    const f = voiceFades[i], k = (now - f.t0) / VOICE_FADE_MS;
+    if (k >= 1 || f.r.collapsed) { voiceFades.splice(i, 1); continue; }
+    voiceHl.tiers[Math.max(0, Math.floor(k * 5))].add(f.r);
+  }
+  if (voiceFades.length) voiceFadeRaf = requestAnimationFrame(stepVoiceFade);
+}
+function paintVoice(fadeFrom = 0, fadeTo = 0) {
+  if (!voiceHl) return;
+  voiceHl.draft.clear();
+  const d = voiceDraft && voiceRange(voiceDraft.start, voiceDraft.end);
+  if (d) voiceHl.draft.add(d);
+  if (fadeTo <= fadeFrom || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const r = voiceRange(fadeFrom, fadeTo);
+  if (!r) return;
+  voiceFades.push({ r, t0: performance.now() });
+  voiceHl.tiers[0].add(r);
+  if (!voiceFadeRaf) voiceFadeRaf = requestAnimationFrame(stepVoiceFade);
+}
 function stopVoice() { try { voice?.stop(); } catch {} }
 // Sending: stop at once and drop anything still to come, so the last phrase's
 // final result doesn't land again in the emptied composer.
@@ -3997,6 +4037,7 @@ function dropVoice() {
   if (!rec) return;
   voice = null;
   voiceDraft = null;
+  paintVoice();
   try { rec.abort(); } catch {}
 }
 function startVoice() {
@@ -4029,10 +4070,15 @@ function startVoice() {
       window.getSelection()?.deleteFromDocument();
     }
     input.dispatchEvent(new Event('input', { bubbles: true }));
-    if (heard) {
-      const end = getSelectionOffsets().start;
-      voiceDraft = { start: end - heard.length, end, text: heard };
-    }
+    const end = getSelectionOffsets().start;
+    if (heard) voiceDraft = { start: end - heard.length, end, text: heard };
+    // Only words that weren't there before blur in: what matches the old draft
+    // up to its last whole word stays put.
+    const old = keep ? d.text : '';
+    let same = 0;
+    while (same < old.length && same < text.length && old[same] === text[same]) same++;
+    if (same < old.length || same < text.length) same = text.lastIndexOf(' ', same) + 1;
+    paintVoice(end - text.length + same, end);
   };
   rec.onerror = (e) => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
@@ -4042,7 +4088,7 @@ function startVoice() {
     else if (e.error !== 'no-speech' && e.error !== 'aborted') toast(`Voice input stopped (${e.error})`, 2600);
   };
   rec.onend = () => {
-    if (voice === rec) { voice = null; voiceDraft = null; }
+    if (voice === rec) { voice = null; voiceDraft = null; paintVoice(); }
     micBtn.classList.remove('listening');
     micBtn.setAttribute('aria-pressed', 'false');
   };

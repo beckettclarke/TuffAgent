@@ -2994,6 +2994,14 @@ body.running .msg-ver, body.elsewhere .msg-ver { display: none; }
 /* Composer element picker & inline @tab mention pills (D13) */
 #micBtn.listening { color: var(--focus-fg); background: var(--focus-surface); animation: mic-pulse 1.4s ease-in-out infinite; }
 @keyframes mic-pulse { 50% { box-shadow: 0 0 0 4px var(--focus-surface); } }
+/* Voice input: grey while the browser may still change the words, then the
+   normal text colour once it settles; new words blur in (sidepanel.js paintVoice). */
+::highlight(voice-draft) { color: var(--fg-3); }
+::highlight(voice-in-1) { color: transparent; text-shadow: 0 0 7px color-mix(in oklab, var(--fg-3) 55%, transparent); }
+::highlight(voice-in-2) { color: color-mix(in oklab, var(--fg-3) 20%, transparent); text-shadow: 0 0 5px color-mix(in oklab, var(--fg-3) 50%, transparent); }
+::highlight(voice-in-3) { color: color-mix(in oklab, var(--fg-3) 45%, transparent); text-shadow: 0 0 3px color-mix(in oklab, var(--fg-3) 40%, transparent); }
+::highlight(voice-in-4) { color: color-mix(in oklab, var(--fg-3) 70%, transparent); text-shadow: 0 0 1.5px color-mix(in oklab, var(--fg-3) 30%, transparent); }
+::highlight(voice-in-5) { color: color-mix(in oklab, var(--fg-3) 90%, transparent); }
 @media (prefers-reduced-motion: reduce) { #micBtn.listening { animation: none; } }
 #pickElBtn.picking {
   color: var(--warn-fg, #f59e0b);
