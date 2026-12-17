@@ -93,6 +93,7 @@ window.runStreamChecks = async () => {
   await check('arrived: a container that was empty when it appeared and filled later is one block, every paragraph of it', async () => {
     window.resetStream(); T.begin();
     await window.streamInto({ words: [...words(149, 'l'), 'LIMA-END'], mode: 'late', gap: 2 });   // 15 paragraphs
+    await sleep(600);                                         // let the 250 ms clock tick twice so it is recognised as a ticker
     const a = T.arrived();
     return a.blocks === 1 && a.text.includes('l1 l2 l3') && a.text.includes('l75') && a.text.includes('LIMA-END') && !a.text.includes('left out') || fail(`${a.blocks} blocks\n${a.text.slice(0, 500)}`);
   });
@@ -100,6 +101,7 @@ window.runStreamChecks = async () => {
   await check('arrived: a message node swapped for a new one on every word is still followed to its last word', async () => {
     window.resetStream(); T.begin();
     await window.streamInto({ words: [...words(699, 'm'), 'MIKE-END'], mode: 'swap', gap: 0 });   // 700 nodes come and go
+    await sleep(600);                                         // let the 250 ms clock tick twice so it is recognised as a ticker
     const a = T.arrived({ max: 3000 });
     return a.blocks === 1 && !a.full && a.text.includes('m1 m2 m3') && a.text.includes('MIKE-END') || fail(`${a.blocks} blocks, full=${a.full}\n${a.text.slice(0, 300)}`);
   });
