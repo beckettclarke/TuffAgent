@@ -304,7 +304,7 @@ const NEEDS = ['scripting.executeScript', 'tabs.captureVisibleTab', 'tabs.query'
   'bookmarks.search', 'history.search', 'storage.local', 'windows.getCurrent', 'commands.getAll', 'action.onClicked', 'sidebarAction.toggle', 'runtime.getManifest'];
 const GUARDED = ['sidePanel', 'debugger'];
 // Keys in the shared manifest that only Chrome reads (scripts/pack.mjs strips them from the store build).
-const CHROME_KEYS = /sidePanel|side_panel|debugger|minimum_chrome_version|service_worker/;
+const CHROME_KEYS = /sidePanel|side_panel|debugger|minimum_chrome_version|version_name|service_worker/;
 
 async function bootChecks(browser, ext) {
   const { bidi } = browser;
