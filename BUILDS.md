@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.37.0d (2026-12-16)
+
+### Agent behaviour
+- New installs get the expert on: setup's Expert screen starts switched on, on the main model's provider ("Same as primary"), suggesting GPT-6.2 Sol (selected), Claude Opus 5.5 and Gemini 4 Neon on OpenRouter. Before, the onboarding switch was off and the expert was Claude Sonnet 5.5. Settings defaults (`DEFAULTS.consult`) are unchanged, so existing installs and Reset are not affected. No prompt or tool changes. Not benchmarked.
+
+### Changed
+- First-run setup is six screens instead of one, with a row of dots for the steps (the current one is a line; dots for screens already seen go back to them): 1. provider grid (two columns, icon and name), then key and model, with DeepSeek V4.1 Flash 1017 (trophy), GPT-6 Luna and Claude Haiku 5.5 suggested on OpenRouter, any other model ID, and a base URL for a custom endpoint; 2. expert; 3. spend limits per run, per day and time per run; 4. Ask before acting, and the banks / webmail site rules (on, and no separate banner afterwards); 5. tab access; 6. the open shortcut, the debugging bar, history and bookmarks, what leaves the device, how to stop a run, and on Firefox a button for all-sites access.
+- Each Continue saves its screen. A panel closed part-way resumes at the screen it reached (`setupStep` in local storage).
+
 ## 1.37.0c (2026-12-16)
 
 ### Added
