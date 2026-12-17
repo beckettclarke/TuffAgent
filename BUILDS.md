@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.38.0a (2026-12-16)
+
+### Agent behaviour
+- Cookie banners inside cross-origin frames (`obstacles.js`, `content.js`, `tools.js`): TrustArc's `Manage Preferences` now follows `frame2` into its cross-origin settings iframe (`trustarcframe`: Required Only, Submit Preferences when optional toggles are off, or Close/`close2` back-out when toggles are on). Unknown platforms in cross-origin overlay iframes are now detected on the main page (excluding payment/chat/ad/video embeds) and scanned in plain flow inside the frame; notices with unrecognised buttons report their frame refs, non-cookie overlay frames stay silent, and dismissing a framed banner now takes a fresh post-dismissal snapshot. Not benchmarked.
+- Gecko `<input type="month">` / `<input type="week">` fallback (`content.js`): honours the declared `type` attribute when Gecko reports `el.type === "text"` (with `Month YYYY` parsing fallback for SpiderMonkey) so snapshots report `type=month` and spelled-out month values format to `YYYY-MM`.
+- Gecko `caretCheck` (`content.js`): computes expected caret movement directly for `<input>` (and falls back for `<textarea>` when `Selection.modify` does not control it) so swallowed Home/End keys are reported on Firefox/Zen.
+
+### Fixed
+- Firefox/Zen 1.24.3b gate (`test/frames-checks.js`, `test/checks.js`, `test/stream-checks.js`, `scripts/run-firefox-checks.mjs`): allow Gecko's non-colliding frame-side child index for shadow-tree iframes, scroll `#pad` into view before `surfaceInspect`, wait for two 250 ms clock ticks before asserting `arrived` block counts in `stream.html`, and allow Chrome-only `version_name` in expected Gecko manifest warnings. All 15 Chrome fixture suites and all 19 Zen 1.24.3b Firefox gate sections pass.
+
 ## 1.37.0e (2026-12-16)
 
 ### Changed
