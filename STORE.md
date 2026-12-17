@@ -19,6 +19,16 @@ The Edge zip is identical to the Chrome one: Edge is Chromium, supports the side
 
 Bump `version` in `manifest.json` before each upload. Every store rejects a version it has already seen.
 
+### Automatic uploads
+
+Pushing a `v*.*.*` tag also runs the `chrome` and `firefox` jobs in `.github/workflows/release.yml` (you can re-run them with the workflow's manual trigger and an existing tag). Edge is still manual.
+
+- **Chrome:** `chrome-webstore-upload-cli` uploads the zip. With `STORE_SUBMIT: 'false'` it stays a draft in the dashboard, and you press Submit for review. It can't upload while an earlier version is still in review.
+- **Firefox:** `scripts/upload-amo.mjs` uploads the zip and waits for AMO's validation. With `STORE_SUBMIT: 'false'` it stops there and creates no version. With `'true'` it creates the version, which goes straight to review.
+- To submit automatically, change `STORE_SUBMIT` to `'true'` in both jobs.
+- Repository secrets: `CHROME_EXTENSION_ID`, `CHROME_PUBLISHER_ID` (the first ID in the dashboard URL, `.../devconsole/<publisher>/<extension>/...`), `CHROME_CLIENT_ID`, `CHROME_CLIENT_SECRET`, `CHROME_REFRESH_TOKEN`, `AMO_JWT_ISSUER`, `AMO_JWT_SECRET`.
+- Listing text, screenshots and the first submission of a store stay manual.
+
 ## 2. Listing copy
 
 **Name:** TuffAgent
