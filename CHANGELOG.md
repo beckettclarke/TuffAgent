@@ -2,6 +2,24 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.38.0 (2026-12-16)
+
+### Added
+- **The agent can ask you questions.** When only you can decide something (which size, which account, which of several matches), the agent asks one to four questions with choices to pick from, plus an Other box for your own answer, and waits for you. Pick with a click or the number keys, press Enter to go on, or Skip. Your answers stay in the chat.
+- **A new setup.** First-time setup is now six short screens, with dots showing where you are:
+  1. Pick a provider from a grid, paste its key and choose a model. On OpenRouter it suggests DeepSeek V4.1 Flash 1017, GPT-6 Luna or Claude Haiku 5.5, or you can type any model ID.
+  2. Turn on the expert: a stronger model the agent can ask on hard steps (GPT-6.2 Sol, Claude Opus 5.5 or Gemini 4 Neon on OpenRouter), on the same provider or another.
+  3. Spending limits per run and per day, and a time limit per run.
+  4. When the agent should ask before acting, and whether to keep it off banking sites and read-only on webmail.
+  5. How freely it moves between your tabs.
+  6. The keyboard shortcut, what you'll see while it works, and what leaves your device.
+
+  If you close the panel part-way, setup picks up where you left off. Existing users don't see it again.
+
+### Changed
+- Questions, Approve / Deny, the spending and time limit's Continue / Stop, and the agent's requests for help now appear in place of the message box instead of inside the chat, so they're always in view. The chat keeps a record of each one and how it ended.
+- New installs have the expert turned on in setup. You can switch it off there or in Settings › Expert.
+
 ## 1.37.0 (2026-12-16)
 
 ### Added
