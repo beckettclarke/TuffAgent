@@ -2,6 +2,11 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.38.0c (2026-12-17)
+
+### Changed
+- Voice input: each new word blurs and fades in over 380 ms (`VOICE_FADE_MS`), and words the browser may still revise stay grey until it settles them, then turn the normal text colour. Drawn with CSS highlights (`voice-draft`, `voice-in-1…5`), so the composer's text is unchanged; off under reduced motion. No change to prompts or tools.
+
 ## 1.38.0b (2026-12-17)
 
 ### Changed
