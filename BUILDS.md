@@ -2,6 +2,11 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.37.0e (2026-12-16)
+
+### Changed
+- Setup's Expert screen: the provider is a button that opens a list (Same as primary first, then each provider) with its icon and whether it is connected or needs a key, instead of a native select. Arrow keys, Home / End, Esc and a click outside work as in the tab-access menu. No change to prompts or tools.
+
 ## 1.37.0d (2026-12-16)
 
 ### Agent behaviour
