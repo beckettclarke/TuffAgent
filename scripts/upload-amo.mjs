@@ -6,11 +6,10 @@
 // Without --submit it only uploads the zip and waits for AMO's validation, so
 // nothing is submitted and nothing shows up on the listing. (web-ext sign can't
 // do that: it always creates the version.) The add-on id is read from the
-// Firefox manifest inside the zip's source, i.e. manifest.json in this repo.
+// manifest.json in the current directory (run it from the checked-out release).
 import { createHmac, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename } from 'node:path';
 
 const API = 'https://addons.mozilla.org/api/v5/addons';
 const args = process.argv.slice(2);
@@ -21,8 +20,7 @@ if (!zip || !issuer || !secret) {
   console.error('Usage: AMO_JWT_ISSUER=... AMO_JWT_SECRET=... node scripts/upload-amo.mjs <firefox.zip> [--submit]');
   process.exit(1);
 }
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+const manifest = JSON.parse(readFileSync('manifest.json', 'utf8'));
 const addonId = manifest.browser_specific_settings?.gecko?.id;
 if (!addonId) { console.error('manifest.json has no browser_specific_settings.gecko.id'); process.exit(1); }
 

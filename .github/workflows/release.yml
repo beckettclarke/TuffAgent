@@ -97,6 +97,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # The upload script comes from the commit the workflow runs on, not the
+      # tag, so re-running against an older tag still works.
+      - uses: actions/checkout@v4
+        with:
+          path: ci
       - run: node scripts/pack.mjs firefox
       - name: Upload to addons.mozilla.org
-        run: node scripts/upload-amo.mjs dist/tuffagent-${TAG#v}-firefox.zip ${{ env.STORE_SUBMIT == 'true' && '--submit' || '' }}
+        run: node ci/scripts/upload-amo.mjs dist/tuffagent-${TAG#v}-firefox.zip ${{ env.STORE_SUBMIT == 'true' && '--submit' || '' }}
