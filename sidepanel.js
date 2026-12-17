@@ -3980,32 +3980,59 @@ async function paintMention() {
 // ── Voice input (D13) ──
 // The browser's own speech recognition (Chrome's sends the audio to Google to
 // turn it into text). Where there is none (Firefox) the button stays hidden.
-// Final phrases go into the composer at the caret; the phrase still being heard
-// shows under it. The first time, a side panel can't ask for the microphone,
-// so mic.html opens in a tab to ask once.
+// Everything heard goes straight into the composer at the caret, including the
+// phrase still being heard: that part is rewritten in place as the browser
+// revises it, so pressing send mid-sentence sends what's shown. The first time,
+// a side panel can't ask for the microphone, so mic.html opens in a tab to ask once.
 const Speech = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
-const micBtn = $('#micBtn'), voiceLive = $('#voiceLive');
+const micBtn = $('#micBtn');
 let voice = null;
+// The not-yet-final words in the composer: { start, end, text } offsets.
+let voiceDraft = null;
 function stopVoice() { try { voice?.stop(); } catch {} }
+// Sending: stop at once and drop anything still to come, so the last phrase's
+// final result doesn't land again in the emptied composer.
+function dropVoice() {
+  const rec = voice;
+  if (!rec) return;
+  voice = null;
+  voiceDraft = null;
+  try { rec.abort(); } catch {}
+}
 function startVoice() {
   const rec = new Speech();
   rec.lang = navigator.language || 'en-US';
   rec.interimResults = true;
   rec.continuous = true;
+  voiceDraft = null;
   rec.onresult = (e) => {
-    let heard = '';
+    if (voice !== rec) return;
+    let done = '', heard = '';
     for (let i = e.resultIndex; i < e.results.length; i++) {
-      const r = e.results[i], said = r[0]?.transcript || '';
-      if (!r.isFinal) { heard += said; continue; }
-      const before = getInputValue().slice(0, getSelectionOffsets().start);
-      const text = said.trim();
-      if (!text) continue;
-      input.focus();
-      insertPlainText((before && !/\s$/.test(before) ? ' ' : '') + text);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const r = e.results[i], said = (r[0]?.transcript || '').trim();
+      if (!said) continue;
+      if (r.isFinal) done += (done ? ' ' : '') + said;
+      else heard += (heard ? ' ' : '') + said;
     }
-    voiceLive.textContent = heard;
-    voiceLive.hidden = !heard;
+    // The words shown last time get replaced, unless they were edited by hand.
+    const d = voiceDraft;
+    voiceDraft = null;
+    const keep = d && getInputValue().slice(d.start, d.end) === d.text;
+    if (!done && !heard && !keep) return;
+    input.focus();
+    if (keep) setInputSelection(d.start, d.end);
+    const text = [done, heard].filter(Boolean).join(' ');
+    if (text) {
+      const before = getInputValue().slice(0, getSelectionOffsets().start);
+      insertPlainText((before && !/\s$/.test(before) ? ' ' : '') + text);
+    } else {
+      window.getSelection()?.deleteFromDocument();
+    }
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    if (heard) {
+      const end = getSelectionOffsets().start;
+      voiceDraft = { start: end - heard.length, end, text: heard };
+    }
   };
   rec.onerror = (e) => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
@@ -4015,11 +4042,9 @@ function startVoice() {
     else if (e.error !== 'no-speech' && e.error !== 'aborted') toast(`Voice input stopped (${e.error})`, 2600);
   };
   rec.onend = () => {
-    if (voice === rec) voice = null;
+    if (voice === rec) { voice = null; voiceDraft = null; }
     micBtn.classList.remove('listening');
     micBtn.setAttribute('aria-pressed', 'false');
-    voiceLive.hidden = true;
-    voiceLive.textContent = '';
   };
   voice = rec;
   try { rec.start(); } catch { voice = null; return; }
@@ -4163,6 +4188,8 @@ function submit() {
   if (slashCommand(v)) { input.value = ''; autosize(); updateSend(); draftChanged(); return; }
   // A saved prompt's {slots} left as they were: point at the first, once (D3).
   if (slotsWarn(v)) return;
+  // Whatever was being said is already in v: stop listening for more.
+  dropVoice();
   if (running || starting) {
     // A message sent while the run works takes its attachments with it.
     queueSteer(v, { images: pendingImages, tabs: pendingTabs, picked: pickedElement, parts: captureInputParts() });
