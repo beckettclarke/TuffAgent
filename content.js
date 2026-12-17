@@ -6358,35 +6358,43 @@
   // document cannot reach into).
   async function consentPlan(found) {
     const base = { id: found.p.id, name: found.p.name };
-    if (found.frame) return { ...base, frame: describe(found.frame) };
-    if (!found.pick) return { ...base, left: true, ...(found.pay ? { pay: true } : {}), offers: Object.entries(found.buttons).map(([kind, el]) => ({ kind, label: sayOf(el), ref: refFor(el) })) };
-    const el = found.buttons[found.pick];
+    if (found.frame) return { ...base, frame: describe(found.frame), frameRef: refFor(found.frame) };
+    if (!found.pick) {
+      const offers = [
+        ...Object.entries(found.buttons).map(([kind, el]) => ({ kind, label: sayOf(el), ref: refFor(el) })),
+        ...(found.unrecognised || []).map((el) => ({ kind: 'other', label: sayOf(el), ref: refFor(el) })),
+      ];
+      return { ...base, left: true, ...(found.pay ? { pay: true } : {}), offers };
+    }
+    const el = found.buttons[found.pick] || (found.pick === 'close2' ? found.buttons.close : null);
     await still(el);
     return { ...base, pick: found.pick, ref: refFor(el), label: sayOf(el) };
   }
   // null when the page has no consent banner; { watched } when a wait for a late one found none.
   // youngMs: how long after its load a page still counts as one whose banner may be on its way.
-  async function consentScan({ policy = 'reject', watch = true, youngMs = CONSENT_YOUNG_MS } = {}) {
+  async function consentScan({ policy = 'reject', watch = true, youngMs = CONSENT_YOUNG_MS, framed = !!PREFIX, layer2 = false } = {}) {
     if (!OB || policy === 'off') return null;
     const t0 = performance.now(), env = obEnv();
-    let found = OB.find(env, { policy }), watched = 0;
+    let found = OB.find(env, { policy, framed, layer2 }), watched = 0;
     const scanMs = performance.now() - t0;
     if (!found && watch && t0 < youngMs && OB.pending(env)) {
-      while (!found && performance.now() - t0 < CONSENT_WATCH_MS) { await tick(60); found = OB.find(env, { policy }); }
+      while (!found && performance.now() - t0 < CONSENT_WATCH_MS) { await tick(60); found = OB.find(env, { policy, framed, layer2 }); }
       watched = Math.round(performance.now() - t0);
     }
     if (!found) return watched ? { watched } : null;
     return { ...await consentPlan(found), watched, scanMs: +scanMs.toFixed(2) };
   }
-  // After a consent click: { gone }, the settings layer's next button, or { stuck }.
+  // After a consent click: { gone }, the settings layer's next button, { frame }
+  // for a settings layer in a cross-origin iframe, or { stuck }.
   // A banner fading out is given time to go before anything else is concluded.
-  async function consentNext({ id, after } = {}) {
+  async function consentNext({ id, after, framed = !!PREFIX, layer2 = false } = {}) {
     if (!OB) return { gone: true };
     const t0 = performance.now(), env = obEnv();
     for (;;) {
-      const n = OB.next(env, { id, after }), dt = performance.now() - t0;
+      const n = OB.next(env, { id, after, framed, layer2 }), dt = performance.now() - t0;
       // After "manage" the banner goes before its settings come: gone only once that has lasted.
       if (n.gone && (after !== 'manage' || dt >= 1200)) return { gone: true };
+      if (n.frame) return { frame: describe(n.frame), frameRef: refFor(n.frame) };
       if (n.pick && dt >= (n.last || after !== 'manage' ? 700 : 0)) { await still(n.el); return { pick: n.pick, ref: refFor(n.el), label: sayOf(n.el) }; }
       if (dt >= 2000) return { stuck: true };
       await tick(60);

@@ -437,17 +437,127 @@ test('a cookie banner in a frame from another site is cleared inside that frame'
     text: 'Today',
   }));
   const sp = w.add(6, 0, makeDoc({ url: 'https://cdn.privacy-mgmt.test/msg', title: 'SP Consent Message', lines: [[1, 'button "Accept"'], [2, 'button "Reject all"']] }), 0);
-  top.api.opening = () => ({ consentMs: 1, watched: 0, consent: { id: 'sourcepoint', name: 'Sourcepoint', frame: `[${top.prefix}e7] iframe "SP Consent Message"` }, snapshot: top.api.snapshot() });
+  top.api.opening = () => ({ consentMs: 1, watched: 0, consent: { id: 'sourcepoint', name: 'Sourcepoint', frame: `[${top.prefix}e7] iframe "SP Consent Message"`, frameRef: `${top.prefix}e7` }, snapshot: top.api.snapshot() });
   sp.api.consentScan = () => ({ id: 'sourcepointframe', name: 'Sourcepoint', pick: 'reject', ref: `${sp.prefix}e2`, label: 'Reject all' });
   sp.api.consentNext = () => ({ gone: true });
   return { w, top, sp };
-}, { trusted: false }, async ({ w, sp }) => {
+}, { trusted: false }, async ({ w, top, sp }) => {
+  const { initialView } = await import('../tools.js');
+  const keep = agent.consent;
+  agent.consent = 'reject';
+  try {
+    // Once dismissed inside the frame, the banner iframe leaves the page so the
+    // fresh post-dismissal snapshot no longer lists it.
+    const origClick = sp.api.click;
+    sp.api.click = (t) => { top.kids = []; return origClick(t); };
+    const r = await initialView({ tabId: w.tabId, vision: false });
+    assert.equal(sp.clicked, `${sp.prefix}e2`);
+    assert.match(r.text, /^Cookie banner \(Sourcepoint, in a frame\) dismissed: clicked “Reject all”\./);
+    assert.doesNotMatch(r.text, /SP Consent Message/);
+  } finally { agent.consent = keep; }
+}));
+
+test('TrustArc: Manage Preferences on the page opens a cross-origin settings frame and clicks Required Only inside it', () => withWorld(() => {
+  const w = makeWorld();
+  const top = w.add(0, -1, makeDoc({
+    url: 'https://shop.test/', title: 'Shop', size: [1200, 800],
+    lines: [[1, 'h1 "Catalog"'], [2, 'button "Manage Preferences"'], [3, 'button "Accept All"']],
+    kids: [],
+    text: 'Catalog',
+  }));
+  const pref = makeDoc({
+    url: 'https://consent-pref.trustarc.com/pref', title: 'TrustArc Cookie Consent Manager',
+    lines: [[1, 'button "Required Only"'], [2, 'button "Submit Preferences"']],
+  });
+  top.api.opening = () => ({ consentMs: 1, watched: 0, consent: { id: 'trustarc', name: 'TrustArc', pick: 'manage', ref: 'e2', label: 'Manage Preferences' } });
+  const origClick = top.api.click;
+  top.api.click = (t) => {
+    // Clicking Manage Preferences mounts the cross-origin TrustArc settings iframe.
+    top.kids = [{ n: 9, index: 0, host: 'consent-pref.trustarc.com', src: 'https://consent-pref.trustarc.com/pref', box: [100, 100] }];
+    w.add(8, 0, pref, 0);
+    return origClick(t);
+  };
+  let topCleared = false;
+  top.api.consentNext = ({ after }) => (after === 'manage' ? { frame: '[e9] iframe "TrustArc Cookie Consent Manager"', frameRef: 'e9' } : { gone: topCleared });
+  pref.api.consentScan = ({ layer2 }) => (layer2 ? { id: 'trustarcframe', name: 'TrustArc', pick: 'reject', ref: `${pref.prefix}e1`, label: 'Required Only' } : null);
+  const origPrefClick = pref.api.click;
+  pref.api.click = (t) => { topCleared = true; top.kids = []; top.lines = [[1, 'h1 "Catalog"']]; return origPrefClick(t); };
+  pref.api.consentNext = () => ({ gone: true });
+  return { w, top, pref };
+}, { trusted: false }, async ({ w, top, pref }) => {
   const { initialView } = await import('../tools.js');
   const keep = agent.consent;
   agent.consent = 'reject';
   try {
     const r = await initialView({ tabId: w.tabId, vision: false });
-    assert.equal(sp.clicked, `${sp.prefix}e2`);
-    assert.match(r.text, /^Cookie banner \(Sourcepoint, in a frame\) dismissed: clicked “Reject all”\./);
+    assert.equal(top.clicked, 'e2');
+    assert.equal(pref.clicked, `${pref.prefix}e1`);
+    assert.match(r.text, /^Cookie banner \(TrustArc, in a frame\) dismissed: clicked “Manage Preferences”, then “Required Only”\./);
+  } finally { agent.consent = keep; }
+}));
+
+test('TrustArc: when the settings frame has toggles on and only Close, backs out and leaves the banner', () => withWorld(() => {
+  const w = makeWorld();
+  const top = w.add(0, -1, makeDoc({
+    url: 'https://shop.test/', title: 'Shop', size: [1200, 800],
+    lines: [[1, 'h1 "Catalog"'], [2, 'button "Manage Preferences"'], [3, 'button "Accept All"']],
+    kids: [],
+    text: 'Catalog',
+  }));
+  const pref = makeDoc({
+    url: 'https://consent-pref.trustarc.com/pref', title: 'TrustArc Cookie Consent Manager',
+    lines: [[1, 'button "Close"'], [2, 'button "Submit Preferences"']],
+  });
+  top.api.opening = () => ({ consentMs: 1, watched: 0, consent: { id: 'trustarc', name: 'TrustArc', pick: 'manage', ref: 'e2', label: 'Manage Preferences' } });
+  const origClick = top.api.click;
+  top.api.click = (t) => {
+    top.kids = [{ n: 9, index: 0, host: 'consent-pref.trustarc.com', src: 'https://consent-pref.trustarc.com/pref', box: [100, 100] }];
+    w.add(8, 0, pref, 0);
+    return origClick(t);
+  };
+  top.api.consentNext = ({ after }) => (after === 'manage' ? { frame: '[e9] iframe "TrustArc Cookie Consent Manager"', frameRef: 'e9' } : { stuck: true });
+  pref.api.consentScan = ({ layer2 }) => (layer2 ? { id: 'trustarcframe', name: 'TrustArc', pick: 'close2', ref: `${pref.prefix}e1`, label: 'Close' } : null);
+  return { w, top, pref };
+}, { trusted: false }, async ({ w, top, pref }) => {
+  const { initialView } = await import('../tools.js');
+  const keep = agent.consent;
+  agent.consent = 'reject';
+  try {
+    const r = await initialView({ tabId: w.tabId, vision: false });
+    assert.equal(top.clicked, 'e2');
+    assert.equal(pref.clicked, `${pref.prefix}e1`);
+    assert.match(r.text, /^A cookie banner \(TrustArc, in a frame\) is open and was left as it is: neither it nor its settings offer a one-click reject/);
+  } finally { agent.consent = keep; }
+}));
+
+test('unknown platform cookie banner in a cross-origin frame: cleared when Reject exists, reported with refs when unrecognised, silent for non-cookie iframes', () => withWorld(() => {
+  const w = makeWorld();
+  const top = w.add(0, -1, makeDoc({
+    url: 'https://site.test/', title: 'Site', size: [1200, 800],
+    lines: [[1, 'h1 "Welcome"']],
+    kids: [{ n: 7, index: 0, host: 'cmp.other.test', src: 'https://cmp.other.test/banner', box: [0, 0] }],
+    text: 'Welcome',
+  }));
+  const cmp = w.add(6, 0, makeDoc({
+    url: 'https://cmp.other.test/banner', title: 'Cookie Preferences',
+    lines: [[1, 'button "Continue to site"'], [2, 'button "See partners"']],
+  }), 0);
+  top.api.opening = () => ({ consentMs: 1, watched: 0, consent: { id: 'generic', name: '', frame: `[${top.prefix}e7] iframe "Cookie Preferences"`, frameRef: `${top.prefix}e7` }, snapshot: top.api.snapshot() });
+  cmp.api.consentScan = () => ({ id: 'generic', name: '', left: true, offers: [{ kind: 'other', ref: `${cmp.prefix}e1`, label: 'Continue to site' }, { kind: 'other', ref: `${cmp.prefix}e2`, label: 'See partners' }] });
+  return { w, top, cmp };
+}, { trusted: false }, async ({ w, top, cmp }) => {
+  const { initialView } = await import('../tools.js');
+  const keep = agent.consent;
+  agent.consent = 'reject';
+  try {
+    // 1. Unrecognised buttons in a cookie frame: left with exact frame refs.
+    const r1 = await initialView({ tabId: w.tabId, vision: false });
+    assert.equal(cmp.clicked, undefined);
+    assert.match(r1.text, /^A cookie banner \(in a frame\) is open and was left as it is: it has no reject option \(it has \[f1e1\] “Continue to site”, \[f1e2\] “See partners”\)/);
+
+    // 2. Non-cookie overlay iframe: consentScan returns null → completely silent (no false cookie banner note).
+    cmp.api.consentScan = () => null;
+    const r2 = await initialView({ tabId: w.tabId, vision: false });
+    assert.doesNotMatch(r2.text, /cookie banner/i);
   } finally { agent.consent = keep; }
 }));

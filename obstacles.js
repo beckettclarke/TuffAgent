@@ -159,9 +159,22 @@ globalThis.TuffObstacles ??= (() => {
       manage: '#didomi-notice-learn-more-button', layer2: '.didomi-consent-popup-preferences' },
     { id: 'inmobi', name: 'InMobi Choice', mark: '#qc-cmp2-container, script[src*="cmp.inmobi.com"], script[src*="quantcast.mgr.consensu.org"], script[src*="cmp.quantcast.com"]', answered: /(?:^|; )euconsent-v2=/,
       root: '#qc-cmp2-ui', reject: '#disagree-btn', accept: '.qc-cmp2-summary-buttons button[mode="primary"]', layer2: '#qc-cmp2-ui', save2: '.qc-cmp2-buttons-desktop > button[mode="primary"]' },
-    // Its settings open in a frame from another origin, so only the banner's own buttons count.
+    // Its settings open in a cross-origin iframe (consent-pref.trustarc.com):
+    // Manage Preferences opens frame2, which the panel then scans via frames.js.
     { id: 'trustarc', name: 'TrustArc', mark: '#truste-consent-track, #teconsent, script[src*="consent.trustarc.com"]', answered: /(?:^|; )(?:notice_preferences|notice_gdpr_prefs|cmapi_cookie_privacy)=/,
-      root: '#truste-consent-track', reject: '#truste-consent-required', accept: '#truste-consent-button', manage: null },
+      root: '#truste-consent-track', reject: '#truste-consent-required', accept: '#truste-consent-button', manage: '#truste-show-consent',
+      frame2: 'iframe.truste_popframe, iframe[src*="trustarc.com"], iframe[id^="pop-frame"]' },
+    // Inside TrustArc's settings frame: Required Only rejects in one click;
+    // Submit/Save keeps switches as they are (safe only when optional toggles
+    // are off); Close backs out when neither is offered.
+    { id: 'trustarcframe', name: 'TrustArc', mark: '.pdynamicbutton',
+      gate: '.pdynamicbutton',
+      reject: '.pdynamicbutton a.required, .pdynamicbutton button.required, a.required, button.required',
+      save: '.pdynamicbutton a.submit, .pdynamicbutton button.submit, .pdynamicbutton a.shp, a.submit, button.submit',
+      accept: '.pdynamicbutton a.call, .pdynamicbutton button.call',
+      toggles: 'input[type="checkbox"], [role="switch"], [role="checkbox"], input[type="radio"][value="1"], input[type="radio"][value="true"]',
+      close: 'a.close, button.close, .closeBtn',
+      manage: null },
     { id: 'usercentrics', name: 'Usercentrics', mark: '#usercentrics-root, #usercentrics-cmp-ui, script#usercentrics-cmp, script[src*="usercentrics.eu"]', host: '#usercentrics-root, #usercentrics-cmp-ui',
       reject: '[data-testid="uc-deny-all-button"], button[data-action-type="deny"]', accept: '[data-testid="uc-accept-all-button"], button[data-action-type="accept"]',
       manage: '[data-testid="uc-more-button"], [data-testid="uc-customize-button"], button[data-action-type="more"]', save2: '[data-testid="uc-save-button"], button[data-action-type="save"]' },
@@ -215,17 +228,27 @@ globalThis.TuffObstacles ??= (() => {
   }
 
   // ── Reading the page ──
-  const CONTROLS = 'button, a[href], a[role="button"], [role="button"], input[type="button"], input[type="submit"]';
+  const CONTROLS = 'button, a[href], a[role="button"], a[tabindex], [role="button"], input[type="button"], input[type="submit"]';
   // Anything to fill in or switch: a layer with one is a form or a settings
   // panel, not a first-layer banner, and is the model's to read.
   const FIELDS = 'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="image"]):not([type="reset"]), textarea, select, [role="switch"], [role="checkbox"], [contenteditable="true"]';
+  // Entry fields forbidden even in a settings frame (switches/checkboxes are allowed there).
+  const ENTRY_FIELDS = 'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="image"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable="true"]';
+  const TOGGLES = 'input[type="checkbox"], [role="switch"], [role="checkbox"], input[type="radio"][value="1"], input[type="radio"][value="true"]';
   const NAMED = '[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [id*="gdpr" i], [class*="gdpr" i]';
   const DIALOGS = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+  const SKIP_FRAME = /(?:stripe|paypal|braintree|adyen|checkout|captcha|recaptcha|hcaptcha|turnstile|youtube|vimeo|maps\.google|intercom|zendesk|drift|hubspot|crisp|freshchat|tawk|livechat|doubleclick|googlesyndication|adservice|amazon-adsystem|adnxs|criteo|taboola|outbrain)/i;
+  const FRAME_HINT = /\b(?:cookie|consent|gdpr|ccpa|privacy|cmp|tcf|trustarc|truste|sourcepoint|didomi|onetrust|cookiebot|quantcast|usercentrics|osano|iubenda|ketch|transcend|axeptio|sirdata)\b/i;
+  const isCrossIframe = (el) => {
+    if (!el || el.tagName !== 'IFRAME') return false;
+    try { return !el.contentDocument; } catch { return true; }
+  };
+  const frameTag = (el) => [el.id, typeof el.className === 'string' ? el.className : '', el.getAttribute('title'), el.getAttribute('aria-label'), el.getAttribute('src')].filter(Boolean).join(' ');
   // Where banners sit: along the bottom, in the corners, across the middle, along the top.
   const SPOTS = [[0.5, -24], [0.1, -24], [0.9, -24], [0.5, -100], [0.1, -100], [0.9, -100], [0.5, 0.5], [0.5, 0.33], [0.5, 0.66], [0.5, 24], [0.5, 90]];
   // One selector for "is any known platform's banner in the document", so a page
   // with none costs one walk of the tree, not one per platform.
-  const ANY = PLATFORMS.map((p) => p.host || p.root || [p.reject, p.accept].filter(Boolean).join(', ')).join(', ');
+  const ANY = PLATFORMS.map((p) => p.gate || p.host || p.root || [p.reject, p.accept].filter(Boolean).join(', ')).join(', ');
   const MARKS = PLATFORMS.map((p) => p.mark).filter(Boolean).join(', ');
   // A page about cookie settings: whatever it shows was asked for.
   const SETTINGS_PAGE = /(?:cookies?|consent|privacy)[-_ /]?(?:settings|preferences|choices|cent(?:er|re)|manager|options)/i;
@@ -272,6 +295,7 @@ globalThis.TuffObstacles ??= (() => {
       for (const one of sel ? sel.split(', ') : []) { const el = [...scope.querySelectorAll(one)].find(env.visible); if (el) return el; }
       return null;
     };
+    if (p.gate && !first(p.gate)) return null;
     const rootSel = second ? p.layer2 : p.root;
     const root = first(rootSel);
     if (rootSel && !root) return null;
@@ -280,11 +304,15 @@ globalThis.TuffObstacles ??= (() => {
       const f = first(p.frame);
       return f ? { ...out, frame: f } : null;
     }
+    if (second && p.frame2) {
+      const f = first(p.frame2);
+      return f ? { ...out, frame: f } : null;
+    }
     const keys = second ? { reject: p.reject2 ?? p.reject, save: p.save2, close: p.close2 } : { reject: p.reject, accept: p.accept, manage: p.manage, save: p.save, close: p.close, ack: p.ack };
     for (const [k, sel] of Object.entries(keys)) { const el = first(sel); if (el) out.buttons[k] = el; }
     // Buttons the selectors missed, by what they say: within this layer only,
     // and never for a kind the platform marks unusable (null).
-    const layer = root || (scope !== doc ? scope : null);
+    const layer = root || (scope !== doc ? scope : p.gate ? doc.body : null);
     const used = new Set(Object.values(out.buttons));
     if (layer) {
       for (const el of all(layer, CONTROLS)) {
@@ -309,39 +337,82 @@ globalThis.TuffObstacles ??= (() => {
   // The strict rule for banners of no known platform: a fixed, sticky or modal
   // layer that is a notice about cookies and nothing else, with nothing to fill
   // in or switch, and a button whose whole label is a consent choice.
-  function generic(env) {
-    const { doc, win } = env, w = win.innerWidth, h = win.innerHeight, layers = [];
+  // framed: inside a cross-origin iframe, where document.body itself is the layer.
+  // layer2: inside a settings frame opened via Manage Preferences (toggles allowed).
+  function generic(env, { framed = false, layer2 = false } = {}) {
+    const { doc, win } = env, w = win.innerWidth, h = win.innerHeight, layers = [], kinds = new Map();
     if (SETTINGS_PAGE.test(doc.location.pathname + doc.location.hash)) return null;
     const add = (el) => {
       const l = el && env.layerOf(el);
-      if (l && !layers.includes(l.el)) layers.push(l.el);
+      if (l && !layers.includes(l.el)) { layers.push(l.el); kinds.set(l.el, l.kind); }
     };
     for (const [fx, fy] of SPOTS) add(env.hitDeep(fx * w, fy < 0 ? h + fy : fy <= 1 ? fy * h : fy).el);
     let n = 0;
     for (const el of doc.querySelectorAll(`${DIALOGS}, ${NAMED}`)) { if (++n > 60) break; if (env.visible(el)) add(el); }
+    const hasIframes = !framed && doc.getElementsByTagName('iframe').length > 0;
+    if (hasIframes) {
+      let fi = 0;
+      for (const f of doc.getElementsByTagName('iframe')) {
+        if (++fi > 40) break;
+        if (env.visible(f) && isCrossIframe(f) && FRAME_HINT.test(frameTag(f))) add(f);
+      }
+    }
+    if (framed && doc.body && !layers.includes(doc.body)) layers.push(doc.body);
+    let frameHit = null;
     for (const root of layers) {
-      if (root.id === env.HOST_ID || /^(HEADER|NAV|MAIN|BODY|HTML)$/.test(root.tagName)) continue;
+      if (root.id === env.HOST_ID || /^(HEADER|NAV|MAIN|HTML)$/.test(root.tagName) || (!framed && root.tagName === 'BODY')) continue;
       const r = root.getBoundingClientRect();
       if (r.width * r.height < 5000 || r.bottom < 0 || r.top > h) continue;
-      if (root.querySelector('main, article, nav, [role="main"], [role="navigation"], [role="search"]')) continue;
-      if (all(root, FIELDS, 8).some(env.visible)) continue;
+      if (!framed ? root.querySelector('main, article, nav, [role="main"], [role="navigation"], [role="search"]')
+        : [...root.querySelectorAll('article, nav, [role="navigation"], [role="search"]')].some(env.visible)) continue;
+      const badFields = layer2 ? ENTRY_FIELDS : FIELDS;
+      if (all(root, badFields, 8).some(env.visible)) continue;
       const text = deepText(root, 2600);
-      if (text.length > 2500 || !isNotice(text)) continue;
-      const buttons = {};
-      let pay = false;
-      for (const el of all(root, CONTROLS, 40)) {
-        if (!env.visible(el)) continue;
-        const label = labelOf(el), k = kind(label);
-        if (payWall(label)) pay = true;
-        else if (k && !(k in buttons)) buttons[k] = el;
+      if (text.length <= 2500 && isNotice(text)) {
+        const buttons = {}, other = [];
+        let pay = false;
+        for (const el of all(root, CONTROLS, 40)) {
+          if (!env.visible(el)) continue;
+          const label = labelOf(el), k = kind(label);
+          if (payWall(label)) pay = true;
+          else if (k && !(k in buttons)) buttons[k] = el;
+          else if (framed && label && other.length < 4) other.push(el);
+        }
+        // A consent-or-pay wall is the model's to read, and the user's to answer.
+        if (pay) {
+          if (framed) return { p: { id: 'generic', name: '', manage: null }, root, buttons, togglesOn: null, generic: true, pay: true };
+          continue;
+        }
+        const togglesOn = layer2 ? [...root.querySelectorAll(TOGGLES)].filter((t) => env.visible(t) && !t.disabled && (t.checked || t.getAttribute('aria-checked') === 'true')).length : null;
+        // Settings behind "manage" are not followed on an unknown banner.
+        if (!layer2) delete buttons.save;
+        if (buttons.reject || buttons.accept || buttons.ack || buttons.close || (layer2 && buttons.save)) {
+          return { p: { id: 'generic', name: '', manage: null }, root, buttons, togglesOn, generic: true };
+        }
+        if (framed && other.length) {
+          return { p: { id: 'generic', name: '', manage: null }, root, buttons: {}, unrecognised: other, togglesOn, generic: true };
+        }
       }
-      // A consent-or-pay wall is the model's to read, and the user's to answer.
-      if (pay) continue;
-      // Settings behind "manage" are not followed on an unknown banner.
-      delete buttons.save;
-      if (buttons.reject || buttons.accept || buttons.ack || buttons.close) return { p: { id: 'generic', name: '', manage: null }, root, buttons, togglesOn: null, generic: true };
+      // On the main page: an overlay whose body is a cross-origin iframe may be
+      // an unknown consent platform. Check inside that frame before deciding.
+      if (hasIframes && !frameHit) {
+        const frames = root.tagName === 'IFRAME' ? [root] : all(root, 'iframe', 8);
+        for (const f of frames) {
+          if (!env.visible(f) || !isCrossIframe(f)) continue;
+          const fr = f.getBoundingClientRect();
+          if (fr.width < 160 || fr.height < 50 || fr.bottom < 0 || fr.top > h) continue;
+          const meta = `${frameTag(root)} ${frameTag(f)}`;
+          if (SKIP_FRAME.test(meta)) continue;
+          const hinted = FRAME_HINT.test(meta);
+          const overlayKind = kinds.get(root);
+          if (hinted || (text.length < 200 && (overlayKind === 'fixed' || overlayKind === 'dialog'))) {
+            frameHit = { p: { id: 'generic', name: '', manage: null }, root, frame: f, buttons: {}, togglesOn: null, generic: true };
+            break;
+          }
+        }
+      }
     }
-    return null;
+    return frameHit;
   }
 
   const named = (found) => Object.fromEntries(Object.entries(found.buttons).map(([k, el]) => [k, labelOf(el) || true]));
@@ -358,7 +429,7 @@ globalThis.TuffObstacles ??= (() => {
   // kind to click under this policy, or null when the banner is to be left.
   // A platform whose choice was made on an earlier visit is skipped: its dialog
   // being up again means someone opened it on purpose.
-  function find(env, { policy = 'reject' } = {}) {
+  function find(env, { policy = 'reject', framed = false, layer2 = false } = {}) {
     const { doc } = env;
     let found = null;
     if (doc.querySelector(ANY)) {
@@ -369,28 +440,34 @@ globalThis.TuffObstacles ??= (() => {
         if (found) break;
       }
     }
-    found ||= generic(env);
+    found ||= generic(env, { framed, layer2 });
     if (!found) return null;
     if (found.frame || found.pay) return { ...found, pick: null };
-    const twoStep = !!(found.p.manage !== null && (found.p.layer2 || found.p.reject2 || found.p.save2));
-    return { ...found, pick: choose(policy, named(found), { twoStep, togglesOn: found.togglesOn }) };
+    const twoStep = !!(found.p.manage !== null && (found.p.layer2 || found.p.frame2 || found.p.reject2 || found.p.save2));
+    let pick = choose(policy, named(found), { twoStep, togglesOn: found.togglesOn });
+    // Inside a settings frame opened via Manage Preferences, Close backs out
+    // instead of dismissing the banner.
+    if (layer2 && pick === 'close') pick = 'close2';
+    return { ...found, pick };
   }
 
   // After a click: what the banner did. { gone } when nothing of it is left,
-  // { pick, el } for the settings layer's next button, { stuck } otherwise.
+  // { pick, el } for the settings layer's next button, { frame } for a settings
+  // layer that opened in a cross-origin iframe, { stuck } otherwise.
   // after: the kind just clicked. Looks once; the caller waits and looks again.
-  function next(env, { id, after }) {
+  function next(env, { id, after, framed = false, layer2 = false }) {
     const p = PLATFORMS.find((x) => x.id === id);
-    if (!p) return generic(env) ? { stuck: true } : { gone: true };
-    const first = platform(env, p), second = p.layer2 || p.reject2 || p.save2 ? platform(env, p, { second: true }) : null;
+    if (!p) return generic(env, { framed, layer2 }) ? { stuck: true } : { gone: true };
+    const first = platform(env, p), second = p.layer2 || p.frame2 || p.reject2 || p.save2 ? platform(env, p, { second: true }) : null;
     // One container for both layers (InMobi): it is the second once "manage" was clicked.
-    const layer2 = second && (p.layer2 !== p.root || after === 'manage' || after === 'reject2') ? second : null;
-    if (!first && !layer2) return { gone: true };
-    if (layer2 && (after === 'manage' || after === 'reject2')) {
-      const b = layer2.buttons;
+    const layer2Hit = second && (p.layer2 !== p.root || after === 'manage' || after === 'reject2') ? second : null;
+    if (!first && !layer2Hit) return { gone: true };
+    if (layer2Hit && after === 'manage' && layer2Hit.frame) return { frame: layer2Hit.frame };
+    if (layer2Hit && (after === 'manage' || after === 'reject2')) {
+      const b = layer2Hit.buttons;
       if (after === 'manage' && b.reject) return { pick: 'reject2', el: b.reject };
       // Saving keeps the switches as they are: a refusal only when none is on, or right after "Reject all".
-      if (b.save && (after === 'reject2' || layer2.togglesOn === 0)) return { pick: 'save2', el: b.save };
+      if (b.save && (after === 'reject2' || layer2Hit.togglesOn === 0)) return { pick: 'save2', el: b.save };
       if (after === 'manage' && b.close) return { pick: 'close2', el: b.close, last: true };
     }
     return { stuck: true };

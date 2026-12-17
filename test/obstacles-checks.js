@@ -345,11 +345,32 @@ window.runObstacleChecks = async (only = '') => {
     { '#truste-consent-required': choose('trustarc:required'), '#truste-consent-button': choose('trustarc:accept'), '#truste-show-consent': choose('trustarc:manage') });
     return cleared(await engine(), 'trustarc', 'Required Only', 'trustarc:required');
   });
-  await check('TrustArc: with only Accept and Manage (its settings are a frame from another origin), the banner is left', async () => {
+  await check('TrustArc: Manage Preferences opens the settings iframe and reports it for the panel to scan', async () => {
     mount(`<div id="truste-consent-track"><div id="truste-consent-content"><div id="truste-consent-text">We use cookies to give you a better experience.</div>
       <div id="truste-consent-buttons"><button id="truste-show-consent">Manage Preferences</button><button id="truste-consent-button">Accept All</button></div></div></div>`,
-    { '#truste-consent-button': choose('trustarc:accept'), '#truste-show-consent': choose('trustarc:manage') });
-    return left(await engine(), 'trustarc');
+    {
+      '#truste-consent-button': choose('trustarc:accept'),
+      '#truste-show-consent': (box) => {
+        window.choice = 'trustarc:manage';
+        box.insertAdjacentHTML('beforeend', '<div class="truste_box_overlay" style="position:fixed;inset:0;z-index:2147483645"><iframe class="truste_popframe" sandbox srcdoc="<div class=pdynamicbutton><a class=required tabindex=0>Required Only</a></div>" title="TrustArc Cookie Consent Manager" style="position:fixed;left:10%;top:10%;width:80%;height:70%;border:0;background:#fff"></iframe></div>');
+      },
+    });
+    const first = await T.opening({ policy: 'reject', maxChars: 3000, wait: false });
+    if (first.consent?.id !== 'trustarc' || first.consent?.pick !== 'manage') return fail(first.consent);
+    await T.click({ ref: first.consent.ref });
+    const next = await T.consentNext({ id: 'trustarc', after: 'manage' });
+    return (window.choice === 'trustarc:manage' && /^\[e\d+\] iframe "TrustArc Cookie Consent Manager"$/.test(next.frame || '') && /^e\d+$/.test(next.frameRef || '')) || fail(next);
+  });
+  await check('TrustArc, inside its settings frame: Submit Preferences when optional toggles are off; Close (close2) when toggles are on', async () => {
+    mount(`<div class="modal-box"><a class="close" tabindex="0" aria-label="Close">×</a><p>Manage your cookie preferences.</p>
+      <label><input type="checkbox" checked disabled> Required cookies</label>
+      <label><input type="checkbox" id="taOpt"> Functional cookies</label>
+      <div class="pdynamicbutton"><a class="submit" tabindex="0">Submit Preferences</a><a class="call" tabindex="0">Accept All</a></div></div>`);
+    const offScan = await T.consentScan({ policy: 'reject', watch: false, framed: true, layer2: true });
+    if (offScan?.id !== 'trustarcframe' || offScan?.pick !== 'save' || offScan?.label !== 'Submit Preferences') return fail({ offScan });
+    $('#taOpt').checked = true;
+    const onScan = await T.consentScan({ policy: 'reject', watch: false, framed: true, layer2: true });
+    return (onScan?.id === 'trustarcframe' && onScan?.pick === 'close2') || fail({ onScan });
   });
 
   const shadowBanner = (hostId, inner, on) => {
@@ -403,6 +424,8 @@ window.runObstacleChecks = async (only = '') => {
   await simple('sourcepointframe', `<div class="message type-modal"><div class="message-component"><p>We and our partners store and access information on your device, such as cookies.</p></div>
       <div class="message-row"><button class="message-component message-button no-children focusable sp_choice_type_12" title="Options">Options</button><button class="message-component message-button no-children focusable sp_choice_type_11" title="Accept">Accept</button><button class="message-component message-button no-children focusable sp_choice_type_13" title="Reject all">Reject all</button></div></div>`,
   { '.sp_choice_type_13': choose('sp:reject'), '.sp_choice_type_11': choose('sp:accept') }, 'Sourcepoint, inside its frame: Reject all', ['Reject all', 'sp:reject']);
+  await simple('trustarcframe', `<div class="modal-box"><p>Manage your cookie preferences.</p><div class="pdynamicbutton"><a class="required" tabindex="0">Required Only</a><a class="submit" tabindex="0">Submit Preferences</a><a class="call" tabindex="0">Accept All</a></div></div>`,
+  { 'a.required': choose('trustarcframe:required'), 'a.call': choose('trustarcframe:accept') }, 'TrustArc, inside its settings frame: Required Only', ['Required Only', 'trustarcframe:required']);
   await check('Sourcepoint: a banner in a frame from another origin is found, reported as out of reach, and nothing is clicked', async () => {
     mount('<div id="sp_message_container_1234" class="sp_message_container"><iframe id="sp_message_iframe_1234" sandbox srcdoc="<button class=sp_choice_type_13>Reject all</button>" title="SP Consent Message"></iframe></div>');
     await sleep(60);
@@ -425,6 +448,28 @@ window.runObstacleChecks = async (only = '') => {
   await generic('generic: a notice with nothing to refuse ("Got it") is closed, since that grants nothing', BAR('This site uses cookies to offer you a better browsing experience.', '<button data-do="ack">Got it</button>'), ['Got it', 'ack']);
   await generic('generic: a banner that only has Accept and a close cross is closed, not accepted', BAR('We use cookies for analytics.', '<button data-do="accept">Accept</button><button data-do="x" aria-label="Close">×</button>'), ['×', 'x']);
   await generic('generic: with the setting on Accept, the accept button is clicked', BAR('We use cookies to improve your experience.', '<button data-do="accept">Accept all</button><button data-do="decline">Decline</button>'), ['Accept all', 'accept'], 'accept');
+  await check('generic: a cross-origin cookie overlay iframe is detected on the main page', async () => {
+    mount('<div class="modal-box" id="custom-cmp" role="dialog" aria-modal="true"><iframe id="cmp-frame" sandbox srcdoc="<p>We use cookies.</p><button>Reject all</button>" title="Cookie Preferences" style="width:360px;height:180px;border:0"></iframe></div>');
+    await sleep(60);
+    const r = await engine();
+    return (r.found && r.c.id === 'generic' && /^\[e\d+\] iframe "Cookie Preferences"$/.test(r.c.frame) && /^e\d+$/.test(r.c.frameRef) && !r.clicked.length) || fail(r.c);
+  });
+  await check('generic: inside a cross-origin frame, a plain-flow cookie notice is recognised, and unrecognised buttons are listed', async () => {
+    // Plain flow inside a frame (not fixed/dialog), tested via consentScan({ framed: true }).
+    const main = document.querySelector('main'), parent = main.parentNode, next = main.nextSibling;
+    main.remove();
+    try {
+      const box = mount('<div><p>We use cookies to improve your experience and for analytics.</p><button id="gfRej">Reject all</button><button id="gfAcc">Accept all</button></div>');
+      const found = await T.consentScan({ policy: 'reject', watch: false, framed: true });
+      box.remove();
+      if (found?.id !== 'generic' || found?.pick !== 'reject' || found?.label !== 'Reject all') return fail({ found });
+      // Now a notice with buttons whose labels are not recognised: left with their refs listed.
+      const box2 = mount('<div><p>We use cookies to improve your experience and for analytics.</p><button id="gfCust1">Continue to site</button><button id="gfCust2">See partners</button></div>');
+      const unrec = await T.consentScan({ policy: 'reject', watch: false, framed: true });
+      box2.remove();
+      return (unrec?.id === 'generic' && unrec?.left === true && unrec.offers?.some((o) => o.label === 'Continue to site' && /^e\d+$/.test(o.ref))) || fail({ unrec });
+    } finally { parent.insertBefore(main, next); }
+  });
   await check('generic: a banner in an open shadow root', async () => {
     const box = mount('<cookie-banner id="shb"></cookie-banner>');
     const root = box.firstElementChild.attachShadow({ mode: 'open' });
@@ -495,6 +540,8 @@ window.runObstacleChecks = async (only = '') => {
     `<header style="position:sticky; top:0; background:#fee; padding:10px">Site notice: our cookie policy changed. <button>Close</button> <button>OK</button></header>`);
   await leaveAlone('a login wall that mentions cookies',
     `<div class="veil"></div><div class="modal-box" role="dialog" aria-modal="true"><h3>Sign in to continue</h3><p>We use cookies to keep you signed in.</p><input type="text" placeholder="Username"><input type="password" placeholder="Password"><button>Accept</button><button>Decline</button></div>`);
+  await leaveAlone('a payment or chat iframe in a fixed overlay (not a cookie banner)',
+    `<div class="modal-box" role="dialog" aria-modal="true"><iframe src="https://js.stripe.com/v3/elements" sandbox srcdoc="<p>Card</p>" title="Stripe secure payment" style="width:360px;height:180px;border:0"></iframe></div>`);
 
   // ── Cost ──
   await check('cost: a scan of a page with no banner, with 6,000 extra elements on it', async () => {

@@ -2233,36 +2233,48 @@ function toUrl(s) {
 const consentWaited = new Set();
 let consentBusy = false;
 const quoted = (list) => list.map((l) => `“${l}”`).join(', then ');
-// A banner that is a frame from another site (Sourcepoint): the page runtime
-// runs inside the page's readable frames (frames.js), so each is scanned for
-// the banner's buttons; their refs carry the frame's name, so the clicks below
-// go to that frame through the same path a model's click on such a ref takes.
-async function consentInFrame(id, policy) {
-  // Never clicked for the user in a frame on a Read-only site (Blocked ones are never named).
-  const frames = (await FR.scan(id).catch(() => [])).filter((f) => !FR.ruleOf(f));
-  for (const f of frames) {
-    const c = await cs(f, 'consentScan', { policy, watch: false }).catch(() => null);
-    if (c?.id && !c.frame) return { c, at: f };
+// A banner that is a frame from another site (Sourcepoint, TrustArc's settings,
+// or an unknown platform): the page runtime runs inside the page's readable
+// frames (frames.js), preferring the frame the page named (ref). Refs carry the
+// frame's name, so the clicks below go to that frame through the same path a
+// model's click on such a ref takes.
+async function consentInFrame(id, policy, { ref = null, layer2 = false, waitMs = 0 } = {}) {
+  const end = performance.now() + waitMs;
+  for (;;) {
+    // Never clicked for the user in a frame on a Read-only site (Blocked ones are never named).
+    const frames = (await FR.scan(id).catch(() => [])).filter((f) => !FR.ruleOf(f));
+    const ordered = ref ? [...frames.filter((f) => f.ownerRef === ref), ...frames.filter((f) => f.ownerRef !== ref)] : frames;
+    for (const f of ordered) {
+      const c = await cs(f, 'consentScan', { policy, watch: false, framed: true, layer2 }).catch(() => null);
+      if (c?.id && !c.frame) return { c, at: f };
+    }
+    if (performance.now() >= end) return null;
+    await sleep(120);
   }
-  return null;
 }
+const leftNote = (what, c, policy) => {
+  const offers = (c.offers || []).map((o) => `[${o.ref}] “${o.label}”`).join(', ');
+  if (c.pay) return `A cookie banner${what} is open and was left as it is: refusing on it costs money or a subscription (a consent-or-pay wall), which is the user's choice to make. Ask them if it blocks the task.`;
+  return policy === 'accept'
+    ? `A cookie banner${what} is open and was left as it is: no accept button was recognised${offers ? ` (it has ${offers})` : ''}.`
+    : `A cookie banner${what} is open and was left as it is: it has no reject option${offers ? ` (it has ${offers})` : ''}, and the user's setting is to reject cookies, never to accept them on their behalf. Leave it unless it blocks the task.`;
+};
 async function clearConsent(id, c, policy) {
-  let what = c.name ? ` (${c.name})` : '', at = id;
+  const rootId = c.id, rootName = c.name || '';
+  let what = rootName ? ` (${rootName})` : '', at = id, enteredFromManage = false, inLayer2 = false;
   if (c.frame) {
-    const inner = await consentInFrame(id, policy);
-    if (!inner) return `A cookie banner${what} is open in a frame from another site (${c.frame}) and was left as it is: its buttons could not be found in that frame. If it blocks the task, take a screenshot and click its ${policy === 'accept' ? 'accept' : 'reject'} button by x/y.`;
+    const inner = await consentInFrame(id, policy, { ref: c.frameRef });
+    if (!inner) {
+      // A generic overlay iframe that turned out not to be a cookie notice: say nothing.
+      if (rootId === 'generic') return { note: '', acted: false };
+      return { note: `A cookie banner${what} is open in a frame from another site (${c.frame}) and was left as it is: its buttons could not be found in that frame. If it blocks the task, take a screenshot and click its ${policy === 'accept' ? 'accept' : 'reject'} button by x/y.`, acted: false };
+    }
     ({ c, at } = inner);
     what = c.name ? ` (${c.name}, in a frame)` : ' (in a frame)';
   }
-  if (c.left) {
-    const offers = (c.offers || []).map((o) => `[${o.ref}] “${o.label}”`).join(', ');
-    if (c.pay) return `A cookie banner${what} is open and was left as it is: refusing on it costs money or a subscription (a consent-or-pay wall), which is the user's choice to make. Ask them if it blocks the task.`;
-    return policy === 'accept'
-      ? `A cookie banner${what} is open and was left as it is: no accept button was recognised${offers ? ` (it has ${offers})` : ''}.`
-      : `A cookie banner${what} is open and was left as it is: it has no reject option${offers ? ` (it has ${offers})` : ''}, and the user's setting is to reject cookies, never to accept them on their behalf. Leave it unless it blocks the task.`;
-  }
+  if (c.left) return { note: leftNote(what, c, policy), acted: false };
   const clicked = [];
-  let step = c, done = false, why = '', backedOut = false;
+  let step = c, done = false, why = '', backedOut = false, earlyNote = '';
   // Whatever the banner's click prints is not shown to the model, so it must not
   // become a base for later snapshot deltas either.
   const keep = [batchSuppressMajor, batchSawMajor];
@@ -2275,19 +2287,49 @@ async function clearConsent(id, c, policy) {
       if (step.pick === 'close2') { backedOut = true; break; }
       // null: the page navigated (a consent page moved on to the site). A
       // banner frame that went away with its answer is gone too.
-      const n = await cs(at, 'consentNext', { id: c.id, after: step.pick }).catch((e) => { if (at === id) throw e; return { gone: true }; });
-      if (!n || n.gone) { done = true; break; }
+      const n = await cs(at, 'consentNext', { id: c.id, after: step.pick, framed: at !== id, layer2: inLayer2 }).catch((e) => { if (at === id) throw e; return { gone: true }; });
+      if (n?.frame) {
+        // Clicking Manage opened a cross-origin settings frame (e.g. TrustArc).
+        const inner = await consentInFrame(id, policy, { ref: n.frameRef, layer2: true, waitMs: 1500 });
+        if (!inner) { why = ` (its settings frame ${n.frame} could not be read)`; break; }
+        ({ c, at } = inner);
+        enteredFromManage = true; inLayer2 = true;
+        const nm = c.name || rootName;
+        what = nm ? ` (${nm}, in a frame)` : ' (in a frame)';
+        if (c.left) {
+          earlyNote = c.pay
+            ? leftNote(what, c, policy)
+            : `A cookie banner${what} is still open after clicking ${quoted(clicked)}: its settings have no one-click reject${(c.offers || []).length ? ` (it has ${c.offers.map((o) => `[${o.ref}] “${o.label}”`).join(', ')})` : ''}, and the user's setting is to reject cookies, never to accept them on their behalf. Leave it unless it blocks the task.`;
+          break;
+        }
+        step = c;
+        continue;
+      }
+      if (!n || n.gone) {
+        // After answering inside a layer-2 settings frame, verify the top-page banner cleared too.
+        if (enteredFromManage && at !== id) {
+          const top = await cs(id, 'consentNext', { id: rootId, after: 'reject2' }).catch(() => ({ gone: true }));
+          if (!top || top.gone) { done = true; break; }
+          step = null; break;
+        }
+        done = true; break;
+      }
       step = n.stuck ? null : n;
     }
   } catch (e) {
     if (e?.name === 'AbortError' || e?.code === 'DIALOG_OPEN') throw e;
     why = ` (${firstLine(e.message)})`;
   } finally { consentBusy = false; [batchSuppressMajor, batchSawMajor] = keep; }
-  if (done) return `Cookie banner${what} dismissed: clicked ${quoted(clicked)}.`;
-  if (backedOut) return `A cookie banner${what} is open and was left as it is: neither it nor its settings offer a one-click reject, and the user's setting is to reject cookies, never to accept them on their behalf. Leave it unless it blocks the task.`;
-  return clicked.length
-    ? `A cookie banner${what} is still open: clicking ${quoted(clicked)} did not close it${why}.`
-    : `A cookie banner${what} is open and could not be dismissed${why}.`;
+  const acted = clicked.length > 0;
+  if (earlyNote) return { note: earlyNote, acted };
+  if (done) return { note: `Cookie banner${what} dismissed: clicked ${quoted(clicked)}.`, acted };
+  if (backedOut) return { note: `A cookie banner${what} is open and was left as it is: neither it nor its settings offer a one-click reject, and the user's setting is to reject cookies, never to accept them on their behalf. Leave it unless it blocks the task.`, acted };
+  return {
+    note: clicked.length
+      ? `A cookie banner${what} is still open: clicking ${quoted(clicked)} did not close it${why}.`
+      : `A cookie banner${what} is open and could not be dismissed${why}.`,
+    acted,
+  };
 }
 // A page's first view with its consent banner seen to: { s: snapshot or null, note, ms }.
 // view:false skips the snapshot (a canvas app gets a capture instead).
@@ -2305,8 +2347,9 @@ async function openingView(id, maxChars, { view = true, wait = true } = {}) {
   // FR.expand: write cross-origin frames in here, as the plain snapshot call does.
   const framed = async (snap) => (typeof snap === 'string' && snap ? FR.expand(id, 'snapshot', [{ mode: 'all', maxChars }], snap) : snap);
   if (!first.consent) return { s: await framed(first.snapshot), note: '', ms: first.consentMs };
-  const note = await clearConsent(id, first.consent, policy);
-  return { s: first.snapshot != null ? await framed(first.snapshot) : (await plain()).s, note, ms: first.consentMs, consent: `${first.consent.id}:${first.consent.pick || (first.consent.frame ? 'frame' : 'left')}` };
+  const { note, acted } = await clearConsent(id, first.consent, policy);
+  if (!note && !acted) return { s: await framed(first.snapshot), note: '', ms: first.consentMs };
+  return { s: !acted && first.snapshot != null ? await framed(first.snapshot) : (await plain()).s, note, ms: first.consentMs, consent: `${first.consent.id}:${first.consent.pick || (first.consent.frame ? 'frame' : 'left')}` };
 }
 
 // A new page's content and controls, once it has rendered (apps often draw
