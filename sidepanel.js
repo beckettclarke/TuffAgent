@@ -36,6 +36,7 @@ import { sharedWrites, mergeDrafts, lockFor, runClaims } from './shared.js';
 import { headKey, planChat, commitChat, assembleChat, cacheFromRead, chatKeys, keysOf, migrateChat, STORE } from './chatstore.js';
 import { readChatExport, importSummary, IMPORT_LIMITS } from './chatimport.js';
 import { cutVersion, switchVersion, pruneVersions, versionOf } from './versions.js';
+import { SETUP_STEPS, LAST_STEP, setupModels, resumeStep, canJump } from './onboard.js';
 import { PROFILE_FIELDS, EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from './profile.js';
 import { COMMANDS as SLASH_COMMANDS } from './slash.js';
 
@@ -6985,11 +6986,7 @@ clearBtn.onclick = async () => {
 
 // Shortcut list, using the browser's own binding for opening the panel (people can change it).
 async function paintKeys() {
-  let open = keyCombo('Mod', 'Shift', 'Y');
-  try {
-    const cmd = (await chrome.commands.getAll()).find((c) => c.name === '_execute_action' || c.name === '_execute_sidebar_action');
-    if (cmd) open = cmd.shortcut ? (MAC ? cmd.shortcut.replace(/Command|MacCtrl/g, (m) => (m === 'Command' ? '⌘' : '⌃')).replace('Shift', '⇧').replace('Alt', '⌥').replace(/\+/g, '') : cmd.shortcut) : 'Not set';
-  } catch {}
+  const open = await panelShortcut();
   const rows = [
     [open, FIREFOX ? 'Show or hide the sidebar' : 'Open the panel'],
     ['⏎', 'Send'], [MAC ? '⇧⏎' : 'Shift+⏎', 'New line'], ['↑ ↓', 'Earlier prompts'],
@@ -7010,20 +7007,271 @@ async function paintKeys() {
 }
 // Line or text (ASCII meter) loader in the composer while the agent works.
 function paintLoader() { document.body.dataset.loader = S.loader; activity.sync(); }
-// Onboarding
-function showOnboard() {
+// ── Onboarding ──
+// Six screens (onboard.js lists them): connect a provider and pick a model, the
+// expert, spending caps, safety, tab access, then what to know. Each Continue
+// saves its screen. Once a provider is connected, a panel closed part-way
+// resumes at the screen reached ("setupStep" in local storage).
+const ob = {
+  step: 0, reached: 0, phase: 'pick', busy: false,
+  backend: OPENROUTER, pick: '', other: '',
+  expert: true, xInit: false, xSame: true, xBackend: OPENROUTER, xPick: '', xOther: '',
+  confirm: 'risky', rules: true, offerRules: true, mode: 'full',
+};
+const obEl = (step) => document.querySelector(`#onboard .ob-screen[data-step="${step}"]`);
+const obSay = (t) => {
+  $('#obErr').textContent = t;
+  if (!t) return;
+  const card = $('.ob-card');
+  card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+};
+// The backend the expert would use, and the model picked for a role ('' if none).
+const obXBackend = () => (ob.xSame ? ob.backend : ob.xBackend);
+const obPicked = (role) => {
+  const [p, o] = role === 'expert' ? [ob.xPick, ob.xOther] : [ob.pick, ob.other];
+  return (p === 'other' || !p ? o : p).trim();
+};
+
+function showOnboard(step = 0) {
   closeSheets(true);
   scrim.classList.remove('show');
   $('#onboard').hidden = false;
-  // The debugging bar and the history/bookmarks prompt are Chrome's; Firefox has neither.
-  $('#obChrome').hidden = FIREFOX || !CAN_DEBUG;
-  $('#obErr').textContent = '';
-  $('#obExpert').checked = !!S.consult.enabled;
-  setTimeout(() => $('#obKey').focus(), 50);
+  ob.backend = isConnected(S.backend) ? S.backend : OPENROUTER;
+  ob.pick = ''; ob.other = '';
+  if (isConnected(S.backend) && S.model) {
+    const listed = setupModels(ob.backend, 'main', BACKENDS).some((m) => m.id === S.model);
+    ob.pick = listed ? S.model : 'other';
+    ob.other = listed ? '' : S.model;
+  }
+  ob.xInit = false;
+  ob.confirm = confirmChoice();
+  ob.rules = true;
+  ob.offerRules = !siteRulesNow().length || siteRulesNow().every((r) => SUGGESTED_SITE_RULES.some((x) => x.host === r.host));
+  ob.mode = MODES[S.mode] ? S.mode : 'full';
+  ob.step = step; ob.reached = step;
+  ob.phase = step ? 'key' : 'pick';
+  obGo(step, { phase: ob.phase });
 }
-// The expert can be turned on here, before a provider is connected; connecting one
-// (here or in Providers) points it at a model that provider reaches (fitConsult).
-$('#obExpert').onchange = (e) => { S.consult = { ...S.consult, enabled: e.target.checked }; save(); };
+
+// Show a screen. Values already saved are read back into it.
+function obGo(step, { phase } = {}) {
+  ob.step = step;
+  ob.reached = Math.max(ob.reached, step);
+  if (phase) ob.phase = phase;
+  obSay('');
+  for (const s of document.querySelectorAll('#onboard .ob-screen')) s.hidden = +s.dataset.step !== step;
+  ({ 0: obPaintModel, 1: obPaintExpert, 2: obPaintLimits, 3: obPaintSafety, 4: obPaintTabs, 5: obPaintReady })[step]?.();
+  obPaintDots();
+  const last = step === LAST_STEP;
+  $('#obBack').hidden = step === 0 && ob.phase === 'pick';
+  $('#obGoLabel').textContent = last ? 'Start' : step === 0 && ob.phase === 'key' ? 'Connect' : 'Continue';
+  $('#onboard').scrollTop = 0;
+  setTimeout(() => {
+    const shown = (sel) => [...(obEl(step)?.querySelectorAll(sel) || [])].find((e) => e.offsetParent);
+    const first = step === 0 ? (ob.phase === 'key' ? $('#obKey') : shown('.ob-prov.on'))
+      : shown('.ob-choice[aria-checked="true"]') || shown('input.num') || shown('.switch');
+    (first || $('#obGo')).focus({ preventScroll: true });
+  }, 50);
+}
+
+function obPaintDots() {
+  const box = $('#obDots');
+  box.innerHTML = '';
+  SETUP_STEPS.forEach((s, i) => {
+    const d = el('button', `ob-dot${i === ob.step ? ' on' : ''}${i <= ob.reached ? ' seen' : ''}`);
+    d.type = 'button';
+    d.setAttribute('aria-label', `${s.label}, step ${i + 1} of ${SETUP_STEPS.length}`);
+    if (i === ob.step) d.setAttribute('aria-current', 'step');
+    d.disabled = i === ob.step || !canJump(i, ob.reached, anyConnected());
+    d.onclick = () => (i < ob.step ? obGo(i, { phase: i === 0 ? 'key' : undefined }) : obNext(i));
+    box.appendChild(d);
+  });
+}
+
+// A row of suggested models, and a link to type any other model ID instead.
+// Providers with none to suggest get just the ID box.
+function obModelCards(box, role) {
+  const backend = role === 'expert' ? obXBackend() : ob.backend;
+  const list = setupModels(backend, role, BACKENDS);
+  const [pk, ok] = role === 'expert' ? ['xPick', 'xOther'] : ['pick', 'other'];
+  if (!ob[pk] || (ob[pk] !== 'other' && !list.some((m) => m.id === ob[pk]))) ob[pk] = list[0]?.id || 'other';
+  const other = ob[pk] === 'other';
+  box.innerHTML = '';
+  box.appendChild(el('div', 'ob-label', list.length ? 'Suggested' : 'Model'));
+  if (list.length) {
+    const row = box.appendChild(el('div', 'ob-model-row'));
+    row.setAttribute('role', 'radiogroup');
+    row.setAttribute('aria-label', role === 'expert' ? 'Suggested expert models' : 'Suggested models');
+    for (const m of list) {
+      const on = ob[pk] === m.id;
+      const b = el('button', `ob-model${on ? ' on' : ''}`,
+        `<span class="ob-model-ic">${providerIcon(m.id)}</span><span class="ob-model-name">${esc(m.name)}</span>${m.best ? `<span class="ob-best" title="Our pick">${fa('trophy')}</span>` : ''}`);
+      b.type = 'button';
+      b.title = m.id;
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(on));
+      b.onclick = () => { ob[pk] = m.id; obModelCards(box, role); box.querySelector('.ob-model.on')?.focus(); };
+      row.appendChild(b);
+    }
+    const alt = box.appendChild(el('button', 'ob-link ob-other-model', other ? 'Use a suggested model' : 'Use another model ID'));
+    alt.type = 'button';
+    alt.onclick = () => { ob[pk] = other ? list[0].id : 'other'; obModelCards(box, role); (box.querySelector('.ob-mid') || box.querySelector('.ob-other-model'))?.focus(); };
+  }
+  if (other) {
+    const f = el('input', 'ob-mid');
+    Object.assign(f, { type: 'text', spellcheck: false, autocomplete: 'off', value: ob[ok], placeholder: backend === OPENROUTER ? 'Model ID, e.g. x-ai/grok-4.7' : 'Model ID' });
+    f.setAttribute('aria-label', 'Model ID');
+    f.oninput = () => { ob[ok] = f.value; };
+    box.insertBefore(f, box.querySelector('.ob-other-model'));
+  }
+}
+
+function obPaintModel() {
+  const pick = obEl(0).querySelector('[data-phase="pick"]'), keyed = obEl(0).querySelector('[data-phase="key"]');
+  pick.hidden = ob.phase !== 'pick';
+  keyed.hidden = ob.phase !== 'key';
+  if (ob.phase === 'pick') {
+    const box = $('#obProvs');
+    box.innerHTML = '';
+    for (const id of BACKEND_IDS) {
+      const b = el('button', `ob-prov${id === ob.backend ? ' on' : ''}`, `<span class="set-prov">${providerIcon(id)}</span><span>${esc(shortName(id))}</span>${isConnected(id) ? fa('check', 'ob-prov-ok') : ''}`);
+      b.type = 'button';
+      b.title = BACKENDS[id].blurb;
+      b.onclick = () => {
+        if (ob.backend !== id) { ob.backend = id; ob.pick = ''; ob.other = ''; $('#obKey').value = ''; $('#obBase').value = ''; }
+        obGo(0, { phase: 'key' });
+      };
+      box.appendChild(b);
+    }
+    return;
+  }
+  const b = BACKENDS[ob.backend];
+  const saved = S.keys[ob.backend];
+  $('#obChosenIcon').innerHTML = providerIcon(ob.backend);
+  $('#obChosenName').textContent = b.name;
+  $('#obKeyTitle').textContent = ob.backend === 'custom' ? 'Point it at your server.' : `Paste your ${shortName(ob.backend)} key.`;
+  $('#obOrSteps').hidden = ob.backend !== OPENROUTER;
+  $('#obBlurb').hidden = ob.backend === OPENROUTER;
+  $('#obBlurb').textContent = b.blurb;
+  $('#obBaseWrap').hidden = !b.editableBase;
+  if (b.editableBase && !$('#obBase').value) $('#obBase').value = S.bases[ob.backend] || '';
+  const k = $('#obKey');
+  k.placeholder = saved ? `${maskKey(saved)}  (saved)` : ob.backend === 'custom' ? 'API key (optional)' : b.keyHint;
+  k.setAttribute('aria-label', `${b.name} API key`);
+  $('#obGetKey').hidden = !b.keyUrl;
+  if (b.keyUrl) $('#obGetKey').href = b.keyUrl;
+  obModelCards($('#obModels'), 'main');
+}
+
+function obPaintExpert() {
+  if (!ob.xInit) {
+    ob.xInit = true;
+    const c = S.consult;
+    // On by default here; someone resuming keeps what they had.
+    ob.expert = ob.reached > 1 ? !!c.enabled : true;
+    ob.xSame = !c.enabled || c.backend === S.backend;
+    ob.xBackend = c.enabled ? c.backend : S.backend;
+    ob.xPick = ''; ob.xOther = '';
+    if (c.enabled && c.model) {
+      const listed = setupModels(obXBackend(), 'expert', BACKENDS).some((m) => m.id === c.model);
+      ob.xPick = listed ? c.model : 'other';
+      ob.xOther = listed ? '' : c.model;
+    }
+  }
+  $('#obExpert').checked = ob.expert;
+  $('#obExpertBody').hidden = !ob.expert;
+  const sel = $('#obExpertProv');
+  sel.innerHTML = '';
+  sel.appendChild(new Option(`Same as primary (${shortName(ob.backend)})`, 'same'));
+  for (const id of BACKEND_IDS) {
+    if (id === ob.backend || (id === 'custom' && !isConnected(id))) continue;
+    sel.appendChild(new Option(`${BACKENDS[id].name}${isConnected(id) ? '' : ' · needs a key'}`, id));
+  }
+  sel.value = ob.xSame ? 'same' : ob.xBackend;
+  const xb = obXBackend();
+  const needKey = !isConnected(xb);
+  $('#obExpertKeyWrap').hidden = !needKey;
+  if (needKey) {
+    $('#obExpertKey').placeholder = BACKENDS[xb].keyHint;
+    $('#obExpertGetKey').hidden = !BACKENDS[xb].keyUrl;
+    $('#obExpertGetKey').href = BACKENDS[xb].keyUrl || '#';
+  }
+  obModelCards($('#obExpertModels'), 'expert');
+}
+$('#obExpert').onchange = (e) => { ob.expert = e.target.checked; $('#obExpertBody').hidden = !ob.expert; };
+$('#obExpertProv').onchange = (e) => {
+  ob.xSame = e.target.value === 'same';
+  if (!ob.xSame) ob.xBackend = e.target.value;
+  ob.xPick = ''; ob.xOther = ''; $('#obExpertKey').value = '';
+  obPaintExpert();
+};
+
+function obPaintLimits() {
+  $('#obCapRun').value = +S.capRunCost || 0;
+  $('#obCapDay').value = +S.capDayCost || 0;
+  $('#obCapTime').value = +S.capRunMinutes || 0;
+}
+
+// A radio group of .ob-choice buttons: arrows move, a click picks.
+function obChoices(box, value, onPick) {
+  const opts = [...box.querySelectorAll('.ob-choice')];
+  for (const o of opts) {
+    const on = o.dataset.v === value;
+    o.classList.toggle('on', on);
+    o.setAttribute('aria-checked', String(on));
+    o.tabIndex = on ? 0 : -1;
+    o.onclick = () => { onPick(o.dataset.v); obChoices(box, o.dataset.v, onPick); };
+    o.onkeydown = (e) => {
+      const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      const next = opts[(opts.indexOf(o) + d + opts.length) % opts.length];
+      next.click(); next.focus();
+    };
+  }
+}
+function obPaintSafety() {
+  obChoices($('#obConfirm'), ob.confirm, (v) => { ob.confirm = v; });
+  // People who already keep their own site rules aren't offered the list.
+  $('#onboard .ob-rules').hidden = !ob.offerRules;
+  $('#obRules').checked = ob.rules;
+}
+$('#obRules').onchange = (e) => { ob.rules = e.target.checked; };
+function obPaintTabs() {
+  obChoices($('#obMode'), ob.mode, (v) => { ob.mode = v; });
+}
+
+// The browser's own binding for opening the panel (people can change it).
+async function panelShortcut() {
+  let open = keyCombo('Mod', 'Shift', 'Y');
+  try {
+    const cmd = (await chrome.commands.getAll()).find((c) => c.name === '_execute_action' || c.name === '_execute_sidebar_action');
+    if (cmd) open = cmd.shortcut ? (MAC ? cmd.shortcut.replace(/Command|MacCtrl/g, (m) => (m === 'Command' ? '⌘' : '⌃')).replace('Shift', '⇧').replace('Alt', '⌥').replace(/\+/g, '') : cmd.shortcut) : 'Not set';
+  } catch {}
+  return open;
+}
+async function obPaintReady() {
+  $('#obFactDebug').hidden = FIREFOX || !CAN_DEBUG;
+  $('#obFactPerms').hidden = FIREFOX;
+  $('#obPinTip').textContent = FIREFOX ? 'Or click its toolbar icon to show the sidebar.' : 'Or pin TuffAgent to the toolbar from the puzzle-piece menu, then click its icon.';
+  const open = await panelShortcut();
+  $('#obShortcut').textContent = open === 'Not set' ? 'its toolbar icon' : open;
+  if (FIREFOX) {
+    const ok = await chrome.permissions.contains({ origins: ALL_SITES }).catch(() => true);
+    $('#obFactHost').hidden = ok;
+  }
+}
+// Firefox shows the prompt only while it holds the click.
+$('#obHostBtn').onclick = () => {
+  chrome.permissions.request({ origins: ALL_SITES }).then((ok) => { checkHost(); if (ok) $('#obFactHost').hidden = true; }, () => {});
+};
+
+$('#obChosen').onclick = () => obGo(0, { phase: 'pick' });
+$('#obBack').onclick = () => {
+  if (ob.busy) return;
+  if (ob.step === 0) obGo(0, { phase: 'pick' });
+  else obGo(ob.step - 1, { phase: ob.step - 1 === 0 ? 'key' : undefined });
+};
 $('#obReveal').onclick = () => {
   const k = $('#obKey'), b = $('#obReveal'), show = k.type === 'password';
   k.type = show ? 'text' : 'password';
@@ -7033,34 +7281,101 @@ $('#obReveal').onclick = () => {
   b.innerHTML = fa(show ? 'eye-slash' : 'eye');
   k.focus();
 };
-$('#obOther').onclick = () => openProviders();
-$('#obForm').onsubmit = async (e) => {
-  e.preventDefault();
-  const key = $('#obKey').value.trim();
+
+// Saving each screen. Throws an Error whose message is shown under the card.
+async function obSaveModel() {
+  const id = ob.backend, b = BACKENDS[id];
+  const key = $('#obKey').value.trim() || S.keys[id] || '';
+  const base = b.editableBase ? $('#obBase').value.trim().replace(/\/+$/, '') : (S.bases[id] || '');
+  if (!key && !(id === 'custom' && base)) throw new Error('Paste an API key.');
+  const model = obPicked('main');
+  if (!model) throw new Error('Choose a model, or type its ID.');
+  const trial = backendOf(id, { keys: { [id]: key }, bases: { ...S.bases, [id]: base } });
+  if (!trial.base) throw new Error('Set the base URL.');
+  await checkBackend(trial);
+  const bases = { ...S.bases };
+  if (base && base !== b.base) bases[id] = base; else delete bases[id];
+  S.keys = { ...S.keys, [id]: key };
+  S.bases = bases;
+  delete backendModels[id];
+  chrome.storage.local.remove('bm:' + id).catch(() => {});
+  S.backend = id;
+  S.model = model;
+  save();
+  paintModel(); paintProviderSummary();
+}
+async function obSaveExpert() {
+  if (!ob.expert) { S.consult = { ...S.consult, enabled: false }; save(); paintModel(); return; }
+  const xb = obXBackend();
+  const model = obPicked('expert');
+  if (!model) throw new Error('Choose an expert model, or type its ID.');
+  if (!isConnected(xb)) {
+    const key = $('#obExpertKey').value.trim();
+    if (!key) throw new Error(`Paste a ${shortName(xb)} key, or choose Same as primary.`);
+    await checkBackend(backendOf(xb, { keys: { [xb]: key }, bases: S.bases }));
+    S.keys = { ...S.keys, [xb]: key };
+    paintProviderSummary();
+  }
+  S.consult = { ...S.consult, enabled: true, backend: xb, model };
+  save();
+  paintModel();
+}
+function obSaveLimits() {
+  const read = (id, max) => Math.round(Math.max(0, Math.min(max, +$(id).value || 0)) * 100) / 100;
+  S.capRunCost = read('#obCapRun', 100);
+  S.capDayCost = read('#obCapDay', 1000);
+  S.capRunMinutes = read('#obCapTime', 600);
+  save();
+  paintCaps();
+}
+function obSaveSafety() {
+  S.confirm = confirmMode(ob.confirm);
+  if (ob.offerRules) {
+    const own = siteRulesNow().filter((r) => !SUGGESTED_SITE_RULES.some((x) => x.host === r.host));
+    S.siteRules = cleanSiteRules(ob.rules ? [...own, ...SUGGESTED_SITE_RULES] : own);
+  }
+  S.ruleOffered = true;
+  save();
+}
+async function obSaveTabs() {
+  if (ob.mode !== S.mode) await setMode(ob.mode, { silent: true });
+}
+
+// Continue (or a dot ahead): save this screen, then go on.
+async function obNext(to = ob.step + 1) {
+  if (ob.busy) return;
+  if (ob.step === 0 && ob.phase === 'pick') { obGo(0, { phase: 'key' }); return; }
   const btn = $('#obGo');
-  const err = $('#obErr');
-  const card = $('.ob-card');
-  err.textContent = '';
-  if (!key) { card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake'); return; }
+  ob.busy = true;
   btn.classList.add('loading');
+  obSay('');
   try {
-    await checkBackend(backendOf(OPENROUTER, { keys: { [OPENROUTER]: key } }));
-    S.keys = { ...S.keys, [OPENROUTER]: key };
-    if (S.backend !== OPENROUTER) { S.backend = OPENROUTER; S.model = DEFAULTS.model; }
-    fitConsult();
-    save();
-    paintModel();
-    const ob = $('#onboard');
-    ob.style.transition = 'opacity .3s ease, transform .35s cubic-bezier(.2,.8,.2,1)';
-    ob.style.opacity = '0'; ob.style.transform = 'scale(1.02)';
-    setTimeout(() => { ob.hidden = true; ob.style.cssText = ''; $('#obKey').value = ''; $('#obKey').type = 'password'; input.focus(); showRuleOffer(); }, 320);
-  } catch (ex) {
-    err.textContent = ex.message;
-    card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+    await [obSaveModel, obSaveExpert, obSaveLimits, obSaveSafety, obSaveTabs, () => {}][ob.step]();
+  } catch (e) {
+    obSay(e.message);
+    return;
   } finally {
+    ob.busy = false;
     btn.classList.remove('loading');
   }
-};
+  if (ob.step === LAST_STEP) { obFinish(); return; }
+  chrome.storage.local.set({ setupStep: to }).catch(() => {});
+  obGo(to);
+}
+$('#obForm').onsubmit = (e) => { e.preventDefault(); obNext(); };
+
+function obFinish() {
+  chrome.storage.local.remove('setupStep').catch(() => {});
+  const box = $('#onboard');
+  box.style.transition = 'opacity .3s ease, transform .35s cubic-bezier(.2,.8,.2,1)';
+  box.style.opacity = '0'; box.style.transform = 'scale(1.02)';
+  setTimeout(() => {
+    box.hidden = true; box.style.cssText = '';
+    $('#obKey').value = ''; $('#obKey').type = 'password'; $('#obExpertKey').value = '';
+    input.focus();
+    showRuleOffer();
+  }, 320);
+}
 
 // ── Boot ──
 (async () => {
@@ -7120,7 +7435,9 @@ $('#obForm').onsubmit = async (e) => {
   loadModels();
   showWhatsNew();
   showRuleOffer();
+  const { setupStep } = await chrome.storage.local.get('setupStep').catch(() => ({}));
   if (!anyConnected()) showOnboard();
+  else if (resumeStep(setupStep)) showOnboard(resumeStep(setupStep));
   else input.focus();
   updateSend();
   // A right-click "Ask TuffAgent about…" that opened the panel (D2).

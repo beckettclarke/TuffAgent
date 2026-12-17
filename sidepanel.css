@@ -2134,16 +2134,16 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 }
 
 /* ── Onboarding extras ── */
-.ob-steps { list-style: none; margin: -10px 0 20px; padding: 0; border-top: 1px solid var(--line); }
+.ob-steps { list-style: none; margin: 4px 0 16px; padding: 0; border-top: 1px solid var(--line); }
 .ob-steps li { display: flex; gap: 12px; align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--fg-2); }
 .ob-steps li span { font: 10px var(--mono); color: var(--fg-4); }
-.ob-steps a, .ob-fine a {
+.ob-steps a, .ob-facts a {
   color: var(--fg-strong);
   text-decoration: underline;
   text-decoration-color: color-mix(in oklch, var(--focus) 45%, transparent);
   text-underline-offset: 3px;
 }
-.ob-steps a:hover, .ob-fine a:hover { color: var(--focus-fg); text-decoration-color: var(--focus); }
+.ob-steps a:hover, .ob-facts a:hover { color: var(--focus-fg); text-decoration-color: var(--focus); }
 .reveal {
   position: absolute;
   right: 4px;
@@ -2164,7 +2164,86 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .ob-opt b { display: block; font: 550 12.5px var(--font); color: var(--fg-strong); }
 .ob-opt small { display: block; margin-top: 2px; font-size: 11px; line-height: 1.45; color: var(--fg-3); }
 .ob-opt .switch { flex: none; }
-.ob-fine { margin: 20px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 11px; line-height: 1.5; color: var(--fg-3); }
+
+/* Setup screens: dots for the steps (the current one a line), then one screen at a time. */
+.onboard [hidden] { display: none !important; }
+.ob-dots { display: flex; align-items: center; gap: 2px; }
+.ob-dot { position: relative; width: 12px; height: 16px; padding: 0; display: grid; place-items: center; transition: width .3s var(--out); }
+.ob-dot::before { content: ""; width: 6px; height: 6px; border-radius: 99px; background: var(--line-3); transition: width .3s var(--out), background .2s; }
+.ob-dot.seen::before { background: var(--fg-4); }
+.ob-dot.on { width: 24px; }
+.ob-dot.on::before { width: 18px; background: var(--fg-strong); }
+.ob-dot:not(:disabled) { cursor: pointer; }
+.ob-dot:not(:disabled):hover::before { background: var(--fg-2); }
+.ob-dot:disabled { cursor: default; }
+.ob-screen:not([hidden]), .ob-phase:not([hidden]) { animation: rise .4s var(--out) both; }
+.ob-label { font: 600 9.5px var(--mono); text-transform: uppercase; letter-spacing: .14em; color: var(--fg-3); margin: 18px 0 8px; }
+.ob-provs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ob-prov {
+  display: flex; align-items: center; gap: 9px; min-width: 0;
+  padding: 7px 9px; border-radius: 12px;
+  border: 1px solid var(--line-2); background: var(--surface);
+  font-size: 12px; font-weight: 500; color: var(--fg-strong); text-align: left;
+  transition: border-color .15s, background .15s;
+}
+.ob-prov > span:nth-child(2) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ob-prov .set-prov { width: 24px; height: 24px; border-radius: 7px; }
+.ob-prov:hover { border-color: var(--line-3); background: var(--raise-2); }
+.ob-prov.on { border-color: var(--focus); background: var(--selected); }
+.ob-prov-ok { font-size: 11px; color: var(--fg-3); flex: none; }
+.ob-chosen { display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 18px; padding: 6px 8px 6px 6px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); text-align: left; transition: border-color .15s; }
+.ob-chosen:hover { border-color: var(--line-3); }
+.ob-chosen b { flex: 1; font: 550 12.5px var(--font); color: var(--fg-strong); }
+.ob-change { font-size: 11px; color: var(--fg-3); }
+.ob-chosen:hover .ob-change { color: var(--fg-strong); }
+.ob-chosen + h1 { margin-top: 16px; }
+.ob-blurb { margin-bottom: 16px; font-size: 12px; }
+.ob-base { margin-bottom: 8px; }
+.ob-getkey { display: inline-block; margin-top: 8px; }
+.ob-model-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.ob-model {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 9px; min-width: 0;
+  padding: 9px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); text-align: left;
+  transition: border-color .15s, background .15s;
+}
+.ob-model:hover { border-color: var(--line-3); background: var(--raise-2); }
+.ob-model.on { border-color: var(--focus); background: var(--selected); }
+.ob-model-ic { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: var(--raise-2); border: 1px solid var(--line-2); }
+.ob-model-ic .prov-wrap { width: 14px; height: 14px; }
+.ob-model-name { font-size: 11.5px; font-weight: 550; line-height: 1.3; color: var(--fg-strong); overflow-wrap: anywhere; }
+.ob-best { position: absolute; top: 9px; right: 9px; font-size: 13px; color: var(--fg-strong); }
+.ob-other-model { display: inline-block; margin-top: 8px; }
+.ob-mid { width: 100%; height: 38px; margin-top: 8px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); outline: 0; font: 12px var(--mono); color: var(--fg-strong); transition: border-color .2s; }
+.ob-mid:focus, .ob-select:focus { border-color: var(--focus); }
+.ob-select { width: 100%; height: 38px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); outline: 0; font: 12.5px var(--font); color: var(--fg-strong); }
+.ob-xkey { margin-top: 8px; }
+.ob-rows { border-top: 1px solid var(--line); }
+.ob-row { display: flex; align-items: center; gap: 12px; padding: 11px 2px; border-bottom: 1px solid var(--line); cursor: text; }
+.ob-row > div { flex: 1; min-width: 0; }
+.ob-row b, .ob-choice b, .ob-facts b { display: block; font: 550 12.5px var(--font); color: var(--fg-strong); }
+.ob-row small, .ob-choice small, .ob-facts small { display: block; margin-top: 2px; font-size: 11px; line-height: 1.45; color: var(--fg-3); }
+.ob-row .set-ic { margin-top: 2px; }
+.ob-num { display: inline-flex; align-items: center; gap: 5px; font: 11px var(--mono); color: var(--fg-3); }
+.ob-note { margin: 12px 0 0; font-size: 11px; line-height: 1.5; color: var(--fg-3); }
+.ob-choices { display: flex; flex-direction: column; gap: 6px; }
+.ob-choice {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%;
+  padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); text-align: left;
+  transition: border-color .15s, background .15s;
+}
+.ob-choice > i { font-size: 13px; margin-top: 2px; color: var(--fg-3); flex: none; }
+.ob-choice > span { flex: 1; min-width: 0; }
+.ob-choice:hover { border-color: var(--line-3); background: var(--raise-2); }
+.ob-choice.on { border-color: var(--focus); background: var(--selected); }
+.ob-choice.on > i { color: var(--fg-strong); }
+.ob-rules { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ob-facts { list-style: none; margin: 4px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.ob-facts li { display: flex; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.ob-facts li > i { font-size: 13px; margin-top: 2px; color: var(--fg-3); flex: none; }
+.ob-facts li > span { flex: 1; min-width: 0; }
+.ob-facts .btn { margin-top: 8px; }
+.ob-nav { display: flex; gap: 8px; margin-top: 4px; }
+.ob-nav .btn.primary { flex: 1; width: auto; margin-top: 0; }
 
 /* ── Error card actions ── */
 .err-card .err-acts { display: flex; flex-direction: column; gap: 6px; flex: none; }
@@ -2480,9 +2559,6 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .price-row label { display: inline-flex; align-items: center; gap: 5px; font: 10px var(--mono); color: var(--fg-3); }
 .price-row .num { width: 62px; }
 .price-note { grid-column: 1 / -1; font-size: 10.5px; color: var(--fg-3); line-height: 1.4; }
-.ob-chrome + .ob-fine { border-top: 0; margin-top: 8px; padding-top: 0; }
-.ob-chrome b { font-weight: 550; color: var(--fg-2); }
-.ob-other { display: block; margin-top: 12px; text-align: left; line-height: 1.5; }
 
 /* ── Output files & saved screenshots ── */
 .outputs {

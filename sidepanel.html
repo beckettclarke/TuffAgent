@@ -186,33 +186,122 @@
     </footer>
 
     <section id="onboard" class="onboard" hidden>
-      <div class="ob-card">
-        <div class="eyebrow"><svg class="mark"><use href="#i-mark"/></svg><span>TuffAgent</span><i></i><span>Setup</span></div>
-        <h1>Connect a model.</h1>
-        <p class="sub">Paste an OpenRouter key to run Claude, GPT, Gemini, Grok, Qwen and hundreds more. It stays on this device.</p>
-        <ol class="ob-steps">
-          <li><span>01</span>Make a free account at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai</a></li>
-          <li><span>02</span>Create a key, and add credit for paid models</li>
-          <li><span>03</span>Paste it below</li>
-        </ol>
-        <form id="obForm">
-          <div class="field">
-            <i class="ic" aria-hidden="true"><svg><use href="#i-key-round"/></svg></i>
-            <input id="obKey" type="password" placeholder="sk-or-v1-…" autocomplete="off" spellcheck="false" aria-label="OpenRouter API key">
-            <button class="reveal" id="obReveal" type="button" title="Show key" aria-label="Show key" aria-pressed="false"><i class="ic" aria-hidden="true"><svg><use href="#i-eye"/></svg></i></button>
+      <form class="ob-card" id="obForm" novalidate>
+        <div class="eyebrow ob-top"><svg class="mark"><use href="#i-mark"/></svg><span>TuffAgent</span><i></i><span class="ob-dots" id="obDots" role="group" aria-label="Setup steps"></span></div>
+
+        <div class="ob-screen" data-step="0">
+          <div class="ob-phase" data-phase="pick">
+            <h1>Connect a model.</h1>
+            <p class="sub">Choose where your models come from. Keys stay on this device.</p>
+            <div class="ob-provs" id="obProvs"></div>
           </div>
+          <div class="ob-phase" data-phase="key" hidden>
+            <button class="ob-chosen" id="obChosen" type="button" title="Choose another provider"><span class="set-prov" id="obChosenIcon"></span><b id="obChosenName"></b><span class="ob-change">Change</span></button>
+            <h1 id="obKeyTitle">Paste your key.</h1>
+            <ol class="ob-steps" id="obOrSteps">
+              <li><span>01</span>Make a free account at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai</a></li>
+              <li><span>02</span>Create a key, and add credit for paid models</li>
+              <li><span>03</span>Paste it below</li>
+            </ol>
+            <p class="sub ob-blurb" id="obBlurb" hidden></p>
+            <div class="field ob-base" id="obBaseWrap" hidden>
+              <i class="ic" aria-hidden="true"><svg><use href="#i-link"/></svg></i>
+              <input id="obBase" type="text" placeholder="https://your-server/v1" autocomplete="off" spellcheck="false" aria-label="Base URL">
+            </div>
+            <div class="field">
+              <i class="ic" aria-hidden="true"><svg><use href="#i-key-round"/></svg></i>
+              <input id="obKey" type="password" placeholder="sk-or-v1-…" autocomplete="off" spellcheck="false" aria-label="API key">
+              <button class="reveal" id="obReveal" type="button" title="Show key" aria-label="Show key" aria-pressed="false"><i class="ic" aria-hidden="true"><svg><use href="#i-eye"/></svg></i></button>
+            </div>
+            <a class="ob-link ob-getkey" id="obGetKey" target="_blank" rel="noopener">Get a key ↗</a>
+            <div class="ob-models" id="obModels"></div>
+          </div>
+        </div>
+
+        <div class="ob-screen" data-step="1" hidden>
+          <h1>Ask an expert.</h1>
+          <p class="sub">On hard steps the agent can ask a stronger model for advice, up to 10 times a run. Those calls cost more than the main model's.</p>
           <label class="ob-opt">
-            <div><b>Ask an expert on hard steps</b><small>The agent can ask Claude Sonnet 5.5 for help, up to 10 times a run. Those calls cost more. Change it in Settings › Expert.</small></div>
+            <div><b>Ask an expert on hard steps</b><small>Change it any time in Settings › Expert.</small></div>
             <input type="checkbox" class="switch" id="obExpert">
           </label>
-          <button class="btn primary" id="obGo" type="submit"><span>Connect</span><i class="go ic" aria-hidden="true"><svg><use href="#i-arrow-right"/></svg></i><i class="spin"></i></button>
-          <p class="ob-err" id="obErr"></p>
-        </form>
-        <a class="ob-link" href="https://openrouter.ai/keys" target="_blank" rel="noopener">Get a key — openrouter.ai/keys ↗</a>
-        <button class="ob-link ob-other" id="obOther" type="button">Use Claude, OpenAI, Kimi, Qwen or another provider instead →</button>
-        <p class="ob-fine ob-chrome" id="obChrome" hidden>While it works, Chrome shows a <b>“TuffAgent started debugging this browser”</b> bar: that is Trusted input sending real mouse and keyboard events, and it goes away when the run ends (turn it off in Settings › Agent). Chrome also asks for <b>history</b> and <b>bookmarks</b> so tasks like “find the page I read yesterday” work; they are only used when a task asks.</p>
-        <p class="ob-fine">TuffAgent can click, type and run scripts on pages you're signed in to, and sends page content to the model you pick only while it works on a task. <a href="https://github.com/beckettclarke/TuffAgent/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy policy</a></p>
-      </div>
+          <div class="ob-expert" id="obExpertBody">
+            <div class="ob-label"><label for="obExpertProv">Provider</label></div>
+            <select id="obExpertProv" class="ob-select"></select>
+            <div class="ob-xkey" id="obExpertKeyWrap" hidden>
+              <div class="field">
+                <i class="ic" aria-hidden="true"><svg><use href="#i-key-round"/></svg></i>
+                <input id="obExpertKey" type="password" autocomplete="off" spellcheck="false" aria-label="Expert provider API key">
+              </div>
+              <a class="ob-link ob-getkey" id="obExpertGetKey" target="_blank" rel="noopener">Get a key ↗</a>
+            </div>
+            <div class="ob-models" id="obExpertModels"></div>
+          </div>
+        </div>
+
+        <div class="ob-screen" data-step="2" hidden>
+          <h1>Set spend limits.</h1>
+          <p class="sub">A run that reaches a limit pauses and asks you to continue or stop. Expert calls count too. 0 turns a limit off.</p>
+          <div class="ob-rows">
+            <label class="ob-row">
+              <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-coins"/></svg></i><div><b>Per run</b><small>What one task may spend</small></div>
+              <span class="ob-num"><span>$</span><input type="number" id="obCapRun" min="0" max="100" step="0.05" class="num" inputmode="decimal"></span>
+            </label>
+            <label class="ob-row">
+              <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-piggy-bank"/></svg></i><div><b>Per day</b><small>Across all of today's runs</small></div>
+              <span class="ob-num"><span>$</span><input type="number" id="obCapDay" min="0" max="1000" step="0.5" class="num" inputmode="decimal"></span>
+            </label>
+            <label class="ob-row">
+              <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-timer"/></svg></i><div><b>Time per run</b><small>Minutes of active work</small></div>
+              <span class="ob-num"><input type="number" id="obCapTime" min="0" max="600" step="5" class="num" inputmode="numeric"><span>min</span></span>
+            </label>
+          </div>
+          <p class="ob-note">Settings › Agent has these too.</p>
+        </div>
+
+        <div class="ob-screen" data-step="3" hidden>
+          <h1>Choose what needs your OK.</h1>
+          <p class="sub">TuffAgent works on sites you're signed in to. Pick when it stops and asks before acting.</p>
+          <div class="ob-choices" id="obConfirm" role="radiogroup" aria-label="Ask before acting">
+            <button type="button" class="ob-choice" role="radio" data-v="risky"><i class="ic" aria-hidden="true"><svg><use href="#i-hand"/></svg></i><span><b>Pay, send, delete</b><small>Asks before paying, sending, posting or deleting. Recommended.</small></span></button>
+            <button type="button" class="ob-choice" role="radio" data-v="all"><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i><span><b>Everything</b><small>Also asks before submitting, saving, booking, downloads and uploads.</small></span></button>
+            <button type="button" class="ob-choice" role="radio" data-v="off"><i class="ic" aria-hidden="true"><svg><use href="#i-zap"/></svg></i><span><b>Off</b><small>Goes ahead without asking.</small></span></button>
+          </div>
+          <p class="ob-note">Whatever you pick, it always asks before uploading a file from your disk or typing a password or card number you didn't give it.</p>
+          <label class="ob-opt ob-rules">
+            <div><b>Stay off banking sites</b><small>Blocks banks and payment sites, and keeps webmail read-only. Edit the list in Settings › Agent › Site rules.</small></div>
+            <input type="checkbox" class="switch" id="obRules">
+          </label>
+        </div>
+
+        <div class="ob-screen" data-step="4" hidden>
+          <h1>Choose its reach.</h1>
+          <p class="sub">How freely it moves between your tabs. Switch any time from the tab-access button beside the message box.</p>
+          <div class="ob-choices" id="obMode" role="radiogroup" aria-label="Tab access">
+            <button type="button" class="ob-choice" role="radio" data-v="full"><i class="ic" aria-hidden="true"><svg><use href="#i-app-window"/></svg></i><span><b>Full Access</b><small>Works across all your tabs, opening and switching as it needs.</small></span></button>
+            <button type="button" class="ob-choice" role="radio" data-v="monitor"><i class="ic" aria-hidden="true"><svg><use href="#i-monitor-down"/></svg></i><span><b>Monitored</b><small>Full access, and brings you along to whichever tab it is working in.</small></span></button>
+            <button type="button" class="ob-choice" role="radio" data-v="tab"><i class="ic" aria-hidden="true"><svg><use href="#i-lock"/></svg></i><span><b>Confined</b><small>Locked to one tab. Keeps working there if you switch away.</small></span></button>
+          </div>
+        </div>
+
+        <div class="ob-screen" data-step="5" hidden>
+          <h1>Good to know.</h1>
+          <ul class="ob-facts">
+            <li><i class="ic" aria-hidden="true"><svg><use href="#i-keyboard"/></svg></i><span><b>Open it with <span id="obShortcut">⌘⇧Y</span></b><small id="obPinTip">Or pin TuffAgent to the toolbar from the puzzle-piece menu, then click its icon.</small></span></li>
+            <li id="obFactDebug" hidden><i class="ic" aria-hidden="true"><svg><use href="#i-mouse-pointer-2"/></svg></i><span><b>A “started debugging this browser” bar</b><small>Chrome shows it while TuffAgent works: that is Trusted input sending real mouse and keyboard events. It goes away when the run ends (turn it off in Settings › Agent).</small></span></li>
+            <li id="obFactPerms" hidden><i class="ic" aria-hidden="true"><svg><use href="#i-history"/></svg></i><span><b>History and bookmarks</b><small>Chrome asks for them so tasks like “find the page I read yesterday” work. They are only read when a task asks.</small></span></li>
+            <li id="obFactHost" hidden><i class="ic" aria-hidden="true"><svg><use href="#i-globe"/></svg></i><span><b>Allow access to all websites</b><small>Without it TuffAgent can't read or click pages.</small><button class="btn ghost sm" id="obHostBtn" type="button">Allow access</button></span></li>
+            <li><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i><span><b>What leaves this device</b><small>Page content goes to the model you picked, only while it works on a task. Your keys and chats stay here. <a href="https://github.com/beckettclarke/TuffAgent/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy policy</a></small></span></li>
+            <li><i class="ic" aria-hidden="true"><svg><use href="#i-circle-x"/></svg></i><span><b>Stop it any time</b><small>Esc or the stop button ends a run. Type while it works to steer it.</small></span></li>
+          </ul>
+        </div>
+
+        <p class="ob-err" id="obErr" role="alert"></p>
+        <div class="ob-nav">
+          <button class="btn ghost" id="obBack" type="button">Back</button>
+          <button class="btn primary" id="obGo" type="submit"><span id="obGoLabel">Continue</span><i class="go ic" aria-hidden="true"><svg><use href="#i-arrow-right"/></svg></i><i class="spin"></i></button>
+        </div>
+      </form>
     </section>
 
     <div id="scrim" class="scrim"></div>

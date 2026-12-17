@@ -78,14 +78,14 @@ git clone https://github.com/beckettclarke/TuffAgent.git
 1. Open `chrome://extensions` and turn on **Developer mode**.
 2. Click **Load unpacked** and choose the `TuffAgent` folder.
 3. Click the toolbar icon, or press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>Y</kbd> (<kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Y</kbd> on Windows and Linux).
-4. Paste an [OpenRouter key](https://openrouter.ai/keys). It's stored only in this browser.
+4. Setup walks you through six short screens: pick a provider and paste its key (an [OpenRouter key](https://openrouter.ai/keys) reaches the most models; keys are stored only in this browser) and choose a model, then the expert, spending limits, what needs your OK, and tab access.
 
 **Firefox** (128 or later)
 
 1. Open `about:debugging#/runtime/this-firefox` and click **Load Temporary Add-on…**.
 2. Choose `manifest.json` in the `TuffAgent` folder. A temporary add-on is removed when Firefox quits; to keep it, run `npx web-ext build` and install the zip in Firefox Developer Edition or Nightly with `xpinstall.signatures.required` off.
 3. Click the toolbar icon, or press the shortcut, to toggle the sidebar. If Firefox asks, allow access to all websites; without it the agent can't read or click pages.
-4. Paste an [OpenRouter key](https://openrouter.ai/keys).
+4. Follow the setup screens, as in Chrome.
 
 > [!IMPORTANT]
 > Firefox gives extensions no DevTools protocol, so TuffAgent does those jobs another way there: page dialogs are answered from inside the page, actions wait on the network through `webRequest`, and the clipboard paste goes through the page's own paste command (Firefox asks for clipboard access once, with your first message). Three things can't be rebuilt without it and stay Chrome-only: **Trusted input** (Firefox always uses in-page events, which a few stubborn sites ignore), the **Google Docs, Sheets and Canva packs**, and `run_js` on pages whose CSP blocks eval. Tab grouping needs Firefox 138 or later. If the shortcut clashes with one of Firefox's own, change it under `about:addons` › ⚙ › **Manage Extension Shortcuts**.
@@ -296,7 +296,7 @@ The clock button opens your chat history. Search chats and their messages, click
 | --- | --- | --- |
 | Providers | OpenRouter | Keys for OpenRouter, Claude (Anthropic), OpenAI, Kimi (Moonshot), Qwen Cloud, DeepSeek, xAI, Mistral or any OpenAI-compatible URL. Each takes an optional base URL (Qwen keys are regional). |
 | Model | DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1017` on OpenRouter) | Any tool-calling model on a connected provider. The picker is also in the composer, with a tab per provider; type an id to use a model the list leaves out. |
-| Expert consult | Off | Lets the agent ask a stronger model, which can be on a different provider than the main one. Set its model, reasoning and a calls-per-run limit (10). Onboarding offers it as a switch. **Keep to that level** stops the agent asking it to think harder than you set (off by default; a call at High can take minutes). A call that has not answered after three minutes is ended. |
+| Expert consult | Off | Lets the agent ask a stronger model, which can be on a different provider than the main one. Set its model, reasoning and a calls-per-run limit (10). Setup turns it on (on the main model's provider unless you pick another), with GPT-6.2 Sol, Claude Opus 5.5 and Gemini 4 Neon suggested on OpenRouter. **Keep to that level** stops the agent asking it to think harder than you set (off by default; a call at High can take minutes). A call that has not answered after three minutes is ended. |
 | Prices | — | For direct providers, prices come from known rates or OpenRouter's catalog; type your own for anything else. |
 | Reasoning | Auto | Auto classifies the request: Minimal for greetings, navigation, direct actions and games, Low for reading and inspecting, Medium for synthesis, counting and complex visual work. It steps up on visual surfaces, repeated probes and new section headings, and after a stopped or unfinished run at Medium or above the next run doesn't start at Minimal. The levels offered (Off, Minimal … Max) are the ones the model lists; Off is disabled for models that always reason. |
 | Theme | System | System, Light or Dark. |
