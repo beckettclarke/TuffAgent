@@ -895,6 +895,18 @@
   const optionList = (opts) => `[${opts.slice(0, 12).map((o) => clip(clean(o.text || o.label || o.value), 30)).join(' | ')}${opts.length > 12 ? ` …+${opts.length - 12}` : ''}]`;
   // Inputs the browser checks itself: a value it marks invalid, and why.
   const BOUNDED = new Set(['number', 'date', 'time', 'datetime-local', 'month', 'week']);
+  // Inputs whose value is set, not typed: the browser's own pickers.
+  const VALUE_TYPES = new Set(['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range']);
+  // Gecko has no native <input type="month"> or <input type="week"> and reports
+  // el.type === 'text'; fall back to the declared attribute for VALUE_TYPES.
+  const inputType = (el) => {
+    const t = (el.type || 'text').toLowerCase();
+    if (t === 'text') {
+      const attr = (el.getAttribute('type') || '').toLowerCase().trim();
+      if (VALUE_TYPES.has(attr)) return attr;
+    }
+    return t;
+  };
   function invalidNote(el) {
     try { return el.willValidate && el.value && !el.validity.valid ? clean(el.validationMessage) || 'invalid' : ''; } catch { return ''; }
   }
@@ -910,10 +922,11 @@
       else {
         if (el.value) s += ` value="${clip(clean(el.value), 60)}"`;
         else if (el.placeholder && el.placeholder !== name) s += ` placeholder="${clip(el.placeholder, 40)}"`;
-        if (el.type && el.type !== 'text' && el.type !== 'textarea' && (role === 'textbox' || role === 'slider')) s += ` type=${el.type}`;
-        if (el.type === 'range') s += ` min=${el.min || 0} max=${el.max || 100}`;
-        else if (BOUNDED.has(el.type)) s += (el.min ? ` min=${el.min}` : '') + (el.max ? ` max=${el.max}` : '');
-        if ((el.type === 'range' || el.type === 'number') && el.step && el.step !== '1' && el.step !== 'any') s += ` step=${el.step}`;
+        const it = inputType(el);
+        if (it && it !== 'text' && it !== 'textarea' && (role === 'textbox' || role === 'slider')) s += ` type=${it}`;
+        if (it === 'range') s += ` min=${el.min || 0} max=${el.max || 100}`;
+        else if (BOUNDED.has(it)) s += (el.min ? ` min=${el.min}` : '') + (el.max ? ` max=${el.max}` : '');
+        if ((it === 'range' || it === 'number') && el.step && el.step !== '1' && el.step !== 'any') s += ` step=${el.step}`;
         // A <datalist> is the browser's own suggestion list: never in the page, so listed here.
         if (el.list?.options?.length) s += ` options=${optionList([...el.list.options])}`;
         if (el.readOnly) s += ' readonly';
@@ -3445,8 +3458,6 @@
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
   }
 
-  // Inputs whose value is set, not typed: the browser's own pickers.
-  const VALUE_TYPES = new Set(['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range']);
   let lastField = null;
 
   // Pick the field to type into. A ref to a non-editable wrapper (e.g. a canvas
@@ -3491,7 +3502,7 @@
   const NO_TEXT_ROLES = /^(?:button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option)$/;
   // A slider that is only ARIA (role=slider on a thumb): no value to set, it moves by keys.
   const ariaSlider = (el) => !!el && !isField(el) && el.getAttribute('role') === 'slider';
-  const kindOf = (el) => (tag(el) === 'select' ? 'select' : tag(el) === 'input' && VALUE_TYPES.has(el.type) ? 'value'
+  const kindOf = (el) => (tag(el) === 'select' ? 'select' : tag(el) === 'input' && VALUE_TYPES.has(inputType(el)) ? 'value'
     : tag(el) === 'input' || tag(el) === 'textarea' ? 'plain' : ariaSlider(el) ? 'slider' : 'rich');
   // The kind of field a type call would go to, without touching focus or selection.
   function fieldKind(t) { return kindOf(pickField(t).el); }
@@ -3619,7 +3630,7 @@
   const NO_ENTER = { select: 'a drop-down list', color: 'a colour field', range: 'a range slider', slider: 'a slider' };
   function noEnterWhy(el) {
     const k = kindOf(el);
-    return k === 'select' || k === 'slider' ? NO_ENTER[k] : k === 'value' && NO_ENTER[el.type] ? NO_ENTER[el.type] : '';
+    return k === 'select' || k === 'slider' ? NO_ENTER[k] : k === 'value' && NO_ENTER[inputType(el)] ? NO_ENTER[inputType(el)] : '';
   }
   const NOT_PRESSED = ' — Enter was not pressed: ';
   // '' when Enter may go now, else the note that says why it did not.
@@ -3774,10 +3785,16 @@
   // date/time/color/range inputs take a value string; accept common spellings.
   function valueFor(el, v) {
     v = String(v).trim();
-    const d = new Date(v);
+    const t = inputType(el);
+    let d = new Date(v);
+    // SpiderMonkey rejects "December 2026" without a day number; supply day 1 for month inputs.
+    if (isNaN(d) && t === 'month') {
+      const m = v.match(/^([a-z]+)\s+(\d{4})$/i);
+      if (m) d = new Date(`${m[1]} 1, ${m[2]}`);
+    }
     const pad = (n) => String(n).padStart(2, '0');
     const ymd = (x) => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
-    switch (el.type) {
+    switch (t) {
       case 'date': return /^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(d) ? v : ymd(d);
       case 'datetime-local': return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) || isNaN(d) ? v.replace(' ', 'T') : `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
       case 'month': return /^\d{4}-\d{2}$/.test(v) || isNaN(d) ? v : ymd(d).slice(0, 7);
@@ -3794,14 +3811,14 @@
   function setValue({ value } = {}) {
     const el = lastField;
     if (!el) throw new Error('No field prepared');
-    const v = valueFor(el, value);
+    const v = valueFor(el, value), t = inputType(el);
     setNative(el, v);
     el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
     // Range inputs snap to their step and colors come back lowercase; neither is a rejection.
-    if (el.type !== 'range' && el.value.toLowerCase() !== v.toLowerCase() && String(value) !== '') {
-      const fmt = { date: 'YYYY-MM-DD', time: 'HH:MM', 'datetime-local': 'YYYY-MM-DDTHH:MM', month: 'YYYY-MM', week: 'YYYY-W##', color: '#rrggbb' }[el.type];
-      throw new Error(`The ${el.type} input rejected "${value}"${fmt ? ` (format: ${fmt})` : ''}${el.min || el.max ? `, allowed ${el.min || '…'} to ${el.max || '…'}` : ''}.`);
+    if (t !== 'range' && el.value.toLowerCase() !== v.toLowerCase() && String(value) !== '') {
+      const fmt = { date: 'YYYY-MM-DD', time: 'HH:MM', 'datetime-local': 'YYYY-MM-DDTHH:MM', month: 'YYYY-MM', week: 'YYYY-W##', color: '#rrggbb' }[t];
+      throw new Error(`The ${t} input rejected "${value}"${fmt ? ` (format: ${fmt})` : ''}${el.min || el.max ? `, allowed ${el.min || '…'} to ${el.max || '…'}` : ''}.`);
     }
     return `Set ${describe(el)} to "${el.value}"` + invalidText(el);
   }
