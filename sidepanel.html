@@ -226,8 +226,13 @@
             <input type="checkbox" class="switch" id="obExpert">
           </label>
           <div class="ob-expert" id="obExpertBody">
-            <div class="ob-label"><label for="obExpertProv">Provider</label></div>
-            <select id="obExpertProv" class="ob-select"></select>
+            <div class="ob-label" id="obExpertProvLabel">Provider</div>
+            <div class="ob-dd">
+              <button class="ob-dd-btn" id="obExpertProv" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="obExpertProvList" aria-labelledby="obExpertProvLabel obExpertProvName">
+                <span class="set-prov" id="obExpertProvIcon"></span><span class="ob-dd-text"><b id="obExpertProvName"></b><small id="obExpertProvSub"></small></span><i class="ic ob-dd-chev" aria-hidden="true"><svg><use href="#i-chevron-down"/></svg></i>
+              </button>
+              <div class="mode-menu ob-dd-list" id="obExpertProvList" role="listbox" aria-labelledby="obExpertProvLabel" hidden></div>
+            </div>
             <div class="ob-xkey" id="obExpertKeyWrap" hidden>
               <div class="field">
                 <i class="ic" aria-hidden="true"><svg><use href="#i-key-round"/></svg></i>

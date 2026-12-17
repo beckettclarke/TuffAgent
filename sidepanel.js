@@ -7180,14 +7180,7 @@ function obPaintExpert() {
   }
   $('#obExpert').checked = ob.expert;
   $('#obExpertBody').hidden = !ob.expert;
-  const sel = $('#obExpertProv');
-  sel.innerHTML = '';
-  sel.appendChild(new Option(`Same as primary (${shortName(ob.backend)})`, 'same'));
-  for (const id of BACKEND_IDS) {
-    if (id === ob.backend || (id === 'custom' && !isConnected(id))) continue;
-    sel.appendChild(new Option(`${BACKENDS[id].name}${isConnected(id) ? '' : ' · needs a key'}`, id));
-  }
-  sel.value = ob.xSame ? 'same' : ob.xBackend;
+  obPaintExpertProv();
   const xb = obXBackend();
   const needKey = !isConnected(xb);
   $('#obExpertKeyWrap').hidden = !needKey;
@@ -7199,12 +7192,83 @@ function obPaintExpert() {
   obModelCards($('#obExpertModels'), 'expert');
 }
 $('#obExpert').onchange = (e) => { ob.expert = e.target.checked; $('#obExpertBody').hidden = !ob.expert; };
-$('#obExpertProv').onchange = (e) => {
-  ob.xSame = e.target.value === 'same';
-  if (!ob.xSame) ob.xBackend = e.target.value;
+// The expert's provider: a button and a list with each provider's icon.
+// 'same' follows the main model's provider.
+const obProvChoices = () => ['same', ...BACKEND_IDS.filter((id) => id !== ob.backend && (id !== 'custom' || isConnected(id)))];
+function obProvLine(v) {
+  const id = v === 'same' ? ob.backend : v;
+  return {
+    icon: providerIcon(id),
+    name: v === 'same' ? 'Same as primary' : BACKENDS[id].name,
+    sub: v === 'same' ? `${shortName(id)}, the main model's provider` : isConnected(id) ? 'Connected' : 'Needs a key',
+  };
+}
+function obPaintExpertProv() {
+  const cur = ob.xSame ? 'same' : ob.xBackend;
+  const line = obProvLine(cur);
+  $('#obExpertProvIcon').innerHTML = line.icon;
+  $('#obExpertProvName').textContent = line.name;
+  $('#obExpertProvSub').textContent = line.sub;
+  const list = $('#obExpertProvList');
+  list.innerHTML = '';
+  for (const v of obProvChoices()) {
+    const l = obProvLine(v), on = v === cur;
+    const o = el('button', 'mode-opt ob-dd-opt', `<span class="set-prov">${l.icon}</span><span><b>${esc(l.name)}</b><small>${esc(l.sub)}</small></span>${fa('check', 'ck')}`);
+    o.type = 'button';
+    o.dataset.v = v;
+    o.setAttribute('role', 'option');
+    o.setAttribute('aria-selected', String(on));
+    o.setAttribute('aria-checked', String(on));
+    if (v === 'same') o.classList.add('ob-dd-same');
+    list.appendChild(o);
+  }
+}
+function obProvOpen(open = $('#obExpertProvList').hidden) {
+  const list = $('#obExpertProvList');
+  list.hidden = !open;
+  $('#obExpertProv').setAttribute('aria-expanded', String(open));
+  if (open) {
+    const opts = [...list.querySelectorAll('.ob-dd-opt')];
+    const on = opts.find((o) => o.getAttribute('aria-selected') === 'true') || opts[0];
+    on.focus();
+    on.scrollIntoView({ block: 'nearest' });
+  }
+}
+$('#obExpertProv').onclick = (e) => { e.stopPropagation(); obProvOpen(); };
+$('#obExpertProv').onkeydown = (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); obProvOpen(true); }
+};
+$('#obExpertProvList').onclick = (e) => {
+  const o = e.target.closest('.ob-dd-opt');
+  if (!o) return;
+  e.stopPropagation();
+  obProvOpen(false);
+  $('#obExpertProv').focus();
+  const v = o.dataset.v;
+  if (v === (ob.xSame ? 'same' : ob.xBackend)) return;
+  ob.xSame = v === 'same';
+  if (!ob.xSame) ob.xBackend = v;
   ob.xPick = ''; ob.xOther = ''; $('#obExpertKey').value = '';
   obPaintExpert();
 };
+$('#obExpertProvList').onkeydown = (e) => {
+  const opts = [...$('#obExpertProvList').querySelectorAll('.ob-dd-opt')];
+  const i = opts.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    opts[(i + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length].focus();
+  } else if (e.key === 'Home' || e.key === 'End') {
+    e.preventDefault();
+    opts[e.key === 'Home' ? 0 : opts.length - 1].focus();
+  } else if (e.key === 'Escape') {
+    e.preventDefault(); e.stopPropagation();
+    obProvOpen(false);
+    $('#obExpertProv').focus();
+  } else if (e.key === 'Tab') obProvOpen(false);
+};
+document.addEventListener('click', (e) => {
+  if (!$('#obExpertProvList').hidden && !e.target.closest('.ob-dd')) obProvOpen(false);
+});
 
 function obPaintLimits() {
   $('#obCapRun').value = +S.capRunCost || 0;

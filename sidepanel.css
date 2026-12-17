@@ -2214,8 +2214,36 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .ob-best { position: absolute; top: 9px; right: 9px; font-size: 13px; color: var(--fg-strong); }
 .ob-other-model { display: inline-block; margin-top: 8px; }
 .ob-mid { width: 100%; height: 38px; margin-top: 8px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); outline: 0; font: 12px var(--mono); color: var(--fg-strong); transition: border-color .2s; }
-.ob-mid:focus, .ob-select:focus { border-color: var(--focus); }
-.ob-select { width: 100%; height: 38px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); outline: 0; font: 12.5px var(--font); color: var(--fg-strong); }
+.ob-mid:focus { border-color: var(--focus); }
+.ob-dd { position: relative; z-index: 5; }
+.ob-dd-btn {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 6px 12px 6px 6px; border-radius: 12px;
+  border: 1px solid var(--line-2); background: var(--surface); text-align: left;
+  transition: border-color .15s, background .15s;
+}
+.ob-dd-btn:hover { border-color: var(--line-3); background: var(--raise-2); }
+.ob-dd-btn[aria-expanded="true"], .ob-dd-btn:focus-visible { border-color: var(--focus); outline: none; }
+.ob-dd-text { flex: 1; min-width: 0; }
+.ob-dd-text b { display: block; font: 550 12.5px var(--font); color: var(--fg-strong); }
+.ob-dd-text small { display: block; font-size: 11px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ob-dd-chev { font-size: 12px; color: var(--fg-3); flex: none; transition: transform .2s var(--out); }
+.ob-dd-btn[aria-expanded="true"] .ob-dd-chev { transform: rotate(180deg); }
+.ob-dd-list {
+  top: calc(100% + 6px); bottom: auto; left: 0; right: 0; width: auto;
+  max-height: min(300px, 52vh); overflow-y: auto; scrollbar-width: thin;
+  transform-origin: top center;
+  /* Solid, so the buttons below don't show through the glass. */
+  background: var(--surface-overlay);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.ob-dd-opt { align-items: center; }
+.ob-dd-opt > .set-prov { flex: none; width: 26px; height: 26px; border-radius: 8px; }
+.ob-dd-opt small { margin-top: 1px; }
+.ob-dd-opt .ck { margin-top: 0; }
+.ob-dd-same { margin-bottom: 5px; position: relative; }
+.ob-dd-same::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -3px; height: 1px; background: var(--line-2); }
 .ob-xkey { margin-top: 8px; }
 .ob-rows { border-top: 1px solid var(--line); }
 .ob-row { display: flex; align-items: center; gap: 12px; padding: 11px 2px; border-bottom: 1px solid var(--line); cursor: text; }
