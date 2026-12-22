@@ -27,7 +27,7 @@ import { wantedUrls } from './reader.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, startsTogether, PARALLEL, mergeSteers, steerExtras } from './runlife.js';
 import { explainLog } from './explain.js';
 import { setUserFiles } from './tools.js';
-import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, pageHeading, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
+import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
 import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, PROMPT_MAX } from './prompts.js';
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug, slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings, exportSettings, settingSecrets, scrubExport, scrubText } from './backup.js';
@@ -171,8 +171,6 @@ let pendingImages = [];
 let isPrivateWindow = false;
 // Composer @tab mentions and picked page element (D13), sent with the next message.
 let pendingTabs = [];
-// The new-chat screen (paintHome).
-const home = { page: false, id: null, sig: null, tabSig: null, seq: 0 };
 let pickedElement = null;
 let pickingElement = false;
 // Messages typed while a run works ("steer"), as { id, text }, delivered
@@ -495,14 +493,7 @@ $('#jump').onclick = () => { scroller.scrollTo({ top: scroller.scrollHeight, beh
 
 // ── Rendering ──
 const thread = $('#thread');
-const setEmpty = () => {
-  const box = $('#empty'), show = !thread.children.length;
-  if (box.hidden !== show) return;
-  box.hidden = !show;
-  updateSend();
-  // It isn't kept up to date while hidden.
-  if (show) refreshTab();
-};
+const setEmpty = () => { $('#empty').hidden = thread.children.length > 0; };
 
 // Copy button that sits under a message and shows on hover.
 function copyBtn(text) {
@@ -689,7 +680,7 @@ function paintStats() {
   const r = stats.runs || 0;
   // A grid of zeroes tells a new user nothing: it shows from the first run on.
   $('#lifeStats').hidden = !r;
-  $('#lifeStats').setAttribute('aria-label', `Lifetime stats, ${r.toLocaleString()} run${r === 1 ? '' : 's'}`);
+  $('#lsRuns').textContent = `${r.toLocaleString()} run${r === 1 ? '' : 's'}`;
   $('#lsTok').textContent = fmtTok((stats.tokens || 0) + (stats.ctokens || 0));
   setTip($('#lsPerfTip'), perfTip(stats.perf));
   $('#lsTokCell').classList.toggle('has-tip', !!stats.perf);
@@ -3485,7 +3476,7 @@ function updateSend() {
   sendBtn.disabled = !running && !has;
   sendBtn.classList.toggle('steer', steer);
   sendBtn.title = steer ? 'Add to the run (⏎)' : running ? 'Stop (Esc)' : sendBtn.getAttribute('aria-label') === 'Apply edit' ? 'Apply edit (⏎)' : 'Send (⏎)';
-  input.placeholder = hold ? 'Paused: type to tell the agent, then Continue' : running ? 'Steer: type to redirect the agent' : elsewhere ? 'This chat is running in another window' : !$('#empty').hidden && home.page ? 'Ask about this page' : 'Tell it what to do';
+  input.placeholder = hold ? 'Paused: type to tell the agent, then Continue' : running ? 'Steer: type to redirect the agent' : elsewhere ? 'This chat is running in another window' : 'Tell it what to do';
 }
 // ── Approve / Deny for an irreversible action (Settings › Agent) ──
 // Focus stays in the composer if the user is typing there (a Space or Enter meant
@@ -4266,6 +4257,12 @@ function submit() {
 }
 sendBtn.onclick = () => (running && !input.value.trim() ? stop() : submit());
 $('#takeOver').onclick = () => takeOver('panel');
+document.querySelectorAll('.sugg').forEach((b) => {
+  b.onclick = () => {
+    if (b.getAttribute('aria-disabled') === 'true') { toast('Open a web page first: TuffAgent can’t work on this one', 3000); return; }
+    send(b.dataset.prompt);
+  };
+});
 // "Updated to vX. What's new" after an update (background.js stores whatsNew), until dismissed.
 async function showWhatsNew() {
   const { whatsNew } = await chrome.storage.local.get('whatsNew').catch(() => ({}));
@@ -4301,17 +4298,17 @@ function paintSuggestions(url = paintSuggestions.url) {
   if (url === undefined) return;
   paintSuggestions.url = url;
   const blocked = !url || NO_PAGE.test(url);
-  const list = suggestionsForUrl(blocked ? '' : url, { confined: isSingleTab() });
+  const list = suggestionsForUrl(blocked ? '' : url);
   const sig = `${blocked ? '1' : '0'}|${list.map((s) => s.label).join('|')}`;
   if (paintSuggestions.sig === sig) return;
   paintSuggestions.sig = sig;
   const box = $('#empty .suggestions');
   if (!box) return;
   box.innerHTML = '';
-  list.forEach((s) => {
+  list.forEach((s, i) => {
     const off = blocked && !!s.needsPage;
     const b = el('button', `sugg${off ? ' off' : ''}`,
-      `${fa(s.icon)}<span class="st">${esc(s.label)}</span>`);
+      `<span class="n">${String(i + 1).padStart(2, '0')}</span><span class="st">${esc(s.label)}</span><span class="go">${fa(s.icon)}</span>`);
     b.dataset.prompt = s.prompt;
     b.setAttribute('aria-disabled', String(off));
     b.title = off ? 'Open a web page first: TuffAgent can’t work on this one' : '';
@@ -4322,79 +4319,6 @@ function paintSuggestions(url = paintSuggestions.url) {
     box.appendChild(b);
   });
 }
-
-// ── New-chat screen: the current page, and a row that brings in the other tabs ──
-// home.page: the heading is a page the agent can work on. home.id: that tab.
-const TAB_REFS = 8;
-function paintHome(t) {
-  const box = $('#empty');
-  const page = !!t?.url && !NO_PAGE.test(t.url);
-  home.id = t?.id ?? null;
-  const sig = page ? `${t.id}|${t.url}|${t.title}|${t.favIconUrl}` : '';
-  if (sig !== home.sig) {
-    home.sig = sig;
-    home.page = page;
-    const site = $('#homeSite');
-    site.hidden = !page;
-    site.textContent = '';
-    if (page) {
-      let host = '';
-      try { host = new URL(t.url).hostname.replace(/^www\./, ''); } catch {}
-      const name = el('span');
-      name.textContent = host || 'Local file';
-      site.append(tabIconNode(t, ''), name);
-    }
-    const h = $('#homeTitle');
-    h.textContent = (page && pageHeading(t.title, t.url)) || 'What should we get done?';
-    h.title = page ? t.title || '' : '';
-    updateSend();
-  }
-  box.classList.remove('wait');
-  paintHomeTabs();
-}
-// The other tabs this window has open that the agent can read, latest used first.
-async function otherTabs() {
-  const tabs = await chrome.tabs.query(agent.windowId != null ? { windowId: agent.windowId } : {}).catch(() => []);
-  return tabs
-    .filter((t) => t?.id != null && t.id !== home.id && t.url && !NO_PAGE.test(t.url))
-    .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))
-    .slice(0, TAB_REFS);
-}
-async function paintHomeTabs() {
-  if ($('#empty').hidden) return;
-  const seq = ++home.seq;
-  // Confined to one tab, the agent can't use the others.
-  const tabs = isSingleTab() ? [] : await otherTabs();
-  if (seq !== home.seq) return;
-  const row = $('#homeTabs');
-  row.hidden = !tabs.length;
-  if (!tabs.length) return;
-  const n = tabs.length;
-  row.querySelector('.ht-label').textContent = `Use ${home.page ? 'with ' : ''}${n} ${home.page ? 'other' : 'open'} tab${n === 1 ? '' : 's'}`;
-  row.title = tabs.map((t) => t.title || t.url).join('\n');
-  const shown = tabs.slice(0, 3);
-  const sig = shown.map((t) => `${t.id}|${t.url}|${t.favIconUrl}`).join('\n');
-  if (sig === home.tabSig) return;
-  home.tabSig = sig;
-  row.querySelector('.ht-icons').replaceChildren(...shown.map((t) => tabIconNode(t, '')));
-}
-// Puts the tabs in the message as references, for the user to say what to do with them.
-$('#homeTabs').onclick = async () => {
-  const have = new Set(pendingTabs.map((t) => t.id));
-  const add = (await otherTabs()).filter((t) => !have.has(t.id)).slice(0, Math.max(0, TAB_REFS - have.size));
-  for (const t of add) insertInlinePill(makeTabPill({ id: t.id, title: t.title || 'Untitled', url: t.url || '', favIconUrl: safeFavIcon(t.favIconUrl) }), { focus: true });
-  input.focus();
-};
-// Tabs opening, closing and loading in the background change that row.
-let homeTabsTimer = 0;
-const homeTabsSoon = () => {
-  if ($('#empty').hidden) return;
-  clearTimeout(homeTabsTimer);
-  homeTabsTimer = setTimeout(paintHomeTabs, 150);
-};
-chrome.tabs.onCreated.addListener(homeTabsSoon);
-chrome.tabs.onRemoved.addListener(homeTabsSoon);
-chrome.tabs.onUpdated.addListener((id, info) => { if (info.status === 'complete' || info.favIconUrl) homeTabsSoon(); });
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
@@ -4455,8 +4379,7 @@ async function newChat({ ask = true } = {}) {
   const em = $('#empty');
   em.hidden = false;
   em.style.animation = 'none'; void em.offsetWidth; em.style.animation = '';
-  updateSend();
-  refreshTab();
+  em.querySelectorAll('.sugg').forEach((s) => { s.style.animation = 'none'; void s.offsetWidth; s.style.animation = ''; });
   input.focus();
 }
 $('#newBtn').onclick = newChat;
@@ -4471,11 +4394,34 @@ const MODES = {
   tab: { icon: 'lock', label: 'Confined', name: 'Confined', desc: 'Locked to one tab. Keeps working there if you switch away.' },
 };
 
-// Under the new-chat heading.
-const MODE_SUB = {
-  full: 'Reads pages, clicks, types, works your tabs and bookmarks, runs JavaScript.',
-  monitor: 'Works across your tabs and brings you along, so you always see the tab it is working in.',
-  tab: 'Locked to one tab. Keeps working in the background while you use other tabs.',
+const SUGGESTIONS = {
+  full: {
+    sub: 'Reads pages, clicks, types, works your tabs and bookmarks, runs JavaScript.',
+    items: [
+      ['Summarize this page', 'Summarize this page in a few bullet points.', 'file-lines'],
+      ['Open the top 3 Hacker News stories', 'Open the top 3 stories on Hacker News in new background tabs and tell me what each is about.', 'newspaper'],
+      ['Group my tabs by topic', 'Look at all my open tabs and group them by topic with short, clear names.', 'object-group'],
+      ['Bookmark something interesting here', "Find links on this page I haven't visited before and bookmark the most interesting one into a folder called TuffAgent.", 'bookmark'],
+    ],
+  },
+  monitor: {
+    sub: 'Works across your tabs and brings you along, so you always see the tab it is working in.',
+    items: [
+      ['Summarize this page', 'Summarize this page in a few bullet points.', 'file-lines'],
+      ['Open the top 3 Hacker News stories', 'Open the top 3 stories on Hacker News in new background tabs and tell me what each is about.', 'newspaper'],
+      ['Group my tabs by topic', 'Look at all my open tabs and group them by topic with short, clear names.', 'object-group'],
+      ['Bookmark something interesting here', "Find links on this page I haven't visited before and bookmark the most interesting one into a folder called TuffAgent.", 'bookmark'],
+    ],
+  },
+  tab: {
+    sub: 'Locked to one tab — keeps working in the background while you use other tabs.',
+    items: [
+      ['Summarize this page', 'Summarize this page in a few bullet points.', 'file-lines'],
+      ['Extract key data into a table', 'Extract the main items, numbers, or facts on this page into a clean markdown table.', 'table'],
+      ['List key takeaways & action items', 'List the main takeaways and any action items from this page.', 'list-check'],
+      ['Map out sections & useful links', 'List the main sections and most useful links on this page.', 'compass'],
+    ],
+  },
 };
 
 function paintMode() {
@@ -4498,9 +4444,17 @@ function paintMode() {
   $('#pinBtn').hidden = !inBg || running;
   const set = $('#setMode');
   if (set) set.value = mode;
+  const copy = SUGGESTIONS[mode];
   const sub = $('#empty .sub');
-  if (sub.textContent !== MODE_SUB[mode]) {
-    sub.textContent = MODE_SUB[mode];
+  if (sub && sub.textContent !== copy.sub) {
+    sub.textContent = copy.sub;
+    document.querySelectorAll('#empty .sugg').forEach((b, i) => {
+      const it = copy.items[i];
+      if (!it) return;
+      b.dataset.prompt = it[1];
+      b.querySelector('.st').textContent = it[0];
+      b.querySelector('.go').innerHTML = fa(it[2]);
+    });
     paintSuggestions();
   }
 }
@@ -4626,7 +4580,6 @@ async function refreshTab() {
       : (t?.url || '');
   paintMode();
   paintSuggestions(t?.url || '');
-  paintHome(t);
 }
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   if (windowId !== agent.windowId) return;
