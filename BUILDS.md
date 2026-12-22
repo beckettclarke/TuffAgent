@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.38.0d (2026-12-22)
+
+### Changed
+- New chat screen leads with the current tab: its icon, site and title (`pageHeading` drops the site's own name and unread counts) replace the badge and "What should we get done?", which stays for pages the agent can't work on. Suggestions are one list, lifetime stats lose their box (run count is now only in Settings › Data), and the composer says "Ask about this page".
+- "Use with N other tabs" adds this window's other tabs, up to 8, to the message as references. Hidden when Confined.
+- GitHub repository suggestions: "Find a good first issue" and "What changed in the last release" replace "Summarize this page" and "Compare open tabs". Only the prompts these buttons send changed, not the system prompt or tools.
+
+### Fixed
+- Confined offers only suggestions that work within one tab, and switching tab access no longer leaves generic suggestions on a site that has its own.
+
 ## 1.38.0c (2026-12-17)
 
 ### Changed
