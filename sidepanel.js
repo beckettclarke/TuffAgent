@@ -2585,7 +2585,7 @@ async function run({ resume = false } = {}) {
         const body = requestBody(effort);
         const reqClass = { images: countImages(body.messages), effort };
         lastImages = reqClass.images;
-        const firstTokenMs = slowResends < 2 && !slowStats.off ? firstTokenLimit(ttfts, reqClass) * 2 ** slowResends : 0;
+        const firstTokenMs = slowResends < 2 && !slowStats.off ? firstTokenLimit(ttfts, reqClass, route?.base) * 2 ** slowResends : 0;
         try {
           res = await complete({
             backend: be, body, firstTokenMs, signal: AbortSignal.any ? AbortSignal.any([signal, call.signal]) : signal,

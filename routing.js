@@ -245,7 +245,16 @@ export class HostRouter {
   // A reply was cut for not starting: the host most likely holding it is the one
   // the run is on. waited: how long the cut reply had been given.
   slowStart(waited = 0) {
-    if (!this.current || !this.active) return null;
+    if (!this.active) return null;
+    // The run's very first request: it went to the first host picked.
+    if (!this.current) {
+      const slug = this.prefer[0];
+      if (!slug) return null;
+      this.avoid.push(slug);
+      const ev = { action: 'avoid', host: this.hosts.find?.((h) => h.slug === slug)?.name || slug, slug, why: 'no reply', ms: Math.round(waited), base: Math.round(this.base) };
+      this.events.push(ev);
+      return ev;
+    }
     return this.#leave(this.current, 'no reply', Math.max(waited, median(this.samples.get(this.current) || [])));
   }
 

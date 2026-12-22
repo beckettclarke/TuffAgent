@@ -24,6 +24,11 @@ const SLOW_IMAGE_FLOOR_MS = 15000, SLOW_PER_IMAGE_MS = 3000;
 // sight, so the floors can sit closer to what a healthy host takes (first
 // tokens within 0.3–3.5 s in the runs this was set from).
 const HONEST_FLOOR_MS = 4000, HONEST_IMAGE_FLOOR_MS = 8000, HONEST_PER_IMAGE_MS = 2000;
+// A run's first replies have nothing of their own to be compared with: the model's
+// usual wait from earlier runs stands in, more loosely, since nothing is in the
+// prompt cache yet. First replies took 0.4–1.8 s in 19 of 20 logged runs, and 25 s
+// in the other, which sat through it.
+const FIRST_FACTOR = 6, FIRST_FLOOR_MS = 8000;
 // Reasoning counts this small that never streamed are no thinking worth the name:
 // providers report 1 for a reply with none, and one such reply in the window kept a
 // run's limit at the 18 s floor, so a 13 s stall went uncut.
@@ -40,11 +45,13 @@ export const requestClass = ({ images = 0, effort = '' } = {}) => `${images > 0 
 /**
  * How long to wait for a reply's first token before resending, from the run's
  * recent first-token times of the same request class (samples are numbers, or
- * { ms, cls, honest }). 0 (no limit) until there are enough samples of the class
- * to know what normal looks like, since a cold or slow-thinking model can take a
- * while. honest: that reply's wait was the host's alone (see HONEST_FLOOR_MS).
+ * { ms, cls, honest }). Until there are enough samples of the class to know what
+ * normal looks like, usual decides: the model's typical wait in earlier runs, or 0
+ * for no limit, since a slow-thinking model can take a while (only waits that were
+ * the host's own are stored, so a model that thinks out of sight has none).
+ * honest: that reply's wait was the host's alone (see HONEST_FLOOR_MS).
  */
-export function firstTokenLimit(samples = [], req = null) {
+export function firstTokenLimit(samples = [], req = null, usual = 0) {
   const cls = req ? requestClass(req) : null;
   const all = samples.map((v) => (typeof v === 'number' ? { ms: v, cls: null } : v)).filter((v) => v.ms > 0);
   let mine = all.filter((v) => !cls || v.cls === cls).slice(-SLOW_WINDOW);
@@ -57,7 +64,11 @@ export function firstTokenLimit(samples = [], req = null) {
     const near = all.filter((v) => String(v.cls || '').split(':')[0] === kind).slice(-SLOW_WINDOW);
     if (near.length >= SLOW_MIN_SAMPLES && near.every((v) => v.honest === true)) mine = near;
   }
-  if (mine.length < SLOW_MIN_SAMPLES) return 0;
+  if (mine.length < SLOW_MIN_SAMPLES) {
+    // A run whose own replies showed hidden thinking is not held to other runs' waits.
+    if (!(usual > 0) || all.some((v) => v.honest === false)) return 0;
+    return Math.round(Math.min(SLOW_CAP_MS, Math.max(FIRST_FLOOR_MS, usual * FIRST_FACTOR) + HONEST_PER_IMAGE_MS * (req?.images || 0)));
+  }
   const recent = mine.map((v) => v.ms).sort((a, b) => a - b);
   const mid = recent.length >> 1;
   const median = recent.length % 2 ? recent[mid] : (recent[mid - 1] + recent[mid]) / 2;

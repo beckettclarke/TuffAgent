@@ -3847,6 +3847,25 @@ await test('routing: a host that keeps serving a repeated prompt uncached is lef
   for (let i = 0; i < 6; i++) assert.equal(none.noteCache({ provider: 'NoCache', prompt: 20000, cached: 0, reused: true }), null);
 });
 
+await test('firstTokenLimit: a run\'s first replies are held to the model\'s usual wait from earlier runs, loosely', async () => {
+  const { HostRouter } = await import('../routing.js');
+  const txt = { images: 0, effort: 'minimal' };
+  assert.equal(firstTokenLimit([], txt), 0, 'nothing known: no limit');
+  assert.equal(firstTokenLimit([], txt, 900), 8000);
+  assert.equal(firstTokenLimit([{ ms: 900, cls: 'txt:minimal', honest: true }], txt, 2500), 15000);
+  assert.equal(firstTokenLimit([], { images: 2, effort: 'low' }, 900), 12000, 'pictures take longer');
+  assert.equal(firstTokenLimit([], txt, 90000), 60000);
+  assert.equal(firstTokenLimit([{ ms: 9000, cls: 'txt:high', honest: false }], { images: 0, effort: 'high' }, 900), 0, 'thinking out of sight is not a stall');
+  // Three of its own and they decide, as before.
+  assert.equal(firstTokenLimit([700, 800, 900], null, 900), 6000);
+  // A first request that never starts leaves the host it was sent to.
+  const r = new HostRouter({ base: 900, hosts: [{ name: 'Wafer', slug: 'wafer' }] });
+  assert.equal(r.slowStart(8000), null, 'no host picked, none to leave');
+  r.order = ['wafer', 'inference-net'];
+  assert.equal(r.slowStart(8000).host, 'Wafer');
+  assert.deepEqual(r.prefer, ['inference-net']);
+});
+
 await test('firstTokenLimit: waits known to be the host\'s own get a lower floor; hidden thinking keeps the old one', () => {
   const honest = (ms, cls = 'txt:minimal') => ({ ms, cls, honest: true });
   assert.equal(firstTokenLimit([honest(500), honest(600), honest(700)], { images: 0, effort: 'minimal' }), 4000);
