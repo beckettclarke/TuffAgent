@@ -26,7 +26,7 @@ export const EXPECT_BATCH_CHECKS = Object.freeze({
 const TOOLBAR_STYLE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  description: 'Expected Google Docs toolbar state after formatting',
+  description: 'Toolbar state after',
   properties: {
     bold: { type: 'boolean' },
     font: { type: 'string' },
@@ -38,10 +38,10 @@ const TOOLBAR_STYLE_SCHEMA = {
 };
 
 export const EXPECT_PROPERTIES = Object.freeze({
-  dialog: { type: 'string', enum: ['open', 'closed'], description: 'Expected dialog state after dispatch' },
-  export_contains: { type: 'string', description: 'Exact substring absent before and present in Docs export after' },
-  pixel_changed: { type: 'boolean', description: 'Require visual pixel change (true only; diagnostic)' },
-  text_landed: { type: 'string', description: 'Exact case-sensitive substring absent before and present after' },
+  dialog: { type: 'string', enum: ['open', 'closed'], description: 'Dialog state after' },
+  export_contains: { type: 'string', description: 'Exact text the document must gain' },
+  pixel_changed: { type: 'boolean', description: 'true only' },
+  text_landed: { type: 'string', description: 'Exact text absent before and present after' },
   toolbar_style: TOOLBAR_STYLE_SCHEMA,
 });
 
@@ -52,7 +52,7 @@ export function expectSchemaFor(tool, { batch = false } = {}) {
   return {
     type: 'object',
     additionalProperties: false,
-    description: 'Optional postconditions checked after dispatch (diagnostic report, not proof of failure).',
+    description: 'Checks run afterwards; an unmet one is a report, not proof of failure',
     properties,
   };
 }
@@ -64,7 +64,7 @@ export function expectBatchStepSchema() {
   return {
     type: 'object',
     additionalProperties: false,
-    description: 'Optional postconditions for click/type/key steps',
+    description: 'For click/type/key steps',
     properties,
   };
 }

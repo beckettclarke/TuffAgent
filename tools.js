@@ -3270,12 +3270,12 @@ const ref = { type: 'string' };
 const tabId = { type: 'integer' };
 const target = { type: 'string' };
 const near = { type: 'string' };
-const nth = { type: 'integer', description: 'With target: 1-based match index' };
+const nth = { type: 'integer', description: 'With target: which match (1-based)' };
 const aimBy = { ref, target, near, nth };
 const spatialView = {
-  space: { type: 'string', enum: ['css', 'image'], description: 'css or image (default image when view_id is set)' },
-  view_id: { type: 'integer', description: 'Measured screenshot view_id' },
-  view: { type: 'string', enum: ['auto', 'full', 'compact', 'none'], description: 'Post-action view (default auto; "full" after canvas buttons)' },
+  space: { type: 'string', enum: ['css', 'image'], description: 'Default image with a view_id' },
+  view_id: { type: 'integer', description: 'The measured screenshot' },
+  view: { type: 'string', enum: ['auto', 'full', 'compact', 'none'], description: 'What to return (default auto)' },
 };
 const fn = (name, description, properties = {}, required = []) => ({
   type: 'function',
@@ -3286,9 +3286,9 @@ export const TOOLS = [
   fn('tabs_list', 'List open tabs across windows with ids, titles, URLs.'),
   fn('tab_open', 'Open a new tab. Returns its id and a snapshot of the page.', {
     url: { type: 'string', description: 'URL or search terms' },
-    active: { type: 'boolean', description: 'Focus it and make it the current tab (default true)' },
+    active: { type: 'boolean', description: 'Make it the current tab (default true)' },
   }, ['url']),
-  fn('tab_switch', 'Focus a tab and make it the current tab, by tab_id or a title/URL query substring.', { query: { type: 'string', description: 'Title or URL substring (fails closed if 0 or multiple tabs match)' }, tab_id: tabId }),
+  fn('tab_switch', 'Make a tab the current one, by tab_id or query.', { query: { type: 'string', description: 'Part of its title or URL; must match one tab' }, tab_id: tabId }),
   fn('tab_close', 'Close tabs.', { tab_ids: { type: 'array', items: { type: 'integer' } } }, ['tab_ids']),
   fn('tab_group', 'Group tabs (or ungroup with ungroup=true).', {
     tab_ids: { type: 'array', items: { type: 'integer' } },
@@ -3297,39 +3297,39 @@ export const TOOLS = [
     collapsed: { type: 'boolean' },
     ungroup: { type: 'boolean' },
   }, ['tab_ids']),
-  fn('navigate', 'Navigate the current tab. Returns a snapshot of the new page (text and controls).', {
+  fn('navigate', 'Navigate the current tab. Returns a snapshot of the new page.', {
     url: { type: 'string', description: 'URL, search terms, or "back" / "forward" / "reload"' },
     tab_id: tabId,
   }, ['url']),
-  fn('read_page', 'Snapshot of the page in reading order: text, headings, table rows, and interactive elements with refs. Long pages keep what is on screen first. "·off" = outside viewport.', {
-    mode: { type: 'string', enum: ['all', 'interactive'], description: 'all (default): text and controls; interactive: controls only' },
+  fn('read_page', 'Snapshot of the page in reading order: text, headings, table rows, controls with refs. Long pages keep what is on screen first.', {
+    mode: { type: 'string', enum: ['all', 'interactive'], description: 'interactive: controls only' },
     viewport_only: { type: 'boolean' },
     tab_id: tabId,
   }),
-  fn('get_text', 'Plain text of the page (reading/summarizing), or of other pages without opening them (urls). With query: only the lines that mention it, with context — fastest way to find a fact on a long page. Supports offset and max_chars pagination.', {
-    any: { type: 'boolean', description: 'Explicitly allow partial-term matches when no line contains every term' },
+  fn('get_text', 'Plain text of the page, or of other pages without opening them (urls). With query: only the lines that mention it, with context — the fastest way to find a fact on a long page.', {
+    any: { type: 'boolean', description: 'Allow partial matches when no line has every term' },
     max_chars: { type: 'integer' },
-    offset: { type: 'integer', minimum: 0, description: 'Start character offset for pagination' },
-    query: { type: 'string', description: 'Words to look for; all terms must match one line by default' },
+    offset: { type: 'integer', minimum: 0, description: 'Start at this character' },
+    query: { type: 'string', description: 'All terms must be on one line' },
     selector: { type: 'string', description: 'Limit to an element' },
     tab_id: tabId,
-    urls: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: READ.MAX_URLS, description: 'Read these pages in the background instead, all at once: URLs, or link refs ("e12") from the page. No JavaScript runs, so app-like pages still need a tab' },
+    urls: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: READ.MAX_URLS, description: 'Read these in the background, all at once: URLs or link refs ("e12"). No JavaScript runs, so app-like pages need a tab' },
   }),
-  fn('find', 'Find elements by visible text/label. Returns refs. Query with the label words themselves ("Playfair Display"), not a description. Pass occurrence (1-based) and/or reveal:true to scroll a match into view.', {
-    occurrence: { type: 'integer', minimum: 1, description: 'Return only the 1-based Nth match' },
+  fn('find', 'Find elements by visible text/label. Returns refs. Query with the label\'s own words ("Playfair Display"), not a description.', {
+    occurrence: { type: 'integer', minimum: 1, description: 'Only the Nth match' },
     query: { type: 'string' },
-    reveal: { type: 'boolean', description: 'Scroll the matched element into view' },
+    reveal: { type: 'boolean', description: 'Scroll the match into view' },
     tab_id: tabId,
   }, ['query']),
-  fn('click', 'Click by ref, visible label (target plus near/nth), selector, or viewport x/y. image-space coordinates require view_id. Canvas clicks return a fresh view; pass view:"full" on DOM buttons that update a canvas (e.g. zoom). Optional expect checks postconditions after dispatch. For 1–20 independent canvas points, use click_points.', {
+  fn('click', 'Click by ref, visible label (target plus near/nth), selector, or viewport x/y. image-space coordinates need view_id. Canvas clicks return a fresh view; pass view:"full" on DOM buttons that update a canvas (e.g. zoom). Several known canvas points: click_points.', {
     ...aimBy, selector: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' },
-    ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400, description: 'Optional canvas delay; omit for fast two-frame paint settle' },
-    repeat: { type: 'integer', minimum: 2, maximum: 20, description: 'Repeat one uncovered ordinary DOM control with one shared settle (e.g. zoom out); not for coordinates/canvas' },
-    clicks: { type: 'integer', description: '2 = double-click, 3 = triple-click (selects a paragraph)' },
-    modifiers: { type: 'string', description: 'Held keys, e.g. "shift" to extend a selection, "meta" to open a link in a background tab' },
+    ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400, description: 'Extra canvas delay; normally omit' },
+    repeat: { type: 'integer', minimum: 2, maximum: 20, description: 'Click one DOM control this many times (e.g. zoom out); not coordinates' },
+    clicks: { type: 'integer', description: '2 = double, 3 = triple (selects a paragraph)' },
+    modifiers: { type: 'string', description: 'Held keys: "shift" extends a selection, "meta" opens a link in a background tab' },
     button: { type: 'string', enum: ['left', 'right'], description: 'right = context menu' },
-    force: { type: 'boolean', description: 'Click the element itself although a dialog or overlay covers it' },
-    hold: { type: 'integer', minimum: 0, maximum: 3000, description: 'ms to hold the press (press-and-hold)' },
+    force: { type: 'boolean', description: 'Click it although something covers it' },
+    hold: { type: 'integer', minimum: 0, maximum: 3000, description: 'ms to hold the press' },
     expect: expectSchemaFor('click'), tab_id: tabId,
   }),
   fn('batch', `Run 2–${BATCH_MAX} actions in order in ONE call, with one result at the end. Use it whenever the next steps aim at controls already in the latest view: fill fields + Submit, pick a start and end date + guests + Submit, toggle settings + Save, move several list items. Each action is {action, ...that tool's usual args}; actions: ${BATCH_TOOLS.join(', ')} (DOM refs/labels only — never canvas/SVG coordinate drags or clicks). Every ref is checked before anything runs. Stops at the first failure and says how many ran (those stay done); also stops if the page navigates or a dialog opens. Leave out anything whose target only appears after an earlier step (a menu item, a dialog's buttons, the next page).`, {
@@ -3339,45 +3339,45 @@ export const TOOLS = [
       items: { type: 'object', additionalProperties: false, required: ['action'], properties: BATCH_STEP } },
     tab_id: tabId,
   }, ['actions']),
-  fn('click_points', 'Click 1–20 independent known canvas points in one burst (one validation, settle, and final view). Never use for dependent actions or semantic editors.', {
+  fn('click_points', 'Click 1–20 independent known canvas points in one burst. Never for dependent actions or document/design editors.', {
     points: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] } },
     ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400 }, clicks: { type: 'integer' }, modifiers: { type: 'string' }, tab_id: tabId,
   }, ['points']),
-  fn('type', 'Type text in one go. Into a field (ref or target), replacing its text unless clear=false; without one, at the current caret/focus without clearing (rich editors like Google Docs — click into them first). Date/time inputs take their value format (2025-03-14, 13:30); a <select> picks the matching option.', {
+  fn('type', 'Type text in one go: into a field (ref or target), replacing its text unless clear=false, or without one at the caret (click into a rich editor first). Dates and times take their value format (2025-03-14, 13:30); a <select> picks the matching option.', {
     ...aimBy, selector: { type: 'string' }, text: { type: 'string' },
     clear: { type: 'boolean' }, expect: expectSchemaFor('type'), submit: { type: 'boolean', description: 'Press Enter after' }, tab_id: tabId,
   }, ['text']),
-  fn('key', 'Press keys on the focused element (or ref/target first). Space-separated combos; "*N" repeats, e.g. "Enter", "Meta+a Backspace", "Shift+ArrowRight*5", "ArrowDown*3 Enter". Use type for text.', {
+  fn('key', 'Press keys on the focused element (or ref/target first). Space-separated combos; "*N" repeats: "Meta+a Backspace", "Shift+ArrowRight*5", "ArrowDown*3 Enter".', {
     expect: expectSchemaFor('key'), keys: { type: 'string' }, ...aimBy, tab_id: tabId,
   }, ['keys']),
-  fn('paste', 'Paste text, markdown, HTML, or an image from the agent clipboard (from_clipboard:true) at the caret (or into ref/target) in one step, keeping formatting: headings, lists, links, bold, tables (markdown "||" merges a cell into the previous one), images by URL. Best way to put long or formatted text into rich editors.', {
+  fn('paste', 'Paste text, markdown, HTML or the agent clipboard at the caret (or into ref/target), keeping formatting: headings, lists, links, bold, tables (markdown "||" merges a cell into the previous one), images by URL. The way to put long or formatted text into rich editors.', {
     clipboard: { type: 'boolean', description: 'Force the real clipboard + paste shortcut' },
-    from_clipboard: { type: 'boolean', description: 'Paste text or image currently stored in the agent clipboard' },
-    html: { type: 'string' }, markdown: { type: 'string' }, text: { type: 'string', description: 'Plain text' }, ...aimBy,
+    from_clipboard: { type: 'boolean', description: 'Paste what the agent clipboard holds' },
+    html: { type: 'string' }, markdown: { type: 'string' }, text: { type: 'string' }, ...aimBy,
     tab_id: tabId,
   }),
-  fn('clipboard', 'Copy text or an image (selection, element, canvas, or img) into the agent clipboard, read or write it, or paste text/images. Agent clipboard is isolated from the OS clipboard unless system:true.', {
+  fn('clipboard', 'Copy text or an image (selection, element, canvas, img) into the agent clipboard, read or write it, or paste it. It is separate from the OS clipboard unless system:true.', {
     action: { type: 'string', enum: ['copy', 'read', 'write', 'paste', 'clear'] },
     html: { type: 'string' },
-    kind: { type: 'string', enum: ['text', 'image'], description: 'Optional: force text or image copy' },
+    kind: { type: 'string', enum: ['text', 'image'], description: 'Force one' },
     markdown: { type: 'string' },
     ...aimBy, selector: { type: 'string' },
-    system: { type: 'boolean', description: 'Opt in to read/write the OS system clipboard too' },
+    system: { type: 'boolean', description: 'Use the OS clipboard too' },
     tab_id: tabId,
     text: { type: 'string' },
   }, ['action']),
-  fn('menu', 'Click through a menu path by visible labels in one call, e.g. ["Format","Paragraph styles","Title"]. Opens menus and submenus in order; returns what is on screen after the last click.', {
+  fn('menu', 'Click through a menu path by visible labels, submenus included, e.g. ["Format","Paragraph styles","Title"]. Returns what is on screen after the last click.', {
     path: { type: 'array', items: { type: 'string' } }, tab_id: tabId,
   }, ['path']),
   fn('drag', 'Drag from a required start (ref/target, or start_x/start_y) to a destination (to_ref/to_target, to_x/to_y, or to_dx/to_dy for sliders, resizing, panning). Panning moves the content with the pointer: drag down to see what is above, drag left to see what is to the right. Drags by ref/label go in batch (several list moves, several connections); coordinate drags cannot — call drag directly (pass view:"none" on intermediate drags when all endpoints are known). Sortable results include the full order; a drag in an SVG drawing says when a new line joins the two ends.', {
-    ...aimBy, start_x: { type: 'number', description: 'Start x coordinate' }, start_y: { type: 'number', description: 'Start y coordinate' },
-    to_ref: { type: 'string' }, to_target: { type: 'string', description: 'Destination\'s visible label (a column title, list item, drop zone)' },
-    to_near: { type: 'string', description: 'With to_target: the match nearest this text' },
+    ...aimBy, start_x: { type: 'number' }, start_y: { type: 'number' },
+    to_ref: { type: 'string' }, to_target: { type: 'string', description: 'Destination\'s visible label' },
+    to_near: { type: 'string', description: 'near, for to_target' },
     to_x: { type: 'number' }, to_y: { type: 'number' },
-    to_dx: { type: 'number', description: 'Horizontal drag offset in px' }, to_dy: { type: 'number', description: 'Vertical drag offset in px' }, ...spatialView,
+    to_dx: { type: 'number', description: 'Offset in px' }, to_dy: { type: 'number' }, ...spatialView,
     settle_ms: { type: 'integer', minimum: 0, maximum: 400 },
-    where: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'], description: 'Where on the destination to drop (default center). top/bottom drops before/after an item in a list.' },
-    hold: { type: 'integer', description: 'Ms to hold the press before moving, for long-press-to-drag UIs' },
+    where: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'], description: 'Where on the destination to drop (default center); top/bottom = before/after a list item' },
+    hold: { type: 'integer', description: 'ms to hold before moving (long-press UIs)' },
     modifiers: { type: 'string' }, tab_id: tabId,
   }),
   fn('drag_paths', 'Execute 1–20 independent surface drag strokes in one burst (e.g. wiring all flowchart connectors at once). Validates every endpoint before one shared settle and final view. Each path is {x,y,to_x,to_y} or {ref,to_ref}/{ref,to_x,to_y}.', {
@@ -3387,60 +3387,60 @@ export const TOOLS = [
   fn('reorder', 'Reorder one visible sortable list with sequential drags. Pass every direct child ref in the desired final order. Validates the complete plan first, stops on failure, and returns the actual full order.', {
     order: { type: 'array', minItems: 2, maxItems: 20, items: { type: 'string' } }, tab_id: tabId,
   }, ['order']),
-  fn('scroll', 'Scroll the page or a scrollable container; pass text:"..." to scan a long or virtualized list/feed until that text appears and return its visible controls with refs. x/y set the wheel centre in CSS coordinates. Spatial views include a fresh screenshot.', {
+  fn('scroll', 'Scroll the page or a scrollable container. With text: scan a long or virtualized list/feed until it appears and return its controls with refs. x/y set the wheel centre in CSS coordinates.', {
     direction: { type: 'string', enum: ['down', 'up', 'top', 'bottom', 'left', 'right'] },
     amount: { type: 'integer', description: 'Pixels (default ~1 screen)' },
-    text: { type: 'string', description: 'Scroll through the page or scrollable container until this text appears (fast for virtualized lists/feeds)' },
+    text: { type: 'string', description: 'Scroll until this text appears' },
     x: { type: 'number' }, y: { type: 'number' },
     ...aimBy, ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400 }, tab_id: tabId,
   }),
   fn('hover', 'Hover an element (menus, tooltips).', { ...aimBy, x: { type: 'number' }, y: { type: 'number' }, tab_id: tabId }),
-  fn('select_option', 'Choose an option in a native <select> (ref/target is the select or its label).', { ...aimBy, value: { type: 'string', description: 'Option value or label' }, tab_id: tabId }, ['value']),
-  fn('screenshot', 'Capture the viewport, full page (scope:"full_page"), one cropped area (region:[x,y,w,h] or ref/target/selector), or 1–6 zoomed crops from one frame (regions:[[x,y,w,h],…]). Pass save_as:"name.png" to save a clean file for the user, to_clipboard:true to copy a clean PNG to the agent clipboard, and delay_ms (0–5000) to wait before capture. detail fast = 640px/JPEG-50 for checks, normal = 1440px for aiming (default), high = up to 2048px for tiny details.', {
-    delay_ms: { type: 'integer', minimum: 0, maximum: 5000, description: 'Optional bounded wait before capture (0–5000 ms)' },
-    description: { type: 'string', description: 'With save_as: optional short caption shown on the screenshot card' },
+  fn('select_option', 'Choose an option in a native <select>.', { ...aimBy, value: { type: 'string', description: 'Option value or label' }, tab_id: tabId }, ['value']),
+  fn('screenshot', 'Capture the viewport, full page (scope:"full_page"), one area (region, or ref/target/selector), or 1–6 zoomed crops of one frame (regions). Boxes are [x,y,w,h]: CSS px, or image px with view_id. detail fast = 640px for checks, normal = 1440px for aiming (default), high = up to 2048px for tiny details.', {
+    delay_ms: { type: 'integer', minimum: 0, maximum: 5000, description: 'Wait before capture' },
+    description: { type: 'string', description: 'With save_as: a short caption' },
     detail: { type: 'string', enum: ['fast', 'normal', 'high'] },
-    labels: { type: 'boolean', description: 'Ref tags (default true for full viewport, false for cropped area, full_page or save_as)' },
-    region: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4, description: 'Optional [x, y, w, h] viewport box (CSS px, or image px with view_id) to crop' },
-    regions: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4 }, description: '1–6 [x, y, w, h] boxes cropped from one captured frame' },
-    save_as: { type: 'string', description: 'Filename (e.g. "chart.png") to save a clean screenshot for the user with a download button' },
-    scope: { type: 'string', enum: ['viewport', 'full_page', 'region'], description: 'Capture scope (default viewport, or region when region/regions/element is given)' },
-    space: { type: 'string', enum: ['css', 'image'], description: 'With region/regions: css or image (default image when view_id is set)' },
-    to_clipboard: { type: 'boolean', description: 'Copy the clean PNG to the agent clipboard for clipboard paste' },
-    view_id: { type: 'integer', description: 'With region/regions: measured screenshot view_id' },
+    labels: { type: 'boolean', description: 'Ref tags (default only on the full viewport)' },
+    region: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4 },
+    regions: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4 } },
+    save_as: { type: 'string', description: 'Filename ("chart.png"): saves a clean copy for the user to download' },
+    scope: { type: 'string', enum: ['viewport', 'full_page', 'region'] },
+    space: { type: 'string', enum: ['css', 'image'] },
+    to_clipboard: { type: 'boolean', description: 'Copy a clean PNG to the agent clipboard' },
+    view_id: { type: 'integer' },
     ...aimBy, selector: { type: 'string' }, tab_id: tabId,
   }),
-  fn('upload', 'Attach a file to an <input type="file"> (including hidden inputs, shadow roots, and same-origin iframes) without opening the native picker; where a page has none, aim ref, target or x/y at its drop area to drop the file there. Pass download_id (from download/downloads), output_file (a file you made), user_file (a file the user attached), or content + filename for synthetic text upload. Any other disk path waits for the user\'s approval. Attachment to the input is verified by readback; server upload is not.', {
-    content: { type: 'string', description: 'Text content for synthetic file upload (works in Firefox too)' },
-    download_id: { type: 'integer', description: 'Id from download/downloads to attach that downloaded file' },
-    filename: { type: 'string', description: 'Filename when uploading synthetic content' },
-    index: { type: 'integer', minimum: 1, description: '1-based file input index returned on ambiguity' },
-    mime_type: { type: 'string', description: 'MIME type when uploading synthetic content' },
-    output_file: { type: 'string', description: 'Name of a file output_file made' },
-    path: { type: 'string', description: 'Full local file path on disk (Chrome only; the user must approve it)' },
-    user_file: { type: 'string', description: 'Name of a file the user attached' },
+  fn('upload', 'Attach a file to an <input type="file">, hidden ones included, without the native picker; where a page has none, aim ref, target or x/y at its drop area. Pass one of download_id, output_file, user_file, content + filename, or path. The input is checked by readback; the server upload is not.', {
+    content: { type: 'string', description: 'Text for a new file' },
+    download_id: { type: 'integer', description: 'From download/downloads' },
+    filename: { type: 'string', description: 'With content' },
+    index: { type: 'integer', minimum: 1, description: 'Which file input, when several are listed' },
+    mime_type: { type: 'string', description: 'With content' },
+    output_file: { type: 'string', description: 'A file output_file made' },
+    path: { type: 'string', description: 'Full path on disk (Chrome only; the user must approve it)' },
+    user_file: { type: 'string', description: 'A file the user attached' },
     ...aimBy, selector: { type: 'string' }, tab_id: tabId,
     x: { type: 'number' }, y: { type: 'number' },
   }),
-  fn('download', 'Download an http(s) URL, a direct link, or click a Download control, wait for completion, and verify the saved file size and path. Fails closed if zero or multiple downloads start.', {
-    filename: { type: 'string', description: 'Optional relative filename under Downloads' },
+  fn('download', 'Download an http(s) URL, or click a link or Download control, wait for it to finish and verify the saved file. Fails if none or several start.', {
+    filename: { type: 'string', description: 'Relative path under Downloads' },
     ...aimBy, selector: { type: 'string' }, tab_id: tabId,
-    timeout_ms: { type: 'integer', minimum: 1000, maximum: 120000, description: 'Wait budget in ms (default 30000)' },
-    url: { type: 'string', description: 'Direct http(s) URL to download' },
+    timeout_ms: { type: 'integer', minimum: 1000, maximum: 120000, description: 'Default 30000' },
+    url: { type: 'string' },
   }),
-  fn('table', 'Read or write HTML tables and ARIA grids by cell address. read returns 1-based table indexes, headers, row labels, values and read-only state. write takes 1–100 edits [{column, row, value}] addressed by 1-based index or exact header/row-label name, verifies every edit by readback, and stops on first failure.', {
+  fn('table', 'Read or write HTML tables and ARIA grids by cell address. read returns 1-based table indexes, headers, row labels, values and read-only state. write checks every edit by readback and stops at the first failure.', {
     action: { type: 'string', enum: ['read', 'write'] },
-    edits: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['column', 'row', 'value'], properties: { column: { description: '1-based column index or exact header name' }, row: { description: '1-based row index or exact row label' }, value: { type: 'string' } } } },
+    edits: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['column', 'row', 'value'], properties: { column: { description: '1-based index or exact header' }, row: { description: '1-based index or exact row label' }, value: { type: 'string' } } } },
     max_rows: { type: 'integer', minimum: 1, maximum: 200 },
-    from_row: { type: 'integer', minimum: 1, description: 'read: scroll a grid that draws only the rows in view to collect rows from this one on' },
+    from_row: { type: 'integer', minimum: 1, description: 'read: collect rows from this one on, scrolling a grid that draws only what is in view' },
     tab_id: tabId,
-    table: { type: 'integer', minimum: 1, description: '1-based table index' },
+    table: { type: 'integer', minimum: 1, description: 'Which table (1-based)' },
   }, ['action']),
-  fn('output_file', 'Create a downloadable text or data file (.md, .txt, .json, .csv, .xlsx, .html, .svg, etc.) to present to the user with a preview and download button at the end of your reply. For .xlsx, pass CSV/TSV or JSON ({sheets:[{name,rows}]} or array of rows/objects). Reusing a filename replaces the earlier file in this turn. For screenshots to download, use screenshot with save_as.', {
-    content: { type: 'string', description: 'Full text contents (or CSV/TSV/JSON table data for .xlsx)' },
-    description: { type: 'string', description: 'Optional short caption shown on the file card' },
-    filename: { type: 'string', description: 'File name with extension, e.g. "report.md", "data.json", "table.csv", "budget.xlsx"' },
-    mime_type: { type: 'string', description: 'Optional MIME type override (inferred from extension by default)' },
+  fn('output_file', 'Create a text or data file (.md, .txt, .json, .csv, .xlsx, .html, .svg…) the user can preview and download under your reply. For .xlsx, pass CSV/TSV or JSON ({sheets:[{name,rows}]} or an array of rows/objects). Reusing a filename replaces the file.', {
+    content: { type: 'string' },
+    description: { type: 'string', description: 'Short caption' },
+    filename: { type: 'string', description: 'With extension, e.g. "report.md"' },
+    mime_type: { type: 'string', description: 'Default: from the extension' },
   }, ['content', 'filename']),
   fn('surface_inspect', 'Inspect one visible canvas or labelled SVG without exploratory run_js. info returns exact CSS viewport mapping, canvas top colors, and SVG groups/texts/shapes/paths with CSS centers (css.cx/cy). components returns shape_counts, by_color breakdown (rgb + per-shape counts; touching shapes are flagged as "compound"), and classified components. scan finds row/column pixel runs. Pass region:[x,y,w,h] with view:"full" for a zoomed-in crop of that exact surface region.', {
     operation: { type: 'string', enum: ['info', 'colors', 'components', 'scan'], description: 'Default info (inferred as components when color/min_area is given)' },
@@ -3451,35 +3451,35 @@ export const TOOLS = [
     limit: { type: 'integer', minimum: 1, maximum: 24 },
     view: { type: 'string', enum: ['none', 'full'], description: 'Default none' }, detail: { type: 'string', enum: ['fast', 'normal', 'high'] }, tab_id: tabId,
   }),
-  fn('run_js', 'Run JavaScript in the page (main world). Expression or statements; use `return` for statements. Async ok. Returns JSON.', {
-    code: { type: 'string' }, frame: { type: 'string', description: 'Run inside an iframe: part of its URL/host (cross-origin ok)' }, tab_id: tabId,
+  fn('run_js', 'Run JavaScript in the page (main world): an expression, or statements with `return`. Async ok. Returns JSON.', {
+    code: { type: 'string' }, frame: { type: 'string', description: 'Run in an iframe: part of its URL (cross-origin ok)' }, tab_id: tabId,
   }, ['code']),
   fn('bookmarks', 'Bookmarks: search, recent, tree, create (omit url for folder), or remove.', {
     action: { type: 'string', enum: ['search', 'recent', 'tree', 'create', 'remove'] },
     query: { type: 'string' }, title: { type: 'string' }, url: { type: 'string' },
-    parent_id: { type: 'string', description: 'Folder id for create, or subtree root for tree' },
+    parent_id: { type: 'string', description: 'Folder for create, root for tree' },
     id: { type: 'string', description: 'For remove' },
   }, ['action']),
-  fn('downloads', 'Recent downloads, newest first: file name, type, size, state and when. Use it to confirm a download happened, and how many times.', {
-    limit: { type: 'integer', description: 'How many (default 10)' },
+  fn('downloads', 'Recent downloads, newest first: name, type, size, state and when.', {
+    limit: { type: 'integer', description: 'Default 10' },
   }),
   fn('history_search', 'Search browsing history, or with source "chats" the user\'s earlier TuffAgent chats: what was asked, the answer, and the steps that worked or failed on each site.', {
-    query: { type: 'string', description: 'Empty for recent' }, days: { type: 'integer', description: 'Look back (default 30)' },
+    query: { type: 'string', description: 'Empty for recent' }, days: { type: 'integer', description: 'Default 30' },
     max_results: { type: 'integer' },
     source: { type: 'string', enum: ['browser', 'chats'], description: 'Default browser' },
   }),
-  fn('checklist', 'Track a multi-part task\'s plan with revisions. set once at the start, then mark ids in_progress/done/failed/blocked (blocked requires reason). Pass expected_revision to prevent stale overwrites, acknowledge_open_removal:true + reason to drop open items, or user_input_needed:true to pause honestly for the user.', {
-    acknowledge_open_removal: { type: 'boolean', description: 'Required with reason when set drops open items while expected_revision is set' },
-    blocked: { type: 'array', items: { type: 'string' }, description: 'Ids blocked after genuine attempts (requires reason)' },
+  fn('checklist', 'Track a multi-part task. set once at the start, then mark ids in_progress/done/failed/blocked.', {
+    acknowledge_open_removal: { type: 'boolean', description: 'With reason, when a new set drops open items' },
+    blocked: { type: 'array', items: { type: 'string' }, description: 'After genuine attempts; needs reason' },
     done: { type: 'array', items: { type: 'string' } },
-    expected_revision: { type: 'integer', minimum: 0, description: 'Current revision; refuses stale updates on mismatch' },
+    expected_revision: { type: 'integer', minimum: 0, description: 'Refuses the update if the list has moved on' },
     failed: { type: 'array', items: { type: 'string' } },
     in_progress: { type: 'array', items: { type: 'string' } },
     note: { type: 'string' },
-    reason: { type: 'string', description: 'Why items are blocked, why open items are removed, or what user input is needed' },
+    reason: { type: 'string', description: 'Why blocked or dropped, or what the user must give' },
     set: { type: 'array', items: { type: 'string' }, description: 'One "id: requirement" per item' },
     todo: { type: 'array', items: { type: 'string' } },
-    user_input_needed: { type: 'boolean', description: 'Pause honestly for user input without marking open items done' },
+    user_input_needed: { type: 'boolean', description: 'Pause for the user, leaving open items open' },
   }),
   fn('ask_user', 'Ask the user 1-4 questions at once and wait for the answers, then carry on. For choices only the user can make (which match, a preference, a missing detail) instead of guessing. They can always type their own answer.', {
     questions: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'object', required: ['question', 'options'], properties: {
@@ -3489,24 +3489,24 @@ export const TOOLS = [
       question: { type: 'string' },
     } } },
   }, ['questions']),
-  fn('request_help', 'Signal that you are genuinely blocked and the user must act (sign-in, 2FA, CAPTCHA, missing info, or a decision). Puts the chat into a waiting-for-user state and ends the run cleanly.', {
-    needed_from_user: { type: 'string', description: 'Exactly what you need the user to do or provide' },
-    reason: { type: 'string', description: 'Why the agent cannot proceed on its own' },
+  fn('request_help', 'You are genuinely blocked and the user must act (sign-in, 2FA, CAPTCHA). Ends the run, waiting for them.', {
+    needed_from_user: { type: 'string', description: 'Exactly what they must do or give' },
+    reason: { type: 'string', description: 'Why you cannot go on' },
   }, ['needed_from_user', 'reason']),
-  fn('wait', 'Wait for text/selector to appear (or disappear with gone=true), streamed text to finish arriving (stable:true), URL to contain a string (url), page DOM/network to become idle (idle:true), or a fixed time (ms).', {
+  fn('wait', 'Wait for text/selector to appear (or disappear with gone=true), streamed text to finish arriving (stable:true), the URL to contain a string (url), the page to go idle (idle:true), or a fixed time (ms).', {
     gone: { type: 'boolean' },
-    idle: { type: 'boolean', description: 'Wait until DOM mutations and in-flight requests settle' },
-    ms: { type: 'integer', description: 'Fixed wait in ms, max 300000 (5 min)' },
-    reason: { type: 'string', description: 'Required for a fixed ms over 8000: the duration the page shows, e.g. "video at 1:10, next question at 2:34"' },
+    idle: { type: 'boolean' },
+    ms: { type: 'integer', description: 'Max 300000' },
+    reason: { type: 'string', description: 'Required for ms over 8000: the duration the page shows, e.g. "video at 1:10, next question at 2:34"' },
     selector: { type: 'string' },
-    stable: { type: 'boolean', description: 'Wait until text stops arriving (a chat reply being streamed, results loading) and return what arrived since your last action there' },
+    stable: { type: 'boolean', description: 'Until text stops arriving (a streamed reply, results loading); return what arrived since your last action there' },
     tab_id: tabId,
     text: { type: 'string' },
-    timeout_ms: { type: 'integer', description: 'How long to wait for text/selector/url/idle, default 5000 (stable: 60000), max 300000.' },
-    url: { type: 'string', description: 'Wait until the tab URL contains this substring' },
+    timeout_ms: { type: 'integer', description: 'Default 5000 (stable: 60000), max 300000' },
+    url: { type: 'string' },
   }),
   fn('dialog', 'Answer the confirm, prompt or leave-page dialog the page has open (a result says when one opened).', {
-    action: { type: 'string', enum: ['accept', 'dismiss'] }, text: { type: 'string', description: 'Answer for a prompt dialog' }, tab_id: tabId,
+    action: { type: 'string', enum: ['accept', 'dismiss'] }, text: { type: 'string', description: 'For a prompt' }, tab_id: tabId,
   }, ['action']),
 ];
 
