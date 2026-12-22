@@ -2,6 +2,11 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.38.0e (2026-12-22)
+
+### Changed
+- Reverted all of 1.38.0d: the new chat screen, its suggestions and the composer placeholder are back to how they were in 1.38.0c.
+
 ## 1.38.0d (2026-12-22)
 
 ### Changed
