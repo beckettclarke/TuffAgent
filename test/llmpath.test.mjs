@@ -93,8 +93,8 @@ test('history: old results are cut, old screenshots left out, plain reasoning dr
   assert.ok(tools.slice(0, 20).every((c) => c.content.length === 1200 + '\n…[trimmed]'.length));
   assert.ok(tools.slice(20).every((c) => c.content.length > 2000));
   const shots = out.filter((c, i) => messages[i]._img);
-  assert.equal(shots.filter((c) => c.content === '[earlier screenshot omitted]').length, 6);
-  assert.equal(shots.filter((c) => Array.isArray(c.content)).length, 4);
+  assert.equal(shots.filter((c) => c.content === '[earlier screenshot omitted]').length, 8);
+  assert.equal(shots.filter((c) => Array.isArray(c.content)).length, 2);
   const firstKept = out.findIndex((c, i) => messages[i].role === 'tool' && messages[i].tool_call_id === 'c20');
   assert.ok(out.slice(0, firstKept).every((c) => !c.reasoning_details));
   assert.ok(out.slice(firstKept).filter((c) => c.role === 'assistant').every((c) => c.reasoning_details));

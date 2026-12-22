@@ -405,12 +405,12 @@ await test('view:none: no stale image, screenshotSkipped and null pixel outcomes
 });
 await test('trimCutoffs: evicts tool results and screenshots in coarse cache-aligned batches', () => {
   assert.equal(MAX_SQUEEZE, 3);
-  // First 4 screenshots stay pinned (imgFrom=0); old ones then go in batches of 3,
-  // so 2–4 are kept and the prompt cache breaks once per 3 screenshots.
-  for (let n = 1; n <= 4; n++) assert.equal(trimCutoffs(10, n, 0).imgFrom, 0);
-  for (let n = 5; n <= 7; n++) assert.equal(trimCutoffs(10, n, 0).imgFrom, 3);
-  assert.equal(trimCutoffs(10, 8, 0).imgFrom, 6);
-  for (let n = 1; n <= 40; n++) { const kept = n - trimCutoffs(10, n, 0).imgFrom; assert.ok(kept <= 4 && kept >= Math.min(n, 2), `${n}: ${kept}`); }
+  // The first 2 screenshots stay (imgFrom=0); old ones then go in pairs,
+  // so 1–2 are kept and the prompt cache breaks once per 2 screenshots.
+  for (let n = 1; n <= 2; n++) assert.equal(trimCutoffs(10, n, 0).imgFrom, 0);
+  for (let n = 3; n <= 4; n++) assert.equal(trimCutoffs(10, n, 0).imgFrom, 2);
+  assert.equal(trimCutoffs(10, 5, 0).imgFrom, 4);
+  for (let n = 1; n <= 40; n++) { const kept = n - trimCutoffs(10, n, 0).imgFrom; assert.ok(kept <= 2 && kept >= Math.min(n, 1), `${n}: ${kept}`); }
   // Leaving a visual section can pin a higher image floor (capped at imgCount).
   assert.equal(trimCutoffs(10, 5, 0, 5).imgFrom, 5);
   assert.equal(trimCutoffs(10, 5, 0, 99).imgFrom, 5);
@@ -419,6 +419,29 @@ await test('trimCutoffs: evicts tool results and screenshots in coarse cache-ali
   assert.equal(trimCutoffs(32, 1, 0).fullFrom, 20);
   // Overflow squeeze >= 2 drops all screenshots.
   assert.equal(trimCutoffs(10, 4, 2).imgFrom, 4);
+});
+await test('screenshots: one the run has moved on from is dropped, and a new capture is never left out for matching it', async () => {
+  const { staleImages, imageInView, IMG_STALE, buildHistory } = await import('../visual.js');
+  const shot = { role: 'user', _img: true, content: [{ type: 'text', text: 'view' }, { type: 'image_url', image_url: { url: 'data:x' } }] };
+  const reply = (n) => Array.from({ length: n }, (_, i) => [{ role: 'assistant', content: '', tool_calls: [{ id: `r${i}` }] }, { role: 'tool', tool_call_id: `r${i}`, content: 'ok' }]).flat();
+  const chat = (...parts) => [{ role: 'user', content: 'go', _display: 'go' }, ...parts.flat()];
+  // An opening capture stays while it may still be worked from, then goes for good.
+  assert.equal(staleImages(chat(shot, reply(IMG_STALE - 1))), 0);
+  assert.equal(staleImages(chat(shot, reply(IMG_STALE))), 1);
+  assert.equal(staleImages(chat(shot, reply(IMG_STALE), shot, reply(2))), 1, 'the new one stays');
+  // Canvas work, a fresh view with each action: none is ever stale.
+  assert.equal(staleImages(chat(...Array.from({ length: 9 }, () => [...reply(1), shot]))), 0);
+  const { out } = buildHistory(chat(shot, reply(IMG_STALE)));
+  assert.equal(out[1].content, '[earlier screenshot omitted]');
+  // A picture the user attached to this run is not a screenshot to outgrow.
+  const mine = buildHistory(chat({ ...shot, _userImg: true }, reply(IMG_STALE + 3))).out;
+  assert.ok(Array.isArray(mine[1].content));
+  // Leaving out an identical capture only makes sense while the first is there, and will be for a while.
+  assert.equal(imageInView(chat(shot, reply(1))), true);
+  assert.equal(imageInView(chat(shot, reply(IMG_STALE - 1))), false);
+  assert.equal(imageInView(chat(shot, reply(1)), { imgFloor: 1 }), false);
+  assert.equal(imageInView(chat(shot, reply(1)), { squeeze: 2 }), false);
+  assert.equal(imageInView(chat(reply(1))), false);
 });
 await test('scroll find: preLabel and normalize support text and legacy find, with ref sorting before text', () => {
   assert.equal(preLabel('scroll', { text: 'ORD-1366-J' }), 'Scrolling to “ORD-1366-J”');

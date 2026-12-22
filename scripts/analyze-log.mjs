@@ -14,7 +14,7 @@
 // the page, the prompt or the user is printed: only counts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { trimCutoffs } from '../visual.js';
+import { trimCutoffs, staleImages } from '../visual.js';
 
 // Rough characters per token for each kind of text (snapshot lines are dense
 // with brackets, refs and short words, so they tokenize worse than prose).
@@ -71,7 +71,7 @@ export function requestComposition(messages, upTo, { squeeze = 0, imgFloor = 0, 
     }
     if (m._img) imgOrd.set(i, imgOrd.size);
   });
-  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, imgFloor);
+  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, Math.max(imgFloor, staleImages(msgs)));
   const reasonFrom = fullFrom ? [...toolOrd].find(([, n]) => n === fullFrom)[0] : 0;
   const chars = Object.fromEntries(SOURCES.map((s) => [s, 0]));
   let images = 0;

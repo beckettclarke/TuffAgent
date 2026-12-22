@@ -20,6 +20,8 @@ Rules that must hold across `prompt.js`, `visual.js`, `sidepanel.js`, and `test/
 
 3. **Exact-only image deduplication (`admitImages`).**
    - Only byte-identical consecutive model images are omitted (with capture metadata retained). Merely similar canvases are never deduplicated.
+   - An identical capture is left out only while the one it matches is still in the request and will be for a few replies (`imageInView`).
+   - 1–2 screenshots are kept, and one the run has moved on from is dropped `IMG_STALE` replies later (`staleImages`, worked out from the messages alone, so it never moves back). Images the user attached stay for the run they came with.
    - Moving to a new non-visual `h1`/`h2` section advances `imgFloor` so stale screenshots stop paying vision-encoding latency on later DOM rounds.
 
 4. **Reasoning effort stability.**

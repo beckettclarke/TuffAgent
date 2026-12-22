@@ -479,10 +479,34 @@ const KEEP_FULL = [12, 6, 2, 1], FULL_STEP = [20, 10, 5, 1];
 // (a Hard run at results 72 and 80: 27% and 18% of the prompt read from cache).
 const MID_GAP = [60, 20, 10, 3], MID_STEP = [20, 20, 10, 4];
 const MID_CAP = [1200, 900, 600, 300];
-// Screenshots: 2–4 kept at squeeze 0. Every image in history is reprocessed on
-// each call by some providers even on a cache hit, so holding 7 of them (or
-// keeping old shots after leaving a visual section) slows TTFT by 3–5×.
-const KEEP_IMG = [2, 1, 0, 0], IMG_STEP = [3, 2, 2, 1];
+// Screenshots: 1–2 kept at squeeze 0. Every image in history is reprocessed on
+// each call by some providers even on a cache hit: about 160 ms of first-token
+// wait apiece in 1,505 logged calls, 83% of which carried at least one. A canvas
+// action brings its own fresh view, so the older ones show a page that is gone.
+const KEEP_IMG = [1, 1, 0, 0], IMG_STEP = [2, 2, 2, 1];
+// One left behind goes too, this many replies after it: work that has moved on to
+// text (a Docs run carried its opening capture through all 35 rounds) stops paying
+// for it. Replayed on the logged chats, the two together take the average from 2.2
+// images a call to 0.7 and input cost down 6–9%, cache breaks included.
+export const IMG_STALE = 6;
+// How many of the oldest screenshots are stale: worked out from the messages alone,
+// so building them again gives the same answer and it never moves back.
+export function staleImages(messages) {
+  let floor = 0, seen = 0, replies = 0;
+  for (const m of messages) {
+    if (m._img) { seen++; replies = 0; }
+    else if (m.role === 'assistant' && ++replies >= IMG_STALE) floor = seen;
+  }
+  return floor;
+}
+// Whether the newest screenshot is still in front of the model, and will be for a
+// few replies yet: a new capture identical to it may be left out only then.
+export function imageInView(messages, { squeeze = 0, imgFloor = 0 } = {}) {
+  const at = messages.findLastIndex((m) => m._img);
+  if (at < 0 || messages.slice(at).filter((m) => m.role === 'assistant').length > IMG_STALE / 2) return false;
+  const imgs = messages.filter((m) => m._img).length;
+  return trimCutoffs(0, imgs, squeeze, imgFloor).imgFrom < imgs;
+}
 export const MAX_SQUEEZE = KEEP_FULL.length - 1;
 // The cut-off for full tool results moves in blocks of this many results, so a
 // snapshot delta and its full base stay readable together only within one block.
@@ -535,7 +559,7 @@ export function buildHistory(messages, { squeeze = 0, imgFloor = 0, marks = fals
     }
     if (m._img) imgOrd.set(i, imgOrd.size);
   });
-  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, imgFloor);
+  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, Math.max(imgFloor, staleImages(messages)));
   // Old reasoning is most of the context on long runs (and invites the model to
   // re-argue settled steps). Drop plain reasoning text before the same cut-off as
   // tool results so the cache breaks at the same moment; signed or encrypted

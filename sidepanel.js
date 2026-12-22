@@ -22,7 +22,7 @@ import { validateFile, activeFiles, filesBlock, fileSummary, normalizeFile, file
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from './outputs.js';
 import { confirmMode, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from './safety.js';
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
-import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, buildHistory, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
+import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, imageInView, buildHistory, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
 import { wantedUrls } from './reader.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, startsTogether, PARALLEL, mergeSteers, steerExtras } from './runlife.js';
 import { explainLog } from './explain.js';
@@ -2545,7 +2545,9 @@ async function run({ resume = false } = {}) {
 
       // The round's tool screenshots as one user turn (exact repeats left out).
       const imageTurn = () => {
-        const admitted = admitImages(images, lastModelImage, { vision: agent.vision });
+        // "The same as the last one" only helps while the last one is still in the request.
+        const inView = !messages.some((m) => m._img) || imageInView(messages, { squeeze, imgFloor });
+        const admitted = admitImages(images, inView ? lastModelImage : null, { vision: agent.vision });
         lastModelImage = admitted.previous;
         if (admitted.admitted.length) lastModelImageText = admitted.admitted.at(-1).text || '';
         // A model without image input still hands its last capture to an expert that has it.
