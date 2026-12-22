@@ -4,6 +4,7 @@ import { CAN_DEBUG, FIREFOX } from './compat.js';
 import './keys.js';
 import { mdToHtml, htmlToText } from './docmd.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
+import { callKind } from './converge.js';
 import { consultTool, runConsult } from './consult.js';
 import { findFile, readText, cleanText, CONTEXT_MAX_CHARS } from './context.js';
 import { validateTextOutput, normalizeImageFilename, formatBytes } from './outputs.js';
@@ -3605,6 +3606,13 @@ export function preLabel(name, a = {}) {
   }
 }
 
+// Whether a call aimed at this tab could have changed a Google Doc: work on a shop's
+// page says nothing about the document read a moment ago. Unknown counts as yes.
+async function onDocument(id) {
+  const url = id == null ? '' : (await Promise.resolve(chrome.tabs.get(id)).catch(() => null))?.url;
+  return !url || packsForUrl(url).some((p) => p.id === 'gdocs');
+}
+
 // ── Execution ──
 export async function exec(name, a = {}, hooks = {}) {
   [name, a] = normalize(name, a);
@@ -3636,7 +3644,7 @@ export async function exec(name, a = {}, hooks = {}) {
     if (tr && e && typeof e === 'object') e.metrics = { ...(e.metrics || {}), trace: traceText(tr, performance.now() - since) };
     throw clean(e);
   } finally {
-    if (guarded && !name.startsWith('gdocs_') && mutates(name, a)) agent.editSeq = (agent.editSeq || 0) + 1;
+    if (guarded && !name.startsWith('gdocs_') && mutates(name, a) && callKind(name, a) !== 'look' && await onDocument(a.tab_id != null ? +a.tab_id : tabBefore)) agent.editSeq = (agent.editSeq || 0) + 1;
     if (tr && tracing === tr) tracing = null;
   }
   // Dialogs the page raised along the way, and downloads it started.

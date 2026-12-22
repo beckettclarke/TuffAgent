@@ -87,7 +87,21 @@ function pageState() {
   const threads = [...document.querySelectorAll('.docos-anchoreddocoview')]
     .filter((t) => t.getClientRects().length).slice(0, 30)
     .map((t) => t.innerText.replace(/\s+/g, ' ').trim().slice(0, 400));
-  return { title: document.title.replace(/ - Google Docs$/, ''), status, mode, threads, saving: /saving/i.test(status) };
+  // How many times Docs has begun saving since the first look, whoever made the edit
+  // (the agent or the user typing): the same count means the same document. Read off
+  // the status text in the title bar as it changes; null when that text can't be found.
+  const bar = q('#docs-chrome') || q('#docs-header') || q('.docs-titlebar-container');
+  let w = globalThis.__tuffDocSaves;
+  if (bar && w?.bar !== bar) {
+    w?.seen?.disconnect();
+    const says = () => { const e = q('[aria-label^="Document status"], .docs-title-save-label-text, #docs-save-indicator-badge'); return /saving/i.test(e?.getAttribute('aria-label') || e?.textContent || ''); };
+    // A title bar that was replaced may have hidden a save: the count moves on.
+    w = globalThis.__tuffDocSaves = { bar, n: w ? w.n + 1 : 0, on: says() };
+    const me = w;
+    w.seen = new MutationObserver(() => { const on = says(); if (on && !me.on) me.n++; me.on = on; });
+    w.seen.observe(bar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-label'] });
+  }
+  return { title: document.title.replace(/ - Google Docs$/, ''), status, mode, threads, saving: /saving/i.test(status), saves: bar && status ? w.n : null };
 }
 // An open menu (left by an earlier click) eats Escape and the next keystrokes.
 function pageMenuOpen() {
@@ -2214,10 +2228,22 @@ const TABLE_COMMANDS = {
 let lastEdit = 0;
 let editVer = 0, savedVer = 0;
 // Revision-scoped export cache keyed per agent instance (WeakMap so test harnesses stay
-// isolated). Cleared on every Docs edit (markEdited), whenever a core mutating tool bumps
-// agent.editSeq, when Docs is actively saving, or after EXPORT_CACHE_TTL_MS.
+// isolated). Cleared on every Docs edit (markEdited), whenever a core tool that could have
+// changed the document bumps agent.editSeq, when Docs is actively saving, or after
+// EXPORT_CACHE_TTL_MS. Past that an export is still good, for up to EXPORT_SAME_MS, while
+// Docs hasn't begun a save since it was made (pageState's saves). Edits made by someone
+// else in the document don't show as a save here, hence the limit.
 const EXPORT_CACHE_TTL_MS = 30_000;
+const EXPORT_SAME_MS = 3 * 60_000;
 const exportCaches = new WeakMap();
+const savesOf = async (api, id) => (await api.page(id, pageState).catch(() => null))?.saves ?? null;
+async function cachedExport(api, id, key) {
+  const hit = getExportCache(api)?.get(key);
+  if (!hit || hit.editSeq !== (api?.agent?.editSeq || 0)) return null;
+  const age = Date.now() - hit.at;
+  if (age < EXPORT_CACHE_TTL_MS) return hit;
+  return age < EXPORT_SAME_MS && hit.saves != null && hit.saves === await savesOf(api, id) ? hit : null;
+}
 const tabDocUrl = new Map();
 // The document tab exports are cut to, per browser tab ('' = the whole document).
 // The open tab comes from the URL (?tab=t.abc). The first tab (t.0) and a URL
@@ -2308,18 +2334,18 @@ async function exportDoc(api, id, fmt, tries = 3, { strictTab = false } = {}) {
 }
 async function exportDocAs(api, id, fmt, tries, docTab) {
   if (editVer > savedVer) await saved(api, id, 25);
+  const cacheKey = `${id}|${tabDocUrl.get(id) || ''}|${docTab}|${fmt}`;
+  const hit = await cachedExport(api, id, cacheKey);
+  if (hit) return hit.res;
   const cache = getExportCache(api);
   const editSeq = api?.agent?.editSeq || 0;
-  const cacheKey = `${id}|${tabDocUrl.get(id) || ''}|${docTab}|${fmt}`;
-  if (cache) {
-    const hit = cache.get(cacheKey);
-    if (hit && hit.editSeq === editSeq && Date.now() - hit.at < EXPORT_CACHE_TTL_MS) return hit.res;
-  }
+  // Counted before the export is asked for: a save that starts meanwhile must not look older than it.
+  const saves = cache ? await savesOf(api, id) : null;
   let r;
   for (let attempt = 0; attempt < tries; attempt++) {
     r = await api.page(id, pageExport, docTab ? [fmt, docTab] : [fmt]);
     if (typeof r?.body === 'string' && !r?.err) {
-      if (cache) cache.set(cacheKey, { res: r, at: Date.now(), editSeq });
+      if (cache) cache.set(cacheKey, { res: r, at: Date.now(), editSeq, saves });
       return r;
     }
     if (r?.err === 'HTTP 429') {
@@ -2332,7 +2358,7 @@ async function exportDocAs(api, id, fmt, tries, docTab) {
         const x = await fetch(r.url, { credentials: 'include' });
         if (x.ok) {
           const res = { body: await x.text() };
-          if (cache) cache.set(cacheKey, { res, at: Date.now(), editSeq });
+          if (cache) cache.set(cacheKey, { res, at: Date.now(), editSeq, saves });
           return res;
         }
       } catch {}
@@ -2385,10 +2411,9 @@ async function readPdfPages(api, id, { only = 0 } = {}) {
   let docTab = exportTab.get(id) || '';
   let cacheKey = `${id}|${tabDocUrl.get(id) || ''}|${docTab}|pdf`;
   let bytes = null, r = null, wholeDoc = false;
-  if (cache) {
-    const hit = cache.get(cacheKey);
-    if (hit && hit.editSeq === editSeq && Date.now() - hit.at < EXPORT_CACHE_TTL_MS) bytes = hit.bytes;
-  }
+  const saves = cache ? await savesOf(api, id) : null;
+  const hit = await cachedExport(api, id, cacheKey);
+  if (hit) bytes = hit.bytes;
   if (!bytes) {
     for (let attempt = 0; attempt < 3; attempt++) {
       r = await api.page(id, pageExportBytes, docTab ? ['pdf', docTab] : ['pdf']);
@@ -2410,7 +2435,7 @@ async function readPdfPages(api, id, { only = 0 } = {}) {
     }
     if (!bytes) throw new Error(`Could not export the document as PDF (${r?.err || 'no response'}).`);
     if (String.fromCharCode(...bytes.subarray(0, 5)) !== '%PDF-') throw new Error('The PDF export did not return a PDF (a sign-in or error page came back). Try again in a moment.');
-    if (cache) cache.set(cacheKey, { bytes, at: Date.now(), editSeq });
+    if (cache) cache.set(cacheKey, { bytes, at: Date.now(), editSeq, saves });
   }
   const pdf = await openPdf(bytes);
   if (only && only > pdf.pageCount) throw new Error(`The document has ${pdf.pageCount} page${pdf.pageCount === 1 ? '' : 's'}; there is no page ${only}.`);

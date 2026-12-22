@@ -328,6 +328,28 @@ test('export cache: consecutive reads reuse export; edits and editSeq bumps inva
   assert.equal(exports, 3, 'read after editSeq bump exported fresh');
 });
 
+test('export cache: a document Docs has not saved since is not exported again; one it has is', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  let exports = 0, saves = 4;
+  const h = harness({ handlers: { pageExport: () => { exports++; return { body: `v${exports}` }; }, pageState: () => ({ saving: false, title: 'Doc', saves }) } });
+  const read = async () => (await gdocs.exec('gdocs_read', { format: 'text' }, h.api)).text;
+  assert.equal(await read(), 'v1');
+  t.mock.timers.tick(100_000);
+  assert.equal(await read(), 'v1', 'well past 30 s, and nothing was saved');
+  // The user typed something: a save began.
+  saves++;
+  assert.equal(await read(), 'v2');
+  // Someone else's edits never show as a save here, so an export is not kept for long.
+  t.mock.timers.tick(200_000);
+  assert.equal(await read(), 'v3');
+  // Without the count (no title bar to read it from), 30 s as before.
+  saves = null;
+  t.mock.timers.tick(200_000);
+  assert.equal(await read(), 'v4');
+  t.mock.timers.tick(31_000);
+  assert.equal(await read(), 'v5');
+});
+
 test('comment: reports unmatched @mentions as plain text instead of silently omitting them', async () => {
   let open = false;
   const h = harness({
