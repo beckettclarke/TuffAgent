@@ -94,6 +94,24 @@ test('tab_open: a new tab that Firefox reports complete at about:blank is waited
   agent.tabId = 1;
 });
 
+test('tab_open in the background comes back with the top of the page, unless its site is blocked', async () => {
+  fresh();
+  const tab = { id: 8, windowId: 1, active: false, url: 'https://shop.test/tape', status: 'complete', title: 'Mounting Tape' };
+  const calls = browserWith((m) => (m === 'snapshot' ? '[e1] h1 "Mounting Tape"\n$12.99' : undefined), { tabs: { create: async () => tab, get: async () => ({ ...tab }) } });
+  const r = await exec('tab_open', { url: 'https://shop.test/tape', active: false });
+  assert.match(r.text, /^Opened tab \[8\] Mounting Tape — https:\/\/shop\.test\/tape\n\nTop of that page \(the rest: read_page or get_text with tab_id 8\):\n\[e1\] h1 "Mounting Tape"\n\$12\.99/);
+  assert.equal(agent.tabId, 1, 'the current tab stays where it was');
+  // A redirect to a site the user blocked: opened, but nothing of it is read.
+  calls.length = 0;
+  agent.siteRules = [{ host: 'bank.test', rule: 'blocked' }];
+  Object.assign(tab, { url: 'https://bank.test/login', title: 'Bank' });
+  try {
+    const b = await exec('tab_open', { url: 'https://shop.test/go', active: false });
+    assert.ok(!/Top of that page/.test(b.text));
+    assert.ok(!calls.some((c) => c.method === 'snapshot'));
+  } finally { agent.siteRules = []; }
+});
+
 test('dialogs: a confirm is answered cancel, reported with the action, and accepted only on the model\'s say', async () => {
   fresh();
   let answer = { type: 'confirm', message: 'Delete the draft?', accepted: false };

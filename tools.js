@@ -2367,6 +2367,23 @@ async function quickSnapshot(tabId, maxChars = 10000, view = null) {
   } catch (e) { return `\n\n(${e.message})`; }
 }
 
+// A tab opened in the background: the top of its page, short, with refs. It used
+// to come back as a title and an address, and one run then spent four reads over
+// three rounds finding out what each tab held.
+export const TAB_DIGEST = { chars: 2000, ms: 4000 };
+async function tabDigest(id, url) {
+  if (siteRuleFor(agent.siteRules, url)?.rule === 'blocked') return '';
+  try {
+    const pdf = await pdfTabOf(id);
+    const s = await within(pdf ? pdfView(pdf, { maxChars: TAB_DIGEST.chars }, runSignal)
+      : cs(id, 'snapshot', { mode: 'all', viewportOnly: true, maxChars: TAB_DIGEST.chars, wait: true }), TAB_DIGEST.ms);
+    if (typeof s !== 'string' || !s.trim()) return '';
+    // It is that tab's text, not the current one's.
+    await noteRead('read_page', { tab_id: id }, { text: s }).catch(() => {});
+    return `\n\nTop of that page (the rest: read_page or get_text with tab_id ${id}):\n${s}`;
+  } catch { return ''; }
+}
+
 // Wait until a tab the page opened has its document (DOMContentLoaded).
 async function tabReady(tabId) {
   const n = nav.get(tabId);
@@ -3630,7 +3647,8 @@ export async function exec(name, a = {}, hooks = {}) {
     // Page text that addresses AI agents gets one line saying it isn't the user.
     const warn = injectionNote(name, r?.text);
     if (warn) r.text += warn;
-    await noteRead(name, a, r).catch(() => {});
+    // (A background tab's digest was noted as its own page's.)
+    if (!(name === 'tab_open' && a.active === false)) await noteRead(name, a, r).catch(() => {});
   }
   return r;
 }
@@ -3973,7 +3991,7 @@ async function run(name, a, hooks = {}) {
       const active = a.active !== false && seq === opens;
       if (active) { agent.tabId = tab.id; agent.shown = tab.id; }
       return {
-        text: `Opened tab [${tab.id}] ${t.title || ''} — ${t.url || url}${active ? ' (now current)' : ''}` + (active ? await quickSnapshot(tab.id, 10000, hooks.view) : ''),
+        text: `Opened tab [${tab.id}] ${t.title || ''} — ${t.url || url}${active ? ' (now current)' : ''}` + (active ? await quickSnapshot(tab.id, 10000, hooks.view) : await tabDigest(tab.id, t.url || url)),
         label: `Opened ${hostOf(t.url || url)}`,
       };
     }
