@@ -292,13 +292,16 @@ export function outputCap(info, more = false) {
 // OpenRouter's provider object for a request, or undefined when there is nothing
 // to say. One sort only: a :nitro or :floor suffix on the model is itself a
 // sort (throughput, price), and sending sort:"latency" beside it left it to
-// OpenRouter which of the two it followed. avoid: host slugs this run has left
-// (routing.js). cap: { prompt, completion } max price, or null.
-export function providerRouting({ backendId, model = '', fast = false, routing = 'default', cap = null, avoid = [] } = {}) {
+// OpenRouter which of the two it followed. order: host slugs to try first, ranked by
+// how long a whole round takes there (routing.js pickHosts); it stands in for the sort,
+// which only knows first-token time. OpenRouter goes on to other hosts when none of
+// them answers. avoid: host slugs this run has left. cap: { prompt, completion } max
+// price, or null.
+export function providerRouting({ backendId, model = '', fast = false, routing = 'default', cap = null, avoid = [], order = [] } = {}) {
   if (backendId !== OPENROUTER) return undefined;
   const p = {};
   const suffixed = String(model).includes(':') || routing === 'nitro' || routing === 'floor';
-  if (fast && !suffixed) p.sort = 'latency';
+  if (fast && !suffixed) { if (order?.length) p.order = [...order]; else p.sort = 'latency'; }
   if (cap) p.max_price = cap;
   if (avoid?.length) p.ignore = [...avoid];
   return Object.keys(p).length ? p : undefined;

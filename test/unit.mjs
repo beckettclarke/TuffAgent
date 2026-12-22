@@ -3590,6 +3590,93 @@ await test('routing: one sort per request, the price cap and left-out hosts ride
     { max_price: { prompt: 1, completion: 2 }, ignore: ['inference-net'] });
   assert.equal(providerRouting({ backendId: 'openrouter', model: 'a/b', fast: false }), undefined);
   assert.equal(providerRouting({ backendId: 'openai', model: 'gpt', fast: true, avoid: ['x'] }), undefined, 'direct providers have no hosts to choose between');
+  // Ranked hosts stand in for the sort; a suffix still wins, and with the setting off neither is sent.
+  assert.deepEqual(providerRouting({ backendId: 'openrouter', model: 'a/b', fast: true, order: ['wafer', 'inference-net'] }), { order: ['wafer', 'inference-net'] });
+  assert.equal(providerRouting({ backendId: 'openrouter', model: 'a/b', fast: true, routing: 'nitro', order: ['wafer'] }), undefined);
+  assert.equal(providerRouting({ backendId: 'openrouter', model: 'a/b', fast: false, order: ['wafer'] }), undefined);
+});
+
+await test('routing: a run starts on the hosts whose whole round is shortest, wait and writing together', async () => {
+  const { pickHosts, roundMs, mergeHostStats, HostRouter, PICK } = await import('../routing.js');
+  const now = 1e12;
+  const h = (name, lat, tps, o = {}) => ({ name, slug: name.toLowerCase(), pin: 7e-8, pcr: 7e-9, pout: 5e-7, up: 100, lat, tps, ...o });
+  // First to start is not first to finish: 300 ms sooner, but half as fast to write.
+  assert.deepEqual(pickHosts({ hosts: [h('Early', 500, 80), h('Wafer', 800, 230), h('InferenceNet', 1200, 170)], now }), ['wafer', 'inferencenet', 'early']);
+  // Too little known to rank: the request keeps sort:latency.
+  assert.deepEqual(pickHosts({ hosts: [h('Wafer', 800, 230), h('InferenceNet', 0, 0)], now }), []);
+  assert.deepEqual(pickHosts({ hosts: [], now }), []);
+  // This browser's own replies stand in for figures OpenRouter doesn't give, and go stale.
+  const own = { Wafer: { ttft: 760, tps: 227, n: 30, at: now }, InferenceNet: { ttft: 1220, tps: 171, n: 40, at: now } };
+  const bare = [h('InferenceNet', 0, 0), h('Wafer', 0, 0)];
+  assert.deepEqual(pickHosts({ hosts: bare, own, now }), ['wafer', 'inferencenet']);
+  assert.deepEqual(pickHosts({ hosts: bare, own, now: now + PICK.OWN_MAX_AGE_MS + 1 }), []);
+  assert.equal(Math.round(roundMs({}, own.Wafer, now)), Math.round(760 + 280000 / 227));
+  // Over the price cap or often down: not picked, however fast.
+  assert.deepEqual(pickHosts({ hosts: [h('Pricey', 200, 900, { pin: 3e-6 }), h('Down', 200, 900, { up: 60 }), h('Wafer', 800, 230), h('InferenceNet', 1200, 170)], cap: { prompt: 0.15, completion: 0.6 }, now }), ['wafer', 'inferencenet']);
+  // As good as equal: the cheaper round first. The host holding the chat's cache keeps a small lead.
+  const near = [h('A', 800, 230), h('B', 850, 230, { pcr: 1e-9 })];
+  assert.deepEqual(pickHosts({ hosts: near, now }), ['b', 'a']);
+  assert.deepEqual(pickHosts({ hosts: [h('A', 800, 230), h('B', 1500, 230)], stay: 'B', now })[0], 'a');
+  assert.deepEqual(pickHosts({ hosts: [h('A', 800, 230), h('B', 900, 230)], stay: 'B', now })[0], 'b');
+  // One slug's endpoints count once, by the best of them.
+  assert.deepEqual(pickHosts({ hosts: [h('Wafer', 3000, 50), h('Wafer', 800, 230), h('X', 1500, 200)], now }), ['wafer', 'x']);
+  // A run's own figures are folded into what is stored, weighted by replies.
+  const merged = mergeHostStats({ Wafer: { ttft: 1000, tps: 200, n: 10, at: 1 } }, { Wafer: { ttft: 600, tps: 240, n: 10 }, New: { ttft: 500, tps: 100, n: 4 } }, 5);
+  assert.deepEqual(merged, { Wafer: { ttft: 800, tps: 220, n: 20, at: 5 }, New: { ttft: 500, tps: 100, n: 4, at: 5 } });
+  // A host left mid-run comes off the order; a refused request drops the order too.
+  const r = new HostRouter({ hosts: bare });
+  r.order = ['inferencenet', 'wafer'];
+  r.note({ provider: 'InferenceNet', ttft: 900, promptTokens: 1000 });
+  r.slowStart(6000);
+  assert.deepEqual(r.prefer, ['wafer']);
+  r.giveUp('404');
+  assert.deepEqual(r.prefer, []);
+});
+
+await test('routing: a host that starts on time but writes at half the usual speed is left', async () => {
+  const { HostRouter, nextTps } = await import('../routing.js');
+  const hosts = [{ name: 'Slow', slug: 'slow' }, { name: 'Wafer', slug: 'wafer' }];
+  const r = new HostRouter({ base: 700, tps: 200, hosts });
+  const say = (provider, tok, ms, o = {}) => r.note({ provider, ttft: 700, promptTokens: 12000, speed: { tok, ms }, ...o });
+  // Pictures and long prompts don't slow writing, so those replies count here.
+  assert.equal(say('Slow', 200, 4000), null);
+  assert.equal(say('Slow', 200, 4000, { images: 2 }), null);
+  assert.equal(say('Slow', 200, 4000), null);
+  const ev = say('Slow', 200, 4000);
+  assert.equal(ev.why, 'slow writing');
+  assert.equal(ev.tps, 50);
+  assert.equal(ev.usual, 200);
+  // The next host starts later but writes four times faster: the whole round is shorter, so the run stays.
+  for (let i = 0; i < 4; i++) assert.equal(say('Wafer', 300, 1500, { ttft: 1100 }), null);
+  assert.deepEqual(r.avoid, ['slow']);
+  assert.deepEqual(r.stats().Wafer, { ttft: 1100, tps: 200, n: 4 });
+  assert.equal(r.typicalTps(), 200);
+  // Nothing known about the model's usual speed, or too few tokens to time: nothing is judged.
+  const cold = new HostRouter({ base: 700, hosts });
+  for (let i = 0; i < 6; i++) assert.equal(cold.note({ provider: 'Slow', ttft: 700, promptTokens: 12000, speed: { tok: 200, ms: 4000 } }), null);
+  const few = new HostRouter({ base: 700, tps: 200, hosts });
+  for (let i = 0; i < 6; i++) assert.equal(few.note({ provider: 'Slow', ttft: 700, promptTokens: 12000, speed: { tok: 20, ms: 400 } }), null);
+  assert.equal(nextTps(0, 150), 150);
+  assert.equal(nextTps(100, 200), 150);
+  assert.equal(nextTps(200, 100), 190);
+});
+
+await test('fetchHosts: speeds come with the key, in milliseconds whichever unit is listed, and a refused key falls back to the public list', async () => {
+  const { fetchHosts } = await import('../llm.js');
+  const real = globalThis.fetch;
+  const asked = [];
+  const ep = (lat, tps) => ({ provider_name: 'Wafer', tag: 'wafer/us', pricing: { prompt: '0.00000004' }, uptime_last_30m: 100, latency_last_30m: lat, throughput_last_30m: tps });
+  let answer = () => ({ ok: true, json: async () => ({ data: { endpoints: [ep({ p50: 760 }, { p50: 227 })] } }) });
+  globalThis.fetch = async (url, o) => { asked.push(o?.headers?.Authorization || ''); return answer(o); };
+  try {
+    const [w] = await fetchHosts('a/b', 'sk-x');
+    assert.deepEqual([w.slug, w.lat, w.tps, asked[0]], ['wafer', 760, 227, 'Bearer sk-x']);
+    answer = () => ({ ok: true, json: async () => ({ data: { endpoints: [ep({ p50: 0.76 }, { p50: 227 })] } }) });
+    assert.equal((await fetchHosts('a/b', 'sk-x'))[0].lat, 760);
+    answer = (o) => (o?.headers ? { ok: false } : { ok: true, json: async () => ({ data: { endpoints: [ep(null, null)] } }) });
+    const [bare] = await fetchHosts('a/b', 'bad');
+    assert.deepEqual([bare.lat, bare.tps], [0, 0]);
+  } finally { globalThis.fetch = real; }
 });
 
 await test('routing: a host far slower than the model\'s usual first token is left, once the run has enough replies to say so', async () => {

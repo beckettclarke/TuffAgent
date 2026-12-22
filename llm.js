@@ -343,18 +343,29 @@ async function readError(r, be) {
   return apiError(`${r.status} · ${String(msg).slice(0, 400)}`, { status: r.status, retryAfter: retryAfterOf(r.headers) });
 }
 
-// The hosts of an OpenRouter model (public, no key): [{ name, slug, pin, pout, pcr, up }],
+// The hosts of an OpenRouter model: [{ name, slug, pin, pout, pcr, up, lat, tps }],
 // prices per token (pcr: cache read, 0 = no cache) with uptime %. slug is what a request names the host by
-// (provider.ignore). Empty when it can't be fetched.
-export async function fetchHosts(model) {
+// (provider.ignore, provider.order). lat, tps: the last half hour's median first-token time (ms) and tokens
+// per second, which OpenRouter gives only to a request with a key (0 without).
+// The list itself is public, so a refused key is asked for again without it. Empty when it can't be fetched.
+export async function fetchHosts(model, key = '') {
   try {
-    const r = await fetch(`${BACKENDS.openrouter.base}/models/${model}/endpoints`);
+    const url = `${BACKENDS.openrouter.base}/models/${model}/endpoints`;
+    let r = await fetch(url, key ? { headers: { Authorization: `Bearer ${key}` } } : undefined);
+    if (!r.ok && key) r = await fetch(url);
     if (!r.ok) return [];
     const { data } = await r.json();
-    return (data?.endpoints || []).map((e) => ({
+    const p50 = (v) => +(v?.p50 ?? v) || 0;
+    const list = (data?.endpoints || []).map((e) => ({
       name: e.provider_name || '', slug: String(e.tag || '').split('/')[0],
       pin: +e.pricing?.prompt || 0, pout: +e.pricing?.completion || 0, pcr: +e.pricing?.input_cache_read || 0, up: e.uptime_last_30m ?? null,
+      lat: p50(e.latency_last_30m), tps: p50(e.throughput_last_30m),
     }));
+    // Documented as milliseconds, with an example in seconds. No model anywhere
+    // starts in under 50 ms on every host, so a list that small is in seconds.
+    const waits = list.map((h) => h.lat).filter((v) => v > 0);
+    if (waits.length && Math.max(...waits) < 50) for (const h of list) h.lat *= 1000;
+    return list;
   } catch { return []; }
 }
 

@@ -4,7 +4,7 @@ import { cleanServers, serverSlug } from './mcp.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
 import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, knownModel, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
-import { HostRouter, nextBase } from './routing.js';
+import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from './routing.js';
 import { DEFAULT_MAX_CALLS } from './consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
@@ -117,9 +117,16 @@ const capCache = new Map();
 // model → its hosts ([{ name, slug, … }]), from the same lookup: a run that
 // leaves a slow host names it by slug (routing.js).
 const hostCache = new Map();
+// Host speeds are the last half hour's: a list older than this is asked for again.
+const HOSTS_FRESH_MS = 10 * 60e3;
+const hostsAt = new Map();
 async function loadCap(model = S.model) {
   if (mainBackend().id !== OPENROUTER) return;
-  if (!hostCache.has(model)) hostCache.set(model, fetchHosts(model).then((h) => { hostCache.set(model, h); return h; }));
+  const had = hostCache.get(model);
+  if (!had || (Array.isArray(had) && Date.now() - (hostsAt.get(model) || 0) > HOSTS_FRESH_MS)) {
+    hostsAt.set(model, Date.now());
+    hostCache.set(model, fetchHosts(model, mainBackend().key).then((h) => { const got = h.length || !had ? h : had; hostCache.set(model, got); return got; }));
+  }
   // Only the price cap has to be known before the first request goes out.
   if (!S.capPrice || capCache.has(model)) return;
   capCache.set(model, priceCap(await hostCache.get(model)));
@@ -1815,14 +1822,14 @@ function requestBody(effort = S.reasoning) {
   // Keeps the chat on the host its first reply came from (and so on its prompt cache).
   const session = sessionKey(be.id, chatId);
   if (session) body.session_id = session;
-  // Agent turns are short (a few tool calls), so time to first token decides the
-  // speed, not tokens per second.
+  // Hosts are tried in the order of how long a whole round takes there, once the run
+  // knows enough of them (routing.js pickHosts); until then, by first-token time.
   // Sorting by latency can land on a fast host that charges many times the usual
   // price, so hosts above PRICE_CAP_FACTOR x the model's median host price are skipped.
   // A run that left a slow host keeps it out of its requests (routing.js).
   const provider = providerRouting({
     backendId: be.id, model: curModel(), fast: S.fast, routing: S.routing,
-    cap: S.capPrice && capActive ? capCache.get(curModel()) : null, avoid: route?.avoid,
+    cap: S.capPrice && capActive ? capCache.get(curModel()) : null, avoid: route?.avoid, order: route?.prefer,
   });
   if (provider) body.provider = provider;
   // Providers that can't take an effort setting get none. The rest get the
@@ -2151,10 +2158,12 @@ async function run({ resume = false } = {}) {
   // is far slower than that today is left for another.
   const baseKey = modelRef(S.backend, S.model);
   route = null;
+  let hostStats = {};
   if (be.id === OPENROUTER) {
     const { routeBase = {} } = await chrome.storage.local.get('routeBase').catch(() => ({}));
     const hosts = hostCache.get(S.model);
-    route = new HostRouter({ base: routeBase[baseKey]?.ms || 0, hosts: Array.isArray(hosts) ? hosts : [] });
+    route = new HostRouter({ base: routeBase[baseKey]?.ms || 0, tps: routeBase[baseKey]?.tps || 0, hosts: Array.isArray(hosts) ? hosts : [] });
+    hostStats = routeBase[baseKey]?.hosts || {};
     if (hosts?.then) hosts.then((h) => { if (route) route.hosts = h; }, () => {});
   }
   imgFloor = 0;
@@ -2301,6 +2310,14 @@ async function run({ resume = false } = {}) {
   let checked = null;
   try {
     await capReady;
+    // The hosts this run goes to first, picked once: a change later would leave the prompt cache behind.
+    if (route && S.fast) {
+      const hosts = await Promise.race([hostCache.get(S.model), new Promise((r) => setTimeout(r, 500))]);
+      const last = chatLog.slice(0, logStart).findLast((e) => e.type === 'llm' && e.provider);
+      const stay = last?.requested_model === S.model && Date.now() - (last.t || 0) < PICK.STAY_MS ? last.provider : '';
+      if (Array.isArray(hosts)) route.order = pickHosts({ hosts, own: hostStats, cap: S.capPrice && capActive ? capCache.get(S.model) : null, stay });
+      if (route.order.length) log('route', { action: 'pick', order: route.order, stay: stay || undefined });
+    }
     for (let i = 0; i < limit; i++) {
       await held();
       if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
@@ -2585,10 +2602,11 @@ async function run({ resume = false } = {}) {
             const thought = u.completion_tokens_details?.reasoning_tokens ?? u.reasoning_tokens;
             const honest = honestWait({ streamed: !!res.reasoning, thought });
             if (res.ttft > 0) ttfts.push({ ms: res.ttft, cls: requestClass(reqClass), honest });
-            const moved = route?.note({ provider: res.provider, ttft: res.ttft, promptTokens: u.prompt_tokens, images: reqClass.images, honest });
+            const moved = route?.note({ provider: res.provider, ttft: res.ttft, promptTokens: u.prompt_tokens, images: reqClass.images, honest, speed: res.speed });
             if (moved) {
               log('route', { round: i, ...moved });
-              if (moved.action === 'avoid') turn.notice(`${moved.host} is slow right now (${fmtMs(moved.ms)} to start, usually ${fmtMs(moved.base)}): trying another host`);
+              if (moved.action === 'avoid' && moved.tps) turn.notice(`${moved.host} is writing slowly right now (${moved.tps} tok/s, usually ${moved.usual}): trying another host`);
+              else if (moved.action === 'avoid') turn.notice(`${moved.host} is slow right now (${fmtMs(moved.ms)} to start, usually ${fmtMs(moved.base)}): trying another host`);
             }
             const uncached = !moved && route?.noteCache({ provider: res.provider, prompt: u.prompt_tokens || 0, cached: u.cached_tokens || 0, reused: sentReused });
             if (uncached) {
@@ -2650,7 +2668,7 @@ async function run({ resume = false } = {}) {
         const anthropicCache = cacheTail && /^400\b/.test(err.message) && /cache/i.test(err.message) && cachesPrompts();
         // Refused with hosts left out (none left that fit, or the list itself):
         // send again without the list before anything else is blamed.
-        const routed = !!route?.avoid.length && !err.slowStart && !err.overflow
+        const routed = !!(route?.avoid.length || route?.order.length) && !err.slowStart && !err.overflow
           && ([400, 404, 422].includes(err.status) || /no (?:allowed |available )?(?:endpoints|providers)|max.?price/i.test(err.message));
         if (routed) { const ev = route.giveUp(String(err.message).slice(0, 120)); if (ev) log('route', { round: i, ...ev }); }
         // No host is within the price cap: run on without it rather than fail. Only when
@@ -2869,11 +2887,13 @@ async function run({ resume = false } = {}) {
       held_ms: heldMs ? Math.round(heldMs) : undefined, fallback: runModel || undefined,
       route: route?.events.length ? { base: Math.round(route.base), avoided: route.avoid.slice(), moves: route.events.length } : undefined, tasks: summarizeRun(chatLog.slice(logStart)) });
     // This run's usual first-token time becomes part of what the next one expects.
-    const typical = route?.typical() || 0;
+    // So do its writing speed and what each host did, for picking the next run's.
+    const typical = route?.typical() || 0, typicalTps = route?.typicalTps() || 0, ran = route?.stats() || {};
     route = null;
-    if (typical) {
+    if (typical || Object.keys(ran).length) {
       chrome.storage.local.get('routeBase').then(({ routeBase = {} }) => {
-        routeBase[baseKey] = { ms: nextBase(routeBase[baseKey]?.ms || 0, typical), at: Date.now() };
+        const was = routeBase[baseKey] || {};
+        routeBase[baseKey] = { ms: nextBase(was.ms || 0, typical), tps: nextTps(was.tps || 0, typicalTps), hosts: mergeHostStats(was.hosts, ran), at: Date.now() };
         return chrome.storage.local.set({ routeBase });
       }).catch(() => {});
     }
