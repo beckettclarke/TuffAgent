@@ -1,7 +1,8 @@
 // Site packs: extra tools and prompt notes for one site, offered to the model
 // only once a matching page is open in the chat, so other sites keep a lean
 // tool list. A pack is { id, title, match(url), prompt, tools, icon(name, args), preLabel(name, args), exec(name, args, api) },
-// plus optional finalCheck (a read tool run once before the agent's final answer)
+// plus optional finalCheck (a read tool run once before the agent's final answer),
+// opening (a read tool whose result opens a run that starts on the site)
 // and selection(api, tabId) (what a click on the page selected, for canvas apps).
 import { CAN_DEBUG } from '../compat.js';
 import gdocs from './gdocs.js';

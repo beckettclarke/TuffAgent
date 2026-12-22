@@ -4865,6 +4865,8 @@ export default {
 - Shortcuts: page break ${M}+Enter, check off checklist item ${M}+Alt+Enter (or gdocs_format checked:true), undo ${M}+z.`,
   // Read automatically before the run ends, so the final answer is checked against the document.
   finalCheck: 'gdocs_read',
+  // A run that starts on a document opens with this read of it, not a picture of the page.
+  opening: 'gdocs_read',
   icon(name, a) {
     switch (name) {
       case 'gdocs_read': return 'file-magnifying-glass';

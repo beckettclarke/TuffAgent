@@ -2844,6 +2844,22 @@ export async function initialView({ tabId, vision = true } = {}) {
   if (!r.visual) await noteRead('initial', { tab_id: id }, r).catch(() => {});
   return r;
 }
+// A site pack's own read of the open document, for a run's opening view: Docs draws
+// its text on a canvas, so the run used to open with a screenshot of it, call
+// gdocs_read straight away for the words, and carry the picture through every round.
+// The whole text when it is short, else the outline of all of it. '' when the
+// document can't be read in time, and the page is shown the ordinary way.
+export const OPENING_READ = { chars: 8000, ms: 6000 };
+export async function openingRead(pack, id, call = (n, a) => exec(n, a, { _internal: true })) {
+  if (!pack?.opening) return '';
+  const read = async (more) => (await call(pack.opening, { tab_id: id, max_chars: OPENING_READ.chars, ...more }))?.text || '';
+  try {
+    return await within((async () => {
+      const whole = await read({ full: true });
+      return /\n… \(\d+ more chars/.test(whole) ? read({}) : whole;
+    })(), OPENING_READ.ms) || '';
+  } catch { return ''; }
+}
 async function openingContext(id, vision) {
   // A site the user blocked is not read, not even for the opening view.
   if (agent.siteRules?.length) {
@@ -2856,6 +2872,9 @@ async function openingContext(id, vision) {
     try { return { visual: false, text: `Initial page context (text of the PDF in this tab):\n${await pdfView(pdf, {}, runSignal)}` }; }
     catch (e) { return { visual: false, text: `Initial page context: this tab is a PDF whose text could not be read: ${e.message}` }; }
   }
+  const site = packsForUrl((await chrome.tabs.get(id).catch(() => null))?.url).find((p) => p.opening);
+  const doc = site ? await openingRead(site, id) : '';
+  if (doc) return { visual: false, text: `Initial page context: ${site.title}, read with ${site.opening} just now. Work from it instead of reading again; take a screenshot only where the layout itself matters.\n${doc}` };
   let detected = null;
   try { detected = await cs(id, 'autoView'); } catch {}
   if (vision && detected?.visual) {

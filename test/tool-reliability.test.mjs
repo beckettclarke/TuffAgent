@@ -193,3 +193,20 @@ test('E4: navigate with plain text searches on the chosen engine', async () => {
     assert.equal(opened[0], 'https://search.brave.com/search?q=cam%20plant%20water%20storage');
   } finally { back(); agent.tabId = null; agent.search = 'google'; }
 });
+
+test('opening view: a run that starts on a document gets its text, whole when short, else the outline of all of it', async () => {
+  const { openingRead, OPENING_READ } = await import('../tools.js');
+  const { packOf } = await import('../sites/index.js');
+  const gdocs = packOf('gdocs_read');
+  const calls = [];
+  const call = (texts) => async (name, a) => { calls.push({ name, ...a }); return { text: texts[calls.length - 1] }; };
+  assert.equal(await openingRead(gdocs, 7, call(['Title: Notes\n\n¶1 All of it'])), 'Title: Notes\n\n¶1 All of it');
+  assert.deepEqual(calls, [{ name: 'gdocs_read', tab_id: 7, max_chars: OPENING_READ.chars, full: true }]);
+  // A long one: the clipped outline covers the whole document, the start of the full text doesn't.
+  calls.length = 0;
+  assert.equal(await openingRead(gdocs, 7, call(['¶1 long\n… (9000 more chars; pass offset:8000 or larger max_chars)', 'outline'])), 'outline');
+  assert.equal(calls[1].full, undefined);
+  // A failed read, or a site without one, leaves the ordinary opening view.
+  assert.equal(await openingRead(gdocs, 7, async () => { throw new Error('HTTP 429'); }), '');
+  assert.equal(await openingRead({ id: 'x' }, 7, async () => { throw new Error('not called'); }), '');
+});
