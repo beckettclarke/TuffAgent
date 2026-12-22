@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, validateUserFile, readableKind, readableUserFiles,
-  selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery,
+  selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, pageHeading, parseMentionQuery,
   referencedTabsBlock, pickedElementBlock, DRAFT_MAX, SELECTION_MAX_CHARS, USER_FILE_MAX_BYTES, USER_FILE_MAX_COUNT,
 } from '../inputs.js';
 import { promptName, promptParams, nextSlot, fillPrompt, validatePrompt, exportPrompts, importPrompts, matchPrompts } from '../prompts.js';
@@ -311,6 +311,27 @@ test('suggestionsForUrl: returns site-specific suggestions for Docs, Sheets, Can
   assert.equal(fallback.length, 4);
   assert.equal(fallback[0].needsPage, true);
   assert.equal(fallback[1].needsPage, false);
+});
+
+test('suggestionsForUrl: confined to one tab, nothing offered needs other tabs', () => {
+  for (const url of ['', 'https://example.com/', 'https://github.com/org/repo', 'https://mail.google.com/mail/u/0/', 'https://example.com/a.pdf']) {
+    const list = suggestionsForUrl(url, { confined: true });
+    assert.equal(list.length, 4, url);
+    assert.ok(list.every((s) => s.needsPage), url);
+    assert.equal(new Set(list.map((s) => s.label)).size, 4, url);
+  }
+});
+
+test('pageHeading: drops the site name and unread count, keeps the rest of the title', () => {
+  assert.equal(pageHeading('GitHub - vercel/next.js: The React Framework', 'https://github.com/vercel/next.js'), 'vercel/next.js: The React Framework');
+  assert.equal(pageHeading('(3) How V8 works - YouTube', 'https://www.youtube.com/watch?v=x'), 'How V8 works');
+  assert.equal(pageHeading('Essay - Google Docs', 'https://docs.google.com/document/d/x/edit'), 'Essay');
+  assert.equal(pageHeading('Storm hits coast - BBC News', 'https://www.bbc.co.uk/news/1'), 'Storm hits coast');
+  assert.equal(pageHeading('Support - Billing | Acme', 'https://example.com/'), 'Support - Billing | Acme');
+  assert.equal(pageHeading('Best Buy | Official Online Store', 'https://www.bestbuy.com/'), 'Best Buy | Official Online Store');
+  assert.equal(pageHeading('YouTube', 'https://www.youtube.com/'), 'YouTube');
+  assert.equal(pageHeading('', 'https://www.example.com/a'), 'example.com');
+  assert.equal(pageHeading('', ''), '');
 });
 
 test('mentions: parseMentionQuery matches @tokens at word boundaries and ignores email addresses', () => {

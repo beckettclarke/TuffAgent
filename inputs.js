@@ -187,7 +187,43 @@ const DEFAULT_SUGGESTIONS = [
   { label: 'Bookmark something interesting here', prompt: "Find links on this page I haven't visited before and bookmark the most interesting one into a folder called TuffAgent.", icon: 'bookmark', needsPage: true },
 ];
 
-export function suggestionsForUrl(url) {
+// Fill-ins when the agent is confined to one tab: nothing there may need other tabs.
+const CONFINED_SUGGESTIONS = [
+  { label: 'Extract key data into a table', prompt: 'Extract the main items, numbers, or facts on this page into a clean markdown table.', icon: 'table', needsPage: true },
+  { label: 'List key takeaways and action items', prompt: 'List the main takeaways and any action items from this page.', icon: 'list-checks', needsPage: true },
+  { label: 'Map out sections and useful links', prompt: 'List the main sections and most useful links on this page.', icon: 'compass', needsPage: true },
+];
+
+export function suggestionsForUrl(url, { confined = false } = {}) {
+  const list = siteSuggestions(url);
+  if (!confined) return list;
+  const own = list.filter((s) => s.needsPage);
+  return [...own, ...CONFINED_SUGGESTIONS].slice(0, 4);
+}
+
+// The page's name for the new-chat heading: its title without an unread count
+// or the site's own name at either end ("GitHub - org/repo", "Cats - YouTube").
+export function pageHeading(title, url) {
+  const full = String(title || '').replace(/\s+/g, ' ').trim().replace(/^\(\d+\+?\) /, '');
+  let u = null;
+  try { u = new URL(String(url || '')); } catch {}
+  const labels = (u?.hostname || '').toLowerCase().split('.').slice(0, -1);
+  if (labels.length > 1 && /^(co|com|org|net|gov|ac|edu)$/.test(labels.at(-1))) labels.pop();
+  const site = (labels.at(-1) || '').replace(/[^a-z0-9]/g, '');
+  const isSite = (s) => {
+    const k = s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    return site.length > 1 && k.startsWith(site) && k.length <= site.length + 10;
+  };
+  // Kept separators: only the ends are dropped, the rest stays as written.
+  // A site's front page keeps its whole title: there the name says the most.
+  if (u?.pathname === '/' && !u.search) return full || u.hostname.replace(/^www\./, '');
+  const parts = full.split(/( [-–—|·•] )/);
+  if (parts.length > 2 && isSite(parts.at(-1))) parts.splice(-2);
+  if (parts.length > 2 && isSite(parts[0])) parts.splice(0, 2);
+  return parts.join('').trim() || u?.hostname.replace(/^www\./, '') || '';
+}
+
+function siteSuggestions(url) {
   let u = null;
   try { u = new URL(String(url || '')); } catch {}
   if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return DEFAULT_SUGGESTIONS;
@@ -236,8 +272,8 @@ export function suggestionsForUrl(url) {
         ]
       : [
           { label: 'Explain this repository', prompt: 'Summarize what this GitHub repository does, how it is structured, and how to get started.', icon: 'file-code', needsPage: true },
-          { label: 'Summarize this page', prompt: 'Summarize this page in a few bullet points.', icon: 'file-text', needsPage: true },
-          { label: 'Compare open tabs', prompt: 'Look at all my open tabs and summarize how they relate to this page.', icon: 'group', needsPage: false },
+          { label: 'Find a good first issue', prompt: 'Look through the open issues of this GitHub repository, pick one that suits a first contribution, and explain what it involves.', icon: 'circle-dot', needsPage: true },
+          { label: 'What changed in the last release', prompt: 'Open the latest release of this GitHub repository and summarize what changed.', icon: 'tag', needsPage: true },
           { label: 'Bookmark something interesting here', prompt: "Find links on this page I haven't visited before and bookmark the most interesting one into a folder called TuffAgent.", icon: 'bookmark', needsPage: true },
         ];
   }
