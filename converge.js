@@ -70,6 +70,10 @@ export function verifyStart() {
   return { quiet: 0, edits: 0, notes: 0, closed: false };
 }
 
+// The work looks done and is only being checked: every checklist item closed, or
+// edits made and the last two rounds only looking.
+export const closingStretch = (s) => !!s && (s.closed || (s.edits >= CONVERGE.minEdits && s.quiet >= 2));
+
 const tag = (s) => `\n\n<verify_budget>${s}</verify_budget>`;
 
 // One finished round in, the next state and at most one note out.

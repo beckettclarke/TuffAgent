@@ -17,12 +17,12 @@ import { sortModels, SORTS } from './modelsort.js';
 import { probeEndpoint, OLLAMA_NOTE } from './endpoint.js';
 import { StallWatch, isSelectionKeys } from './stall.js';
 import { isIndependentAfterFailure } from './guard.js';
-import { callKind, verifyRound, verifyStart } from './converge.js';
+import { callKind, closingStretch, verifyRound, verifyStart } from './converge.js';
 import { validateFile, activeFiles, filesBlock, fileSummary, normalizeFile, fileListed, filesOfChats, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from './context.js';
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from './outputs.js';
 import { confirmMode, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from './safety.js';
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
-import { reasoningEffort, escalateReasoning, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, buildHistory, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
+import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, buildHistory, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
 import { wantedUrls } from './reader.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, startsTogether, PARALLEL, mergeSteers, steerExtras } from './runlife.js';
 import { explainLog } from './explain.js';
@@ -2222,12 +2222,14 @@ async function run({ resume = false } = {}) {
   const prevRun = chatLog.slice(0, logStart).findLast((e) => e.type === 'end');
   // A seeing expert with calls left does the looking, so visual work doesn't raise effort.
   const expertCanLook = () => !!consultCfg?.vision && consultCfg.stats.calls < consultCfg.maxCalls;
-  let effort = reasoningEffort(task, S.reasoning, { visual: initial.visual, expert: expertCanLook() });
+  // Canva opens as text, but the work there is visual from the first capture on.
+  let effort = reasoningEffort(task, S.reasoning, { visual: initial.visual || chatPacks.has('canva'), expert: expertCanLook() });
   if (S.reasoning === 'auto' && prevRun) effort = effortAfter({ unfinished: prevRun.stopped || prevRun.hitLimit || prevRun.error, stopped: prevRun.stopped, effort: prevRun.effort }, effort, task);
   const baseEffort = effort;
   let errored = false;
   // Seeded from the initial view, so the first task's heading change is seen.
-  let lastHeading = headingsIn(initial.text || '').at(-1) || '', perceptionProbes = 0;
+  let lastHeading = headingsIn(initial.text || '').at(-1) || '';
+  const probes = new ProbeCount();
   if (initial.text) log('tool', { name: 'initial_view', auto: true, ok: true, visual: initial.visual, ...initial.metrics,
     result: initial.visual && initial.image ? `Initial visual context, view_id ${initial.view_id}` : initial.text.slice(0, 4000) });
   const limit = S.unlimited ? Infinity : S.maxSteps;
@@ -2491,8 +2493,7 @@ async function run({ resume = false } = {}) {
         }
         if (name === 'drag' && /nothing moved|did not move/.test(content)) grind.drags++;
         if (name === 'run_js') grind.js++;
-        if (['run_js', 'screenshot', 'surface_inspect'].includes(name)) perceptionProbes++;
-        else if (name === 'drag' && !ok) perceptionProbes += 2;
+        probes.note({ name, sig, ok, text: content, kind: callKind(normName, normArgs, ok, content) });
         for (const [k, [max, what, tip]] of Object.entries(GRIND)) {
           if (grind[k] <= Math.max(max, grind.next[k] || 0)) continue;
           said += `\n\nNote: ${grind[k]} ${what} since the checklist last changed. ${tip} Stop and take a different approach.`;
@@ -2751,7 +2752,7 @@ async function run({ resume = false } = {}) {
       const mainHeadings = [...resultText.matchAll(/\] h[12] "([^"]+)"/g)].map((m) => m[1]);
       const headings = headingsIn(resultText);
       const heading = headings.at(-1) || lastHeading;
-      if (heading && lastHeading && heading !== lastHeading) perceptionProbes = 0;
+      if (heading && lastHeading && heading !== lastHeading) probes.reset();
       const hasSurface = images.length > 0 || /\] (?:canvas|svg)\b/i.test(resultText);
       // Moving to a new non-visual section makes earlier screenshots dead weight:
       // drop them so later DOM rounds don't pay vision-encoding latency on every call.
@@ -2759,9 +2760,9 @@ async function run({ resume = false } = {}) {
       if (mainHeadings.length && heading && lastHeading && heading !== lastHeading && !hasSurface) {
         imgFloor = Math.max(imgFloor, messages.filter((m) => m._img).length);
       }
-      const nextEffort = escalateReasoning(effort, S.reasoning, { heading, prevHeading: lastHeading, visual: hasSurface, probes: perceptionProbes, base: baseEffort, expert: expertCanLook() });
+      const nextEffort = escalateReasoning(effort, S.reasoning, { heading, prevHeading: lastHeading, visual: hasSurface, probes: probes.n, base: baseEffort, expert: expertCanLook(), closing: closingStretch(verify) });
       if (nextEffort !== effort) {
-        log('reasoning', { from: effort, to: nextEffort, heading, probes: perceptionProbes });
+        log('reasoning', { from: effort, to: nextEffort, heading, probes: probes.n });
         effort = nextEffort;
       }
       lastHeading = heading;

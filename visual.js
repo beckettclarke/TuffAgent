@@ -266,12 +266,51 @@ const KNOWN_POINTS = /\b(?:click|tap|press)\b[^.\n]*\(\s*-?\d+(?:\.\d+)?\s*,\s*-
 // the agent's own effort for it only bought thinking before the consult and
 // re-checking its answer after (Count the shapes 00:08 → 00:19 / 00:20).
 const needsMedium = (text, visual, expert = false) => !expert && (ANALYSIS.test(text) || (visual && !KNOWN_POINTS.test(text)));
+// Work that will be on a drawing surface whatever page it starts from: its first
+// capture raises the effort anyway, so the run starts there. 18 of 20 raises in the
+// logged runs lost much or all of the prompt cache (20–35k tokens read again).
+const VISUAL_TASK = /\b(?:canva|figma|excalidraw|tldraw|miro|photopea|draw\.io|whiteboard|flow ?charts?|diagrams?|posters?|flyers?|infographics?|(?:draw|sketch) (?:an?|the|me|some)|design (?:an?|the|me|some))\b/i;
 
 export function reasoningEffort(task, selected = 'auto', { visual = false, expert = false } = {}) {
   if (explicit(selected)) return selected;
   const t = String(task || '');
   const auto = autoEffort(classifyPrompt(t));
-  return needsMedium(t, visual, expert) ? maxEffort(auto, 'medium') : auto;
+  return needsMedium(t, visual || VISUAL_TASK.test(t), expert) ? maxEffort(auto, 'medium') : auto;
+}
+
+// Looks that got nowhere, counted since the page's heading last changed. Every
+// run_js and screenshot used to count, so three that each found what they were
+// for raised the effort: one run read 35k tokens again over three good run_js
+// calls, another 32k at round 13 of 15 over three captures spread through it.
+// Counted now: a look that failed, one that repeats a call or an answer already
+// seen with nothing done in between, every look past ROW in a row, a drag that
+// failed (twice), a click or drag that changed nothing, and an answer the page
+// turned down (twice).
+const LOOKS = new Set(['run_js', 'screenshot', 'surface_inspect']);
+const AIMED = new Set(['click', 'click_points', 'drag']);
+const NO_CHANGE = /pixel_changed[:=] ?false|nothing moved|did not move|nothing in the drawing changed/i;
+const TURNED_DOWN = /\nNew text:[\s\S]*\b(?:incorrect|not quite|wrong answer)\b/i;
+export class ProbeCount {
+  static ROW = 5;
+  constructor() { this.reset(); }
+  reset() { this.n = 0; this.row = 0; this.seen = new Set(); }
+  // sig: the call and its arguments. text: its result. kind: converge.js callKind.
+  note({ name, sig = '', ok = true, text = '', kind = 'neutral' } = {}) {
+    if (name === 'drag' && !ok) { this.n += 2; return this.n; }
+    if (!LOOKS.has(name)) {
+      if (AIMED.has(name) && NO_CHANGE.test(text)) this.n++;
+      if (ok && kind === 'edit' && TURNED_DOWN.test(text)) this.n += 2;
+      if (kind === 'edit') { this.row = 0; this.seen.clear(); }
+      return this.n;
+    }
+    this.row++;
+    // A capture's text names its own view, so only a script's answer can repeat.
+    const said = name === 'run_js' ? `= ${text}` : '';
+    if (!ok || this.seen.has(sig) || (said && this.seen.has(said)) || this.row > ProbeCount.ROW) this.n++;
+    if (sig) this.seen.add(sig);
+    if (said) this.seen.add(said);
+    return this.n;
+  }
 }
 
 // Within a run, effort only goes up: to medium for visual or analysis work, or
@@ -280,12 +319,14 @@ export function reasoningEffort(task, selected = 'auto', { visual = false, exper
 // than the extra thinking saved. Headings are not prompts, so they only ever
 // raise effort to medium. base is the effort the run started at. expert: a
 // seeing expert with calls left, which takes the visual step-up's place;
-// repeated probing still raises effort.
-export function escalateReasoning(current, selected = 'auto', { heading = '', visual = false, probes = 0, base = 'low', expert = false } = {}) {
+// probing that gets nowhere (ProbeCount) still raises effort, unless the work is
+// done and only being checked (closing): there is little left to think about, and
+// the whole history would be read again for it.
+export function escalateReasoning(current, selected = 'auto', { heading = '', visual = false, probes = 0, base = 'low', expert = false, closing = false } = {}) {
   if (explicit(selected)) return selected;
   const now = current || base;
   if (effortRank(now) >= effortRank('medium')) return now;
-  if (probes >= 3 || needsMedium(heading, visual, expert)) return 'medium';
+  if ((probes >= 3 && !closing) || needsMedium(heading, visual, expert)) return 'medium';
   return now;
 }
 

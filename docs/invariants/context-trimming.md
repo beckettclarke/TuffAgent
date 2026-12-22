@@ -23,5 +23,6 @@ Rules that must hold across `prompt.js`, `visual.js`, `sidepanel.js`, and `test/
    - Moving to a new non-visual `h1`/`h2` section advances `imgFloor` so stale screenshots stop paying vision-encoding latency on later DOM rounds.
 
 4. **Reasoning effort stability.**
-   - Auto reasoning escalates upward within a run (to `medium` for visual surfaces or repeated probing) and never steps back down mid-run, preserving prompt cache continuity.
+   - Auto reasoning escalates upward within a run (to `medium` for visual surfaces or probing that gets nowhere) and never steps back down mid-run, preserving prompt cache continuity.
+   - A raise usually costs the whole cached prefix (18 of 20 in the logged runs), so only looks that got nowhere count toward it (`ProbeCount`), not while finished work is being checked (`closingStretch`), and work known to be visual from the task starts at medium.
    - Explicit user effort selections (`off`..`max`) are never overridden.

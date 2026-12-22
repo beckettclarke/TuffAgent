@@ -80,7 +80,10 @@ await test('reasoning: counting, analysis and visual tasks use Medium without be
   assert.equal(reasoningEffort('Read this page and extract the key points'), 'medium');
   assert.equal(reasoningEffort('Drop a pin', 'auto', { visual: true }), 'medium');
   assert.equal(reasoningEffort('Rank by value'), 'low');
-  assert.equal(reasoningEffort('Wire the flowchart connectors'), 'low');
+  // On a drawing surface whatever page it starts from: at medium from the start, not raised (and the cache lost) at the first capture.
+  assert.equal(reasoningEffort('Wire the flowchart connectors'), 'medium');
+  assert.equal(reasoningEffort('Make a poster in Canva for the bake sale'), 'medium');
+  assert.equal(reasoningEffort('Make a poster in Canva for the bake sale', 'auto', { expert: true }), reasoningEffort('Put the bake sale on my calendar', 'auto', { expert: true }), 'a seeing expert does the looking');
 });
 await test('reasoning: known coordinates stay Minimal and explicit choices are unchanged', () => {
   assert.equal(reasoningEffort('Click (100, 200) three times', 'auto', { visual: true }), 'minimal');
@@ -93,6 +96,8 @@ await test('reasoning: Auto escalates within a run and never steps back down', (
   assert.equal(escalateReasoning('low', 'auto', { heading: 'Settings' }), 'low');
   assert.equal(escalateReasoning('low', 'auto', { heading: 'Inspect chart', visual: true }), 'medium');
   assert.equal(escalateReasoning('low', 'auto', { heading: 'Ordinary form', probes: 3 }), 'medium');
+  assert.equal(escalateReasoning('low', 'auto', { heading: 'Ordinary form', probes: 3, closing: true }), 'low', 'not for checking finished work');
+  assert.equal(escalateReasoning('low', 'auto', { heading: 'Count the shapes', closing: true }), 'medium', 'a new visual task still raises it');
   // Staying on the same heading keeps Medium once escalated.
   assert.equal(escalateReasoning('medium', 'auto', { heading: 'Ordinary form', prevHeading: 'Ordinary form' }), 'medium');
   // A new ordinary heading keeps Medium: dropping back broke the prompt cache.
@@ -3577,6 +3582,44 @@ await test('e2e scenario eval: independent checkers score page state and compare
   );
   assert.equal(cmp.passRateDelta, 50);
   assert.equal(cmp.wallMsDelta, -1200);
+});
+
+await test('ProbeCount: looks that found something don\'t count toward the effort raise; ones that got nowhere do', async () => {
+  const { ProbeCount } = await import('../visual.js');
+  const { closingStretch, verifyStart } = await import('../converge.js');
+  const js = (p, code, text, ok = true) => p.note({ name: 'run_js', sig: `run_js ${code}`, ok, text });
+  // Three good scripts, or captures with work between them: nothing to think harder about.
+  const good = new ProbeCount();
+  js(good, 'a', '[1]'); js(good, 'b', '[2]'); js(good, 'c', '[3]');
+  for (let i = 0; i < 6; i++) {
+    good.note({ name: 'screenshot', sig: 'screenshot {}', text: `view_id ${i}` });
+    good.note({ name: 'click', sig: `click ${i}`, text: 'Clicked', kind: 'edit' });
+  }
+  assert.equal(good.n, 0);
+  // Failed, asked twice, or the same empty answer again.
+  const stuck = new ProbeCount();
+  js(stuck, 'a', 'null'); js(stuck, 'b', 'null'); js(stuck, 'a', 'x'); js(stuck, 'c', 'Error', false);
+  assert.equal(stuck.n, 3);
+  stuck.reset();
+  assert.equal(stuck.n, 0);
+  // A long row of looks with nothing done, however good each was.
+  const row = new ProbeCount();
+  for (let i = 0; i < 8; i++) js(row, `s${i}`, `r${i}`);
+  assert.equal(row.n, 3);
+  // Aiming that isn't working: failed drags, clicks that change nothing, an answer turned down.
+  const aim = new ProbeCount();
+  aim.note({ name: 'drag', ok: false }); aim.note({ name: 'click', text: 'Clicked (1, 2)\npixel_changed=false', kind: 'look' });
+  assert.equal(aim.n, 3);
+  const no = new ProbeCount();
+  no.note({ name: 'batch', text: 'Ran 2 of 2 actions\nNew text:\n· Not quite. Misses cost 6 pts', kind: 'edit' });
+  assert.equal(no.n, 2);
+  no.note({ name: 'read_page', text: '\nNew text:\nincorrect', kind: 'look' });
+  assert.equal(no.n, 2, 'only what an action brought up');
+  assert.equal(closingStretch(verifyStart()), false);
+  assert.equal(closingStretch({ edits: 3, quiet: 2 }), true);
+  assert.equal(closingStretch({ edits: 3, quiet: 1 }), false);
+  assert.equal(closingStretch({ edits: 0, quiet: 9 }), false, 'a research run is looks from start to end');
+  assert.equal(closingStretch({ edits: 0, quiet: 0, closed: true }), true);
 });
 
 // ── Speed: host routing, slow starts, the expert's time budget, step waits ──
