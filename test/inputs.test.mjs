@@ -10,7 +10,7 @@ import {
 } from '../inputs.js';
 import { promptName, promptParams, nextSlot, fillPrompt, validatePrompt, exportPrompts, importPrompts, matchPrompts } from '../prompts.js';
 import { COMMANDS, slashQuery, matchSlash, exactSlash } from '../slash.js';
-import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug } from '../chats.js';
+import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatSection, chatWhen, chatMarkdown, chatSlug } from '../chats.js';
 import { cleanSettings, makeBackup, readBackup, importSettings, resetSettings } from '../backup.js';
 import { buildHistory } from '../visual.js';
 
@@ -340,4 +340,25 @@ test('referencedTabsBlock and pickedElementBlock format untrusted metadata safel
   assert.match(pb, /Selector: #checkout-btn/);
   assert.match(pb, /x=10, y=21, w=120, h=40/);
   assert.ok(!/<\/picked_element>[\s\S]*<\/picked_element>/.test(pb));
+});
+
+test('History: a chat is listed by calendar day, with a time as short as its heading allows', () => {
+  const at = (...a) => +new Date(...a);
+  const now = at(2026, 11, 22, 20, 48);
+  const sec = (updated, extra) => chatSection({ updated, ...extra }, now);
+  assert.equal(sec(now), 'Today');
+  assert.equal(sec(at(2026, 11, 21, 23, 50)), 'Yesterday');
+  assert.equal(sec(at(2026, 11, 16, 9)), 'This week');
+  assert.equal(sec(at(2026, 11, 15, 9)), 'Earlier');
+  assert.equal(sec(at(2026, 11, 15, 9), { starred: true }), 'Starred');
+  assert.equal(chatWhen(now - 20e3, 'Today', now), 'Just now');
+  assert.equal(chatWhen(now - 9 * 60e3, 'Today', now), '9m ago');
+  assert.equal(chatWhen(now - 3 * 3600e3, 'Today', now), '3h ago');
+  // Under Yesterday the day is already said; under Starred it isn't.
+  const y = at(2026, 11, 21, 15, 42);
+  assert.match(chatWhen(y, 'Yesterday', now), /42/);
+  assert.equal(chatWhen(y, 'Starred', now), 'Yesterday');
+  assert.equal(chatWhen(at(2026, 11, 20, 9), 'This week', now), new Date(2026, 11, 20).toLocaleDateString([], { weekday: 'long' }));
+  assert.doesNotMatch(chatWhen(at(2026, 10, 3), 'Earlier', now), /2026/);
+  assert.match(chatWhen(at(2025, 10, 3), 'Earlier', now), /2025/);
 });

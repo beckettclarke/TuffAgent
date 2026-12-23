@@ -39,6 +39,26 @@ export const sortChats = (chats) => [...(chats || [])].sort((a, b) => (b.starred
 // The title a chat shows: the name it was given, else the first message.
 export const shownTitle = (meta) => String(meta?.name || meta?.title || 'New chat');
 
+// The heading a chat is listed under in History, by the calendar day it was last used.
+const dayStart = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d; };
+const daysAgo = (ms, now) => Math.round((dayStart(now) - dayStart(ms)) / 864e5); // rounded: a clock change makes a 23 or 25 hour day
+export function chatSection(meta, now = Date.now()) {
+  if (meta?.starred) return 'Starred';
+  const n = daysAgo(meta?.updated || 0, now);
+  return n <= 0 ? 'Today' : n === 1 ? 'Yesterday' : n < 7 ? 'This week' : 'Earlier';
+}
+// When a chat was last used, as short as its heading allows: the time under
+// Yesterday, the weekday this week, else the date.
+export function chatWhen(ms, section = '', now = Date.now()) {
+  const n = daysAgo(ms, now), min = Math.floor((now - ms) / 60e3);
+  const show = (o) => new Date(ms).toLocaleString([], o);
+  if (n <= 0) return min < 1 ? 'Just now' : min < 60 ? `${min}m ago` : `${Math.floor(min / 60)}h ago`;
+  if (n === 1) return section === 'Yesterday' ? show({ hour: 'numeric', minute: '2-digit' }) : 'Yesterday';
+  if (n < 7) return show({ weekday: 'long' });
+  const sameYear = new Date(ms).getFullYear() === new Date(now).getFullYear();
+  return show({ month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+}
+
 const quote = (s) => String(s).split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n');
 const argsOf = (tc) => { try { return JSON.parse(tc?.function?.arguments || '{}'); } catch { return {}; } };
 const brief = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };

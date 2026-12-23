@@ -2016,60 +2016,55 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .import-note.err { color: var(--err-fg); }
 .btn i:not(.spin) { font-size: 11px; }
 .btn:disabled { opacity: .4; pointer-events: none; }
-.hist-hint { margin: 0; padding: 8px 18px 14px; font-size: 11.5px; color: var(--fg-3); }
-.hist-list { overflow-y: auto; padding: 0 10px 14px; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+.hist-list { container: hist / inline-size; overflow-y: auto; padding: 0 10px 14px; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
 .hist {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+  position: relative;
   border-radius: 12px;
-  padding-right: 4px;
   transition: background .12s, box-shadow .12s, opacity .25s var(--ease), transform .25s var(--ease);
   animation: rise .3s var(--out) both;
 }
+.hist + .hist { margin-top: 2px; }
 .hist:hover { background: var(--hover); }
 .hist.cur { background: var(--selected); box-shadow: var(--pill-shadow); }
 .hist.gone { opacity: 0; transform: translateX(14px); }
-.hmain { flex: 1; min-width: 0; text-align: left; padding: 9px 8px 9px 11px; }
-.htitle { font-size: 13px; font-weight: 550; color: var(--fg-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hsub {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font: 10.5px var(--mono);
-  color: var(--fg-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin-top: 2px;
+.hmain { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: inherit; text-align: left; }
+.htext { flex: 1; min-width: 0; }
+.htitle {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  font-size: 13px; font-weight: 550; line-height: 1.35; color: var(--fg-strong); overflow-wrap: anywhere;
 }
-.hsub > * { flex: none; }
-.hsub > .hprov { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 4px; min-width: 12px; overflow: hidden; }
-.hprov > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.hprov .prov-wrap { width: 12px; height: 12px; }
+.hmodel { display: block; margin-top: 2px; font-size: 11.5px; line-height: 16px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hmodel .short { display: none; }
+/* Narrow panel: the icon already says whose model it is. */
+@container hist (max-width: 340px) {
+  .hmodel .full { display: none; }
+  .hmodel .short { display: inline; }
+}
+.hside { flex: none; min-width: 90px; text-align: right; white-space: nowrap; font-size: 11.5px; line-height: 16px; font-variant-numeric: tabular-nums; color: var(--fg-3); transition: opacity .12s; }
+.hwhen, .hrun { display: block; }
+.hrun { margin-top: 3px; }
+.hrun > span + span { display: inline-block; min-width: 54px; }
+.htook { color: var(--fg); }
+/* The row's buttons take the place of its time and cost while it is pointed at. */
+.hacts { position: absolute; right: 6px; top: 0; bottom: 0; display: flex; align-items: center; gap: 2px; opacity: 0; pointer-events: none; transition: opacity .12s; }
+.hist:hover .hacts, .hacts:focus-within, .hacts:has([aria-expanded="true"]) { opacity: 1; pointer-events: auto; }
+.hist:hover .hside, .hist:has(.hacts:focus-within) .hside, .hist:has([aria-expanded="true"]) .hside { opacity: 0; }
+@media (hover: none) {
+  .hacts { position: static; padding: 0 6px 6px; justify-content: flex-end; opacity: 1; pointer-events: auto; }
+  .hist .hside { opacity: 1 !important; }
+}
 .hact {
   width: 28px;
   height: 28px;
   border-radius: 8px;
   display: grid;
   place-items: center;
-  color: var(--fg-3);
+  color: var(--fg-2);
   flex: none;
-  opacity: 0;
-  transition: opacity .15s, background .15s, color .15s;
+  transition: background .15s, color .15s;
 }
-.hist:hover .hact, .hact:focus-visible, .hact.confirm { opacity: 1; }
 .hact:hover { background: var(--hover); color: var(--fg-strong); }
-.hact i { font-size: 12px; }
-.hact.confirm {
-  width: auto;
-  padding: 0 9px;
-  color: var(--err-fg);
-  background: var(--err-soft);
-  font: 600 9.5px var(--mono);
-  text-transform: uppercase;
-  letter-spacing: .1em;
-}
+.hact i { font-size: 13px; }
 #stepsRow { transition: opacity .2s; }
 #stepsRow.off { opacity: .4; pointer-events: none; }
 
@@ -2318,7 +2313,12 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 
 /* ── History search ── */
 #history .sheet-head { padding-top: 0; }
-#history .hist-hint { padding: 8px 18px 14px; border-top: 1px solid var(--line); }
+#history .bar-acts .btn { border-color: transparent; background: none; color: var(--fg-2); }
+#history .bar-acts .btn:hover { background: var(--hover); color: var(--fg-strong); }
+/* The field is focused as History opens, so its ring stays quieter than elsewhere. */
+#history .search:focus-within { border-color: color-mix(in oklch, var(--focus) 50%, var(--line-2)); }
+#history .pick-sec { padding: 18px 10px 6px; font: 600 12px/16px var(--font); text-transform: none; letter-spacing: 0; color: var(--fg-2); }
+#history .pick-sec:first-child { padding-top: 6px; }
 .hist mark { background: var(--search-bg); color: var(--search-fg); border-radius: 3px; padding: 0 2px; }
 .err-card .raw { display: block; margin-top: 4px; font: 10.5px/1.5 var(--mono); color: var(--err-fg); opacity: .82; overflow-wrap: anywhere; }
 
@@ -2937,13 +2937,12 @@ body.running .msg-ver, body.elsewhere .msg-ver { display: none; }
 .editing > i { color: var(--focus-fg); }
 
 /* History: star, ⋯ menu, rename, Undo */
-.hist { position: relative; }
-.hact.star.on, .hact[aria-expanded="true"] { opacity: 1; }
 .hact.star.on { color: var(--warn); }
 .hact.star.on svg { fill: currentColor; }
+.hist.renaming .hacts { display: none; }
 .hist-menu { position: fixed; left: auto; bottom: auto; z-index: 60; width: 210px; transform-origin: top right; }
 .hrename {
-  flex: 1; min-width: 0; height: 34px; margin: 6px 4px 6px 6px; padding: 0 10px; border-radius: 9px;
+  width: calc(100% - 12px); height: 36px; margin: 7px 6px; padding: 0 10px; border-radius: 9px;
   border: 1px solid var(--focus); background: var(--surface); color: var(--fg-strong); font: 550 13px var(--font); outline: 0;
 }
 .toast-undo { display: inline-flex; align-items: center; gap: 12px; pointer-events: auto; padding: 5px 6px 5px 14px; max-width: calc(100vw - 32px); }

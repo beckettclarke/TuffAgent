@@ -30,7 +30,7 @@ import { explainLog } from './explain.js';
 import { setUserFiles } from './tools.js';
 import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
 import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, PROMPT_MAX } from './prompts.js';
-import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatMarkdown, chatSlug, slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary } from './chats.js';
+import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatSection, chatWhen, chatMarkdown, chatSlug, slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings, exportSettings, settingSecrets, scrubExport, scrubText } from './backup.js';
 import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced } from './settingsync.js';
 import { sharedWrites, mergeDrafts, lockFor, runClaims } from './shared.js';
@@ -5029,13 +5029,6 @@ async function loadModels(force = false) {
 
 // History + export
 const histList = $('#histList');
-const when = (ms) => {
-  const s = (Date.now() - ms) / 1000;
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)}m ago`;
-  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
-  return new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
-};
 const DL = fa('file-export');
 const TRASH = fa('trash-can');
 
@@ -5097,22 +5090,24 @@ async function renderHistory() {
   $('#exportAll').disabled = !all.length;
   if (!all.length) { histList.appendChild(el('div', 'pick-empty', 'No chats yet.')); return; }
   if (!chats.length) { histList.appendChild(el('div', 'pick-empty', `No chats match “${esc(histQ.value.trim())}”`)); return; }
-  const day = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return +d; };
-  const today = day(Date.now());
   let lastSec = '';
   chats.forEach((c, i) => {
-    const d = day(c.updated);
-    const sec = c.starred ? 'Starred' : d === today ? 'Today' : d === today - 864e5 ? 'Yesterday' : d > today - 7 * 864e5 ? 'This week' : 'Earlier';
+    const sec = chatSection(c);
     if (sec !== lastSec) { histList.appendChild(el('div', 'pick-sec', sec)); lastSec = sec; }
     const row = el('div', 'hist' + (c.id === chatId ? ' cur' : ''));
     row.style.animationDelay = `${Math.min(i, 12) * 18}ms`;
-    row.innerHTML = `<button class="hmain"><div class="htitle"></div><div class="hsub"></div></button>
-      <button class="hact star${c.starred ? ' on' : ''}" title="${c.starred ? 'Unstar' : 'Star'}" aria-pressed="${!!c.starred}">${fa('star')}</button>
-      <button class="hact more" title="More" aria-haspopup="menu" aria-expanded="false">${fa('ellipsis')}</button><button class="hact del" title="Delete">${TRASH}</button>`;
-    row.querySelector('.htitle').innerHTML = marked(shownTitle(c), terms);
-    if (c.name) row.querySelector('.htitle').title = c.title;
-    const extra = [c.cost != null && c.cost > 0 ? `<span>·</span><span>${esc(fmtCost(c.cost))}</span>` : '', c.ms ? `<span>·</span><span>${esc(fmtDur(c.ms))}</span>` : ''].join('');
-    row.querySelector('.hsub').innerHTML = `<span>${esc(when(c.updated))}</span><span>·</span><span class="hprov">${providerIcon(c.model)}<span>${esc(c.model?.split('/').pop() || '')}</span></span><span>·</span><span>${c.steps} step${c.steps === 1 ? '' : 's'}</span>${extra}`;
+    const id = String(c.model || '');
+    const model = id ? modelName(id, id.includes('/') ? OPENROUTER : 'direct') : '';
+    const steps = `${c.steps || 0} step${c.steps === 1 ? '' : 's'}`;
+    const cost = c.cost > 0 ? fmtCost(c.cost) : '', took = c.ms ? fmtDur(c.ms) : '';
+    // What the row has no room for is in its tooltip: the first message, the model's id, the steps and the full date.
+    const tip = [c.title, id, [steps, took, cost].filter(Boolean).join(' · '), new Date(c.updated).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join('\n');
+    row.innerHTML = `<button class="hmain" title="${esc(tip)}">
+        <span class="pav">${providerIcon(id)}</span>
+        <span class="htext"><span class="htitle">${marked(shownTitle(c), terms)}</span>${model ? `<span class="hmodel"><span class="full">${esc(model)}</span><span class="short">${esc(shortModelName(model, id))}</span></span>` : ''}</span>
+        <span class="hside"><span class="hwhen">${esc(chatWhen(c.updated, sec))}</span><span class="hrun">${took || cost ? `${took ? `<span class="htook">${esc(took)}</span>` : ''}${cost ? `<span>${esc(cost)}</span>` : ''}` : `<span>${steps}</span>`}</span></span>
+      </button>
+      <span class="hacts"><button class="hact star${c.starred ? ' on' : ''}" title="${c.starred ? 'Unstar' : 'Star'}" aria-pressed="${!!c.starred}">${fa('star')}</button><button class="hact more" title="More" aria-haspopup="menu" aria-expanded="false">${fa('ellipsis')}</button><button class="hact del" title="Delete">${TRASH}</button></span>`;
     row.querySelector('.hmain').onclick = () => openChat(c.id);
     row.querySelector('.star').onclick = async () => { await patchChat(c.id, { starred: !c.starred }); renderHistory(); };
     row.querySelector('.more').onclick = (e) => { e.stopPropagation(); histMenu(row, c); };
@@ -5163,6 +5158,7 @@ function renameRow(row, c) {
   box.value = c.name || c.title;
   box.maxLength = 90;
   box.setAttribute('aria-label', 'Chat name');
+  row.classList.add('renaming');
   row.querySelector('.hmain').replaceWith(box);
   box.focus(); box.select();
   let done = false;

@@ -341,10 +341,10 @@
       <div class="sheet-title bar">
         <span>History</span>
         <span class="bar-acts">
-          <button class="btn ghost sm" id="histImport" type="button" title="Add chats from an Export log (JSON) file">
+          <button class="btn ghost sm" id="histImport" type="button" title="Add chats from an exported JSON file">
             <i class="ic" aria-hidden="true"><svg><use href="#i-file-down"/></svg></i>Import
           </button>
-          <button class="btn ghost sm" id="exportAll" type="button">
+          <button class="btn ghost sm" id="exportAll" type="button" title="Save every chat as one JSON file. API keys are never included.">
             <i class="ic" aria-hidden="true"><svg><use href="#i-file-output"/></svg></i>Export all
           </button>
         </span>
@@ -352,11 +352,10 @@
       <div class="sheet-head">
         <div class="search">
           <i class="ic" aria-hidden="true"><svg><use href="#i-search"/></svg></i>
-          <input id="histQ" placeholder="Search chats and messages…" spellcheck="false" autocomplete="off" aria-label="Search chats">
+          <input id="histQ" placeholder="Search chats" spellcheck="false" autocomplete="off" aria-label="Search chats">
         </div>
       </div>
       <div id="histList" class="hist-list"></div>
-      <p class="hist-hint">Exports are JSON logs with every message, tool call, result and timing, or Markdown from a chat’s ⋯ menu. API keys are never included. Import reads those JSON logs back as new chats.</p>
     </section>
 
     <section id="settings" class="sheet" role="dialog" aria-modal="true" aria-label="Settings" aria-hidden="true">
