@@ -1413,7 +1413,8 @@ await test('system prompt: stays within its size budget', async () => {
   assert.match(systemPrompt({}), /Tracking parameters a site adds to a URL[^\n]*never reload a tab to strip them/);
   // A run found the right product in 35 s, then spent two minutes hunting for the user's exact words.
   assert.match(systemPrompt({}), /user's name for a thing may not be the site's[^\n]*don't hunt for their exact words[^\n]*pick at once and name the alternative/);
-  assert.match(systemPrompt({ consult: { name: 'X', max: 5 } }), /pick at once \(one consult\)/);
+  // The expert is for answers that have to be worked out, not for what the page already says.
+  assert.match(systemPrompt({ consult: { name: 'X', max: 5 } }), /MUST consult it before you answer a question whose right answer has to be worked out[^\n]*Do not consult for what the page or a tool states/);
   assert.ok(!systemPrompt({}).includes('read_context'));
   assert.match(systemPrompt({ files: true }), /read one with read_context before work it covers[\s\S]*writing style guide governs all text you write/);
   // Chrome tells the model site packs load on Docs/Canva so it doesn't detour to Apps Script; Firefox has no packs.
