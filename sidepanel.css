@@ -1917,6 +1917,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .pick.sel .pav { border-color: color-mix(in oklch, var(--focus) 42%, var(--line-2)); }
 .pmain { flex: 1; min-width: 0; }
 .pname { font-size: 13px; font-weight: 550; color: var(--fg-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pbest { margin-left: 6px; font-size: 11px; color: var(--fg-2); }
 .pid { font: 10px var(--mono); color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pside { text-align: right; font: 10px var(--mono); color: var(--fg-3); flex: none; line-height: 1.6; font-variant-numeric: tabular-nums; }
 .badges { display: inline-flex; gap: 4px; justify-content: flex-end; }

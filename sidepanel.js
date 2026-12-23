@@ -99,8 +99,10 @@ const RETRIES = 5;
 function isParallelCall(tc) {
   return startsTogether(...normalize(tc.function.name, parseArgs(tc.function.arguments) || {}));
 }
-// Always listed first in the model picker.
-const PINNED = ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-1017', 'anthropic/claude-haiku-5.5', 'openai/gpt-6-luna'];
+// Always listed first in the model picker. Of the DeepSeek V4.1 Flash versions only 1017 is:
+// in the logs it wrote 243 tokens/s over 1,255 calls against 93 for 1214 (38 calls, other
+// hosts), and the undated name is the September version, not the newest one.
+const PINNED = ['deepseek/deepseek-v4.1-flash-1017', 'anthropic/claude-haiku-5.5', 'openai/gpt-6-luna'];
 const FEATURED = ['anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'openai/gpt-5.6-terra', 'google/gemini-3.8-flash', 'x-ai/grok-4.7', 'moonshotai/kimi-k3', 'qwen/qwen3.8-flash'];
 
 let S = { ...DEFAULTS };
@@ -4733,7 +4735,7 @@ function modelRow(backend, m) {
   const name = backend === OPENROUTER ? m.name : (m.name && m.name !== m.id ? m.name : info?.name || m.id);
   const b = el('button', 'pick' + (cur.backend === backend && cur.model === m.id ? ' sel' : ''));
   b.innerHTML = `<span class="pav">${providerIcon(m.id)}</span>
-    <span class="pmain"><div class="pname">${esc(name)}</div><div class="pid">${esc(m.id)}</div></span>
+    <span class="pmain"><div class="pname">${esc(name)}${pick.role !== 'consult' && backend === DEFAULTS.backend && m.id === DEFAULTS.model ? `<span class="pbest" title="Our pick">${fa('trophy')}</span>` : ''}</div><div class="pid">${esc(m.id)}</div></span>
     <span class="pside"><div class="badges">${info?.vision ? '<span class="badge">vision</span>' : info?.vision === false ? '<span class="badge dim" title="Text only: no screenshots">text</span>' : ''}${info?.ctx ? `<span class="badge">${ctxFmt(info.ctx)}</span>` : ''}</div><div${p ? ' title="Input / output price per 1M tokens"' : ''}>${p ? `${price(p.in)} / ${price(p.out)}` : 'no price'}</div></span>`;
   b.onclick = () => chooseModel(backend, m.id);
   // The star sits beside the row button (a button can't hold another one).
