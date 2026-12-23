@@ -4,7 +4,9 @@ One entry per lettered build between public releases, newest first; see [`AGENTS
 
 ## 1.38.0f (2026-12-22)
 
-No live model run yet: the estimates below come from replaying 19 exported chats. In the scripted replays (`bench-replay`, no model) four scenarios pass with engine time unchanged from 1.38.0e, and the `long-run` requests go from 23.1 MB with 183 images to 11.7 MB with 48.
+Medium, 3 runs on DeepSeek V4.1 Flash, different seeds: 00:51, 01:02 and 01:06 (par 01:30); 115, 115 and 109 of 115; $0.018–0.024 and 709k–886k tokens a run. The 109 is one wrong first answer on Count the shapes, so the build does not meet the 115/115 bar yet. Drop a pin varies most (00:12, 00:18, 00:33). There is no Medium run of 1.38.0e to compare with.
+
+The estimates below come from replaying 19 exported chats. In the scripted replays (`bench-replay`, no model) four scenarios pass with engine time unchanged from 1.38.0e, and the `long-run` requests go from 23.1 MB with 183 images to 11.7 MB with 48.
 
 ### Agent behaviour
 - Hosts (`routing.js` `PICK`, `pickHosts`): OpenRouter hosts are ordered by the time of a whole round, first token plus writing speed, once enough of them are known. Before, only the first token counted.
