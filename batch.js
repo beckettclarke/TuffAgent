@@ -69,9 +69,18 @@ export function planBatch(a = {}, normalize = (n, x) => [n, x]) {
   });
   const measured = plan.filter(([n, s]) => n === 'drag' && (dragPoints(s).length || s.view_id != null || s.space != null));
   if (measured.some(([, s]) => dragPoints(s).length)) {
+    // A point is only good on the view it was measured on, so a coordinate drag goes before
+    // any other kind of step. One that comes after is cut off, with what follows it: the
+    // steps before it run and answer with the new view. (Refusing the whole batch cost a
+    // Medium run a round just to press Zoom out, before it could measure again.)
     const other = plan.findIndex(([n]) => n !== 'drag');
-    if (other >= 0) throw new Error(`batch step ${other + 1}: a batch with coordinate drags can hold only drags; "${plan[other][0]}" may change the view they were measured on. Send it on its own. No actions ran.`);
-    const basis = new Set(measured.map(([, s]) => `${s.view_id ?? a.view_id ?? ''}|${s.space ?? a.space ?? ''}`));
+    const late = other < 0 ? -1 : plan.findIndex(([n, s], i) => i > other && n === 'drag' && dragPoints(s).length > 0);
+    if (late > 0) {
+      const { length: total } = plan;
+      plan.splice(late);
+      plan.cut = { from: late + 1, total };
+    }
+    const basis = new Set(measured.filter((p) => plan.includes(p)).map(([, s]) => `${s.view_id ?? a.view_id ?? ''}|${s.space ?? a.space ?? ''}`));
     if (basis.size > 1) throw new Error('batch: measure every coordinate drag on the same view (one view_id, one space). No actions ran.');
   }
   return plan;

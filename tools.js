@@ -29,7 +29,7 @@ import { TableCollector, rowSpans } from './tables.js';
 import { debuggerClaims } from './shared.js';
 import { recallChats } from './chats.js';
 import { McpClient, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
-import { PanLog, SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
+import { NO_CHANGE, PanLog, SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
 import { cleanQuestions, answerText } from './ask.js';
 import { confirmMode, labelAsks, enterAsks, keyChunks, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from './safety.js';
 
@@ -3378,7 +3378,7 @@ export const TOOLS = [
     hold: { type: 'integer', minimum: 0, maximum: 3000, description: 'ms to hold the press' },
     expect: expectSchemaFor('click'), tab_id: tabId,
   }),
-  fn('batch', `Run 2–${BATCH_MAX} actions in order in ONE call, with one result at the end. Use it whenever the next steps aim at controls already in the latest view: fill fields + Submit, pick a start and end date + guests + Submit, toggle settings + Save, move several list items, wire several connections. Each action is {action, ...that tool's usual args}; actions: ${BATCH_TOOLS.join(', ')}. Aim by ref or label; independent canvas drags may use coordinates when all steps are drags measured on the same view (not panning, which moves the rest). Every ref and point is checked before anything runs. Stops at the first failure, a navigation or a dialog, and says how many ran (those stay done). Leave out anything whose target only appears after an earlier step (a menu item, a dialog's buttons, the next page).`, {
+  fn('batch', `Run 2–${BATCH_MAX} actions in order in ONE call, with one result at the end. Use it whenever the next steps aim at controls already in the latest view: fill fields + Submit, pick a start and end date + guests + Submit, toggle settings + Save, move several list items, wire several connections + Submit. Each action is {action, ...that tool's usual args}; actions: ${BATCH_TOOLS.join(', ')}. Aim by ref or label. Independent canvas drags may use coordinates, all measured on one view and placed before any other step (not panning, which moves the rest). Every ref and point is checked before anything runs. Stops at the first failure, a navigation or a dialog, and says how many ran (those stay done). Leave out anything whose target only appears after an earlier step (a menu item, a dialog's buttons, the next page).`, {
     actions: { type: 'array', minItems: 1, maxItems: BATCH_MAX, description: 'e.g. [{"action":"select_option","ref":"e80","value":"Daily"},{"action":"click","ref":"e81"},{"action":"click","target":"Save changes"}]',
       // Every valid argument is declared and additionalProperties is false so
       // providers with strict-order constrained decoding stay on real schema keys.
@@ -4314,6 +4314,7 @@ async function run(name, a, hooks = {}) {
           catch (e) { throw new Error(`No actions ran: ${e.message}`); }
         }
       }
+      const lastMeasured = plan.findLastIndex(([, s]) => dragPoints(s).length > 0);
       const measured = await measureDrags(id, a, plan);
       const lines = [], labels = [];
       let last = null;
@@ -4327,7 +4328,7 @@ async function run(name, a, hooks = {}) {
         // steps report compact deltas so intermediate pages/lists don't bloat context.
         batchSuppressMajor = !end;
         const stepAt = performance.now();
-        try { r = await run(name, { ...step, tab_id: a.tab_id, view: end ? undefined : 'compact' }, { ...hooks, _inBatch: true }); }
+        try { r = await run(name, { ...step, tab_id: a.tab_id, view: !end ? 'compact' : plan.cut ? 'full' : undefined }, { ...hooks, _inBatch: true }); }
         catch (e) {
           if (e?.name === 'AbortError') throw e;
           const before = lines.length ? `\nDone before it (not undone):\n${lines.join('\n')}` : '';
@@ -4345,7 +4346,9 @@ async function run(name, a, hooks = {}) {
         if (end) break;
         // The rest of the plan was written for the page as it was.
         const why = BATCH_BREAK.test(r.text || '') ? 'the page navigated or opened a tab' : dialogSince(id, stepAt) ? 'a dialog opened'
-          : measured && !await measured.holds() ? 'the page scrolled or changed size, so the measured points no longer fit' : '';
+          : k < lastMeasured && !await measured.holds() ? 'the page scrolled or changed size, so the measured points no longer fit'
+            // What follows the drags (usually Submit) was meant for what they should have done.
+            : name === 'drag' && plan[k + 1][0] !== 'drag' && NO_CHANGE.test(r.text || '') ? 'that drag changed nothing' : '';
         if (why) {
           lines.push(`Stopped after step ${k + 1} of ${plan.length}: ${why}. Steps ${k + 2}–${plan.length} did not run; check the new state and send what is still needed.`);
           break;
@@ -4364,11 +4367,12 @@ async function run(name, a, hooks = {}) {
         if (s) tail = MAJOR + await deltaSnapshot(id, 'viewport', s, hooks.view ? { ordinal: hooks.view.ordinal, floor: hooks.view.floor } : {});
       }
       batchSawMajor = false;
-      const ran = labels.length;
-      const label = ran === plan.length
+      const ran = labels.length, total = plan.cut?.total ?? plan.length;
+      if (plan.cut && ran === plan.length) lines.push(`Step${plan.cut.from === total ? ` ${total}` : `s ${plan.cut.from}–${total}`} did not run: a coordinate drag has to come before any step that can change the view it was measured on. Measure it on the view below.`);
+      const label = ran === total
         ? `${ran} actions: ${labels.map((l) => clip(l, 40)).join(' · ')}`
-        : `Ran ${ran} of ${plan.length} actions`;
-      return { text: `Ran ${ran} of ${plan.length} actions in order:\n${lines.join('\n')}${measured?.basis || ''}${tail}`, image: last?.image, imageText: last?.imageText, metrics: last?.metrics, label: clip(label, 160) };
+        : `Ran ${ran} of ${total} actions`;
+      return { text: `Ran ${ran} of ${total} actions in order:\n${lines.join('\n')}${measured?.basis || ''}${tail}`, image: last?.image, imageText: last?.imageText, metrics: last?.metrics, label: clip(label, 160) };
     }
 
     case 'click_points': {

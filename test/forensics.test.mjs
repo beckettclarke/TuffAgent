@@ -273,6 +273,29 @@ test('coordinate drags measured on one view run in one batch, mapped before the 
   } finally { agent.vision = false; await s.restore(); }
 });
 
+test('coordinate drags in a batch: other steps may follow them, and one that comes too late is cut, not refused', async () => {
+  let drew = ' (a new line now joins the two)';
+  const s = stubPage({ viewport: { w: 1300, h: 800, dpr: 1 }, refsGone: [], paintSettle: 5, selection: '',
+    viewMeta: { url: 'https://app.test/editor', documentId: 'd', viewport: { w: 1300, h: 800, dpr: 1 }, scroll: { x: 0, y: 0 }, layout: 'l' },
+    point: ({ ref }) => ({ x: 40, y: 50, desc: `[${ref}] button "Submit"` }), click: ({ ref }) => ({ text: `Clicked [${ref}]`, surface: false, settleMs: 5 }), drawn: () => drew,
+    dragPoints: (a) => dragPoint({ x1: a.x, y1: a.y, x2: a.to_x, y2: a.to_y, drawing: true, desc: `(${a.x}, ${a.y}) to (${a.to_x}, ${a.to_y})` }), capturePrep: prep, captureDone: true }, { capture: true });
+  agent.trusted = true; agent.vision = true;
+  const wire = (x) => ({ action: 'drag', start_x: x, start_y: 100, to_x: x + 50, to_y: 300 });
+  const click = { action: 'click', ref: 'e1' };
+  try {
+    const sent = await exec('batch', { actions: [wire(100), wire(200), click] });
+    assert.match(sent.text, /^Ran 3 of 3 actions[\s\S]*\n3\. Clicked \[e1\]/, sent.text);
+    // A line that did not appear: Submit is not pressed.
+    drew = ' (nothing in the drawing changed)';
+    const held = await exec('batch', { actions: [wire(100), click] });
+    assert.match(held.text, /^Ran 1 of 2 actions[\s\S]*Stopped after step 1 of 2: that drag changed nothing\. Steps 2–2 did not run/);
+    agent.trusted = false;
+    const late = await exec('batch', { actions: [click, wire(100)] });
+    assert.match(late.text, /^Ran 1 of 2 actions in order:\n1\. Clicked \[e1\][\s\S]*\nStep 2 did not run: a coordinate drag has to come before/);
+    assert.ok(late.image, 'the new view to measure on comes with it');
+  } finally { agent.vision = false; await s.restore(); }
+});
+
 test('panning a canvas: a drag that moves nothing says which edge it met; a zoom starts the record again', async () => {
   const s = stubPage({ viewport: { w: 1300, h: 800, dpr: 1 }, refsGone: [], paintSettle: 5, drawn: '', selection: '',
     viewMeta: { url: 'https://app.test/editor', documentId: 'd', viewport: { w: 1300, h: 800, dpr: 1 }, scroll: { x: 0, y: 0 }, layout: 'l' },

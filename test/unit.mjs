@@ -1042,13 +1042,18 @@ await test('batch: plans accept the shapes models write and refuse what needs a 
     [{ actions: [{ action: 'menu', path: ['File'] }] }, /can't go in a batch/],
     [{ actions: [{ action: 'batch', actions: [] }] }, /another batch/],
     [{ actions: [{ action: 'click', x: 10, y: 20 }] }, /coordinates/],
-    [{ actions: [{ action: 'drag', start_x: 10, start_y: 20, to_x: 30, to_y: 40 }, { action: 'click', ref: 'e1' }] }, /step 2: a batch with coordinate drags can hold only drags/],
     [{ actions: [{ action: 'drag', start_x: 10, start_y: 20, to_x: 30 }] }, /needs both to_x and to_y/],
     [{ actions: [{ action: 'drag', start_x: 10, start_y: 20, to_x: 30, to_y: 40, view_id: 3 }, { action: 'drag', start_x: 10, start_y: 20, to_x: 30, to_y: 40, view_id: 4 }] }, /the same view/],
     [{ actions: [{ action: 'click' }] }, /needs ref, target or selector/],
     [{ actions: [{ action: 'drag', ref: 'e1' }] }, /destination/],
     [{ actions: [{ action: 'type', ref: 'e1' }] }, /needs text/],
   ]) assert.throws(() => planBatch(bad, normalize), (e) => why.test(e.message) && /No actions ran/.test(e.message), JSON.stringify(bad));
+  // Other steps may follow a coordinate drag; one that comes after them is cut, with the rest.
+  const at = { action: 'drag', start_x: 10, start_y: 20, to_x: 30, to_y: 40 };
+  const sent = planBatch({ actions: [at, { action: 'click', ref: 'e1' }] }, normalize);
+  assert.deepEqual([sent.length, sent.cut], [2, undefined]);
+  const late = planBatch({ actions: [{ action: 'click', ref: 'e1' }, { action: 'drag', ref: 'e2', to_ref: 'e3' }, at, { action: 'click', ref: 'e4' }] }, normalize);
+  assert.deepEqual([late.map(([n]) => n), late.cut], [['click', 'drag'], { from: 3, total: 4 }]);
   // Coordinate drags go together when they were all measured on one view.
   const wires = planBatch({ actions: [1, 2].map((k) => ({ action: 'drag', start_x: 10 * k, start_y: 20, to_x: 30, to_y: 40, space: 'image', view_id: 3 })) }, normalize);
   assert.deepEqual(wires.map(([, s]) => [s.x, s.y, s.to_x, s.to_y, s.view_id]), [[10, 20, 30, 40, 3], [20, 20, 30, 40, 3]]);
