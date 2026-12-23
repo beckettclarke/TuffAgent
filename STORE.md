@@ -21,12 +21,13 @@ Bump `version` in `manifest.json` before each upload. Every store rejects a vers
 
 ### Automatic uploads
 
-Pushing a `v*.*.*` tag also runs the `chrome` and `firefox` jobs in `.github/workflows/release.yml` (you can re-run them with the workflow's manual trigger and an existing tag). Edge is still manual.
+Pushing a `v*.*.*` tag also runs the `chrome`, `firefox` and `edge` jobs in `.github/workflows/release.yml` (you can re-run them with the workflow's manual trigger and an existing tag).
 
 - **Chrome:** `chrome-webstore-upload-cli` uploads the zip. With `STORE_SUBMIT: 'false'` it stays a draft in the dashboard, and you press Submit for review. It can't upload while an earlier version is still in review.
 - **Firefox:** `scripts/upload-amo.mjs` uploads the zip and waits for AMO's validation. With `STORE_SUBMIT: 'false'` it stops there and creates no version. With `'true'` it creates the version, which goes straight to review.
-- To submit automatically, change `STORE_SUBMIT` to `'true'` in both jobs.
-- Repository secrets: `CHROME_EXTENSION_ID`, `CHROME_PUBLISHER_ID` (the first ID in the dashboard URL, `.../devconsole/<publisher>/<extension>/...`), `CHROME_CLIENT_ID`, `CHROME_CLIENT_SECRET`, `CHROME_REFRESH_TOKEN`, `AMO_JWT_ISSUER`, `AMO_JWT_SECRET`.
+- **Edge:** `scripts/upload-edge.mjs` replaces the draft's package through the Partner Center API. With `STORE_SUBMIT: 'false'` you press Publish in Partner Center. With `'true'` it publishes the draft, which goes to review. It can't upload while an earlier submission is in review.
+- To submit automatically, change `STORE_SUBMIT` to `'true'` in all three jobs.
+- Repository secrets: `CHROME_EXTENSION_ID`, `CHROME_PUBLISHER_ID` (the first ID in the dashboard URL, `.../devconsole/<publisher>/<extension>/...`), `CHROME_CLIENT_ID`, `CHROME_CLIENT_SECRET`, `CHROME_REFRESH_TOKEN`, `AMO_JWT_ISSUER`, `AMO_JWT_SECRET`, `EDGE_PRODUCT_ID` (the product ID in the Partner Center URL), `EDGE_CLIENT_ID`, `EDGE_API_KEY` (Partner Center › Publish API).
 - Listing text, screenshots and the first submission of a store stay manual.
 
 ## 2. Listing copy
