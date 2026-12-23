@@ -66,11 +66,23 @@ function paint() {
   $('#actTime').textContent = s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}m ${String(Math.floor(s % 60)).padStart(2, '0')}s`;
 }
 
+// A bar along the bottom of box that fills over ms; 0 takes it away.
+export function waitBar(box, ms) {
+  box.querySelector(':scope > .wait-bar')?.remove();
+  if (!ms) return;
+  const bar = document.createElement('i');
+  bar.className = 'wait-bar';
+  bar.setAttribute('aria-hidden', 'true');
+  bar.style.setProperty('--wait', `${ms}ms`);
+  box.appendChild(bar);
+}
+
 export const activity = {
   // kind: wait | think | write | plan | act. label replaces the phase name;
-  // iconHtml replaces the phase icon (a tool's own icon while it runs).
-  set(next, label = '', iconHtml = '') {
-    const k = `${next}|${label}|${iconHtml}`;
+  // iconHtml replaces the phase icon (a tool's own icon while it runs); span is
+  // how long a wait can run (ms), shown as a bar filling along the strip.
+  set(next, label = '', iconHtml = '', span = 0) {
+    const k = `${next}|${label}|${iconHtml}|${span}`;
     if (k === key) return;
     key = k;
     if (next !== kind) { t0 = performance.now(); frame = 0; }
@@ -79,6 +91,7 @@ export const activity = {
     loaders(kind);
     $('#actLabel').textContent = label || NAMES[kind];
     $('#actIcon').innerHTML = iconHtml || fa(ICONS[kind]);
+    waitBar($('#activity .act-in'), span);
     clearInterval(tick);
     paint();
     if (!reduce.matches) tick = setInterval(paint, 1000 / FPS[kind]);
@@ -86,6 +99,7 @@ export const activity = {
   stop() {
     clearInterval(tick);
     kind = key = '';
+    waitBar($('#activity .act-in'), 0);
     delete document.body.dataset.phase;
     loaders('');
   },

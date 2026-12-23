@@ -3609,6 +3609,17 @@ export function spanLabel(ms) {
 }
 const fixedWait = (a) => Math.min(+a.ms || 500, WAIT_MAX);
 
+// How long a wait call can run, for its progress bar: the whole of a fixed wait,
+// the time limit of one that returns as soon as its condition is met. 0 for any
+// other tool, and for waits too short to need a bar.
+export function waitSpan(name, a = {}) {
+  [name, a] = normalize(name, a);
+  if (name !== 'wait') return 0;
+  const ms = a.stable ? Math.min(+a.timeout_ms || STABLE.timeout, WAIT_MAX)
+    : a.url || a.idle || a.text || a.selector ? Math.min(+a.timeout_ms || 5000, WAIT_MAX) : fixedWait(a);
+  return ms >= 1000 ? ms : 0;
+}
+
 // Short label while a tool runs.
 export function preLabel(name, a = {}) {
   const q = (s) => `“${clip(String(s ?? ''), 40)}”`;

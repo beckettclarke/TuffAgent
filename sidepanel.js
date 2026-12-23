@@ -1,5 +1,5 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
-import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
+import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
 import { cleanServers, serverSlug } from './mcp.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
@@ -9,7 +9,7 @@ import { DEFAULT_MAX_CALLS } from './consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
 import { fa, toolIcon, providerIcon } from './icons.js';
-import { activity } from './activity.js';
+import { activity, waitBar } from './activity.js';
 import { systemPrompt as buildPrompt, searchEngine } from './prompt.js';
 import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from './rules.js';
 import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
@@ -1072,9 +1072,12 @@ class Turn {
         setLabel(l);
         if (args) s.querySelector('.sicon').innerHTML = icon(name, args, model);
       },
+      // Started a wait that can run this long (ms).
+      timed(span) { waitBar(head, span); },
       done(ok, { label, args, result, ms, image }) {
         if (streamRaf) cancelAnimationFrame(streamRaf), streamRaf = 0;
         s.classList.remove('running');
+        waitBar(head, 0);
         s.classList.add(ok ? 'ok' : 'fail');
         if (label || args) api.label(label || s.querySelector('.slabel').textContent, args);
         const rawLab = plainLabel(label) || '';
@@ -2442,7 +2445,9 @@ async function run({ resume = false } = {}) {
         sv.label(stepLabel(name, args || {}), args);
         watch.start(name, args);
         acting++;
-        activity.set('act', stepLabel(name, args || {}), icon(name, args || {}));
+        const span = waitSpan(name, args || {});
+        sv.timed(span);
+        activity.set('act', stepLabel(name, args || {}), icon(name, args || {}), span);
         agent.label = pageLabel(name, args || {});
         const s0 = performance.now();
         let content, label, ok = true, image, imageText, multiImages, metrics, preview, ctxName, outputFile, asked;
