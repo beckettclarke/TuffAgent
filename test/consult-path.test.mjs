@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const { complete, apiError } = await import('../llm.js');
-const { runConsult, consultTool, CONSULT_TIMEOUT_MS } = await import('../consult.js');
+const { runConsult, consultTool, countMismatch, CONSULT_TIMEOUT_MS } = await import('../consult.js');
 const { backendOf } = await import('../backends.js');
 
 const enc = new TextEncoder();
@@ -185,4 +185,22 @@ test('the latency report says what the expert cost and how its calls ended', asy
   const r = analyzeLatency([{ chats: [{ log }] }]);
   assert.deepEqual({ ...r.expert, efforts: undefined }, { calls: 4, ms: 282000, failed: 2, firstMs: 30000, retried: 1, timedOut: 1, cut: 1, raised: 3, images: 3, efforts: undefined, open: 1, openMs: 60000, set: 'medium' });
   assert.match(formatLatencyReport(r), /Expert: 4 calls · 282\.0s \(71% of the run\) · 3 images · effort high ×3, medium ×1 \(user set medium; raised on 3\) · 2 without an answer · 30\.0s before its first piece · 1 retried · 1 out of time · 1 cut while answering · the run ended inside a call 60\.0s old/);
+});
+
+test('counts: the expert lists what it counted, and a total its list does not bear out is not taken as settled', async () => {
+  const q = 'How many blue circles are in this image?';
+  const list = '1. (875, 201)\n2. (1227, 360)\n3. (152, 611)\n';
+  assert.equal(countMismatch([q], `${list}**Total: 3**`), null);
+  assert.deepEqual(countMismatch([q], `${list}**Total: 4 blue circles**`), { said: 4, listed: 3 });
+  assert.equal(countMismatch([q], '3 blue circles.'), null, 'no list to compare with');
+  assert.equal(countMismatch(['Where is A?'], `${list}Total: 4`), null);
+  assert.equal(countMismatch([q, 'And squares?'], `${list}Total: 4`), null, 'two questions share one answer');
+  silentThenAnswer({ pieces: [`${list}Total: 4`] });
+  const r = await runConsult({ question: q }, { cfg: cfgFor() });
+  assert.match(r.text, /The list has 3 positions but the total says 4, so this count is not settled/);
+  assert.doesNotMatch(r.text, /do not re-count/);
+  assert.equal(r.metrics.consult_count_off, 1);
+  const { systemPrompt } = await import('../prompt.js');
+  assert.match(systemPrompt({ vision: true }), /Counting in an image: list every one with its position, numbered; the last number is the count/);
+  assert.doesNotMatch(systemPrompt({ vision: false }), /Counting in an image/);
 });
