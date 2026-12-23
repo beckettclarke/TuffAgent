@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0b (2026-12-23)
+
+No change to prompts or tools.
+
+### Changed
+- During a timed `wait`, the line loader round the prompt box is hidden; the strip's progress bar stays.
+- The waiting step in the chat shows its progress as a ring in place of the dots loader, instead of a bar under the row.
+
 ## 1.39.0a (2026-12-23)
 
 ### Agent behaviour
