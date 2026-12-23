@@ -203,4 +203,9 @@ test('counts: the expert lists what it counted, and a total its list does not be
   const { systemPrompt } = await import('../prompt.js');
   assert.match(systemPrompt({ vision: true }), /Counting in an image: list every one with its position, numbered; the last number is the count/);
   assert.doesNotMatch(systemPrompt({ vision: false }), /Counting in an image/);
+  // An expert that can see does the counting, so the agent isn't also told to list every one itself.
+  const seeing = systemPrompt({ vision: true, consult: { name: 'X', vision: true, max: 5 } });
+  assert.match(seeing, /reading or counting what a chart, diagram or image shows/);
+  assert.doesNotMatch(seeing, /Counting in an image/);
+  assert.match(systemPrompt({ vision: true, consult: { name: 'X', vision: false, max: 5 } }), /Counting in an image/);
 });
