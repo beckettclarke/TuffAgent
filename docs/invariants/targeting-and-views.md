@@ -32,4 +32,6 @@ Rules that must hold across `visual.js`, `tools.js`, `content.js`, and `expect.j
    - Reading, labels and targeting walk the tree as drawn: open shadow roots, slots (unslotted children are not shown), closed roots only through the extension API (otherwise reported as opaque), `display:contents` boxes, and `::before/::after` words.
    - Snapshots on large pages keep the lines nearest the viewport and say how many lines were left out ("… N lines not shown" adds up exactly). The change report's whole-page walk is time-budgeted; when it runs out, controls inside the mutated subtrees are still listed.
 
-- **Panning (`PanLog`, `visual.js`).** A map's edge is recorded only when a drag that began on the surface itself moved nothing in the whole view, never from the area round its two ends alone. The record is dropped by anything that may zoom, scroll or swap the surface, and nothing is said before one edge has been met.
+8. **Panning (`PanLog`, `visual.js`).**
+   - A map's edge is recorded only when a drag that began on the surface itself moved nothing in the whole view, never from the area round its two ends alone.
+   - The record is dropped by anything that may zoom, scroll or swap the surface, and nothing is said before one edge has been met.
