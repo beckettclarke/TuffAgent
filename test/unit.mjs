@@ -2364,6 +2364,11 @@ await test('consult: arguments are checked before anything is captured or sent',
   assert.equal(ok.shots[1].ref, 'e12'); assert.equal(ok.shots[1].target, undefined);
   const [, ss] = normalize('screenshot', { region: [1, 2, 30, 40], selector: '', target: '  ' });
   assert.equal(ss.selector, undefined); assert.equal(ss.target, undefined);
+  // A list of crops measured on a view keeps its space: without it the pixels were read as CSS px.
+  const [, crops] = normalize('screenshot', { regions: [[1250, 660, 180, 200]], space: 'image', view_id: 30 });
+  assert.equal(crops.space, 'image');
+  const [, noCrop] = normalize('screenshot', { space: 'image' });
+  assert.equal('space' in noCrop, false);
   const [, ss2] = normalize('screenshot', { target: 'e99' });
   assert.equal(ss2.ref, 'e99'); assert.equal(ss2.target, undefined);
 });

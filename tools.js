@@ -2087,7 +2087,7 @@ const normRef = (v) => {
 // corner or hide a real destination, so drop them before anything reads them.
 const blank = (v) => v == null || (typeof v === 'string' && !v.trim());
 const zero = (v) => v == null || v === '' || (Number.isFinite(+v) && +v === 0);
-const COORD_KEYS = ['x', 'y', 'start_x', 'start_y', 'from_x', 'from_y', 'to_x', 'to_y', 'dx', 'dy', 'to_dx', 'to_dy', 'points', 'paths', 'region'];
+const COORD_KEYS = ['x', 'y', 'start_x', 'start_y', 'from_x', 'from_y', 'to_x', 'to_y', 'dx', 'dy', 'to_dx', 'to_dy', 'points', 'paths', 'region', 'regions'];
 function stripPlaceholders(name, a) {
   for (const k of ['ref', 'target', 'near', 'selector', 'to_ref', 'to_target', 'to_near', 'element', 'element_ref', 'ref_id', 'space', 'view', 'modifiers', 'where', 'to_position', 'save_as', 'description', 'mime_type', 'scope', 'query', 'filename', 'path', 'reason', 'needed_from_user', 'user_file', 'output_file']) {
     if (k in a && blank(a[k])) delete a[k];
@@ -3442,7 +3442,7 @@ export const TOOLS = [
   }),
   fn('hover', 'Hover an element (menus, tooltips).', { ...aimBy, x: { type: 'number' }, y: { type: 'number' }, tab_id: tabId }),
   fn('select_option', 'Choose an option in a native <select>.', { ...aimBy, value: { type: 'string', description: 'Option value or label' }, tab_id: tabId }, ['value']),
-  fn('screenshot', 'Capture the viewport, full page (scope:"full_page"), one area (region, or ref/target/selector), or 1–6 zoomed crops of one frame (regions). Boxes are [x,y,w,h]: CSS px, or image px with view_id. detail fast = 640px for checks, normal = 1440px for aiming (default), high = up to 2048px for tiny details.', {
+  fn('screenshot', 'Capture the viewport, full page (scope:"full_page"), one area (region, or ref/target/selector), or 1–6 zoomed crops of one frame (regions). Boxes are [x,y,w,h]: CSS px, or pixels of a view with space:"image" and its view_id. detail fast = 640px for checks, normal = 1440px for aiming (default), high = up to 2048px for tiny details.', {
     delay_ms: { type: 'integer', minimum: 0, maximum: 5000, description: 'Wait before capture' },
     description: { type: 'string', description: 'With save_as: a short caption' },
     detail: { type: 'string', enum: ['fast', 'normal', 'high'] },
