@@ -270,11 +270,15 @@ const needsMedium = (text, visual, expert = false) => !expert && (ANALYSIS.test(
 // capture raises the effort anyway, so the run starts there. 18 of 20 raises in the
 // logged runs lost much or all of the prompt cache (20–35k tokens read again).
 const VISUAL_TASK = /\b(?:canva|figma|excalidraw|tldraw|miro|photopea|draw\.io|whiteboard|flow ?charts?|diagrams?|posters?|flyers?|infographics?|(?:draw|sketch) (?:an?|the|me|some)|design (?:an?|the|me|some))\b/i;
+// Writing that is asked for by what it is, not by a word the ported classifier knows
+// (reasoning.js, kept as it is upstream): "write some notes on cellular respiration,
+// make it look good" was a page edit at minimal. "The study notes" are there already.
+const WRITING_TASK = /\b(?:write|make|create|draft|prepare|produce|generate|build|put together|give me|need|want|turn (?:this|it|that|these|them))\b(?:(?!\bthe\b)[^.?!\n]){0,60}?\b(?:(?:study|revision|review|lecture|class|reading|exam|cornell|chapter|unit|detailed) (?:notes|guides?)|notes (?:on|about|for|from|of|covering|explaining)|cheat ?sheets?|flash ?cards?|lesson plans?|worksheets?|practice (?:questions|problems|tests?|quiz(?:zes)?)|slide ?decks?|presentations? (?:on|about|for)|speech(?:es)?|newsletters?|brochures?)\b/i;
 
 export function reasoningEffort(task, selected = 'auto', { visual = false, expert = false } = {}) {
   if (explicit(selected)) return selected;
   const t = String(task || '');
-  const auto = autoEffort(classifyPrompt(t));
+  const auto = maxEffort(autoEffort(classifyPrompt(t)), WRITING_TASK.test(t) ? 'medium' : 'off');
   return needsMedium(t, visual || VISUAL_TASK.test(t), expert) ? maxEffort(auto, 'medium') : auto;
 }
 

@@ -75,6 +75,11 @@ await test('reasoning: direct DOM work starts at Minimal in Auto, inspection at 
   assert.equal(reasoningEffort('add a few paragraphs to the doc and check it'), 'minimal');
 });
 await test('reasoning: counting, analysis and visual tasks use Medium without benchmark-specific regexes', () => {
+  // Notes and study guides are writing, whatever verb asks for them; working on ones that exist is not.
+  for (const t of ['write some notes on g12 biology cellular respiration here, make it look good', 'make me a study guide for chapter 3', 'turn this into flashcards', 'i need a cheat sheet for tomorrow',
+    'put together practice questions on vectors']) assert.equal(reasoningEffort(t), 'medium', t);
+  for (const t of ['open my study notes', 'make the study notes bold', 'delete the worksheet', 'write a title', 'turn on the worksheets add-on']) assert.equal(reasoningEffort(t), 'minimal', t);
+  assert.equal(reasoningEffort('make me a study guide', 'low'), 'low', 'the user set a level');
   assert.equal(reasoningEffort('Count the shapes'), 'medium');
   assert.equal(reasoningEffort('Compare these two designs'), 'medium');
   assert.equal(reasoningEffort('Read this page and extract the key points'), 'medium');
