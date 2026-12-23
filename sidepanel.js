@@ -9,7 +9,7 @@ import { DEFAULT_MAX_CALLS } from './consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
 import { fa, toolIcon, providerIcon } from './icons.js';
-import { activity, waitBar } from './activity.js';
+import { activity } from './activity.js';
 import { systemPrompt as buildPrompt, searchEngine } from './prompt.js';
 import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from './rules.js';
 import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
@@ -1073,11 +1073,15 @@ class Turn {
         if (args) s.querySelector('.sicon').innerHTML = icon(name, args, model);
       },
       // Started a wait that can run this long (ms).
-      timed(span) { waitBar(head, span); },
+      timed(span) {
+        if (!span) return;
+        const box = s.querySelector('.sstate');
+        box.innerHTML = '<svg class="wait-ring" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5"/><circle cx="6" cy="6" r="5" class="fill" pathLength="100"/></svg>';
+        box.firstChild.style.setProperty('--wait', `${span}ms`);
+      },
       done(ok, { label, args, result, ms, image }) {
         if (streamRaf) cancelAnimationFrame(streamRaf), streamRaf = 0;
         s.classList.remove('running');
-        waitBar(head, 0);
         s.classList.add(ok ? 'ok' : 'fail');
         if (label || args) api.label(label || s.querySelector('.slabel').textContent, args);
         const rawLab = plainLabel(label) || '';

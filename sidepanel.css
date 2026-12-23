@@ -900,6 +900,11 @@ main#scroll {
 .sstate { width: 12px; height: 12px; flex: none; display: grid; place-items: center; }
 .ring { font: normal 11px/1 var(--mono); color: var(--focus-fg); }
 .ring::before { content: "⠋"; animation: braille .8s steps(1) infinite; }
+/* A wait's step: a ring that fills over the longest it can run, in place of the dots. */
+.wait-ring { width: 12px; height: 12px; transform: rotate(-90deg); fill: none; stroke: var(--line-3); stroke-width: 2; }
+.wait-ring .fill { stroke: var(--focus); stroke-dasharray: 100; animation: ringFill var(--wait) linear both !important; }
+@keyframes ringFill { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+.step.running .step-head:has(.wait-ring)::after { display: none; }
 .scaret {
   font-size: 8px;
   color: var(--fg-3);
@@ -1223,8 +1228,6 @@ body.running .activity { grid-template-rows: 1fr; margin: -13px -10px 9px -14px;
   animation: waitFill var(--wait) linear both !important;
 }
 @keyframes waitFill { from { transform: scaleX(0); } }
-.step-head > .wait-bar { left: 28px; right: 6px; border-radius: 1px; }
-.step.running .step-head:has(> .wait-bar)::after { display: none; }
 .act-meter { font: 11px/32px var(--mono); white-space: pre; color: var(--focus-fg); letter-spacing: -.02em; flex: none; }
 .act-icon {
   width: 20px;
