@@ -2,6 +2,26 @@
 
 Every version bump gets an entry here; see [`AGENTS.md`](AGENTS.md). Newest first. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0 (2026-12-23)
+
+### Added
+- **Voice input types as you speak.** Words go straight into the message box as you say them and are corrected in place as the browser changes its mind. Each new word fades in, and words that may still change stay grey until they settle. Pressing send mid-sentence sends what's shown and stops listening.
+- **Drop files onto the panel.** Dragging files over it shows a "Drop to attach" hint.
+- **Cookie banners inside other sites' frames.** TrustArc's "Manage Preferences" pop-ups and other banners that load in a separate frame are found and dismissed.
+- The agent can look inside submenus for a menu item, and it replies to Google Docs comments whose draft never posted.
+
+### Changed
+- **A new History list.** Each row has the provider icon, the title over the model's full name, and the time, duration and cost in a column on the right. The step count, model ID, first message and full date are in the row's tooltip. Star, more and delete appear on hover instead of taking space, which was cutting the text off.
+- The model chip in the message box drops the provider name already shown by its icon when space is tight ("Opus 5.6" instead of "Claude Opus 5.6").
+- **Hard questions go to the expert first.** A question that has to be worked out is sent to the expert before the agent tries it. Counting things in a picture goes to an expert that can see it, because the agent kept mislabelling similar shapes.
+- **Faster and cheaper runs.** OpenRouter hosts are picked by how long a whole round takes, not just the first word. Old screenshots are dropped sooner and old tool results are trimmed less often where cached reads are cheap. A run on a Google Doc starts from its text instead of a screenshot. Writing tasks send fewer tool descriptions. In a batch, drawing steps can be followed by other steps such as Submit.
+- DeepSeek V4.1 Flash 1017 is the only version of that model offered, and is marked as the pick.
+
+### Fixed
+- Opening History or the model picker could scroll the whole panel out of place.
+- Screenshot crops measured in a picture's own pixels were read as page pixels, so they missed.
+- On Firefox, month and week fields are read and filled correctly, and Home and End keys swallowed by a field are reported.
+
 ## 1.38.0 (2026-12-16)
 
 ### Added
