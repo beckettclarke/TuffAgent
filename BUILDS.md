@@ -2,6 +2,11 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.38.0h (2026-12-22)
+
+### Changed
+- Composer model chip: when the full model name does not fit in the available space, drop the leading provider or brand name already shown by its icon (`shortModelName`, e.g. "DeepSeek V4.1 Flash 1017" → "V4.1 Flash 1017", "Claude Opus 5.6" → "Opus 5.6"), and restore the full name when the row widens. No change to prompts or tools.
+
 ## 1.38.0g (2026-12-22)
 
 Medium, 3 runs on DeepSeek V4.1 Flash, different seeds: 00:40, 00:48 and 00:51 (par 01:30); 115 of 115 each time with no misses; $0.014–0.016 and 542k–716k tokens a run. Against the 3 runs of 1.38.0f, on average: 60 s → 46 s, $0.022 → $0.015, 784k → 605k tokens. Drop a pin is still the longest and varies most (00:08, 00:17, 00:20). Taken from screenshots, so whether the expert was called is not known; Count the shapes took 00:03, 00:05 and 00:06.
