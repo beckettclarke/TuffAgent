@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { md, mdBlocks, MdStream } from '../md.js';
 import { slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary, MAX_SAVED_THUMBS } from '../chats.js';
 import { sortModels } from '../modelsort.js';
+import { shortModelName } from '../backends.js';
 import { endpointReport, probeEndpoint, toolSupport } from '../endpoint.js';
 
 const { fa, iconName, ALIAS, toolIcon, providerIcon } = await import('../icons.js');
@@ -273,4 +274,29 @@ test('md: long link-like input renders quickly', () => {
     md(src);
     assert.ok(performance.now() - t0 < 1500, src.slice(0, 30));
   }
+});
+
+test('shortModelName: drops leading provider/brand names when space is tight', () => {
+  assert.equal(shortModelName('DeepSeek V4.1 Flash 1017', 'deepseek/deepseek-v4.1-flash-1017'), 'V4.1 Flash 1017');
+  assert.equal(shortModelName('Claude Opus 5.6', 'anthropic/claude-opus-5.6'), 'Opus 5.6');
+  assert.equal(shortModelName('Anthropic: Claude Opus 5.6', 'anthropic/claude-opus-5.6'), 'Opus 5.6');
+  assert.equal(shortModelName('Anthropic Claude Sonnet 5.5', 'claude-sonnet-5-5'), 'Sonnet 5.5');
+  assert.equal(shortModelName('claude-opus-5-6', 'claude-opus-5-6'), 'opus-5-6');
+  assert.equal(shortModelName('deepseek-v4.1-flash:free', 'deepseek/deepseek-v4.1-flash:free'), 'v4.1-flash:free');
+  assert.equal(shortModelName('Gemini 4 Neon', 'google/gemini-4-neon'), '4 Neon');
+  assert.equal(shortModelName('Google Gemma 3 27B', 'google/gemma-3-27b'), 'Gemma 3 27B');
+  assert.equal(shortModelName('Qwen3.8 Flash', 'qwen/qwen3.8-flash'), '3.8 Flash');
+  assert.equal(shortModelName('Kimi K2.5 Thinking', 'moonshotai/kimi-k2.5'), 'K2.5 Thinking');
+  assert.equal(shortModelName('Grok 4.7 Fast', 'x-ai/grok-4.7-fast'), '4.7 Fast');
+  assert.equal(shortModelName('Mistral Large 2411', 'mistralai/mistral-large-2411'), 'Large 2411');
+  assert.equal(shortModelName('SubQ Savant 1.4', 'subq-savant-1.4'), 'Savant 1.4');
+  assert.equal(shortModelName('StepFun Step 3', 'stepfun/step-3'), 'Step 3');
+  assert.equal(shortModelName('Arcee Trinity Large', 'arcee-ai/trinity-large'), 'Trinity Large');
+  // Non-provider names and bare provider names stay intact.
+  assert.equal(shortModelName('GPT-6.2 Sol', 'openai/gpt-6.2-sol'), 'GPT-6.2 Sol');
+  assert.equal(shortModelName('Codestral 2501', 'mistralai/codestral-2501'), 'Codestral 2501');
+  assert.equal(shortModelName('Llama 4 Maverick', 'meta-llama/llama-4-maverick'), 'Llama 4 Maverick');
+  assert.equal(shortModelName('DeepSeek', 'deepseek/deepseek'), 'DeepSeek');
+  assert.equal(shortModelName('Claude', 'anthropic/claude'), 'Claude');
+  assert.equal(shortModelName('', ''), '');
 });

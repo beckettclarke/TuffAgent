@@ -126,6 +126,33 @@ export function knownModel(model = '') {
   return null;
 }
 
+// Leading provider or brand name already shown by the model chip's icon, dropped
+// only when the chip runs out of room for the full name (e.g. "DeepSeek V4.1
+// Flash 1017" → "V4.1 Flash 1017", "Claude Opus 5.6" → "Opus 5.6").
+const PROVIDER_PREFIX = /^(?:anthropic|claude|deepseek|openai|google|gemini|x[\s-]?ai|grok|meta|mistral(?:\s*ai)?|alibaba|qwen|moonshot(?:\s*ai)?|kimi|perplexity|cohere|nvidia|microsoft|amazon|z[\s.-]?ai|zhipu(?:\s*ai)?|thudm|minimax|subquadratic|subq|openrouter)(?:[\s\-_/]+|(?=\d))/i;
+export function shortModelName(name, id = '') {
+  let s = String(name || '').trim();
+  if (!s) return '';
+  const colon = s.replace(/^[^:]+:\s+/, '').trim();
+  if (colon) s = colon;
+  const strip = (re) => {
+    const next = s.replace(re, '').trim();
+    if (next && next !== s) { s = next; return true; }
+    return false;
+  };
+  for (let i = 0; i < 2; i++) if (!strip(PROVIDER_PREFIX)) break;
+  const rawProv = String(id || '').includes('/') ? String(id).split('/')[0].replace(/^~/, '') : '';
+  if (rawProv.length >= 2) {
+    const variants = [rawProv, rawProv.replace(/[-_.]?ai$/i, '')].filter((p) => p.length >= 2);
+    for (const p of variants) {
+      const parts = p.split(/[^a-z0-9]+/i).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      if (!parts.length) continue;
+      if (strip(new RegExp(`^${parts.join('[\\s\\-_.]*')}[\\s\\-_/]+`, 'i'))) break;
+    }
+  }
+  return s;
+}
+
 // ── Prices (USD per token) ──
 // First-party Claude rates, so costs are right even before the catalog loads.
 // cr = cache read per token when it differs from the default of a tenth of input.

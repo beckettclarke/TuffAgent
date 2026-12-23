@@ -3,7 +3,7 @@ import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel
 import { cleanServers, serverSlug } from './mcp.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
-import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, knownModel, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
+import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
 import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from './routing.js';
 import { DEFAULT_MAX_CALLS } from './consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
@@ -4498,6 +4498,7 @@ function paintMode() {
     });
     paintSuggestions();
   }
+  fitModelName();
 }
 
 async function setMode(mode, { tabId, silent = false } = {}) {
@@ -4947,10 +4948,37 @@ function chooseModel(backend, id) {
     announce(msg);
   }
 }
+let modelLabelFull = '', modelLabelShort = '';
+function fitModelName() {
+  const el = $('#modelName');
+  if (!el || !modelLabelFull) return;
+  if (!modelLabelShort || modelLabelShort === modelLabelFull) {
+    if (el.textContent !== modelLabelFull) el.textContent = modelLabelFull;
+    return;
+  }
+  const row = el.closest('.composer-row');
+  if (!row || !row.clientWidth) {
+    if (el.textContent !== modelLabelFull) el.textContent = modelLabelFull;
+    return;
+  }
+  if (el.textContent !== modelLabelFull) el.textContent = modelLabelFull;
+  const r = document.createRange();
+  r.selectNodeContents(el);
+  const overflows = r.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.5
+    || el.scrollWidth > el.clientWidth + 1;
+  if (overflows) el.textContent = modelLabelShort;
+}
+{
+  const row = $('.composer-row');
+  if (row && typeof ResizeObserver === 'function') new ResizeObserver(() => fitModelName()).observe(row);
+  document.fonts?.ready?.then(() => fitModelName());
+}
 function paintModel() {
   const m = modelInfo(S.model);
   $('#modelIcon').innerHTML = providerIcon(S.model);
-  $('#modelName').textContent = m?.name || S.model.split('/').pop();
+  modelLabelFull = m?.name || S.model.split('/').pop();
+  modelLabelShort = shortModelName(modelLabelFull, S.model);
+  fitModelName();
   const where = S.backend === OPENROUTER ? '' : `${BACKENDS[S.backend].name} · `;
   $('#modelBtn').title = `${where}${S.model} · Reasoning: ${S.reasoning}`;
   $('#setModel').textContent = `${where}${S.model}`;
