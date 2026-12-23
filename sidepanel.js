@@ -18,6 +18,7 @@ import { probeEndpoint, OLLAMA_NOTE } from './endpoint.js';
 import { StallWatch, isSelectionKeys } from './stall.js';
 import { isIndependentAfterFailure } from './guard.js';
 import { callKind, closingStretch, verifyRound, verifyStart } from './converge.js';
+import { BatchHint } from './batch.js';
 import { validateFile, activeFiles, filesBlock, fileSummary, normalizeFile, fileListed, filesOfChats, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from './context.js';
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from './outputs.js';
 import { confirmMode, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from './safety.js';
@@ -2230,6 +2231,8 @@ async function run({ resume = false } = {}) {
   // Seeded from the initial view, so the first task's heading change is seen.
   let lastHeading = headingsIn(initial.text || '').at(-1) || '';
   const probes = new ProbeCount();
+  const batchHint = new BatchHint();
+  batchHint.see(initial?.text);
   if (initial.text) log('tool', { name: 'initial_view', auto: true, ok: true, visual: initial.visual, ...initial.metrics,
     result: initial.visual && initial.image ? `Initial visual context, view_id ${initial.view_id}` : initial.text.slice(0, 4000) });
   const limit = S.unlimited ? Infinity : S.maxSteps;
@@ -2797,9 +2800,14 @@ async function run({ resume = false } = {}) {
         });
         if (checklistLive) calls.forEach((tc, k) => { if (kinds[k] === 'edit') plan.noteEdit(normalize(tc.function.name, {})[0]); });
         const tick = checklistLive && !results.some((r) => r?.content?.includes('<plan_reminder>')) ? plan.tickNudge() : '';
+        const tip = batchHint.round(calls.map((tc, k) => {
+          const [name, args] = normalize(tc.function.name, parseArgs(tc.function.arguments) || {});
+          return { name, args, ok: results[k]?._ok !== false, text: results[k]?.content };
+        }));
         const v = verifyRound(verify, { kinds, plan: checklistLive && plan.items.length ? { total: plan.items.length, open: openItems().length } : null });
         verify = v.state;
-        if (tick || v.note) results[results.length - 1].content += tick + v.note;
+        if (tick || v.note || tip) results[results.length - 1].content += tick + v.note + tip;
+        if (tip) log('converge', { kind: 'batch', round: i });
         if (tick) log('converge', { kind: 'tick', round: i, edits: plan.editsSinceRevision });
         if (v.note) log('converge', { kind: 'verify', note: v.state.notes, quiet: v.state.quiet, round: i });
       }

@@ -83,3 +83,32 @@ export const batchRefs = (plan) => [...new Set(plan.flatMap(([, s]) => [s.ref, s
 // A step's result that means the rest of the plan may no longer fit the page.
 // (An in-page URL change, like a tab or hash route, doesn't count.)
 export const BATCH_BREAK = /\n(?:Page navigated →|Opened (?:a new tab|a background tab|link in this locked tab))/;
+
+// A run that sends one action per reply although the next one was already in view
+// (151 of 1,421 rounds in the exports, about 4 s each) is told so, twice at most.
+// Pure: the panel's loop feeds it each finished round and adds the note it may
+// return to the end of that round's newest result, hidden from the user.
+export class BatchHint {
+  #known = new Set(); #fresh = new Set(); #last = false; #pairs = 0; #notes = 0;
+  // Refs a text lists: "[e12]" and "[link](e12)".
+  static #refs = (t) => [...String(t || '').matchAll(/[[(]((?:f\d+)?e\d+)[\])]/g)].map((m) => m[1]);
+  see(text) { for (const r of BatchHint.#refs(text)) this.#known.add(r); }
+  // calls: [{ name, args, ok, text }] of one finished round.
+  round(calls = []) {
+    const acts = calls.filter((c) => c.name !== 'checklist'), c = acts.length === 1 ? acts[0] : null;
+    const one = !!c && c.ok !== false && BATCH_TOOLS.includes(c.name) && c.name !== 'wait' && c.name !== 'scroll';
+    // Known now = listed before the previous action's own result came back.
+    if (one && this.#last && this.#known.has(String(c.args?.ref || ''))) this.#pairs++;
+    if (calls.some((x) => x.name === 'batch')) this.#pairs = 0;
+    for (const r of this.#fresh) this.#known.add(r);
+    this.#fresh = new Set(calls.flatMap((x) => BatchHint.#refs(x.text)));
+    this.#last = one;
+    // Another page: its refs start again.
+    if (calls.some((x) => ['navigate', 'tab_open', 'tab_switch'].includes(x.name) || BATCH_BREAK.test(x.text || ''))) {
+      this.#known = this.#fresh; this.#fresh = new Set(); this.#last = false;
+    }
+    if (this.#notes >= 2 || this.#pairs < (this.#notes ? 4 : 2)) return '';
+    this.#notes++; this.#pairs = 0;
+    return '\n\n<batch_tip>Your last action aimed at a control that was already listed before the one before it ran, so both could have gone in one batch call. Each separate call costs a full round trip: send every step you already know together, and stop only where a step reveals what comes next.</batch_tip>';
+  }
+}

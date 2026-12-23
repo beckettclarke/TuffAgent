@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONVERGE, callKind, keysOnlyLook, verifyRound, verifyStart } from '../converge.js';
 import { PlanStore, PLAN_LIMITS } from '../plan.js';
+import { BatchHint } from '../batch.js';
 
 // Feed rounds ('E' edit, 'r' look, 'n' neutral, 'A' nothing) and collect [round, note] pairs.
 function run(seq, plan = null, state = verifyStart()) {
@@ -139,4 +140,33 @@ test('C5: nothing to ask with every item closed, no checklist, or while waiting 
   plan.apply({ user_input_needed: true, reason: 'Which account?' });
   for (let i = 0; i < 10; i++) plan.noteEdit('type');
   assert.equal(plan.tickNudge(), '');
+});
+
+test('batch hint: said after two actions in a row that were both in view already, at most twice', () => {
+  const h = new BatchHint();
+  h.see('[e1] textbox "Answer"\n[e2] button "Submit"\n[Next](e3)');
+  const act = (ref, text = 'Done', name = 'click', ok = true) => h.round([{ name, args: { ref }, ok, text }]);
+  assert.equal(act('e1', 'Typed', 'type'), '');
+  assert.equal(act('e2', 'New on screen:\n[e9] button "Continue"'), '', 'once is no pattern');
+  // e9 came back with the last action: it could not have been batched.
+  assert.equal(act('e9'), '');
+  assert.match(act('e3'), /^\n\n<batch_tip>[\s\S]*one batch call/);
+  for (let k = 0; k < 3; k++) assert.equal(act('e1'), '');
+  assert.match(act('e2'), /<batch_tip>/, 'again after four more');
+  for (let k = 0; k < 12; k++) assert.equal(act('e1'), '', 'and never a third time');
+});
+
+test('batch hint: batches, failures, reads and a new page do not count', () => {
+  const h = new BatchHint();
+  h.see('[e1] a [e2] b [f1e3] c');
+  const seq = (list) => list.map(([name, ref, text = 'ok', ok = true]) => h.round([{ name, args: { ref }, ok, text }])).join('');
+  assert.equal(seq([['click', 'e1'], ['click', 'e2'], ['batch'], ['click', 'e1'], ['click', 'e2']]), '');
+  assert.equal(seq([['screenshot'], ['click', 'e1'], ['screenshot'], ['click', 'e2'], ['click', 'e1', 'Error', false]]), '');
+  // On another page the same refs are other controls.
+  const g = new BatchHint();
+  g.see('[e1] a [e2] b');
+  const nav = 'Clicked\nPage navigated → Next — https://a.test/2\n[e4] x';
+  assert.equal(['e1', 'e2', 'e1', 'e2'].map((ref) => g.round([{ name: 'click', args: { ref }, ok: true, text: nav }])).join(''), '');
+  // Several calls in one reply are already the fast way.
+  assert.equal(h.round([{ name: 'click', args: { ref: 'e1' }, ok: true }, { name: 'click', args: { ref: 'e2' }, ok: true }]), '');
 });
