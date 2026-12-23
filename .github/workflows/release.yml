@@ -4,11 +4,11 @@ name: Release
 # Firefox zips from scripts/pack.mjs, with that version's CHANGELOG.md entry as
 # the notes. Runs only on tags, never on ordinary pushes.
 #
-# Afterwards the `chrome`, `firefox` and `edge` jobs send the new version to those
-# stores. STORE_SUBMIT is 'false' while testing: Chrome gets the upload as a
-# draft (you press Submit in the dashboard), Edge gets a draft package and AMO
-# gets validation only. Set it
-# to 'true' to submit for review automatically. See STORE.md, "Automatic uploads".
+# Afterwards the `chrome`, `firefox` and `edge` jobs send the new version to
+# those stores and submit it for review. Set STORE_SUBMIT to 'false' in a job
+# to stop at a draft instead (Chrome and Edge keep a draft package for you to
+# submit in their dashboards, AMO stops after validation). See STORE.md,
+# "Automatic uploads".
 on:
   push:
     tags: ['v*.*.*']
@@ -62,7 +62,7 @@ jobs:
     timeout-minutes: 10
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
-      STORE_SUBMIT: 'false'
+      STORE_SUBMIT: 'true'
       EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
       PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
       CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
@@ -101,7 +101,7 @@ jobs:
     timeout-minutes: 15
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
-      STORE_SUBMIT: 'false'
+      STORE_SUBMIT: 'true'
       AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
       AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
     steps:
@@ -126,7 +126,7 @@ jobs:
     timeout-minutes: 15
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
-      STORE_SUBMIT: 'false'
+      STORE_SUBMIT: 'true'
       EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
       EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
       EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}

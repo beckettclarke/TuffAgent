@@ -23,10 +23,10 @@ Bump `version` in `manifest.json` before each upload. Every store rejects a vers
 
 Pushing a `v*.*.*` tag also runs the `chrome`, `firefox` and `edge` jobs in `.github/workflows/release.yml` (you can re-run them with the workflow's manual trigger and an existing tag).
 
-- **Chrome:** `chrome-webstore-upload-cli` uploads the zip. With `STORE_SUBMIT: 'false'` it stays a draft in the dashboard, and you press Submit for review. It can't upload while an earlier version is still in review.
-- **Firefox:** `scripts/upload-amo.mjs` uploads the zip and waits for AMO's validation. With `STORE_SUBMIT: 'false'` it stops there and creates no version. With `'true'` it creates the version, which goes straight to review.
-- **Edge:** `scripts/upload-edge.mjs` replaces the draft's package through the Partner Center API. With `STORE_SUBMIT: 'false'` you press Publish in Partner Center. With `'true'` it publishes the draft, which goes to review. It can't upload while an earlier submission is in review.
-- To submit automatically, change `STORE_SUBMIT` to `'true'` in all three jobs.
+- **Chrome:** `chrome-webstore-upload-cli` uploads the zip. With `STORE_SUBMIT: 'true'` (the setting now) it also submits for review; with `'false'` it stays a draft in the dashboard. It can't upload while an earlier version is still in review.
+- **Firefox:** `scripts/upload-amo.mjs` uploads the zip and waits for AMO's validation. With `STORE_SUBMIT: 'true'` (the setting now) it creates the version, which goes straight to review; with `'false'` it stops after validation.
+- **Edge:** `scripts/upload-edge.mjs` replaces the draft's package through the Partner Center API. With `STORE_SUBMIT: 'true'` (the setting now) it publishes the draft, which goes to review; with `'false'` you press Publish in Partner Center. It can't upload while an earlier submission is in review.
+- `STORE_SUBMIT` is set per job in `release.yml`. Re-running the workflow against a tag submits that version too.
 - Repository secrets: `CHROME_EXTENSION_ID`, `CHROME_PUBLISHER_ID` (the first ID in the dashboard URL, `.../devconsole/<publisher>/<extension>/...`), `CHROME_CLIENT_ID`, `CHROME_CLIENT_SECRET`, `CHROME_REFRESH_TOKEN`, `AMO_JWT_ISSUER`, `AMO_JWT_SECRET`, `EDGE_PRODUCT_ID` (the product ID in the Partner Center URL), `EDGE_CLIENT_ID`, `EDGE_API_KEY` (Partner Center › Publish API).
 - Listing text, screenshots and the first submission of a store stay manual.
 
