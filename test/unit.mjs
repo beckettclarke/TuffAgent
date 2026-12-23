@@ -12,7 +12,7 @@ const ev = (key) => ({
 globalThis.chrome = new Proxy({}, { get: (_, ns) => new Proxy({}, { get: (_, k) => (/^on[A-Z]/.test(k) ? ev(`${String(ns)}.${String(k)}`) : () => Promise.resolve()) }) });
 globalThis.navigator ??= { platform: 'MacIntel' };
 
-const { parseArgs, preLabel, exec, agent, bindRun, jsScope, setLockedTab, toolsFor, callOf, BROWSER_ONLY_TOOLS, DISABLED_TOOLS, TOOLS, normalize, detachAll, pendingDialog, _dialogs, resetCallGuard, resetClipboard, getClipboard, plan } = await import('../tools.js');
+const { parseArgs, preLabel, waitSpan, exec, agent, bindRun, jsScope, setLockedTab, toolsFor, callOf, BROWSER_ONLY_TOOLS, DISABLED_TOOLS, TOOLS, normalize, detachAll, pendingDialog, _dialogs, resetCallGuard, resetClipboard, getClipboard, plan } = await import('../tools.js');
 const { complete, apiError, listBackendModels, checkBackend, genSpeed, firstTokenLimit } = await import('../llm.js');
 const { BACKENDS, backendOf, modelRef, parseRef, normId, catalogMatch, priceFor, priceCap, usageCost, normUsage, canReason, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } = await import('../backends.js');
 const { toAnthropic, anthropicParser } = await import('../anthropic.js');
@@ -65,6 +65,14 @@ await test('label: a fixed wait reads in seconds, ms only under one', () => {
   assert.deepEqual([400, 1000, 1500, 90000, 120000, 150000, 300000, 900000].map(l),
     ['400ms', '1s', '1.5s', '90s', '120s', '2m 30s', '5m', '5m'].map((t) => `Waiting ${t}`));
   assert.equal(preLabel('wait', {}), 'Waiting');
+});
+await test('waitSpan: every wait has a length, other tools none', () => {
+  assert.equal(waitSpan('wait', { ms: 300 }), 300);
+  assert.equal(waitSpan('wait', { ms: 90000 }), 90000);
+  assert.equal(waitSpan('wait', { text: 'Done' }), 5000);
+  assert.equal(waitSpan('wait', { idle: true, timeout_ms: 800 }), 800);
+  assert.equal(waitSpan('wait', { stable: true }), 60000);
+  assert.equal(waitSpan('click', { ref: 'e1' }), 0);
 });
 await test('label: click by target', () => assert.equal(preLabel('click', { target: 'Add to cart' }), 'Clicking “Add to cart”'));
 
