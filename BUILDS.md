@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.38.0i (2026-12-22)
+
+No change to prompts or tools.
+
+### Changed
+- History rows: provider icon on the left, title (up to two lines) over the model's full name, and time, duration and cost in a right-hand column. The step count, model id, first message and full date moved to the row's tooltip. Star, ⋯ and delete take the right column's place on hover instead of reserving space beside it, which is what cut the text off.
+- History headings are plain text instead of small tracked capitals; Import and Export all are quieter; the note under the list is gone (that keys are never exported is in Export all's tooltip).
+
+### Fixed
+- Opening History or the model picker could scroll the whole panel out of place: the search field took focus while the sheet was still sliding in.
+
 ## 1.38.0h (2026-12-22)
 
 ### Changed
