@@ -4348,6 +4348,8 @@ async function run(name, a, hooks = {}) {
         // steps report compact deltas so intermediate pages/lists don't bloat context.
         batchSuppressMajor = !end;
         const stepAt = performance.now();
+        const waits = waitSpan(name, step) > 0;
+        if (waits) hooks.onWait?.(name, step);
         try { r = await run(name, { ...step, tab_id: a.tab_id, view: !end ? 'compact' : plan.cut ? 'full' : undefined }, { ...hooks, _inBatch: true }); }
         catch (e) {
           if (e?.name === 'AbortError') throw e;
@@ -4359,7 +4361,7 @@ async function run(name, a, hooks = {}) {
           }
           throw Object.assign(new Error(`Batch stopped at step ${k + 1} of ${plan.length} (${preLabel(name, step)}): ${e.message}\n${k} of ${plan.length} ran.${before}\nRead the page before redoing anything.`),
             { image: e.image, imageText: e.imageText, metrics: e.metrics });
-        } finally { batchSuppressMajor = false; }
+        } finally { batchSuppressMajor = false; if (waits) hooks.onWait?.(); }
         last = r;
         lines.push(`${k + 1}. ${String(r.text || r.label || 'Done').trim()}`);
         labels.push(r.label || preLabel(name, step));

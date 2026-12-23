@@ -1072,10 +1072,10 @@ class Turn {
         setLabel(l);
         if (args) s.querySelector('.sicon').innerHTML = icon(name, args, model);
       },
-      // Started a wait that can run this long (ms).
+      // Started a wait that can run this long (ms); 0: it is over, the step goes on.
       timed(span) {
-        if (!span) return;
         const box = s.querySelector('.sstate');
+        if (!span) { if (!box.querySelector('.ring')) box.innerHTML = '<i class="ring"></i>'; return; }
         box.innerHTML = '<svg class="wait-ring" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5"/><circle cx="6" cy="6" r="5" class="fill" pathLength="100"/></svg>';
         box.firstChild.style.setProperty('--wait', `${span}ms`);
       },
@@ -2449,9 +2449,18 @@ async function run({ resume = false } = {}) {
         sv.label(stepLabel(name, args || {}), args);
         watch.start(name, args);
         acting++;
-        const span = waitSpan(name, args || {});
-        sv.timed(span);
-        activity.set('act', stepLabel(name, args || {}), icon(name, args || {}), span);
+        // What the step and the strip show: this call, or the wait a batch has got to.
+        const showing = (n, a) => {
+          const span = waitSpan(n, a);
+          sv.timed(span);
+          activity.set('act', stepLabel(n, a), icon(n, a), span);
+        };
+        showing(name, args || {});
+        const onWait = (n, a) => {
+          if (hold || signal.aborted) return;
+          sv.label(stepLabel(n || name, n ? a : args), n ? a : args);
+          showing(n || name, n ? a : args);
+        };
         agent.label = pageLabel(name, args || {});
         const s0 = performance.now();
         let content, label, ok = true, image, imageText, multiImages, metrics, preview, ctxName, outputFile, asked;
@@ -2460,7 +2469,7 @@ async function run({ resume = false } = {}) {
             throw new Error(`Invalid JSON arguments: ${tc.function.arguments?.slice(0, 200)}` +
               (cutOff ? ' — your response hit the output token limit mid-call. Send long content in smaller pieces.' : ''));
           }
-          const r = await exec(name, args, { onProgress: (p) => sv.stream?.(p), view: viewSlot(k) });
+          const r = await exec(name, args, { onProgress: (p) => sv.stream?.(p), onWait, view: viewSlot(k) });
           content = r.text; label = r.label; image = r.image; imageText = r.imageText; multiImages = r.images; metrics = r.metrics; preview = r.preview; ctxName = r.context; outputFile = r.outputFile; asked = r.asked;
           if (r.requestHelp) waitingForUser = r.requestHelp;
           else if (r.userInputNeeded) waitingForUser = { reason: args?.reason || args?.note || 'User input needed', needed_from_user: args?.reason || args?.note || 'Please reply to continue.' };
