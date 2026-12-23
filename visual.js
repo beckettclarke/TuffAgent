@@ -242,6 +242,29 @@ export function admitImages(items, previous = null, { vision = true } = {}) {
   return { admitted, notes, previous };
 }
 
+// Where panning a map or board has been: which edges it has met and how far the view is
+// from them. Runs crossed the same map five times over, trying an edge again they had
+// already met. A drag that moved nothing met the edge it was heading for; nothing is
+// said before one has, so an app that draws on a drag hears nothing of this.
+export class PanLog {
+  #at = new Map(); // tab → { surface, edges: { top, bottom, left, right } } (CSS px, null = not met)
+  clear(tab) { if (tab == null) this.#at.clear(); else this.#at.delete(tab); }
+  // Content follows the pointer: dragging down (dy > 0) shows what is above.
+  note(tab, surface, { dx = 0, dy = 0, changed = null } = {}) {
+    let s = this.#at.get(tab);
+    if (s?.surface !== surface) this.#at.set(tab, s = { surface, edges: { top: null, bottom: null, left: null, right: null } });
+    const e = s.edges;
+    for (const [edge, d] of [['top', dy], ['bottom', -dy], ['left', dx], ['right', -dx]]) {
+      if (changed === false) { if (d >= 20) e[edge] = 0; }
+      else if (e[edge] != null) e[edge] = Math.max(0, Math.round(e[edge] - d));
+    }
+    const met = Object.keys(e).filter((k) => e[k] != null), left = Object.keys(e).filter((k) => e[k] == null);
+    if (!met.length) return '';
+    const DRAG = { top: 'down', bottom: 'up', left: 'right', right: 'left' };
+    return `\nIf you are panning, edges met so far: ${met.map((k) => `${k} (${e[k] ? `now about ${e[k]}px away` : 'you are at it'})`).join(', ')}. ${left.length ? `Not met yet: ${left.map((k) => `${k} (drag ${DRAG[k]})`).join(', ')}.` : 'All four are known: what you have not seen lies between them.'}`;
+  }
+}
+
 export function skippedView(points = []) {
   return {
     screenshotSkipped: true,

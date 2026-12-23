@@ -29,7 +29,7 @@ import { TableCollector, rowSpans } from './tables.js';
 import { debuggerClaims } from './shared.js';
 import { recallChats } from './chats.js';
 import { McpClient, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
-import { SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
+import { PanLog, SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
 import { cleanQuestions, answerText } from './ask.js';
 import { confirmMode, labelAsks, enterAsks, keyChunks, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from './safety.js';
 
@@ -422,6 +422,7 @@ export function bindRun(signal) {
   ownInput.clear();
   pillLocks.clear();
   lookFirst.clear();
+  pans.clear();
   cancelIdleDetach();
   viewCtx = null; // the last run's final tool position means nothing to this one
   agent.gdocsSelectAllTab = null;
@@ -3406,7 +3407,7 @@ export const TOOLS = [
   fn('menu', 'Click through a menu path by visible labels, submenus included, e.g. ["Format","Paragraph styles","Title"]. Returns what is on screen after the last click.', {
     path: { type: 'array', items: { type: 'string' } }, tab_id: tabId,
   }, ['path']),
-  fn('drag', 'Drag from a required start (ref/target, or start_x/start_y) to a destination (to_ref/to_target, to_x/to_y, or to_dx/to_dy for sliders, resizing, panning). Panning moves the content with the pointer: drag down to see what is above, drag left to see what is to the right. Several drags go in one batch: by ref/label, or by coordinates all measured on one view. Sortable results include the full order; a drag in an SVG drawing says when a new line joins the two ends.', {
+  fn('drag', 'Drag from a required start (ref/target, or start_x/start_y) to a destination (to_ref/to_target, to_x/to_y, or to_dx/to_dy for sliders, resizing, panning). Panning moves the content with the pointer: drag down to see what is above, drag left to see what is to the right. To search a map, zoom out if it can, then sweep to one edge nearly a screen at a time, move over one screen and sweep back. Several drags go in one batch: by ref/label, or by coordinates all measured on one view. Sortable results include the full order; a drag in an SVG drawing says when a new line joins the two ends.', {
     ...aimBy, start_x: { type: 'number' }, start_y: { type: 'number' },
     to_ref: { type: 'string' }, to_target: { type: 'string', description: 'Destination\'s visible label' },
     to_near: { type: 'string', description: 'near, for to_target' },
@@ -3664,6 +3665,12 @@ async function onDocument(id) {
   return !url || packsForUrl(url).some((p) => p.id === 'gdocs');
 }
 
+// Edges met while panning a surface (PanLog). Anything that may zoom it, swap it or
+// move it another way starts the record again; clicks on the surface itself do not.
+const pans = new PanLog();
+const endsPan = (name, a) => ['navigate', 'scroll', 'key', 'menu', 'run_js', 'batch', 'select_option', 'type'].includes(name)
+  || (name === 'click' && (a.ref != null || a.target != null || a.selector != null));
+
 // ── Execution ──
 export async function exec(name, a = {}, hooks = {}) {
   [name, a] = normalize(name, a);
@@ -3698,6 +3705,7 @@ export async function exec(name, a = {}, hooks = {}) {
     if (guarded && !name.startsWith('gdocs_') && mutates(name, a) && callKind(name, a) !== 'look' && await onDocument(a.tab_id != null ? +a.tab_id : tabBefore)) agent.editSeq = (agent.editSeq || 0) + 1;
     if (tr && tracing === tr) tracing = null;
   }
+  if (guarded && endsPan(name, a)) pans.clear(a.tab_id != null ? +a.tab_id : agent.tabId);
   // Dialogs the page raised along the way, and downloads it started.
   const said = takeNotes() + downloadsStartedSince(since);
   if (said) r.text = (r.text || '') + said;
@@ -4422,7 +4430,13 @@ async function run(name, a, hooks = {}) {
       const unchangedHint = surface ? 'the drag started on the surface but nothing moved. If you were panning, the view is probably already at its edge in that direction, so there is nothing more that way. Otherwise this surface may not respond to a plain drag.' : null;
       const out = await finishView(finalId, a, { spatial: a.x != null || a.to_x != null || surface, surface, baseline: prepared.baseline,
         regions: a.x != null && a.to_x != null ? [{ x: a.x, y: a.y }, { x: a.to_x, y: a.to_y }] : null, settleMs, unchangedHint });
-      return { text: text + inputBasis(prepared) + out.text + await selectionNote(finalId), image: out.image, imageText: out.imageText,
+      // A drag that began on the drawing itself, not on something in it, may be a pan.
+      const pad = !hooks._inBatch && out.pixel && text.match(/^Dragged \([^)]*\) on (\[\w+\] (?:canvas|img|svg|application|region|figure)\b)/)?.[1];
+      // The evidence is of the area round the two ends, which may be plain background:
+      // it is an edge only when nothing in the whole view moved either.
+      const still = pad && out.pixel.changed === false && (await pixelEvidence(prepared.baseline, views.get(finalId, out.view_id), null))?.changed === false;
+      const pan = pad ? pans.note(finalId, pad, { dx: a.to_x != null ? a.to_x - a.x : +a.dx || 0, dy: a.to_y != null ? a.to_y - a.y : +a.dy || 0, changed: !still }) : '';
+      return { text: text + inputBasis(prepared) + out.text + pan + await selectionNote(finalId), image: out.image, imageText: out.imageText,
         metrics: { ...out.metrics, input_view_id: prepared.view?.view_id ?? null, input_scale: prepared.view?.scale || null }, label: firstLine(text) };
     }
 

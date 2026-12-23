@@ -541,6 +541,23 @@ await test('surface_inspect: serializes compact JSON without pretty-print bloat 
     globalThis.chrome = oldChrome; agent.tabId = null;
   }
 });
+await test('panning: an edge is known once a drag toward it moves nothing, and stays known', async () => {
+  const { PanLog } = await import('../visual.js');
+  const p = new PanLog(), map = '[e58] canvas';
+  assert.equal(p.note(1, map, { dy: 200, changed: true }), '', 'nothing met yet: nothing said (it may be a drawing app)');
+  assert.match(p.note(1, map, { dy: 250, changed: false }), /edges met so far: top \(you are at it\)\. Not met yet: bottom \(drag up\), left \(drag right\), right \(drag left\)\./);
+  // Down the map, then across to its left edge.
+  assert.match(p.note(1, map, { dy: -300, changed: true }), /top \(now about 300px away\)/);
+  assert.match(p.note(1, map, { dx: 400, changed: false }), /top \(now about 300px away\), left \(you are at it\)/);
+  assert.match(p.note(1, map, { dy: 380, changed: true }), /top \(you are at it\)/, 'a pan past the edge stops there');
+  p.note(1, map, { dx: -500, changed: false });
+  assert.match(p.note(1, map, { dy: -300, changed: false }), /All four are known: what you have not seen lies between them/);
+  // Another surface, or a zoom (the panel clears it), starts over.
+  assert.equal(p.note(1, '[e90] canvas', { dy: 200, changed: true }), '');
+  p.note(1, map, { dy: 200, changed: false }); p.clear(1);
+  assert.equal(p.note(1, map, { dy: -200, changed: true }), '');
+});
+
 await test('menu: hovers intermediate items first and skips clicking when hover already opens submenu', async () => {
   const oldChrome = globalThis.chrome;
   const calls = [];

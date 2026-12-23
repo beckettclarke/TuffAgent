@@ -273,6 +273,27 @@ test('coordinate drags measured on one view run in one batch, mapped before the 
   } finally { agent.vision = false; await s.restore(); }
 });
 
+test('panning a canvas: a drag that moves nothing says which edge it met; a zoom starts the record again', async () => {
+  const s = stubPage({ viewport: { w: 1300, h: 800, dpr: 1 }, refsGone: [], paintSettle: 5, drawn: '', selection: '',
+    viewMeta: { url: 'https://app.test/editor', documentId: 'd', viewport: { w: 1300, h: 800, dpr: 1 }, scroll: { x: 0, y: 0 }, layout: 'l' },
+    click: { text: 'Clicked [e59] button "Zoom out"', surface: false, settleMs: 5 },
+    dragPoints: (a) => dragPoint({ x1: a.x, y1: a.y, x2: a.to_x, y2: a.to_y, desc: `(${a.x}, ${a.y}) on [e91] canvas to (${a.to_x}, ${a.to_y})` }), capturePrep: prep, captureDone: true }, { capture: true });
+  agent.trusted = true; agent.vision = true;
+  const ctx = { imageSmoothingEnabled: true, drawImage() {}, getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) };
+  globalThis.OffscreenCanvas.prototype.getContext = () => ctx;
+  const pan = (y, to_y) => exec('drag', { start_x: 700, start_y: y, to_x: 700, to_y }).then((r) => r.text);
+  try {
+    // The stub's captures are all alike: nothing ever moves.
+    await pan(300, 600);
+    assert.match(await pan(300, 600), /If you are panning, edges met so far: top \(you are at it\)\./);
+    assert.match(await pan(600, 300), /edges met so far: top \(you are at it\), bottom \(you are at it\)\./);
+    agent.trusted = false;
+    await exec('click', { ref: 'e59' });
+    agent.trusted = true;
+    assert.match(await pan(600, 300), /edges met so far: bottom \(you are at it\)\./);
+  } finally { agent.vision = false; await s.restore(); }
+});
+
 test('drag on a surface with no drawing to compare (a canvas) asks the page nothing more', async () => {
   const s = stubPage({ viewport: { w: 1300, h: 800, dpr: 1 }, dragPoints: dragPoint({ desc: '(100, 100) on [e2] canvas to (300, 120)' }), paintSettle: 5, selection: '' });
   agent.trusted = true;
