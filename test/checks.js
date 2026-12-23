@@ -630,6 +630,18 @@ window.runChecks = async () => {
     try { return { pass: false, detail: 'should not click prose: ' + (await T.point({ target: 'Preferences' })).desc }; }
     catch (e) { return has(e.message, 'Nothing visible is labeled'); }
   });
+  await check('menu: an open menu lists its own items and the ones that open a submenu; "&" is "and"', async () => {
+    await T.click({ target: 'More' });
+    const extra = document.createElement('div');
+    extra.innerHTML = '<div role="listbox"><div role="option">Arial</div></div><div role="menu"><div role="menuitem">Headers &amp; footers</div></div>';
+    document.getElementById('moreMenu').before(extra);
+    try {
+      const subs = T.menuSubs().map((x) => x.name);
+      let miss = ''; try { T.menuFind({ label: 'Table of contents', strict: true }); } catch (e) { miss = e.message; }
+      const and = T.menuFind({ label: 'Headers and footers', strict: true });
+      return subs.join() === 'Preferences' && miss.includes('Open menu has: Headers & footers | Preferences') && !miss.includes('Arial') && and.exact ? true : { pass: false, detail: JSON.stringify({ subs, miss, and }) };
+    } finally { extra.remove(); document.getElementById('moreMenu').style.display = 'none'; }
+  });
   await check('hover: dispatches mouseenter on ancestor wrappers to open nested submenus', async () => {
     await T.click({ target: 'More' });
     const r = await T.hover({ target: 'Preferences' });

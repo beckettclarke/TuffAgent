@@ -5309,6 +5309,17 @@ async function run(name, a, hooks = {}) {
               e = e2;
             }
           }
+          // The menu is open but the item sits in one of its submenus (Docs moved "Table of
+          // contents" under Insert › Page elements): look inside them, exact label only.
+          if (!p && i && /No visible menu item matching/.test(e.message || '')) {
+            for (const sub of (await cs(id, 'menuSubs').catch(() => null)) || []) {
+              if (agent.trusted) await mouseEv(id, 'mouseMoved', sub.x, sub.y, {});
+              else await cs(id, 'hover', { ref: sub.ref, fast: true });
+              await cs(id, 'quiet', 60, 300);
+              const hit = await cs(id, 'menuHas', { label: path[i] });
+              if (hit?.exact) { p = hit; notes.push(` (“${path[i]}” is under “${sub.name}”)`); break; }
+            }
+          }
           if (!p) {
             // Don't leave half-opened menus behind: they swallow the next keys and clicks.
             if (i) await (agent.trusted ? cdpKeys(id, `Escape*${i}`) : cs(id, 'key', { keys: `Escape*${i}` })).catch(() => {});

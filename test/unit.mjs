@@ -567,6 +567,35 @@ await test('menu: hovers intermediate items first and skips clicking when hover 
   }
 });
 
+await test('menu: an item the open menu lacks is looked for in its submenus, by its exact label', async () => {
+  const oldChrome = globalThis.chrome;
+  let open = '', clicked = [];
+  const under = { r1: 'Building blocks', r2: 'Page elements' };
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 8, windowId: 1, active: true, title: 'Doc', url: 'https://menu.test/' }) },
+    scripting: { executeScript: async ({ args }) => {
+      const [method, values] = args || [], a = values?.[0] || {};
+      const hit = (label, ref) => ({ x: 10, y: 20, ref, desc: `menuitem "${label}"`, exact: true });
+      if (method === 'menuFind') return [{ result: a.label === 'Insert' ? { v: hit('Insert', 'top') } : { err: `No visible menu item matching "${a.label}". Open menu has: Image | Page elements` } }];
+      if (method === 'menuSubs') return [{ result: { v: [{ x: 1, y: 1, ref: 'r1', name: 'Building blocks' }, { x: 1, y: 2, ref: 'r2', name: 'Page elements' }] } }];
+      if (method === 'hover') { open = under[a.ref] || open; return [{ result: { v: 'Hovered' } }]; }
+      if (method === 'menuHas') return [{ result: { v: open === 'Page elements' && a.label === 'Table of contents' ? hit(a.label, 'toc') : null } }];
+      if (method === 'click') { clicked.push(a.ref); return [{ result: { v: '' } }]; }
+      return [{ result: { v: '' } }];
+    } },
+  };
+  agent.tabId = 8; agent.trusted = false; agent.overlay = false;
+  try {
+    const r = await exec('menu', { path: ['Insert', 'Table of contents'] });
+    assert.match(r.text, /^Clicked Insert › Table of contents \(“Table of contents” is under “Page elements”\)/);
+    assert.deepEqual(clicked, ['top', 'toc']);
+    open = ''; clicked = [];
+    const e = await exec('menu', { path: ['Insert', 'Flux capacitor'] }).catch((x) => x);
+    assert.match(e.message, /No visible menu item matching "Flux capacitor"[\s\S]*closed the menu after “Insert”/);
+    assert.deepEqual(clicked, ['top']);
+  } finally { globalThis.chrome = oldChrome; agent.tabId = null; }
+});
+
 await test('tools: trusted burst shares validation/settle/capture, refuses stale views, and view:none attaches nothing', async () => {
   const oldChrome = globalThis.chrome, oldBitmap = globalThis.createImageBitmap, oldCanvas = globalThis.OffscreenCanvas, oldReader = globalThis.FileReader;
   const input = [], stats = { attach: 0, meta: 0, points: 0, settle: 0, capture: 0, cdpCapture: 0 };

@@ -1416,8 +1416,10 @@
   const norm = (s) => clean(s).toLowerCase().replace(/[‘’'"“”…►▸▶◄◀▾▴▼▲›‹]|\.\.\.$/g, '').replace(/\s+/g, ' ').trim();
   // A label as a match key: menu items carry their shortcut ("Copy ⌘C", "Bold Ctrl+B",
   // "HeaderCtrl+⌘O Ctrl+⌘H") or promo badges ("Page elementsUpdated►"), which aren't part of the name.
+  // "&" and "and" are the same word there.
   const labelKey = (s) => norm(
     clean(s)
+      .replace(/ & /g, ' and ')
       .replace(/(?<=[a-z])(?:New|Updated|Premium|Beta)(?=\s|[►▸▶]|$)/g, '')
       .replace(/(?:\s*(?:(?:[⌘⌥⇧⌃]|(?:ctrl|alt|shift|cmd|meta|option)\+)+\s*[\w.,/;=+`\\[\]-]{1,6}))+(?=\s*[►▸▶]?$)/gi, ''),
   );
@@ -4155,10 +4157,12 @@
   function menuFind({ label, roles, offscreen, strict } = {}) {
     const want = norm(label);
     if (!want) throw new Error('Empty menu label');
+    const wantKey = labelKey(label);
     const ok = roles ? new Set(roles) : MENU_ROLES;
     const words = want.split(' ');
     const cands = [];
     const popupNames = [];
+    const menuNames = [];
     const menubarNames = [];
     for (const el of elements(document.body || document.documentElement)) {
       const role = roleOf(el);
@@ -4171,9 +4175,11 @@
       const name = norm(stripped || raw);
       const popup = !!el.closest('[role=menu],[role=listbox],[role=dialog],[role=tree]');
       if (popup && name && popupNames.length < 40 && !popupNames.includes(raw)) popupNames.push(raw);
+      if (name && menuNames.length < 60 && el.closest('[role=menu]') && !menuNames.includes(raw)) menuNames.push(raw);
       if (!popup && el.closest('[role=menubar], #docs-menubar') && name && menubarNames.length < 25 && !menubarNames.includes(raw)) menubarNames.push(raw);
       if (!name && !tooltip) continue;
-      const exact = labelKey(raw) === want || (stripped && labelKey(stripped) === want) || (tooltip && labelKey(tooltip) === want);
+      const is = (t) => { const k = labelKey(t); return k === want || k === wantKey; };
+      const exact = is(raw) || (stripped && is(stripped)) || (tooltip && is(tooltip));
       const hay = name || norm(tooltip);
       let s = exact ? 100 : hay.startsWith(want) ? 60 : hay.includes(want) ? 30 : words.every((w) => hay.includes(w)) ? 15 : 0;
       if (!s) continue;
@@ -4184,7 +4190,9 @@
     }
     const listing = () => {
       const parts = [];
-      if (popupNames.length) parts.push(`Open menu has: ${popupNames.join(' | ')}`);
+      // An open menu's own items: a toolbar's list boxes and a side panel's tree are popups
+      // by role too, and used to fill the list before the menu's items came.
+      if (popupNames.length) parts.push(`Open menu has: ${(menuNames.length ? menuNames : popupNames).join(' | ')}`);
       if (menubarNames.length && (!popupNames.length || menubarNames.some((m) => !popupNames.includes(m)))) {
         parts.push(`Menubar has: ${menubarNames.join(' | ')}`);
       }
@@ -4212,6 +4220,20 @@
     const on = (a) => el.getAttribute(a) === 'true';
     return { x: p.x, y: p.y, ref: refOf(el), desc: describe(el) + note, expanded: el.getAttribute('aria-expanded'), sub: el.getAttribute('aria-haspopup'),
       checked: on('aria-checked') || on('aria-selected') || on('aria-pressed'), exact: best.exact, names: popupNames };
+  }
+  // The items of the open menus that open a submenu, in order: where a label the
+  // menu itself doesn't have may be.
+  function menuSubs() {
+    const out = [];
+    for (const el of elements(document.body || document.documentElement)) {
+      if (!/^menuitem/.test(roleOf(el) || '') || !el.closest('[role=menu]') || !visible(el) || !viewRect(el)) continue;
+      const pop = el.getAttribute('aria-haspopup');
+      if (!(pop && pop !== 'false') && !/[►▸▶›]\s*$/.test(clean(el.textContent)) || el.getAttribute('aria-disabled') === 'true') continue;
+      const p = clickPoint(el, viewRect(el));
+      out.push({ x: p.x, y: p.y, ref: refOf(el), name: stripMenuSuffix(nameOf(el)).replace(/\s*[►▸▶›]\s*$/, '') });
+      if (out.length >= 12) break;
+    }
+    return out;
   }
   function menuHas({ label } = {}) {
     try { return menuFind({ label, strict: true }); } catch { return null; }
@@ -6552,7 +6574,7 @@
   }
 
   window.__tuff = {
-    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, elementRect,
+    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, menuSubs, elementRect,
     fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, dropWatch, dropSeen, dropRelease, dropFiles, tableRead, tableWrite, tableSlice, tableRestore,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock, backgroundHint,
