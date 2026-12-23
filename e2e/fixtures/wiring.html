@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Wiring board</title>
+<style>
+  body { margin: 0; font: 15px system-ui; }
+  header { height: 60px; padding: 20px 40px 0; box-sizing: border-box; }
+  svg { position: absolute; left: 40px; top: 80px; width: 900px; height: 560px; border: 1px solid #999; touch-action: none; user-select: none; }
+  footer { position: absolute; left: 40px; top: 660px; }
+</style>
+<header><h1 style="font-size:20px;margin:0">Wire the four stages in order</h1></header>
+<svg id="board" viewBox="0 0 900 560" aria-label="Board"><g id="lines"></g><g id="nodes"></g></svg>
+<footer><button id="out">Zoom out</button> <button id="submit">Submit</button> <span id="said" role="status"></span></footer>
+<script>
+  // A board drawn at twice the size it fits in: two of its five boxes only come into
+  // view after Zoom out. Lines go from a box's right dot to another box.
+  const NS = 'http://www.w3.org/2000/svg', board = document.getElementById('board');
+  const NODES = { Intake: [120, 120], Review: [620, 300], Build: [160, 760], Ship: [1200, 260], Archive: [1240, 860] };
+  const S = window.S = { lines: [], submits: 0, wrong: 0, done: false, zoomed: false };
+  const make = (tag, at, into) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); into.append(e); return e; };
+  for (const [name, [x, y]] of Object.entries(NODES)) {
+    make('rect', { x, y, width: 260, height: 110, rx: 12, fill: '#dde7ff', stroke: '#345' }, document.getElementById('nodes'));
+    make('text', { x: x + 30, y: y + 65, 'font-size': 34 }, document.getElementById('nodes')).textContent = name;
+    make('circle', { cx: x + 260, cy: y + 55, r: 16, fill: '#345' }, document.getElementById('nodes'));
+  }
+  const at = (e) => { const m = board.getScreenCTM().inverse(); return new DOMPoint(e.clientX, e.clientY).matrixTransform(m); };
+  const boxAt = (p) => Object.keys(NODES).find((n) => { const [x, y] = NODES[n]; return p.x >= x && p.x <= x + 260 && p.y >= y && p.y <= y + 110; });
+  const dotAt = (p) => Object.keys(NODES).find((n) => Math.hypot(p.x - NODES[n][0] - 260, p.y - NODES[n][1] - 55) <= 24);
+  let from = null;
+  board.addEventListener('pointerdown', (e) => { from = dotAt(at(e)); });
+  addEventListener('pointerup', (e) => {
+    const to = from && boxAt(at(e));
+    if (to && to !== from) {
+      S.lines.push([from, to]);
+      const [a, b] = [NODES[from], NODES[to]];
+      make('path', { d: `M${a[0] + 260} ${a[1] + 55} L${b[0]} ${b[1] + 55}`, stroke: '#c33', 'stroke-width': 5, fill: 'none' }, document.getElementById('lines'));
+    }
+    from = null;
+  });
+  document.getElementById('out').onclick = () => { board.setAttribute('viewBox', '0 0 1800 1120'); S.zoomed = true; };
+  document.getElementById('submit').onclick = () => {
+    S.submits++;
+    S.done = JSON.stringify(S.lines) === JSON.stringify([['Intake', 'Review'], ['Review', 'Build'], ['Build', 'Ship'], ['Ship', 'Archive']]);
+    if (!S.done) S.wrong++;
+    document.getElementById('said').textContent = S.done ? 'Correct.' : 'Not quite.';
+  };
+</script>
+</html>
