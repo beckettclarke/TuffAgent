@@ -350,6 +350,34 @@ test('export cache: a document Docs has not saved since is not exported again; o
   assert.equal(await read(), 'v5');
 });
 
+test('comment: a reply to its own draft that never posted posts it first; a draft it did not type is left alone', async () => {
+  // Five of the 14 failed comment calls in the logs: "That comment is still an unposted draft".
+  let open = false, posted = '', box = '', replied = false, stuck = true;
+  const h = harness({
+    handlers: {
+      pageCommentDraft: () => (open ? { open: true, post: { x: 900, y: 300 }, postDisabled: false, boxText: box } : { open: false }),
+      pageCard: () => (open ? { err: 'That comment is still an unposted draft — post it before replying or resolving.' }
+        : posted ? { head: { x: 1, y: 1 }, box: { x: 2, y: 2 }, boxText: '', send: { x: 3, y: 3 }, text: posted + (replied ? ' Good idea' : '') } : { err: 'No comment card on screen contains "x". Cards: none' }),
+      pageExport: () => ({ err: 'HTTP 500' }),
+    },
+  });
+  const click = h.api.click;
+  h.api.click = async (id, x, y) => { await click(id, x, y); if (x === 900 && !stuck) { open = false; posted = box; } if (x === 3) replied = true; };
+  const keys = h.api.keys;
+  h.api.keys = async (id, k) => { await keys(id, k); if (/Alt\+m$/.test(k)) { open = true; box = ''; h.setFocus('field'); } };
+  const insert = h.api.insertText;
+  h.api.insertText = async (id, t) => { await insert(id, t); if (open) box += t; };
+  assert.match(await err(gdocs.exec('gdocs_comment', { text: 'Alpha', comment: 'Add a Units column? Ask @x@y.com today' }, h.api)), /did not post/);
+  box = box.replace('@x@y.com', 'Xavier Y');
+  stuck = false;
+  const r = await gdocs.exec('gdocs_comment', { thread: 'Units column', reply: 'Good idea' }, h.api);
+  assert.match(r.text, /^Posted the comment draft that was still open\. Replied "Good idea"\./);
+  // The user is writing one: it stays a draft.
+  open = true; box = 'My own half-written note'; posted = '';
+  assert.match(await err(gdocs.exec('gdocs_comment', { thread: 'own half', resolve: true }, h.api)), /still an unposted draft/);
+  assert.equal(open, true);
+});
+
 test('comment: reports unmatched @mentions as plain text instead of silently omitting them', async () => {
   let open = false;
   const h = harness({

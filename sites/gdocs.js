@@ -2319,6 +2319,55 @@ const anchorOf = (tab, thread) => {
   const want = String(thread || '').toLowerCase().replace(/\s+/g, ' ').trim();
   return want ? postedComments.findLast((c) => c.tab === tab && c.comment.toLowerCase().replace(/\s+/g, ' ').includes(want)) : null;
 };
+// The passage a comment is on, from the HTML export (which holds every thread, drawn on
+// screen or not): the last words before its marker, to find with. '' when it isn't there.
+export function commentAnchor(html, thread) {
+  if (typeof DOMParser === 'undefined' || !html) return '';
+  const words = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const want = words(thread), doc = new DOMParser().parseFromString(html, 'text/html');
+  if (!want) return '';
+  for (const box of doc.querySelectorAll('div')) {
+    const own = box.querySelector('a[id^="cmnt"]:not([id^="cmnt_ref"])');
+    if (!own || !words(textOf(box)).includes(want)) continue;
+    const ref = doc.getElementById((own.getAttribute('href') || '').slice(1));
+    const para = ref?.closest('p,h1,h2,h3,h4,h5,h6,li');
+    if (!para) continue;
+    const r = doc.createRange();
+    r.setStart(para, 0); r.setEndBefore(ref.closest('sup') || ref);
+    // Markers of other comments in between are not in the document's own text.
+    const before = r.cloneContents();
+    for (const m of before.querySelectorAll('a[href^="#cmnt"], a[href^="#ftnt"]')) m.remove();
+    const text = before.textContent.replace(/\s+/g, ' ').trim();
+    return text.length > 80 ? text.slice(-80).replace(/^\S*\s/, '') : text;
+  }
+  return '';
+}
+// The comment this tool last typed into a draft, per tab: a draft that is still open is
+// posted for a reply only when it is that one, never one the user is writing.
+const typedDrafts = new Map();
+// Click the open draft's Post button, or post from the keyboard. True once it has closed.
+async function postDraft(api, id) {
+  const gone = (ms) => until(api, id, pageCommentDraft, (d) => !d?.open, ms);
+  const draft = await api.page(id, pageCommentDraft);
+  if (draft?.post && !draft.postDisabled) await clickFound(api, id, draft.post);
+  else await api.keys(id, `${M}+Enter`);
+  if (await gone(2500)) return true;
+  // Something may cover the button (a picker, a tooltip): post from the keyboard instead.
+  if ((await api.page(id, pageFocus)) === 'field') await api.keys(id, `${M}+Enter`);
+  if (await gone(1200)) return true;
+  const still = await api.page(id, pageCommentDraft);
+  if (still?.post && !still.postDisabled) {
+    await clickFound(api, id, still.post);
+    if (await gone(1500)) return true;
+  }
+  // By its name, scrolled into view first: in 1.25.0 a click on "Post Comment" by
+  // name posted the draft this tool had left open.
+  const btn = (await findLabel(api, id, 'Post Comment', ['button'], { wait: 300, exact: true }))
+    || (await findLabel(api, id, 'Comment', ['button'], { wait: 200, exact: true }));
+  if (!btn) return false;
+  await clickFound(api, id, btn);
+  return !!(await gone(1500));
+}
 // Whether the current tool call has sent anything that can change the document
 // (set by the api wrapper in exec), so a failure can say what state it left.
 let edited = false;
@@ -3942,34 +3991,10 @@ async function run(name, a, api) {
         // Docs enables the "Post Comment" button on key events, which inserted text doesn't send.
         await api.keys(id, 'Space Backspace');
         await sleep(100);
-        let draft = await api.page(id, pageCommentDraft);
-        if (draft?.post && !draft.postDisabled) await clickFound(api, id, draft.post);
-        else await api.keys(id, `${M}+Enter`);
-        let closed = await until(api, id, pageCommentDraft, (d) => !d?.open, 2500);
+        typedDrafts.set(id, String(a.comment));
+        const closed = await postDraft(api, id);
         if (!closed) {
-          // Something may cover the button (a picker, a tooltip): post from the keyboard instead.
-          if ((await api.page(id, pageFocus)) === 'field') await api.keys(id, `${M}+Enter`);
-          closed = await until(api, id, pageCommentDraft, (d) => !d?.open, 1200);
-        }
-        if (!closed) {
-          draft = await api.page(id, pageCommentDraft);
-          if (draft?.post && !draft.postDisabled) {
-            await clickFound(api, id, draft.post);
-            closed = await until(api, id, pageCommentDraft, (d) => !d?.open, 1500);
-          }
-        }
-        if (!closed) {
-          // By its name, scrolled into view first: in 1.25.0 a click on "Post Comment" by
-          // name posted the draft this tool had left open.
-          const btn = (await findLabel(api, id, 'Post Comment', ['button'], { wait: 300, exact: true }))
-            || (await findLabel(api, id, 'Comment', ['button'], { wait: 200, exact: true }));
-          if (btn) {
-            await clickFound(api, id, btn);
-            closed = await until(api, id, pageCommentDraft, (d) => !d?.open, 1500);
-          }
-        }
-        if (!closed) {
-          draft = await api.page(id, pageCommentDraft);
+          const draft = await api.page(id, pageCommentDraft);
           const dlg = await api.page(id, pageDialogText);
           throw new Error(`The comment did not post (still open in draft: "${clip(draft?.boxText || a.comment, 60)}")${dlg ? `. A dialog is open: "${dlg}"` : ''}.`);
         }
@@ -3999,6 +4024,25 @@ async function run(name, a, api) {
           }
         }
         let c = (a.comment ? await until(api, id, pageCard, (v) => v && !v.err, 1500, [thread]) : null) || await api.page(id, pageCard, [thread]);
+        // A draft this tool typed that never posted (a picker had covered the button): post it now.
+        if (c?.err && /unposted draft/.test(c.err)) {
+          const box = (await api.page(id, pageCommentDraft))?.boxText || '';
+          // Around mentions, which the people picker turns into names.
+          const w = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+          const typed = (typedDrafts.get(id) || '').split(/@\S*/).map(w).filter(Boolean);
+          if (typed.length && typed.every((t) => w(box).includes(t)) && await postDraft(api, id)) {
+            out.push('Posted the comment draft that was still open.');
+            c = await until(api, id, pageCard, (v) => v && !v.err, 1500, [thread]) || await api.page(id, pageCard, [thread]);
+          }
+        }
+        // Not drawn: the export says which passage the thread is on. Go there and look again.
+        if (c?.err && /^No comment card/.test(c.err)) {
+          const spot = commentAnchor((await exportDoc(api, id, 'html', 1).catch(() => null))?.body, thread);
+          if (spot) {
+            try { await select(api, id, spot, 1, 'select', { map: false }); await api.cs(id, 'quiet', 60, 400); } catch {}
+            c = await until(api, id, pageCard, (v) => v && !v.err, 1200, [thread]) || c;
+          }
+        }
         if (c?.err) {
           if (/^No comment card/.test(c.err) && !a.text) throw new Error(`${c.err} Cards are drawn only near the visible part of the document: pass text = the passage the comment is on, so the tool goes there first.`);
           throw new Error(c.err);
