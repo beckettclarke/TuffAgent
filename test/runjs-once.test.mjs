@@ -61,3 +61,34 @@ test('when the debugger cannot be attached, the snippet is injected instead (it 
   assert.equal(await run(), '"injected"');
   assert.deepEqual(runs, { cdp: 0, inject: 1 });
 });
+
+test('frame: matched by URL or by the name its page gave it, and a miss tells the frames apart', async (t) => {
+  t.after(() => detachAll());
+  browser({ attachFails: true });
+  const base = 'https://lms.test/d2l/lms/quizzing/user/attempt/frames/';
+  chrome.webNavigation.getAllFrames = async () => [{ frameId: 0, parentFrameId: -1, url: 'https://lms.test/' }, { frameId: 4, parentFrameId: 0, url: `${base}quiz_start_frame.d2l?ou=29` }, { frameId: 7, parentFrameId: 0, url: `${base}quiz_attempt_page_auto.d2l?ou=29` }];
+  const ran = [];
+  chrome.scripting.executeScript = async ({ world, target }) => {
+    if (world === 'MAIN') { ran.push(target.frameIds); return [{ result: { ok: '1' } }]; }
+    if (target.frameIds?.length === 2) return [{ frameId: 4, result: 'quiz_summary' }, { frameId: 7, result: '' }];
+    return [{ result: { v: '' } }];
+  };
+  await exec('run_js', { code: '1', frame: 'attempt_page' });
+  await exec('run_js', { code: '1', frame: 'quiz_summary' });
+  assert.deepEqual(ran, [[7], [4]]);
+  const e = await exec('run_js', { code: '1', frame: 'nope' }).then(() => null, (x) => x.message);
+  assert.match(e, /No frame matches "nope"\. Frames: "quiz_summary" https:[^|]*quiz_start_frame\.d2l\?ou=29 \| https:.*…[^|]*quiz_attempt_page_auto\.d2l\?ou=29$/);
+});
+
+test('an error a script cannot get past names the tool that can', async (t) => {
+  t.after(() => detachAll());
+  browser({ attachFails: true });
+  let err = 'TypeError: Load failed';
+  chrome.scripting.executeScript = async ({ world }) => [{ result: world === 'MAIN' ? { err } : { v: '' } }];
+  const run1 = () => exec('run_js', { code: 'x' }).then(() => null, (x) => x.message);
+  assert.match(await run1(), /^TypeError: Load failed\n[^\n]*get_text with urls/);
+  err = "NotAllowedError: Failed to execute 'write' on 'Clipboard': Document is not focused.";
+  assert.match(await run1(), /the clipboard tool copies an element/);
+  err = 'ReferenceError: x is not defined';
+  assert.equal(await run1(), err);
+});

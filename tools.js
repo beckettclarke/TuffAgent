@@ -3643,6 +3643,20 @@ export function preLabel(name, a = {}) {
   }
 }
 
+// The names a page gave its frames (<iframe name="quiz">): code often knows a frame by
+// that and not by its URL.
+async function frameNames(id, frameIds) {
+  if (!frameIds.length) return new Map();
+  const got = await Promise.resolve(chrome.scripting.executeScript({ target: { tabId: id, frameIds }, func: () => window.name })).catch(() => []);
+  return new Map((got || []).map((x) => [x.frameId, String(x.result || '')]));
+}
+// The tool that does what a script could not, said with the error.
+function jsHint(err) {
+  if (/Document is not focused|clipboard.*(?:denied|not allowed)/i.test(err)) return '\nA script can\'t use the clipboard here: the clipboard tool copies an element, an image (kind:"image") or text without focus.';
+  if (/TypeError: (?:Load failed|Failed to fetch|NetworkError)/.test(err)) return '\nThe page may not fetch that address (another site, or its own rules): get_text with urls:["…"] reads it without them.';
+  return '';
+}
+
 // Whether a call aimed at this tab could have changed a Google Doc: work on a shop's
 // page says nothing about the document read a moment ago. Unknown counts as yes.
 async function onDocument(id) {
@@ -5151,9 +5165,14 @@ async function run(name, a, hooks = {}) {
       if (a.frame) {
         const want = String(a.frame).toLowerCase();
         const frames = (await chrome.webNavigation.getAllFrames({ tabId: id })) || [];
-        const f = frames.find((x) => x.frameId !== 0 && (String(x.frameId) === want || x.url.toLowerCase().includes(want)));
-        if (!f) throw new Error(`No frame matches "${a.frame}". Frames: ${frames.filter((x) => x.frameId).map((x) => clip(x.url, 80)).join(' | ') || 'none'}`);
-        const r = agent.siteRules?.length ? chainRule(frames, f.frameId, (u) => siteRuleFor(agent.siteRules, u)) : null;
+        const ruled = (x) => (agent.siteRules?.length ? chainRule(frames, x.frameId, (u) => siteRuleFor(agent.siteRules, u)) : null);
+        const byUrl = frames.find((x) => x.frameId !== 0 && (String(x.frameId) === want || x.url.toLowerCase().includes(want)));
+        const names = byUrl ? new Map() : await frameNames(id, frames.filter((x) => x.frameId && !ruled(x)).map((x) => x.frameId));
+        const f = byUrl || frames.find((x) => x.frameId !== 0 && names.get(x.frameId)?.toLowerCase().includes(want));
+        // Frames of one site share the start of their URL: the end is what tells them apart.
+        const say = (x) => `${names.get(x.frameId) ? `"${clip(names.get(x.frameId), 40)}" ` : ''}${x.url.length > 80 ? `${x.url.slice(0, 40)}…${x.url.slice(-39)}` : x.url}`;
+        if (!f) throw new Error(`No frame matches "${a.frame}". Frames: ${frames.filter((x) => x.frameId).map(say).join(' | ') || 'none (run it without frame)'}`);
+        const r = ruled(f);
         if (r) throw new Error(`That frame is from ${r.host}. ${r.rule === 'blocked' ? blockedText(r.host) : readOnlyText(r.host, 'run_js')}`);
         frameIds = [f.frameId];
       }
@@ -5211,7 +5230,7 @@ async function run(name, a, hooks = {}) {
             if (!agent.trusted) await detach(id);
           }
         }
-        if (r?.err) throw new Error(r.err);
+        if (r?.err) throw new Error(r.err + jsHint(r.err));
         return { text: await afterAction(id, t0, clip(r?.ok ?? 'undefined', 12000)), label: 'Ran JavaScript' };
         })()]);
       } catch (e) {
