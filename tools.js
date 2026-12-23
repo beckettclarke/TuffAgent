@@ -3542,7 +3542,7 @@ export const TOOLS = [
   fn('wait', 'Wait for text/selector to appear (or disappear with gone=true), streamed text to finish arriving (stable:true), the URL to contain a string (url), the page to go idle (idle:true), or a fixed time (ms).', {
     gone: { type: 'boolean' },
     idle: { type: 'boolean' },
-    ms: { type: 'integer', description: 'Max 300000' },
+    ms: { type: 'integer', description: 'Keep short; long only if strictly necessary. Max 300000' },
     reason: { type: 'string', description: 'Required for ms over 8000: the duration the page shows, e.g. "video at 1:10, next question at 2:34"' },
     selector: { type: 'string' },
     stable: { type: 'boolean', description: 'Until text stops arriving (a streamed reply, results loading); return what arrived since your last action there' },
