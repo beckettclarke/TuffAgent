@@ -249,6 +249,30 @@ test('drag in an SVG drawing: the result says what the drag drew, in a batch too
   } finally { await s.restore(); }
 });
 
+test('coordinate drags measured on one view run in one batch, mapped before the first; a scroll in between stops it', async () => {
+  let scroll = 0, scrollAt = 99, n = 0;
+  const meta = () => ({ url: 'https://app.test/editor', documentId: 'd', viewport: { w: 1300, h: 800, dpr: 1 }, scroll: { x: 0, y: scroll }, layout: `l${n}` });
+  const s = stubPage({ viewport: { w: 1300, h: 800, dpr: 1 }, refsGone: [], viewMeta: meta, paintSettle: 5, drawn: '', selection: '',
+    dragPoints: (a) => { if (++n >= scrollAt) scroll = 200; return dragPoint({ x1: a.x, y1: a.y, x2: a.to_x, y2: a.to_y, desc: `(${a.x}, ${a.y}) to (${a.to_x}, ${a.to_y})` }); },
+    capturePrep: () => ({ url: 'https://app.test/editor', documentId: 'd', layout: `l${n}`, scroll: { x: 0, y: scroll }, vp: { w: 1300, h: 800, dpr: 1 }, legend: '' }), captureDone: true }, { capture: true });
+  agent.trusted = true; agent.vision = true;
+  const d = (x, over = {}) => ({ action: 'drag', start_x: x, start_y: 100, to_x: x + 50, to_y: 300, ...over });
+  try {
+    const r = await exec('batch', { actions: [d(100), d(200), d(300)] });
+    assert.match(r.text, /^Ran 3 of 3 actions in order:\n1\. Dragged \(100, 100\) to \(150, 300\)[\s\S]*2\. Dragged \(200, 100\)[\s\S]*3\. Dragged \(300, 100\)/);
+    assert.equal(s.events.filter((e) => e.type === 'mouseReleased').length, 3);
+    assert.ok(r.image, 'one view, after the last');
+    // Every point is checked before anything is sent.
+    s.events.length = 0;
+    const off = await exec('batch', { actions: [d(100), d(5000)] }).then(() => null, (x) => x);
+    assert.match(off.message, /OFF_SCREEN/);
+    assert.equal(s.events.filter((e) => e.type === 'mousePressed').length, 0);
+    n = 0; scrollAt = 1;
+    const moved = await exec('batch', { actions: [d(100), d(200)] });
+    assert.match(moved.text, /Stopped after step 1 of 2: the page scrolled or changed size, so the measured points no longer fit\. Steps 2–2 did not run/);
+  } finally { agent.vision = false; await s.restore(); }
+});
+
 test('drag on a surface with no drawing to compare (a canvas) asks the page nothing more', async () => {
   const s = stubPage({ viewport: { w: 1300, h: 800, dpr: 1 }, dragPoints: dragPoint({ desc: '(100, 100) on [e2] canvas to (300, 120)' }), paintSettle: 5, selection: '' });
   agent.trusted = true;
@@ -310,6 +334,5 @@ test('a drag with a start but half a destination point is refused by name before
 
 test('tool text: drag says which drags go in a batch', () => {
   const drag = TOOLS.find((t) => t.function.name === 'drag').function.description;
-  assert.match(drag, /Drags by ref\/label go in batch/);
-  assert.match(drag, /coordinate drags cannot/);
+  assert.match(drag, /Several drags go in one batch: by ref\/label, or by coordinates all measured on one view/);
 });

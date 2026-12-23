@@ -8,7 +8,7 @@ import { callKind } from './converge.js';
 import { consultTool, runConsult } from './consult.js';
 import { findFile, readText, cleanText, CONTEXT_MAX_CHARS } from './context.js';
 import { validateTextOutput, normalizeImageFilename, formatBytes } from './outputs.js';
-import { planBatch, batchRefs, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from './batch.js';
+import { planBatch, batchRefs, dragPoints, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from './batch.js';
 import { createCallGuard, isReadOnlyCall } from './guard.js';
 import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor, expectBatchStepSchema } from './expect.js';
 import { PlanStore, PLAN_LIMITS } from './plan.js';
@@ -818,7 +818,7 @@ function lookedFirst(name, a) {
   if (!lookFirst.has(id)) return;
   // A read or a capture of the page is the fresh look.
   if (SEES.has(name) || /_read$/.test(name) || (name === 'table' && a.action === 'read')) { lookFirst.delete(id); return; }
-  if (AIMED_AT.some((k) => a[k] != null)) {
+  if (AIMED_AT.some((k) => a[k] != null || (Array.isArray(a.actions) && a.actions.some((s) => s?.[k] != null)))) {
     throw Object.assign(new Error('The user worked on this page while you were paused, so coordinates from before may point at something else now. Take a screenshot or read the page first. Nothing was done.'), { noSideEffects: true });
   }
 }
@@ -3070,6 +3070,37 @@ async function prepareDrag(id, a) {
   }
 }
 
+// The coordinate drags of one batch: every point is mapped on the view they were
+// all measured on before the first runs, since each drag changes the picture.
+// Fills the plan's steps in with CSS pixels; null when no step has coordinates.
+async function measureDrags(id, a, plan) {
+  const steps = plan.map(([, s]) => s), points = steps.flatMap((s) => dragPoints(s).map((p) => [s, ...p]));
+  if (!points.length) return null;
+  const first = points[0][0];
+  const options = validateViewArgs({ x: 0, view_id: first.view_id ?? a.view_id, space: first.space ?? a.space });
+  const map = (view, meta) => points.map(([s, x, y, names]) => mapPoint({ x: s[x], y: s[y] }, view, options.space, meta, names));
+  let meta, view, css, kept = '';
+  try {
+    meta = await cs(id, 'viewMeta');
+    view = coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta });
+    css = map(view, meta);
+  } catch (e) {
+    const k = await keepStaleView(id, e, meta, points.map((_, i) => () => map(e.view, meta)[i]));
+    if (!k) return refuseWithView(id, e);
+    view = e.view; meta = k.meta; kept = k.note;
+    css = map(view, meta);
+  }
+  css.forEach((p, i) => { const [s, x, y] = points[i]; s[x] = p.x; s[y] = p.y; });
+  for (const s of steps) {
+    if (options.space === 'image') { if (s.dx != null) s.dx = Math.round(+s.dx * view.scale.x * 10) / 10; if (s.dy != null) s.dy = Math.round(+s.dy * view.scale.y * 10) / 10; }
+    delete s.space; delete s.view_id;
+  }
+  const was = { ...meta, tabId: id };
+  return { basis: inputBasis({ view, kept }),
+    // The points hold only while the page stays put: the same document, scroll and viewport.
+    holds: async () => { const now = await cs(id, 'viewMeta').catch(() => null); return !!now && sameViewExceptLayout(was, { ...now, tabId: id }); } };
+}
+
 function inputBasis(prepared) {
   const v = prepared.view;
   return (v ? `\nInput view_id ${v.view_id}; image-to-CSS scale (${v.scale.x.toFixed(4)}, ${v.scale.y.toFixed(4)}).` : '') + (prepared.kept || '');
@@ -3249,7 +3280,10 @@ const BATCH_STEP = {
   ref: { type: 'string' },
   repeat: { type: 'integer' },
   selector: { type: 'string' },
+  space: { type: 'string', enum: ['css', 'image'] },
   stable: { type: 'boolean' },
+  start_x: { type: 'number', description: 'drag' },
+  start_y: { type: 'number' },
   submit: { type: 'boolean' },
   target: { type: 'string' },
   text: { type: 'string', description: 'type; wait; scroll to text' },
@@ -3259,8 +3293,11 @@ const BATCH_STEP = {
   to_near: { type: 'string' },
   to_ref: { type: 'string' },
   to_target: { type: 'string' },
+  to_x: { type: 'number' },
+  to_y: { type: 'number' },
   url: { type: 'string', description: 'wait for URL substring' },
   value: { type: 'string', description: 'select_option' },
+  view_id: { type: 'integer' },
   where: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'] },
 };
 // Every element tool can aim by ref or by label. What ref, target and near
@@ -3332,7 +3369,7 @@ export const TOOLS = [
     hold: { type: 'integer', minimum: 0, maximum: 3000, description: 'ms to hold the press' },
     expect: expectSchemaFor('click'), tab_id: tabId,
   }),
-  fn('batch', `Run 2–${BATCH_MAX} actions in order in ONE call, with one result at the end. Use it whenever the next steps aim at controls already in the latest view: fill fields + Submit, pick a start and end date + guests + Submit, toggle settings + Save, move several list items. Each action is {action, ...that tool's usual args}; actions: ${BATCH_TOOLS.join(', ')} (DOM refs/labels only — never canvas/SVG coordinate drags or clicks). Every ref is checked before anything runs. Stops at the first failure and says how many ran (those stay done); also stops if the page navigates or a dialog opens. Leave out anything whose target only appears after an earlier step (a menu item, a dialog's buttons, the next page).`, {
+  fn('batch', `Run 2–${BATCH_MAX} actions in order in ONE call, with one result at the end. Use it whenever the next steps aim at controls already in the latest view: fill fields + Submit, pick a start and end date + guests + Submit, toggle settings + Save, move several list items, wire several connections. Each action is {action, ...that tool's usual args}; actions: ${BATCH_TOOLS.join(', ')}. Aim by ref or label; independent canvas drags may use coordinates when all steps are drags measured on the same view (not panning, which moves the rest). Every ref and point is checked before anything runs. Stops at the first failure, a navigation or a dialog, and says how many ran (those stay done). Leave out anything whose target only appears after an earlier step (a menu item, a dialog's buttons, the next page).`, {
     actions: { type: 'array', minItems: 1, maxItems: BATCH_MAX, description: 'e.g. [{"action":"select_option","ref":"e80","value":"Daily"},{"action":"click","ref":"e81"},{"action":"click","target":"Save changes"}]',
       // Every valid argument is declared and additionalProperties is false so
       // providers with strict-order constrained decoding stay on real schema keys.
@@ -3369,7 +3406,7 @@ export const TOOLS = [
   fn('menu', 'Click through a menu path by visible labels, submenus included, e.g. ["Format","Paragraph styles","Title"]. Returns what is on screen after the last click.', {
     path: { type: 'array', items: { type: 'string' } }, tab_id: tabId,
   }, ['path']),
-  fn('drag', 'Drag from a required start (ref/target, or start_x/start_y) to a destination (to_ref/to_target, to_x/to_y, or to_dx/to_dy for sliders, resizing, panning). Panning moves the content with the pointer: drag down to see what is above, drag left to see what is to the right. Drags by ref/label go in batch (several list moves, several connections); coordinate drags cannot — call drag directly (pass view:"none" on intermediate drags when all endpoints are known). Sortable results include the full order; a drag in an SVG drawing says when a new line joins the two ends.', {
+  fn('drag', 'Drag from a required start (ref/target, or start_x/start_y) to a destination (to_ref/to_target, to_x/to_y, or to_dx/to_dy for sliders, resizing, panning). Panning moves the content with the pointer: drag down to see what is above, drag left to see what is to the right. Several drags go in one batch: by ref/label, or by coordinates all measured on one view. Sortable results include the full order; a drag in an SVG drawing says when a new line joins the two ends.', {
     ...aimBy, start_x: { type: 'number' }, start_y: { type: 'number' },
     to_ref: { type: 'string' }, to_target: { type: 'string', description: 'Destination\'s visible label' },
     to_near: { type: 'string', description: 'near, for to_target' },
@@ -4245,6 +4282,7 @@ async function run(name, a, hooks = {}) {
           catch (e) { throw new Error(`No actions ran: ${e.message}`); }
         }
       }
+      const measured = await measureDrags(id, a, plan);
       const lines = [], labels = [];
       let last = null;
       batchSawMajor = false;
@@ -4274,7 +4312,8 @@ async function run(name, a, hooks = {}) {
         labels.push(r.label || preLabel(name, step));
         if (end) break;
         // The rest of the plan was written for the page as it was.
-        const why = BATCH_BREAK.test(r.text || '') ? 'the page navigated or opened a tab' : dialogSince(id, stepAt) ? 'a dialog opened' : '';
+        const why = BATCH_BREAK.test(r.text || '') ? 'the page navigated or opened a tab' : dialogSince(id, stepAt) ? 'a dialog opened'
+          : measured && !await measured.holds() ? 'the page scrolled or changed size, so the measured points no longer fit' : '';
         if (why) {
           lines.push(`Stopped after step ${k + 1} of ${plan.length}: ${why}. Steps ${k + 2}–${plan.length} did not run; check the new state and send what is still needed.`);
           break;
@@ -4297,7 +4336,7 @@ async function run(name, a, hooks = {}) {
       const label = ran === plan.length
         ? `${ran} actions: ${labels.map((l) => clip(l, 40)).join(' · ')}`
         : `Ran ${ran} of ${plan.length} actions`;
-      return { text: `Ran ${ran} of ${plan.length} actions in order:\n${lines.join('\n')}${tail}`, image: last?.image, imageText: last?.imageText, metrics: last?.metrics, label: clip(label, 160) };
+      return { text: `Ran ${ran} of ${plan.length} actions in order:\n${lines.join('\n')}${measured?.basis || ''}${tail}`, image: last?.image, imageText: last?.imageText, metrics: last?.metrics, label: clip(label, 160) };
     }
 
     case 'click_points': {

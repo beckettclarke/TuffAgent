@@ -6,11 +6,16 @@ import { cleanExpect, validateExpect } from './expect.js';
 
 export const BATCH_MAX = 20;
 // Actions that work on what is already on screen. Reads are left out (the
-// batch reports what changed), and so are menus, navigation and coordinates,
-// which reveal or need a new view before the next step can be known.
+// batch reports what changed), and so are menus and navigation, which reveal or
+// need a new view before the next step can be known. Coordinates are too, but for
+// one case: a batch of drags only, all measured on the same view (independent
+// connections or moves on a canvas), which tools.js maps before the first runs.
 export const BATCH_TOOLS = ['click', 'type', 'key', 'select_option', 'drag', 'scroll', 'hover', 'wait'];
 const COORDS = ['x', 'y', 'start_x', 'start_y', 'from_x', 'from_y', 'to_x', 'to_y', 'space', 'view_id', 'points', 'paths'];
 const aimed = (s) => s.ref != null || s.target != null || s.selector != null;
+// A coordinate drag's points: which arguments hold them, and what the model calls them.
+const DRAG_POINTS = [['x', 'y', ['start_x', 'start_y']], ['to_x', 'to_y', ['to_x', 'to_y']]];
+export const dragPoints = (s) => DRAG_POINTS.filter(([x, y]) => s[x] != null || s[y] != null);
 
 // Each step as { action, ...args }; {tool}, {op}, {name}, {action, args:{…}} and
 // a JSON string are taken too, since models write all of them. `normalize` is
@@ -21,7 +26,7 @@ export function planBatch(a = {}, normalize = (n, x) => [n, x]) {
   if (typeof list === 'string') { try { list = JSON.parse(list); } catch { list = null; } }
   if (!Array.isArray(list) || !list.length) throw new Error('batch needs actions: a list like [{"action":"click","ref":"e5"},{"action":"click","target":"Submit"}]. No actions ran.');
   if (list.length > BATCH_MAX) throw new Error(`batch takes at most ${BATCH_MAX} actions (got ${list.length}). No actions ran.`);
-  return list.map((raw, k) => {
+  const plan = list.map((raw, k) => {
     const at = `batch step ${k + 1}`;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${at} must be an object like {"action":"click","ref":"e5"}. No actions ran.`);
     const { action, tool, op, name: nm, args, arguments: args2, params, ...rest } = raw;
@@ -33,8 +38,13 @@ export function planBatch(a = {}, normalize = (n, x) => [n, x]) {
       throw new Error(`${at}: "${name || '(no action)'}" can't go in a batch (allowed: ${BATCH_TOOLS.join(', ')}). Call it on its own. No actions ran.`);
     }
     const coord = COORDS.find((c) => s[c] != null);
-    if (coord && !(name === 'scroll' && (coord === 'x' || coord === 'y'))) {
-      throw new Error(`${at}: coordinates (${coord}) need their own view, so they can't go in a batch. Use refs or labels here, and click_points or single calls for canvas points. No actions ran.`);
+    if (coord && name !== 'drag' && !(name === 'scroll' && (coord === 'x' || coord === 'y'))) {
+      throw new Error(`${at}: coordinates (${coord}) need their own view, so only drags can use them in a batch. Use refs or labels here, and click_points or single calls for canvas points. No actions ran.`);
+    }
+    if (name === 'drag') {
+      for (const [x, y, names] of dragPoints(s)) {
+        if (![s[x], s[y]].every((v) => v != null && v !== '' && Number.isFinite(+v))) throw new Error(`${at}: a coordinate needs both ${names[0]} and ${names[1]} as numbers. No actions ran.`);
+      }
     }
     delete s.view; delete s.tab_id;
     // What arrived, so a model whose arguments were cut can see it.
@@ -43,8 +53,8 @@ export function planBatch(a = {}, normalize = (n, x) => [n, x]) {
     if (name === 'select_option' && s.value == null) throw new Error(`${at}: select_option needs value.${got()} No actions ran.`);
     if (name === 'type' && s.text == null) throw new Error(`${at}: type needs text.${got()} No actions ran.`);
     if (name === 'key' && !s.keys) throw new Error(`${at}: key needs keys.${got()} No actions ran.`);
-    if (name === 'drag' && (!aimed(s) || (s.to_ref == null && s.to_target == null && s.dx == null && s.dy == null))) {
-      throw new Error(`${at}: drag needs a start (ref or target) and a destination (to_ref, to_target, or to_dx/to_dy).${got()} No actions ran.`);
+    if (name === 'drag' && ((!aimed(s) && s.x == null) || (s.to_ref == null && s.to_target == null && s.to_x == null && s.dx == null && s.dy == null))) {
+      throw new Error(`${at}: drag needs a start (ref, target, or start_x/start_y) and a destination (to_ref, to_target, to_x/to_y, or to_dx/to_dy).${got()} No actions ran.`);
     }
     if (name === 'wait' && s.text == null && s.selector == null && s.ms == null && s.url == null && !s.idle && !s.stable) throw new Error(`${at}: wait needs text, selector, url, idle, stable or ms.${got()} No actions ran.`);
     if (s.expect != null) {
@@ -57,6 +67,14 @@ export function planBatch(a = {}, normalize = (n, x) => [n, x]) {
     }
     return [name, s];
   });
+  const measured = plan.filter(([n, s]) => n === 'drag' && (dragPoints(s).length || s.view_id != null || s.space != null));
+  if (measured.some(([, s]) => dragPoints(s).length)) {
+    const other = plan.findIndex(([n]) => n !== 'drag');
+    if (other >= 0) throw new Error(`batch step ${other + 1}: a batch with coordinate drags can hold only drags; "${plan[other][0]}" may change the view they were measured on. Send it on its own. No actions ran.`);
+    const basis = new Set(measured.map(([, s]) => `${s.view_id ?? a.view_id ?? ''}|${s.space ?? a.space ?? ''}`));
+    if (basis.size > 1) throw new Error('batch: measure every coordinate drag on the same view (one view_id, one space). No actions ran.');
+  }
+  return plan;
 }
 
 // The refs a plan aims at, checked against the page before anything runs.
