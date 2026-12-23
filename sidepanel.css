@@ -855,17 +855,6 @@ main#scroll {
 .step.running .sicon { color: var(--focus-fg); }
 .step.running .sicon i { animation: breathe 1.2s ease-in-out infinite; }
 .step.ok .sicon { animation: settle .5s var(--out); }
-.step.running .step-head::after {
-  content: "";
-  position: absolute;
-  left: 28px;
-  right: 6px;
-  bottom: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--focus), transparent) no-repeat;
-  background-size: 38% 100%;
-  animation: scan 1.3s var(--ease) infinite;
-}
 .step.fail .sicon { color: var(--err); }
 .slabel {
   flex: 1;
@@ -904,7 +893,6 @@ main#scroll {
 .wait-ring { width: 12px; height: 12px; transform: rotate(-90deg); fill: none; stroke: var(--line-3); stroke-width: 2; }
 .wait-ring .fill { stroke: var(--focus); stroke-dasharray: 100; animation: ringFill var(--wait) linear both !important; }
 @keyframes ringFill { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
-.step.running .step-head:has(.wait-ring)::after { display: none; }
 .scaret {
   font-size: 8px;
   color: var(--fg-3);
@@ -1108,7 +1096,6 @@ main#scroll {
   gap: 9px;
   border-radius: 12px;
 }
-.step.consult.running .step-head::after { display: none; }
 .step.consult .sicon {
   width: 22px;
   height: 22px;
@@ -2114,7 +2101,6 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 @keyframes bounce { from { left: 0; } to { left: calc(100% - var(--w)); } }
 @keyframes breathe { 50% { opacity: .35; } }
 @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
-@keyframes scan { from { background-position: -50% 0; } to { background-position: 150% 0; } }
 @keyframes settle { from { color: var(--focus-fg); } }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes fade { from { opacity: 0; } }
