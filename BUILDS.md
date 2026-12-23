@@ -2,6 +2,34 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.38.0f (2026-12-22)
+
+No live model run yet: the estimates below come from replaying 19 exported chats. In the scripted replays (`bench-replay`, no model) four scenarios pass with engine time unchanged from 1.38.0e, and the `long-run` requests go from 23.1 MB with 183 images to 11.7 MB with 48.
+
+### Agent behaviour
+- Hosts (`routing.js` `PICK`, `pickHosts`): OpenRouter hosts are ordered by the time of a whole round, first token plus writing speed, once enough of them are known. Before, only the first token counted.
+- Slow start: a run's first calls get their limit from earlier runs' `routeBase` (`FIRST_FACTOR` 6, `FIRST_FLOOR_MS` 8,000).
+- Reasoning: only looks that got nowhere raise it mid-run (`ProbeCount`), not checks on finished work (`closingStretch`), because a raise usually drops the cached prompt. Visual tasks start at medium (`VISUAL_TASK`), and so do notes and study guides (`WRITING_TASK`).
+- Screenshots: `KEEP_IMG` 2 → 1, `IMG_STEP` 3 → 2, and one left behind goes after `IMG_STALE` 6 replies. Estimate: 2.2 → 0.7 images a call, input cost down 6–9%.
+- Old tool results are cut every 40 instead of 20 (`trimBlock`, `LONG_STEP`) where a cache read is at least 20 times cheaper than input and the context is 200,000 tokens or more. Estimate: input cost down 9% on DeepSeek 1214 prices and 5% on Opus 5.5, about the same at 10–12 times. The `llm` log entries carry `trim_block`.
+- Tool descriptions: 31,489 → 27,087 characters before the additions below; ceiling 31,500 → 28,000.
+- Google Docs: a run on a document opens with its text, not a screenshot (`OPENING_READ`). Seven of the 14 Docs tools are offered only when the chat's messages point at them (`parts`, `packTools`); the rest run through `gdocs_more`. A plain writing task sends 5,200 fewer characters of tools per call. Attached files or pictures, or a request that points at instructions elsewhere, offer all 14.
+- Google Docs exports are reused for up to 3 minutes while Docs has not saved since (`EXPORT_SAME_MS`), instead of 30 s.
+- `paste` and `gdocs_write` say "Read back: all N lines are there" when they are, and the prompt says that needs no second look.
+- `tab_open` in the background returns the top of the page (`TAB_DIGEST`, 2,000 characters).
+- `batch` takes coordinate drags measured on the same view (`measureDrags`). Two actions in a row that could have been one batch get a `<batch_tip>`, at most twice a run (`BatchHint`). 151 of 1,421 logged rounds could have been batched.
+- Counting: the prompt and the expert both count from a numbered list of positions, and an expert's answer whose total and list disagree is flagged (`countMismatch`, `consult_count_off`).
+- The expert is called only for answers that have to be worked out, not for product picks or facts on the page.
+- Panning a map: a drag that moves nothing in the whole view notes that edge as reached (`PanLog`), and the `drag` description says to zoom out, then sweep edge to edge.
+
+### Fixed
+- `gdocs_comment` posts a draft that stayed open, and reaches a thread whose card is off screen.
+- `menu` looks inside submenus for an item the open menu does not have, and reads "&" as "and".
+- `run_js` finds a frame by name, and a script's error names the tool that does the job.
+
+### Changed
+- Model picker: of the DeepSeek V4.1 Flash versions only 1017 is pinned, marked as our pick. The undated name was pinned first and is the September version.
+
 ## 1.38.0e (2026-12-22)
 
 ### Changed
