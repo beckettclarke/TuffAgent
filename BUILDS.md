@@ -2,6 +2,19 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.38.0g (2026-12-22)
+
+Fixes for what two exported Medium runs of 1.38.0f showed: a wrong first count (109/115) and a 33 s Drop a pin. Not benchmarked live yet. The new `wiring` replay (no model) passes in Chrome.
+
+### Agent behaviour
+- Expert: a question that has to be worked out goes to it before the agent tries it. The prompt no longer says such questions override "keep thinking short" (it had since 1.8.0). In 6 logged expert calls (1.8.1–1.36.1) the reply that made the call took 3.9 s median and 8.2 s at most, mostly spent working out the answer first.
+- Counting in an image goes to an expert that can see, instead of the agent listing the shapes itself (1.38.0f). The agent took a blue triangle for a purple one; in 4 logged counts the expert's first answer was right each time. Expect one more expert call a Medium run: 3–6 s and about $0.004–0.006. Without a seeing expert the agent still lists them.
+- `batch`: other steps (Submit) may follow coordinate drags. A coordinate drag placed after another kind of step is held back with what follows it (`plan.cut`) and the rest runs, where 1.38.0f refused the whole batch. Steps after the drags are held back when any drag changed nothing.
+- A batch whose lines all joined their two ends says so once more at the end, and that the picture needs no tracing. One run spent 1,390 tokens and 7 s tracing them.
+
+### Fixed
+- `screenshot` with `regions` in a view's own pixels (`space:"image"`) read them as page pixels, so the crops missed or failed. In the 33 s pin run this also raised reasoning to medium and dropped the cached prompt; estimated cost 8–10 s.
+
 ## 1.38.0f (2026-12-22)
 
 Medium, 3 runs on DeepSeek V4.1 Flash, different seeds: 00:51, 01:02 and 01:06 (par 01:30); 115, 115 and 109 of 115; $0.018–0.024 and 709k–886k tokens a run. The 109 is one wrong first answer on Count the shapes, so the build does not meet the 115/115 bar yet. Drop a pin varies most (00:12, 00:18, 00:33). There is no Medium run of 1.38.0e to compare with.
