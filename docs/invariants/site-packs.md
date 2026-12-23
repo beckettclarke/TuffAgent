@@ -4,6 +4,8 @@ Rules that must hold across `sites/index.js`, `sites/gdocs.js`, and `sites/canva
 
 1. **Run-scoped activation.**
    - Site-pack tools and prompts are only injected while a matching site is open in the current run (`chatPacks` resets at run start in `sidepanel.js`). Visiting Google Docs in one run must not bloat later runs on unrelated sites.
+   - A pack's `parts` are offered only when the chat's typed messages (and pinned rules) match them (`packTools`, `packAsk`). The choice is made when the run starts and stays put: the tool list is the start of the cached prefix. Attached files or pictures, or a request that points at instructions elsewhere (`parts.all`), offer everything.
+   - What is left out runs through `<pack>_more({ args, tool })`. `callOf` / `normalize` turn it into the real tool's call before anything looks at the name (site rules, loop guard, labels, log); the chat history keeps the call as the model sent it. A new check that reads `tc.function.name` directly would miss these calls.
 
 2. **Readback and honest mutation reporting.**
    - Every Docs failure states explicitly whether nothing was changed or whether the document may be partly edited (`Nothing was changed` vs. `may be partly edited`).

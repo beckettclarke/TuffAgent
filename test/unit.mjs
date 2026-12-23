@@ -12,7 +12,7 @@ const ev = (key) => ({
 globalThis.chrome = new Proxy({}, { get: (_, ns) => new Proxy({}, { get: (_, k) => (/^on[A-Z]/.test(k) ? ev(`${String(ns)}.${String(k)}`) : () => Promise.resolve()) }) });
 globalThis.navigator ??= { platform: 'MacIntel' };
 
-const { parseArgs, preLabel, exec, agent, bindRun, jsScope, setLockedTab, toolsFor, BROWSER_ONLY_TOOLS, DISABLED_TOOLS, TOOLS, normalize, detachAll, pendingDialog, _dialogs, resetCallGuard, resetClipboard, getClipboard, plan } = await import('../tools.js');
+const { parseArgs, preLabel, exec, agent, bindRun, jsScope, setLockedTab, toolsFor, callOf, BROWSER_ONLY_TOOLS, DISABLED_TOOLS, TOOLS, normalize, detachAll, pendingDialog, _dialogs, resetCallGuard, resetClipboard, getClipboard, plan } = await import('../tools.js');
 const { complete, apiError, listBackendModels, checkBackend, genSpeed, firstTokenLimit } = await import('../llm.js');
 const { BACKENDS, backendOf, modelRef, parseRef, normId, catalogMatch, priceFor, priceCap, usageCost, normUsage, canReason, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } = await import('../backends.js');
 const { toAnthropic, anthropicParser } = await import('../anthropic.js');
@@ -1707,6 +1707,46 @@ await test('single-tab mode: toolsFor hides browser-wide tools and strips tab_id
   }
   // Original TOOLS definitions remain intact for Full Browser mode.
   assert.ok('tab_id' in TOOLS.find((t) => t.function.name === 'click').function.parameters.properties);
+});
+
+await test('gdocs: tools the request does not point at are reached through gdocs_more', async () => {
+  const { mutates } = await import('../safety.js');
+  const names = (ask, o = {}) => toolsFor(true, ['gdocs'], { ask, ...o }).map((t) => t.function.name).filter((n) => n.startsWith('gdocs_'));
+  const all = names(null), size = (ask) => JSON.stringify(toolsFor(true, ['gdocs'], { ask })).length;
+  assert.ok(!all.includes('gdocs_more') && all.includes('gdocs_table'), 'without the request, everything is offered');
+  const essay = names('Write a two-page essay on the causes of the First World War');
+  assert.deepEqual(all.filter((n) => !essay.includes(n)), ['gdocs_page_setup', 'gdocs_table', 'gdocs_comment', 'gdocs_header', 'gdocs_image', 'gdocs_equation', 'gdocs_share']);
+  assert.equal(essay.at(-1), 'gdocs_more');
+  assert.ok(size(null) - size('Write an essay') > 4500, `${size(null) - size('Write an essay')} characters saved`);
+  // What the request names stays in the list.
+  assert.ok(names('Reply to every comment').includes('gdocs_comment'));
+  assert.ok(names('Write lab notes with a results table and two equations').includes('gdocs_table'));
+  assert.ok(names('Write lab notes with a results table and two equations').includes('gdocs_equation'));
+  assert.ok(names('Put my name in the header, MLA style').includes('gdocs_header'));
+  assert.ok(names('share it so anyone can view').includes('gdocs_share'));
+  // The task is written somewhere else: any of them could be needed.
+  assert.deepEqual(names('Follow the instructions in this doc'), all);
+  // The list is part of the cached prefix: the same request gives the same bytes.
+  assert.equal(JSON.stringify(toolsFor(true, ['gdocs'], { ask: 'Write an essay' })), JSON.stringify(toolsFor(true, ['gdocs'], { ask: 'Write an essay' })));
+  // Other packs have no parts.
+  assert.ok(!toolsFor(true, ['canva', 'gsheets'], { ask: 'Write an essay' }).some((t) => /_more$/.test(t.function.name)));
+
+  // A call through it is the tool's own call, for every check that goes by name.
+  const table = { action: 'delete_table', table: 2 };
+  assert.deepEqual(normalize('gdocs_more', { tool: 'gdocs_table', args: JSON.stringify(table) }), normalize('gdocs_table', table));
+  assert.deepEqual(normalize('gdocs_more', { tool: 'gdocs_table', args: table }), normalize('gdocs_table', table));
+  assert.deepEqual(callOf({ function: { name: 'gdocs_more', arguments: JSON.stringify({ args: JSON.stringify(table), tool: 'gdocs_table' }) } }), ['gdocs_table', table]);
+  assert.deepEqual(callOf({ function: { name: 'click', arguments: '{"ref":"e1"}' } }), ['click', { ref: 'e1' }]);
+  assert.deepEqual(callOf({ function: { name: 'click', arguments: '{"ref' } }), ['click', null]);
+  assert.equal(preLabel('gdocs_more', { tool: 'gdocs_header', args: '{"header":"x"}' }), 'Setting header/footer');
+  assert.ok(mutates(...normalize('gdocs_more', { tool: 'gdocs_header', args: '{"header":"x"}' })));
+
+  // Without args it says what the tool takes, and nothing runs.
+  const said = await exec('gdocs_more', { tool: 'gdocs_header' });
+  assert.match(said.text, /^gdocs_header: [\s\S]*"page_numbers"[\s\S]*Run it with gdocs_more/);
+  assert.ok(!mutates('gdocs_more', { tool: 'gdocs_header' }));
+  await assert.rejects(exec('gdocs_more', { tool: 'gdocs_header', args: 'header: x' }), /not a JSON object[\s\S]*Nothing was changed[\s\S]*page_numbers/);
+  await assert.rejects(exec('gdocs_more', { tool: 'click', args: '{}' }), /gdocs_more runs these tools: gdocs_table/);
 });
 
 await test('single-tab mode: blocks browser-wide tools, rejects other tab_ids, protects locked tab from discarding', async () => {

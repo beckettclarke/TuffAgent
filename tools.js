@@ -3,7 +3,7 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
 import './keys.js';
 import { mdToHtml, htmlToText } from './docmd.js';
-import { PACKS, packOf, packsForUrl } from './sites/index.js';
+import { PACKS, packOf, packsForUrl, packTools, isMore, unwrapMore, moreText } from './sites/index.js';
 import { callKind } from './converge.js';
 import { consultTool, runConsult } from './consult.js';
 import { findFile, readText, cleanText, CONTEXT_MAX_CHARS } from './context.js';
@@ -2056,6 +2056,12 @@ function repairJson(s) {
   return out.replace(/,\s*([}\]])/g, '$1');
 }
 
+// A call as the model sent it → the tool it runs and its arguments (null: not JSON).
+export function callOf(tc) {
+  const a = parseArgs(tc.function.arguments);
+  return a ? unwrapMore(tc.function.name, a, parseArgs) : [tc.function.name, a];
+}
+
 // Names other agents use for these tools, which models trained on them reach for.
 const ALIAS = {
   click_element: 'click', left_click: 'click', type_text: 'type', input_text: 'type', fill: 'type', fill_field: 'type',
@@ -2114,6 +2120,8 @@ export function normalize(name, a) {
   a = a && typeof a === 'object' ? { ...a } : {};
   // An MCP server's tool takes its arguments exactly as its own schema says.
   if (isMcpTool(name)) return [name, a];
+  // A pack tool called through the pack's stand-in (sites/index.js) is that tool's call.
+  [name, a] = unwrapMore(name, a, parseArgs);
   if (name === 'go_back') a.url = 'back';
   if (name === 'scroll_down' || name === 'scroll_up') a.direction ??= name.slice(7);
   name = ALIAS[name] || name;
@@ -3582,10 +3590,11 @@ export const contextTool = (names) => fn('read_context', 'Read a file the user a
 
 // Core tools, plus site packs (e.g. Google Docs) only when active.
 // runJs:false (Settings › Agent › Run JavaScript off) leaves run_js out.
-export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false } = {}) => {
+// ask: what the user typed, for packs that offer some tools only on request (packTools).
+export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false, ask = null } = {}) => {
   const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name) && (runJs || t.function.name !== 'run_js'));
   const core = vision ? enabled : enabled.filter((t) => t.function.name !== 'screenshot');
-  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => p.tools), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(mcp ? mcpDefs : [])];
+  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => packTools(p, ask)), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(mcp ? mcpDefs : [])];
   if (!singleTab) return all;
   return all.filter((t) => !BROWSER_ONLY_TOOLS.has(t.function.name)).map(stripTabId);
 };
@@ -3639,6 +3648,7 @@ export function preLabel(name, a = {}) {
     default: {
       const m = mcpTools.get(name);
       if (m) return `Calling ${m.tool.title || m.tool.name} (${m.server.name})`;
+      if (isMore(name)) return 'Looking up a tool';
       return packOf(name)?.preLabel?.(name, a) || name;
     }
   }
@@ -5506,6 +5516,7 @@ async function run(name, a, hooks = {}) {
     }
   }
   if (isMcpTool(name)) return runMcp(name, a);
+  if (isMore(name)) return { text: moreText(name, a), label: `Looked up ${a.tool}` };
   const pack = packOf(name);
   if (pack) return pack.exec(name, a, API);
   throw new Error(`Unknown tool ${name}`);

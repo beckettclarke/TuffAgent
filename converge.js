@@ -55,6 +55,7 @@ export function callKind(name, args = {}, ok = true, text = '') {
   if (name === 'table') return a.action === 'read' ? 'look' : ok ? 'edit' : 'neutral';
   if (name === 'clipboard') return a.action === 'read' || a.action === 'copy' ? 'look' : a.action === 'clear' ? 'neutral' : ok ? 'edit' : 'neutral';
   if (LOOK.has(name) || /_(read|list|find|get|inspect|selection|search)$/.test(name)) return 'look';
+  if (/_more$/.test(name)) return 'neutral';
   if (name === 'key') return keysOnlyLook(a.keys) ? 'look' : ok ? 'edit' : 'neutral';
   if (name === 'batch' && Array.isArray(a.actions) && a.actions.length) {
     const looks = a.actions.every((s) => ['scroll', 'wait', 'hover', 'screenshot'].includes(s?.action) || (s?.action === 'key' && keysOnlyLook(s.keys)));

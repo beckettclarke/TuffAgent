@@ -1,5 +1,5 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
-import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
+import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
 import { cleanServers, serverSlug } from './mcp.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
@@ -162,6 +162,9 @@ let resumable = false;
 let runModel = '';
 // Site packs this chat has used. Sticky, so the tool list (and the prompt cache) stays put.
 let chatPacks = new Set();
+// What the user typed in this chat when the run started, for the site tools it is
+// offered (sites/index.js packTools). null: all of them.
+let packAsk = null;
 // Rules pinned with /pin, sent along with each of this chat's messages.
 let chatRules = [];
 // Context files attached to this chat (ids in the contextFiles library).
@@ -1457,11 +1460,10 @@ function replayReply(m, turn, results, { open, host = thread }) {
   if (text) { const d = el('div', 'md', md(text)); d.dir = 'auto'; showLoadedImages(d); turn.root.append(d, copyBtn(text)); }
   for (const tc of m.tool_calls || []) {
     const r = results.get(tc.id);
-    let args = {};
-    try { args = JSON.parse(tc.function.arguments || '{}'); } catch {}
-    const st = turn.step(tc.function.name, r?._label || stepLabel(tc.function.name, args), { model: r?._model });
+    const [name, parsed] = callOf(tc), args = parsed || {};
+    const st = turn.step(name, r?._label || stepLabel(name, args), { model: r?._model });
     st.el.style.animation = 'none';
-    const stepArgs = tc.function.name === 'output_file' && typeof args?.content === 'string' && args.content.length > 600
+    const stepArgs = name === 'output_file' && typeof args?.content === 'string' && args.content.length > 600
       ? { ...args, content: args.content.slice(0, 600) + `\n…(${args.content.length} chars)` } : args;
     st.done(r?._ok !== false, { label: r?._label, args: stepArgs, result: r?.content, ms: r?._ms, image: r?._thumb });
     if (r?._ask) askReplay(turn, r._ask);
@@ -1814,7 +1816,7 @@ function requestBody(effort = S.reasoning) {
   const body = {
     model: applyRoutingSuffix(be.id, curModel(), S.routing),
     messages: buildMessages(),
-    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn }),
+    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
     max_tokens: outputCap(info, moreOutput),
@@ -2177,6 +2179,9 @@ async function run({ resume = false } = {}) {
   // on every later request, on any site. A run that returns to the site gets
   // them back within a round (packsForUrl, at the top of each round).
   chatPacks = new Set(packsForUrl((await currentTabInfo())?.url).map((p) => p.id));
+  // Attached files and pictures can hold the actual task, so with any of them nothing is left out.
+  packAsk = chatFiles.length || chatUserFiles.length || messages.some((m) => m._userImg) ? null
+    : [...chatRules, ...messages.filter((m) => typed(m) && !m._steer).map((m) => m._display ?? '')].join('\n');
   // MCP servers' tools (E5): listed while the opening view is read, then fixed for the run.
   const mcpServers = cleanServers(S.mcp).filter((x) => x.enabled);
   const mcpLoad = mcpServers.length ? loadMcp(mcpServers, { signal }).catch((e) => [{ name: 'MCP', error: e.message }]) : Promise.resolve([]);
@@ -2396,7 +2401,8 @@ async function run({ resume = false } = {}) {
         }
       };
       const runTool = async (k, tc) => {
-        const name = tc.function.name;
+        // The tool that runs, whichever way it was called (the history keeps the call as sent).
+        const [name, args] = callOf(tc);
         const sv = view.stepAt(k, name);
         if (signal.aborted) {
           results[k] = { role: 'tool', tool_call_id: tc.id, content: 'Cancelled: the user stopped the agent.', _label: 'Cancelled', _ok: false };
@@ -2416,7 +2422,6 @@ async function run({ resume = false } = {}) {
           sv.done(false, { label: 'Not run (you took over)' });
           return;
         }
-        const args = parseArgs(tc.function.arguments);
         const [normName, normArgs] = normalize(name, args || {});
         if (failed && !isIndependentAfterFailure(failedInfo, normName, normArgs)) {
           skippedCount++;
@@ -2798,7 +2803,7 @@ async function run({ resume = false } = {}) {
           const [n, a] = normalize(tc.function.name, parseArgs(tc.function.arguments) || {});
           return callKind(n, a, r._ok !== false, r.content);
         });
-        if (checklistLive) calls.forEach((tc, k) => { if (kinds[k] === 'edit') plan.noteEdit(normalize(tc.function.name, {})[0]); });
+        if (checklistLive) calls.forEach((tc, k) => { if (kinds[k] === 'edit') plan.noteEdit(normalize(...callOf(tc))[0]); });
         const tick = checklistLive && !results.some((r) => r?.content?.includes('<plan_reminder>')) ? plan.tickNudge() : '';
         const tip = batchHint.round(calls.map((tc, k) => {
           const [name, args] = normalize(tc.function.name, parseArgs(tc.function.arguments) || {});

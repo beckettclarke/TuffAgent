@@ -4951,6 +4951,22 @@ export default {
   Existing tables: gdocs_table (table number from gdocs_read; set up to 100 cells, format cell/row/column/table + background, insert/delete rows or columns with count, merge/unmerge cells with optional text/cells rewrite in the same call), not select-and-type per cell.
   Table narrower than the page (gdocs_read prints each table's width): delete it (gdocs_table delete_table) and rewrite with gdocs_write (pasted tables are full width). Add comments after.
 - Shortcuts: page break ${M}+Enter, check off checklist item ${M}+Alt+Enter (or gdocs_format checked:true), undo ${M}+z.`,
+  // Tools offered only when the chat's messages point at them (index.js packTools):
+  // together they are 6,000 characters on every call, and most runs used none. The
+  // others run through gdocs_more. `all`: a request that says to do what is written
+  // somewhere else could need any of them.
+  parts: {
+    all: /\b(?:instructions?|directions|follow\w*|requirements?|assignment|tasks?|steps?|everything|every|anything|features?|checklist|template)\b/i,
+    tools: {
+      gdocs_table: { does: 'edit, format, merge or delete an existing table (new tables go in gdocs_write)', when: /\b(?:tables?|cells?|rows?|columns?|grids?|schedules?|timetables?|rubrics?|matrix|charts?|merg\w+|compar\w+|fix\w*|clean\w*|edit\w*|updat\w+|format\w*)\b/i },
+      gdocs_comment: { does: 'add, reply to or resolve comments', when: /\b(?:comment\w*|feedback|repl(?:y|ies)|resolv\w+|suggest\w*|review\w*|threads?|annotat\w*|mark ?up)\b|@/i },
+      gdocs_image: { does: 'size, wrapping and alt text of an image', when: /\b(?:images?|pictures?|pics?|photos?|figures?|logos?|diagrams?|illustrat\w*|alt[ -]?text|wrap\w*)\b/i },
+      gdocs_page_setup: { does: 'paper size, orientation, margins', when: /\b(?:margins?|landscape|portrait|orientation|paper|page (?:size|setup)|letter|legal|a4|mla|apa|chicago)\b/i },
+      gdocs_header: { does: 'header, footer, page numbers', when: /\b(?:headers?|footers?|page numbers?|number\w* (?:the )?pages|running head|mla|apa|chicago)\b/i },
+      gdocs_share: { does: 'link access and role', when: /\b(?:shar(?:e|ed|ing|eable|able)|access|permissions?|links?|anyone|public|viewers?|commenters?|editors?|collaborat\w*|send)\b/i },
+      gdocs_equation: { does: 'insert an equation', when: /\b(?:equations?|formulas?|math\w*|physics|chem\w*|integrals?|derivatives?|fractions?|calculus|algebra)\b/i },
+    },
+  },
   // Read automatically before the run ends, so the final answer is checked against the document.
   finalCheck: 'gdocs_read',
   // A run that starts on a document opens with this read of it, not a picture of the page.
