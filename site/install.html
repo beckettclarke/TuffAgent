@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Get started · TuffAgent</title>
-<meta name="description" content="How to install TuffAgent in Chrome or Firefox, connect an OpenRouter key, and run your first task.">
+<meta name="description" content="How to install TuffAgent in Chrome, Edge or Firefox, connect an OpenRouter key, and run your first task.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="assets/img/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="TuffAgent">
 <meta property="og:title" content="Get started · TuffAgent">
-<meta property="og:description" content="How to install TuffAgent in Chrome or Firefox, connect an OpenRouter key, and run your first task.">
+<meta property="og:description" content="How to install TuffAgent in Chrome, Edge or Firefox, connect an OpenRouter key, and run your first task.">
 <meta property="og:image" content="assets/img/og-dark.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -93,6 +93,7 @@
     <p class="lede">Install the extension, connect a model, and give it something to do. The whole thing takes a couple of minutes.</p>
     <div style="margin-top:34px"><div class="btn-row">
       <a class="btn btn--primary" data-store="chrome" href="https://chromewebstore.google.com/detail/nknnbegpmeogngiojobpmempjmjdbien/preview">Add to Chrome</a>
+      <a class="btn btn--secondary" data-store="edge" href="https://microsoftedge.microsoft.com/addons/detail/tuffagent/bbaikanhlpcldajckepebimnncohdlad">Add to Edge</a>
       <a class="btn btn--secondary btn--sub" data-store="firefox" href="https://addons.mozilla.org/en-US/firefox/addon/tuffagent/"><span class="btn__label">Add to Firefox</span><small class="btn__sub">Limited functionality</small></a>
     </div></div>
   </div>
@@ -108,16 +109,16 @@
           <h2>Install the extension</h2>
           <p>The quickest way is from your browser’s store, using the buttons above. You can also load it straight from the source code, which is what the store versions are built from. There’s no build step.</p>
           <div class="switch" role="tablist" aria-label="Browser">
-            <button role="tab" id="t-chrome" aria-controls="p-chrome" aria-selected="true" data-browser="chrome">Chrome</button>
+            <button role="tab" id="t-chrome" aria-controls="p-chrome" aria-selected="true" data-browser="chrome">Chrome or Edge</button>
             <button role="tab" id="t-firefox" aria-controls="p-firefox" aria-selected="false" tabindex="-1" data-browser="firefox">Firefox</button>
           </div>
         </div>
         <div>
           <div role="tabpanel" id="p-chrome" aria-labelledby="t-chrome">
-            <h3>Chrome 121 or later</h3>
+            <h3>Chrome or Edge 121 or later</h3>
             <ol>
               <li>Download the source from <a href="https://github.com/beckettclarke/TuffAgent">GitHub</a>, or run <code>git clone https://github.com/beckettclarke/TuffAgent.git</code></li>
-              <li>Open <code>chrome://extensions</code> and turn on <strong>Developer mode</strong>.</li>
+              <li>Open <code>chrome://extensions</code> (<code>edge://extensions</code> in Edge) and turn on <strong>Developer mode</strong>.</li>
               <li>Click <strong>Load unpacked</strong> and choose the <code>TuffAgent</code> folder.</li>
               <li>Click the toolbar icon, or press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>Y</kbd> (<kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Y</kbd> on Windows and Linux).</li>
             </ol>
@@ -179,7 +180,7 @@
         <p>Firefox doesn’t give extensions the DevTools protocol, so TuffAgent does those jobs another way there: page dialogs are answered from inside the page, actions wait on the network through <code>webRequest</code>, and pasting goes through the page’s own paste command. Firefox asks for clipboard access once, with your first message.</p>
       </div>
       <div>
-        <h3>Chrome only, for now</h3>
+        <h3>Chrome and Edge only, for now</h3>
         <ul>
           <li><strong>Trusted input.</strong> Firefox always uses in-page events, which a few stubborn sites ignore.</li>
           <li><strong>Site packs</strong> for Google Docs and Canva.</li>
@@ -198,7 +199,7 @@
         <h2>About the debugging bar</h2>
       </div>
       <div>
-        <p class="lede" style="margin-top:0">With <strong>Trusted input</strong> on, Chrome shows a bar saying TuffAgent started debugging this browser while the agent acts. That’s expected.</p>
+        <p class="lede" style="margin-top:0">With <strong>Trusted input</strong> on, Chrome or Edge shows a bar saying TuffAgent started debugging this browser while the agent acts. That’s expected.</p>
         <p class="muted">Trusted input sends real mouse and keyboard events, which some sites need. It’s attached only to the tab the agent is working in, only during a task. You can turn it off in Settings; the agent then uses in-page events, as it does in Firefox.</p>
       </div>
     </div>
@@ -221,7 +222,7 @@
         </div>
         <div class="span-2 footer__col"><h3>Product</h3><ul><li><a href="features.html">Features</a></li><li><a href="site-packs.html">Site packs</a></li><li><a href="models.html">Models and cost</a></li><li><a href="changelog.html">Changelog</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Help</h3><ul><li><a href="install.html">Install</a></li><li><a href="faq.html">FAQ</a></li><li><a href="https://github.com/beckettclarke/TuffAgent/issues">Report a problem</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Source</h3><ul><li><a href="https://github.com/beckettclarke/TuffAgent">GitHub</a></li><li><a href="install.html#source">Run from source</a></li><li><a href="https://addons.mozilla.org/en-US/firefox/addon/tuffagent/" data-store="firefox">Firefox Add-ons</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Source</h3><ul><li><a href="https://github.com/beckettclarke/TuffAgent">GitHub</a></li><li><a href="install.html#source">Run from source</a></li><li><a href="https://microsoftedge.microsoft.com/addons/detail/tuffagent/bbaikanhlpcldajckepebimnncohdlad" data-store="edge">Edge Add-ons</a></li><li><a href="https://addons.mozilla.org/en-US/firefox/addon/tuffagent/" data-store="firefox">Firefox Add-ons</a></li></ul></div>
       </div>
       <div class="footer__legal">
         <span class="ta-legal"><span>&copy; 2026 Beckett Clarke</span><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></span>

@@ -126,7 +126,7 @@
           <tr><td>Model lists</td><td>OpenRouter’s and each connected provider’s, cached so the model picker opens instantly</td></tr>
         </tbody>
       </table></div>
-      <p><strong>Settings › Data › Sync settings</strong> is on by default. While it is on, your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser’s sync storage, which your browser copies, through its own sync service (Google’s for Chrome, Mozilla’s for Firefox), to your other browsers signed in to the same account and syncing. API keys, base URLs, MCP servers and their tokens, the chosen provider and models (main, fallback and expert), the form-fill profile, your recent prompts and chats are never synced. Turning sync off stops new changes from going up. One exception to the default: version 1.36.0 had sync off, so if your settings were saved while you had that version, your switch stays as it was until you change it.</p>
+      <p><strong>Settings › Data › Sync settings</strong> is on by default. While it is on, your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser’s sync storage, which your browser copies, through its own sync service (Google’s for Chrome, Microsoft’s for Edge, Mozilla’s for Firefox), to your other browsers signed in to the same account and syncing. API keys, base URLs, MCP servers and their tokens, the chosen provider and models (main, fallback and expert), the form-fill profile, your recent prompts and chats are never synced. Turning sync off stops new changes from going up. One exception to the default: version 1.36.0 had sync off, so if your settings were saved while you had that version, your switch stays as it was until you change it.</p>
       <p>You can delete chats one at a time from <strong>History</strong>, or all at once from <strong>Settings › Data › Chat history › Delete all</strong>. Disconnecting a provider under <strong>Settings › Providers</strong> removes its key. Removing the extension deletes everything it stored in that browser.</p>
 
       <h2 id="sent">What is sent, and to whom</h2>
@@ -151,7 +151,7 @@
       <h3>MCP servers you add</h3>
       <p>None are added by default. If you add a remote MCP server under <strong>Settings › Agent › MCP servers</strong>, TuffAgent asks it for its list of tools when a run starts, and sends it the arguments of each of its tools the agent calls, which can include text from pages the agent read. A token you give for a server is stored only on your device, sent only to that server, and never synced or put in a backup. That server’s own privacy policy applies.</p>
       <h3>Voice input</h3>
-      <p>Only when you press the microphone button. Your speech is turned into text by your browser’s own speech recognition, which in Chrome sends the audio to Google’s speech service. TuffAgent receives only the text, which goes into the message box for you to read before sending. Nothing is recorded or kept. Firefox has no speech recognition, so the button isn’t shown there.</p>
+      <p>Only when you press the microphone button. Your speech is turned into text by your browser’s own speech recognition, which in Chrome sends the audio to Google’s speech service and in Edge to Microsoft’s. TuffAgent receives only the text, which goes into the message box for you to read before sending. Nothing is recorded or kept. Firefox has no speech recognition, so the button isn’t shown there.</p>
       <h3>Websites you ask it to use</h3>
       <p>When the agent clicks, types or navigates on a site, that site sees those actions the same way it would see yours, signed in as you.</p>
 
@@ -197,7 +197,7 @@
         </div>
         <div class="span-2 footer__col"><h3>Product</h3><ul><li><a href="features.html">Features</a></li><li><a href="site-packs.html">Site packs</a></li><li><a href="models.html">Models and cost</a></li><li><a href="changelog.html">Changelog</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Help</h3><ul><li><a href="install.html">Install</a></li><li><a href="faq.html">FAQ</a></li><li><a href="https://github.com/beckettclarke/TuffAgent/issues">Report a problem</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Source</h3><ul><li><a href="https://github.com/beckettclarke/TuffAgent">GitHub</a></li><li><a href="install.html#source">Run from source</a></li><li><a href="https://addons.mozilla.org/en-US/firefox/addon/tuffagent/" data-store="firefox">Firefox Add-ons</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Source</h3><ul><li><a href="https://github.com/beckettclarke/TuffAgent">GitHub</a></li><li><a href="install.html#source">Run from source</a></li><li><a href="https://microsoftedge.microsoft.com/addons/detail/tuffagent/bbaikanhlpcldajckepebimnncohdlad" data-store="edge">Edge Add-ons</a></li><li><a href="https://addons.mozilla.org/en-US/firefox/addon/tuffagent/" data-store="firefox">Firefox Add-ons</a></li></ul></div>
       </div>
       <div class="footer__legal">
         <span class="ta-legal"><span>&copy; 2026 Beckett Clarke</span><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></span>

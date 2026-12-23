@@ -36,6 +36,18 @@
     "markUrl": "https://www.deepseek.com/en/"
   },
   {
+    "file": "edge.svg",
+    "icon": "logos:microsoft-edge",
+    "name": "Microsoft Edge",
+    "kind": "colour",
+    "source": "gilbarbara/logos (via api.iconify.design)",
+    "author": "Gil Barbara",
+    "licence": "CC0-1.0",
+    "url": "https://github.com/gilbarbara/logos",
+    "trademark": true,
+    "markUrl": "https://www.microsoft.com/edge"
+  },
+  {
     "file": "firefox.svg",
     "icon": "logos:firefox",
     "name": "Firefox",

@@ -17,7 +17,7 @@ A static site with no build step: plain HTML, CSS and a few small scripts. It's 
 
 ## Before publishing
 
-1. **Store links.** Done. The buttons point at the live Chrome Web Store and Firefox Add-ons listings. They carry `data-store="chrome"` and `data-store="firefox"`, so they're easy to find if a listing URL changes.
+1. **Store links.** Done. The buttons point at the live Chrome Web Store, Edge Add-ons and Firefox Add-ons listings. They carry `data-store="chrome"`, `data-store="edge"` and `data-store="firefox"`, so they're easy to find if a listing URL changes.
 
 2. **Link previews.** `og:image` is a relative path (`assets/img/og-dark.png`). Most social sites need an absolute URL, so change it to the full address once you know the domain.
 

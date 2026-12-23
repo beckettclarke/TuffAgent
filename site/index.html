@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TuffAgent: a browser agent for Chrome and Firefox</title>
+<title>TuffAgent: a browser agent for Chrome, Edge and Firefox</title>
 <meta name="description" content="Describe a task in your browser's side panel and TuffAgent reads pages, clicks, types and works your tabs with the model you pick.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="TuffAgent">
-<meta property="og:title" content="TuffAgent: a browser agent for Chrome and Firefox">
+<meta property="og:title" content="TuffAgent: a browser agent for Chrome, Edge and Firefox">
 <meta property="og:description" content="It reads pages, clicks, types and works your tabs, with Claude, GPT, Gemini or 300+ other models.">
 <meta property="og:image" content="assets/img/og-dark.png">
 <meta property="og:image:width" content="1200">
@@ -156,10 +156,11 @@
   <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
     <div class="wrap"><div class="hero-text grid hero__grid">
       <div class="hero__text span-5">
-        <h1 id="hero-h">A browser agent for Chrome and Firefox</h1>
+        <h1 id="hero-h">A browser agent for Chrome, Edge and Firefox</h1>
         <p class="hero__lead">Describe a task in the side panel. TuffAgent reads the page, clicks, types and moves between your tabs until it’s done, with any of 300+ models.</p>
         <div class="btn-row">
           <a class="btn btn--primary" data-store="chrome" href="https://chromewebstore.google.com/detail/nknnbegpmeogngiojobpmempjmjdbien/preview">Add to Chrome<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+          <a class="btn btn--secondary" data-store="edge" href="https://microsoftedge.microsoft.com/addons/detail/tuffagent/bbaikanhlpcldajckepebimnncohdlad">Add to Edge</a>
           <a class="btn btn--secondary btn--sub" data-store="firefox" href="https://addons.mozilla.org/en-US/firefox/addon/tuffagent/"><span class="btn__label">Add to Firefox</span><small class="btn__sub">Limited functionality</small></a>
         </div>
         <p class="hero__proof">Free to install. You pay your model provider per run.</p>
@@ -271,6 +272,7 @@
           <a class="link" href="faq.html">Read the full FAQ</a>
           <ul class="ta-browsers" aria-label="Browsers it runs in">
             <li><img class="ic" src="assets/icons/chrome.svg" alt="" width="32" height="32">Chrome 121+</li>
+            <li><img class="ic" src="assets/icons/edge.svg" alt="" width="32" height="32">Edge 121+</li>
             <li><img class="ic" src="assets/icons/firefox.svg" alt="" width="32" height="32">Firefox 128+</li>
           </ul>
         </div>
@@ -279,7 +281,7 @@
           <div class="faq__item"><h3>Which models does TuffAgent support?</h3><p>Any model that supports tool calls: 300+ through one OpenRouter key, or Claude, OpenAI, Kimi, Qwen Cloud, DeepSeek, xAI, Mistral and your own endpoint directly.</p></div>
           <div class="faq__item"><h3>Where does TuffAgent keep my key and chats?</h3><p>They stay in your browser. There’s no TuffAgent account or server. During a run, page content goes only to the provider you picked.</p></div>
           <div class="faq__item"><h3>Will TuffAgent buy or send things on its own?</h3><p>It asks first, unless that’s exactly what you asked for. Press Esc to stop any run.</p></div>
-          <div class="faq__item"><h3>Which browsers does TuffAgent run in?</h3><p>Chrome 121 or later and Firefox 128 or later. The Google Docs and Canva packs need Chrome.</p></div>
+          <div class="faq__item"><h3>Which browsers does TuffAgent run in?</h3><p>Chrome or Edge 121 or later, and Firefox 128 or later. The Google Docs and Canva packs need Chrome or Edge.</p></div>
           <div class="faq__item"><h3>How do I open the TuffAgent panel?</h3><p>Click its toolbar icon, or press ⌘⇧Y on a Mac and Ctrl+Shift+Y on Windows and Linux.</p></div>
         </div>
       </div>
@@ -303,7 +305,7 @@
         </div>
         <div class="span-2 footer__col"><h3>Product</h3><ul><li><a href="features.html">Features</a></li><li><a href="site-packs.html">Site packs</a></li><li><a href="models.html">Models and cost</a></li><li><a href="changelog.html">Changelog</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Help</h3><ul><li><a href="install.html">Install</a></li><li><a href="faq.html">FAQ</a></li><li><a href="https://github.com/beckettclarke/TuffAgent/issues">Report a problem</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Source</h3><ul><li><a href="https://github.com/beckettclarke/TuffAgent">GitHub</a></li><li><a href="install.html#source">Run from source</a></li><li><a href="https://addons.mozilla.org/en-US/firefox/addon/tuffagent/" data-store="firefox">Firefox Add-ons</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Source</h3><ul><li><a href="https://github.com/beckettclarke/TuffAgent">GitHub</a></li><li><a href="install.html#source">Run from source</a></li><li><a href="https://microsoftedge.microsoft.com/addons/detail/tuffagent/bbaikanhlpcldajckepebimnncohdlad" data-store="edge">Edge Add-ons</a></li><li><a href="https://addons.mozilla.org/en-US/firefox/addon/tuffagent/" data-store="firefox">Firefox Add-ons</a></li></ul></div>
       </div>
       <div class="footer__legal">
         <span class="ta-legal"><span>&copy; 2026 Beckett Clarke</span><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></span>
