@@ -48,17 +48,19 @@ function rest(name, off) {
   if (resting[name] || list.contains(cls)) return;
   resting[name] = setTimeout(() => { resting[name] = 0; list.add(cls); }, REST_AFTER_MS);
 }
-// phase: the one being shown, '' when nothing runs.
+// phase: the one being shown, '' when nothing runs. A timed wait has its bar
+// instead of the line round the box.
 function loaders(phase) {
+  document.body.classList.toggle('timed', timed);
   const line = document.body.dataset.loader === 'line';
-  rest('tracer', !(line && TRACE.includes(phase)));
+  rest('tracer', !(line && !timed && TRACE.includes(phase)));
   rest('bouncer', !(line && BOUNCE.includes(phase)));
   rest('sweep', !phase);
 }
 // Nothing runs when the panel opens.
 document.body.classList.add('tracer-off', 'bouncer-off', 'sweep-off');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-let kind = '', key = '', t0 = 0, frame = 0, tick = 0;
+let kind = '', key = '', timed = false, t0 = 0, frame = 0, tick = 0;
 
 function paint() {
   $('#actMeter').textContent = METERS[kind](reduce.matches ? 0 : frame++);
@@ -87,6 +89,7 @@ export const activity = {
     key = k;
     if (next !== kind) { t0 = performance.now(); frame = 0; }
     kind = next;
+    timed = span > 0;
     document.body.dataset.phase = kind;
     loaders(kind);
     $('#actLabel').textContent = label || NAMES[kind];
@@ -99,6 +102,7 @@ export const activity = {
   stop() {
     clearInterval(tick);
     kind = key = '';
+    timed = false;
     waitBar($('#activity .act-in'), 0);
     delete document.body.dataset.phase;
     loaders('');

@@ -1308,6 +1308,7 @@ body[data-phase="think"] .bouncer .bb2 { display: block; opacity: .65; }
 
 body.running[data-loader="line"]:is([data-phase="write"], [data-phase="plan"], [data-phase="act"]) .tracer,
 body.running[data-loader="line"]:is([data-phase="wait"], [data-phase="think"]) .bouncer { opacity: 1; }
+body.running.timed[data-loader="line"][data-phase] .tracer { opacity: 0; }
 /* A loader rests while it is out of sight. activity.js sets these a moment after
    one has faded out and lifts them before it fades back in; left running, they
    kept the panel drawing 60 frames a second for as long as it was open. */
