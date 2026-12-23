@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0d (2026-12-23)
+
+No change to prompts or tools.
+
+### Changed
+- Running steps in the chat no longer have a line moving under them.
+- Running steps show a circle spinner instead of the dots loader. Waits keep their progress ring.
+
 ## 1.39.0c (2026-12-23)
 
 No change to prompts or tools.
