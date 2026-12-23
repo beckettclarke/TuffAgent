@@ -887,9 +887,8 @@ main#scroll {
 }
 .step.ok .stime, .step.fail .stime { opacity: 1; }
 .sstate { width: 12px; height: 12px; flex: none; display: grid; place-items: center; }
-.ring { font: normal 11px/1 var(--mono); color: var(--focus-fg); }
-.ring::before { content: "⠋"; animation: braille .8s steps(1) infinite; }
-/* A wait's step: a ring that fills over the longest it can run, in place of the dots. */
+.ring { width: 12px; height: 12px; border: 2px solid var(--line-3); border-top-color: var(--focus); border-radius: 50%; animation: spin .8s linear infinite; }
+/* A wait's step: a ring that fills over the longest it can run, in place of the spinner. */
 .wait-ring { width: 12px; height: 12px; transform: rotate(-90deg); fill: none; stroke: var(--line-3); stroke-width: 2; }
 .wait-ring .fill { stroke: var(--focus); stroke-dasharray: 100; animation: ringFill var(--wait) linear both !important; }
 @keyframes ringFill { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
@@ -2112,10 +2111,6 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 @keyframes shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
 @keyframes shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
 @keyframes flash { 0% { color: var(--fg-strong); } 100% { color: inherit; } }
-@keyframes braille {
-  0% { content: "⠋"; } 10% { content: "⠙"; } 20% { content: "⠹"; } 30% { content: "⠸"; } 40% { content: "⠼"; }
-  50% { content: "⠴"; } 60% { content: "⠦"; } 70% { content: "⠧"; } 80% { content: "⠇"; } 90% { content: "⠏"; }
-}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
