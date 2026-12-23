@@ -275,10 +275,10 @@ test('coordinate drags measured on one view run in one batch, mapped before the 
 });
 
 test('coordinate drags in a batch: other steps may follow them, and one that comes too late is cut, not refused', async () => {
-  let drew = ' (a new line now joins the two)';
+  let drew = ' (a new line now joins the two)', n = 0;
   const s = stubPage({ viewport: { w: 1300, h: 800, dpr: 1 }, refsGone: [], paintSettle: 5, selection: '',
     viewMeta: { url: 'https://app.test/editor', documentId: 'd', viewport: { w: 1300, h: 800, dpr: 1 }, scroll: { x: 0, y: 0 }, layout: 'l' },
-    point: ({ ref }) => ({ x: 40, y: 50, desc: `[${ref}] button "Submit"` }), click: ({ ref }) => ({ text: `Clicked [${ref}]`, surface: false, settleMs: 5 }), drawn: () => drew,
+    point: ({ ref }) => ({ x: 40, y: 50, desc: `[${ref}] button "Submit"` }), click: ({ ref }) => ({ text: `Clicked [${ref}]`, surface: false, settleMs: 5 }), drawn: () => drew ?? (++n === 2 ? ' (nothing in the drawing changed)' : ' (a new line now joins the two)'),
     dragPoints: (a) => dragPoint({ x1: a.x, y1: a.y, x2: a.to_x, y2: a.to_y, drawing: true, desc: `(${a.x}, ${a.y}) to (${a.to_x}, ${a.to_y})` }), capturePrep: prep, captureDone: true }, { capture: true });
   agent.trusted = true; agent.vision = true;
   const wire = (x) => ({ action: 'drag', start_x: x, start_y: 100, to_x: x + 50, to_y: 300 });
@@ -289,7 +289,13 @@ test('coordinate drags in a batch: other steps may follow them, and one that com
     // A line that did not appear: Submit is not pressed.
     drew = ' (nothing in the drawing changed)';
     const held = await exec('batch', { actions: [wire(100), click] });
-    assert.match(held.text, /^Ran 1 of 2 actions[\s\S]*Stopped after step 1 of 2: that drag changed nothing\. Steps 2–2 did not run/);
+    assert.match(held.text, /^Ran 1 of 2 actions[\s\S]*Stopped after step 1 of 2: the drag in step 1 changed nothing\. Steps 2–2 did not run/);
+    // One missed among several that worked holds it back too; the other lines still go in.
+    n = 0;
+    drew = null;
+    const one = await exec('batch', { actions: [wire(100), wire(200), wire(300), click] });
+    assert.match(one.text, /^Ran 3 of 4 actions[\s\S]*Stopped after step 3 of 4: the drag in step 2 changed nothing\./, one.text);
+    assert.equal(n, 3);
     assert.ok(!/All \d+ new lines/.test(held.text));
     agent.trusted = false;
     const late = await exec('batch', { actions: [click, wire(100)] });

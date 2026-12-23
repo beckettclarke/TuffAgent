@@ -4317,7 +4317,7 @@ async function run(name, a, hooks = {}) {
       const lastMeasured = plan.findLastIndex(([, s]) => dragPoints(s).length > 0);
       const measured = await measureDrags(id, a, plan);
       const lines = [], labels = [];
-      let last = null;
+      let last = null, idle = 0;
       batchSawMajor = false;
       for (let k = 0; k < plan.length; k++) {
         const [name, step] = plan[k];
@@ -4344,11 +4344,12 @@ async function run(name, a, hooks = {}) {
         lines.push(`${k + 1}. ${String(r.text || r.label || 'Done').trim()}`);
         labels.push(r.label || preLabel(name, step));
         if (end) break;
+        if (name === 'drag' && NO_CHANGE.test(r.text || '')) idle ||= k + 1;
         // The rest of the plan was written for the page as it was.
         const why = BATCH_BREAK.test(r.text || '') ? 'the page navigated or opened a tab' : dialogSince(id, stepAt) ? 'a dialog opened'
           : k < lastMeasured && !await measured.holds() ? 'the page scrolled or changed size, so the measured points no longer fit'
             // What follows the drags (usually Submit) was meant for what they should have done.
-            : name === 'drag' && plan[k + 1][0] !== 'drag' && NO_CHANGE.test(r.text || '') ? 'that drag changed nothing' : '';
+            : idle && plan[k + 1][0] !== 'drag' ? `the drag in step ${idle} changed nothing` : '';
         if (why) {
           lines.push(`Stopped after step ${k + 1} of ${plan.length}: ${why}. Steps ${k + 2}–${plan.length} did not run; check the new state and send what is still needed.`);
           break;
@@ -4368,7 +4369,7 @@ async function run(name, a, hooks = {}) {
       }
       batchSawMajor = false;
       const ran = labels.length, total = plan.cut?.total ?? plan.length;
-      if (plan.cut && ran === plan.length) lines.push(`Step${plan.cut.from === total ? ` ${total}` : `s ${plan.cut.from}–${total}`} did not run: a coordinate drag has to come before any step that can change the view it was measured on. Measure it on the view below.`);
+      if (plan.cut && ran === plan.length) lines.push(`Step${plan.cut.from === total ? ` ${total}` : `s ${plan.cut.from}–${total}`} did not run: a coordinate drag has to come before any step that can change the view it was measured on. Measure it on the fresh view.`);
       // Every line asked for was seen to appear, end to end: six of them in one picture took a
       // run 1,400 tokens of thought to trace, to find the same thing.
       const joined = lines.filter((l) => l.includes('(a new line now joins the two)')).length;
