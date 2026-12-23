@@ -3599,6 +3599,16 @@ export const toolsFor = (vision, packIds = [], { singleTab = false, consult = nu
   return all.filter((t) => !BROWSER_ONLY_TOOLS.has(t.function.name)).map(stripTabId);
 };
 
+// A length of time in a label: 400ms, 1.5s, 90s, 2m 30s, 5m.
+export function spanLabel(ms) {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const s = Math.round(ms / 100) / 10;
+  if (s <= 120) return `${s}s`;
+  const m = Math.floor(Math.round(s) / 60), rest = Math.round(s) % 60;
+  return rest ? `${m}m ${rest}s` : `${m}m`;
+}
+const fixedWait = (a) => Math.min(+a.ms || 500, WAIT_MAX);
+
 // Short label while a tool runs.
 export function preLabel(name, a = {}) {
   const q = (s) => `“${clip(String(s ?? ''), 40)}”`;
@@ -3638,7 +3648,7 @@ export function preLabel(name, a = {}) {
     case 'bookmarks': return { search: `Searching bookmarks ${q(a.query)}`, recent: 'Recent bookmarks', tree: 'Reading bookmarks', create: `Bookmarking ${q(a.title)}`, remove: 'Removing bookmark' }[a.action] || 'Bookmarks';
     case 'history_search': return a.source === 'chats' ? (a.query ? `Searching past chats ${q(a.query)}` : 'Recent chats') : a.query ? `Searching history ${q(a.query)}` : 'Recent history';
     case 'downloads': return 'Checking downloads';
-    case 'wait': return a.stable ? 'Waiting for text to stop arriving' : a.url ? `Waiting for URL ${q(a.url)}` : a.idle ? 'Waiting for page idle' : a.text || a.selector ? `Waiting for ${q(a.text || a.selector)}` : `Waiting ${a.ms || 500}ms`;
+    case 'wait': return a.stable ? 'Waiting for text to stop arriving' : a.url ? `Waiting for URL ${q(a.url)}` : a.idle ? 'Waiting for page idle' : a.text || a.selector ? `Waiting for ${q(a.text || a.selector)}` : a.ms ? `Waiting ${spanLabel(fixedWait(a))}` : 'Waiting';
     case 'paste': return 'Pasting';
     case 'menu': return `Menu ${q((a.path || []).join(' › '))}`;
     case 'checklist': return 'Updating checklist';
@@ -5514,14 +5524,14 @@ async function run(name, a, hooks = {}) {
         const s = w.value ?? `Timed out waiting for ${a.gone ? 'the page to drop ' : ''}${JSON.stringify(String(a.text ?? a.selector))}: after ${cap / 1000}s the page was still loading another document.`;
         return { text: s + w.note, label: firstLine(s) };
       }
-      const ms = Math.min(+a.ms || 500, WAIT_MAX);
+      const ms = fixedWait(a);
       // Long "just in case" waits (after a share, a save, a failed read) cost
       // a run 10–25s each. A known duration (a video's next stop) is fine.
       if (ms > FIXED_WAIT_FREE && !String(a.reason ?? '').trim()) {
         throw new Error(`No wait happened: fixed waits over ${FIXED_WAIT_FREE / 1000}s need reason, naming the duration the page shows (e.g. "video at 1:10, next question at 2:34" → ms 84000). To wait for something to appear or finish, use wait with text, selector, url, idle or stable and timeout_ms; it returns as soon as that happens.`);
       }
       await sleep(ms);
-      return { text: `Waited ${ms}ms`, label: `Waited ${ms}ms` };
+      return { text: `Waited ${ms}ms`, label: `Waited ${spanLabel(ms)}` };
     }
   }
   if (isMcpTool(name)) return runMcp(name, a);

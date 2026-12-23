@@ -60,6 +60,12 @@ await test('alias: click_element with element index', () => assert.equal(preLabe
 await test('alias: go_to_url', () => assert.match(preLabel('go_to_url', { url: 'example.com' }), /^Going to example\.com/));
 await test('alias: go_back', () => assert.equal(preLabel('go_back', {}), 'Going back'));
 await test('alias: scroll_down', () => assert.equal(preLabel('scroll_down', {}), 'Scrolling down'));
+await test('label: a fixed wait reads in seconds, ms only under one', () => {
+  const l = (ms) => preLabel('wait', { ms });
+  assert.deepEqual([400, 1000, 1500, 90000, 120000, 150000, 300000, 900000].map(l),
+    ['400ms', '1s', '1.5s', '90s', '120s', '2m 30s', '5m', '5m'].map((t) => `Waiting ${t}`));
+  assert.equal(preLabel('wait', {}), 'Waiting');
+});
 await test('label: click by target', () => assert.equal(preLabel('click', { target: 'Add to cart' }), 'Clicking “Add to cart”'));
 
 // ── Visual context, coordinate safety and reasoning ──
