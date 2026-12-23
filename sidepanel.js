@@ -5105,7 +5105,7 @@ async function renderHistory() {
     row.innerHTML = `<button class="hmain" title="${esc(tip)}">
         <span class="pav">${providerIcon(id)}</span>
         <span class="htext"><span class="htitle">${marked(shownTitle(c), terms)}</span>${model ? `<span class="hmodel"><span class="full">${esc(model)}</span><span class="short">${esc(shortModelName(model, id))}</span></span>` : ''}</span>
-        <span class="hside"><span class="hwhen">${esc(chatWhen(c.updated, sec))}</span><span class="hrun">${took || cost ? `${took ? `<span class="htook">${esc(took)}</span>` : ''}${cost ? `<span>${esc(cost)}</span>` : ''}` : `<span>${steps}</span>`}</span></span>
+        <span class="hside"><span class="hwhen">${esc(chatWhen(c.updated, sec))}</span><span class="hrun">${took || cost ? `${took ? `<span class="htook">${esc(took)}</span>` : ''}${cost ? `<span class="hcost">${esc(cost)}</span>` : ''}` : `<span>${steps}</span>`}</span></span>
       </button>
       <span class="hacts"><button class="hact star${c.starred ? ' on' : ''}" title="${c.starred ? 'Unstar' : 'Star'}" aria-pressed="${!!c.starred}">${fa('star')}</button><button class="hact more" title="More" aria-haspopup="menu" aria-expanded="false">${fa('ellipsis')}</button><button class="hact del" title="Delete">${TRASH}</button></span>`;
     row.querySelector('.hmain').onclick = () => openChat(c.id);
