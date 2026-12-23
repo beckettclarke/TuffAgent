@@ -5000,7 +5000,7 @@ function openPicker(role = 'main') {
   renderPicker();
   pickList.scrollTop = 0;
   if (pick.backend !== OPENROUTER) loadBackendModels(pick.backend);
-  setTimeout(() => pickQ.focus(), 60);
+  setTimeout(() => pickQ.focus({ preventScroll: true }), 60);
 }
 $('#modelBtn').onclick = () => openPicker('main');
 $('#setModelBtn').onclick = () => openPicker('main');
@@ -5442,7 +5442,7 @@ $('#historyBtn').onclick = () => {
   histQ.value = '';
   renderHistory();
   histList.scrollTop = 0;
-  setTimeout(() => histQ.focus(), 60);
+  setTimeout(() => histQ.focus({ preventScroll: true }), 60);
 };
 $('#exportAll').onclick = async () => {
   const { chats = [] } = await chrome.storage.local.get('chats');
