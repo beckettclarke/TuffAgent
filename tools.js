@@ -4369,6 +4369,10 @@ async function run(name, a, hooks = {}) {
       batchSawMajor = false;
       const ran = labels.length, total = plan.cut?.total ?? plan.length;
       if (plan.cut && ran === plan.length) lines.push(`Step${plan.cut.from === total ? ` ${total}` : `s ${plan.cut.from}–${total}`} did not run: a coordinate drag has to come before any step that can change the view it was measured on. Measure it on the view below.`);
+      // Every line asked for was seen to appear, end to end: six of them in one picture took a
+      // run 1,400 tokens of thought to trace, to find the same thing.
+      const joined = lines.filter((l) => l.includes('(a new line now joins the two)')).length;
+      if (joined > 1 && joined === plan.filter(([n]) => n === 'drag').length) lines.push(`All ${joined} new lines join the two ends they were dragged between. That was checked in the drawing itself, so the picture needs no tracing.`);
       const label = ran === total
         ? `${ran} actions: ${labels.map((l) => clip(l, 40)).join(' · ')}`
         : `Ran ${ran} of ${total} actions`;

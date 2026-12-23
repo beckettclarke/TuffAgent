@@ -246,6 +246,7 @@ test('drag in an SVG drawing: the result says what the drag drew, in a batch too
     assert.equal(s.events.filter((e) => e.type === 'mouseReleased').length, 1);
     const many = await exec('batch', { actions: [{ action: 'drag', ref: 'e8', to_ref: 'e4' }, { action: 'drag', ref: 'e8', to_ref: 'e4', where: 'top' }] });
     assert.equal((many.text.match(/\(a new line now joins the two\)/g) || []).length, 2, many.text);
+    assert.match(many.text, /\nAll 2 new lines join the two ends they were dragged between\./);
   } finally { await s.restore(); }
 });
 
@@ -284,11 +285,12 @@ test('coordinate drags in a batch: other steps may follow them, and one that com
   const click = { action: 'click', ref: 'e1' };
   try {
     const sent = await exec('batch', { actions: [wire(100), wire(200), click] });
-    assert.match(sent.text, /^Ran 3 of 3 actions[\s\S]*\n3\. Clicked \[e1\]/, sent.text);
+    assert.match(sent.text, /^Ran 3 of 3 actions[\s\S]*\n3\. Clicked \[e1\][\s\S]*\nAll 2 new lines join/, sent.text);
     // A line that did not appear: Submit is not pressed.
     drew = ' (nothing in the drawing changed)';
     const held = await exec('batch', { actions: [wire(100), click] });
     assert.match(held.text, /^Ran 1 of 2 actions[\s\S]*Stopped after step 1 of 2: that drag changed nothing\. Steps 2–2 did not run/);
+    assert.ok(!/All \d+ new lines/.test(held.text));
     agent.trusted = false;
     const late = await exec('batch', { actions: [click, wire(100)] });
     assert.match(late.text, /^Ran 1 of 2 actions in order:\n1\. Clicked \[e1\][\s\S]*\nStep 2 did not run: a coordinate drag has to come before/);
