@@ -499,6 +499,21 @@ export function summarizeRun(events = []) {
 // evicted in coarse batches so earlier messages stay byte-identical between
 // rounds and provider prompt caches keep hitting.
 const KEEP_FULL = [12, 6, 2, 1], FULL_STEP = [20, 10, 5, 1];
+// Each cut makes the provider read everything after it again at the full input price,
+// while leaving old results in costs their cache-read price on every call. Which is
+// cheaper depends on how far apart the two prices are. Replayed on the logged chats,
+// cuts every 40 results instead of 20 took input cost down 9% where a cache read is 50
+// times cheaper (DeepSeek 1214) and 5% at 25 times (Opus 5.5, cache writes included),
+// and changed nothing at 10–12 times (Haiku 5.5, and DeepSeek 1017 on InferenceNet). It also keeps more of
+// the run in front of the model: at most 82,000 tokens instead of 73,000, so a model
+// with a small context stays at 20.
+export const LONG_STEP = 40;
+const LONG_RATIO = 20, LONG_CONTEXT = 200_000;
+// price: per token, as backends.js priceFor gives it (null when unknown).
+export function trimBlock(price, context = 0) {
+  const { in: input, cr, cw } = price || {};
+  return cr > 0 && Math.max(+input || 0, +cw || 0) / cr >= LONG_RATIO && context >= LONG_CONTEXT ? LONG_STEP : FULL_STEP[0];
+}
 // Results this many behind the full cut-off are cut to 300 characters. Counted
 // from the full cut-off in whole MID_STEPs, so the two cut-offs only move in the
 // same request. Counted from the newest result instead (60 back) they moved 12
@@ -537,16 +552,18 @@ export function imageInView(messages, { squeeze = 0, imgFloor = 0 } = {}) {
 export const MAX_SQUEEZE = KEEP_FULL.length - 1;
 // The cut-off for full tool results moves in blocks of this many results, so a
 // snapshot delta and its full base stay readable together only within one block.
-export const trimStep = (squeeze = 0) => FULL_STEP[Math.max(0, Math.min(3, squeeze | 0))];
+// block: the run's trimBlock, for as long as nothing had to be squeezed.
+export const trimStep = (squeeze = 0, block = FULL_STEP[0]) => (squeeze > 0 ? FULL_STEP[Math.min(3, squeeze | 0)] : block);
 // Where a tool result sits, and the lowest ordinal a delta's base may have:
 // the start of the result's trim block, and never before the user's message.
-export function deltaFloor(ordinal, squeeze = 0, userFloor = 0) {
-  const step = trimStep(squeeze);
+export function deltaFloor(ordinal, squeeze = 0, userFloor = 0, block = FULL_STEP[0]) {
+  const step = trimStep(squeeze, block);
   return Math.max(userFloor, Math.floor(ordinal / step) * step);
 }
-export function trimCutoffs(toolCount, imgCount, squeeze = 0, minImgFrom = 0) {
+export function trimCutoffs(toolCount, imgCount, squeeze = 0, minImgFrom = 0, block = FULL_STEP[0]) {
   const s = Math.max(0, Math.min(3, squeeze | 0));
-  const fullFrom = Math.max(0, Math.floor((toolCount - KEEP_FULL[s]) / FULL_STEP[s]) * FULL_STEP[s]);
+  const step = trimStep(s, block);
+  const fullFrom = Math.max(0, Math.floor((toolCount - KEEP_FULL[s]) / step) * step);
   const briefFrom = Math.floor(Math.max(0, fullFrom - MID_GAP[s]) / MID_STEP[s]) * MID_STEP[s];
   const baseImg = s >= 2 ? imgCount : Math.max(0, Math.floor((imgCount - KEEP_IMG[s]) / IMG_STEP[s]) * IMG_STEP[s]);
   const imgFrom = Math.min(imgCount, Math.max(baseImg, minImgFrom | 0));
@@ -558,7 +575,7 @@ export function trimCutoffs(toolCount, imgCount, squeeze = 0, minImgFrom = 0) {
 // screenshots left out at the cut-offs above, reasoning the provider doesn't
 // need back removed, and (marks) cache breakpoints for providers that read
 // their cache only at marked positions.
-//   squeeze, imgFloor   as trimCutoffs takes them
+//   squeeze, imgFloor, block   as trimCutoffs takes them
 //   marks               the provider takes Anthropic-style cache_control marks
 //   tail                mark the newest message too (off once a provider refused it)
 //   last                the state the previous call returned (null at first)
@@ -573,7 +590,7 @@ function shapeOf(c) {
     : Array.isArray(c.content) ? `a${c.content.map((p) => (p?.text?.length || 0) + (p?.image_url?.url?.length || 0)).join(',')}` : '-';
   return `${c.role[0]}${body}|${c.reasoning_details?.length || 0}|${c.reasoning_content?.length || 0}|${c.tool_calls?.length || 0}`;
 }
-export function buildHistory(messages, { squeeze = 0, imgFloor = 0, marks = false, tail = true, last = null } = {}) {
+export function buildHistory(messages, { squeeze = 0, imgFloor = 0, block = FULL_STEP[0], marks = false, tail = true, last = null } = {}) {
   // A message sent mid-run (steer) doesn't start a new turn: the run's results
   // before it stay in full.
   const lastUser = messages.findLastIndex((m) => typedTurn(m) && !m._steer);
@@ -586,7 +603,7 @@ export function buildHistory(messages, { squeeze = 0, imgFloor = 0, marks = fals
     }
     if (m._img) imgOrd.set(i, imgOrd.size);
   });
-  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, Math.max(imgFloor, staleImages(messages)));
+  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, Math.max(imgFloor, staleImages(messages)), block);
   // Old reasoning is most of the context on long runs (and invites the model to
   // re-argue settled steps). Drop plain reasoning text before the same cut-off as
   // tool results so the cache breaks at the same moment; signed or encrypted

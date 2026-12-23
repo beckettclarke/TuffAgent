@@ -57,7 +57,7 @@ const reasoningChars = (m) => (m.reasoning_content?.length || 0) +
 
 // The panel trims history the same way every round (see buildMessages in
 // sidepanel.js). Rebuild what one request carried, as character counts per source.
-export function requestComposition(messages, upTo, { squeeze = 0, imgFloor = 0, imageTokens = 1100 } = {}) {
+export function requestComposition(messages, upTo, { squeeze = 0, imgFloor = 0, block, imageTokens = 1100 } = {}) {
   const typed = (m) => m.role === 'user' && !m._img && !m._hidden && !m._steer;
   const msgs = messages.slice(0, upTo);
   let lastUser = -1;
@@ -71,7 +71,7 @@ export function requestComposition(messages, upTo, { squeeze = 0, imgFloor = 0, 
     }
     if (m._img) imgOrd.set(i, imgOrd.size);
   });
-  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, Math.max(imgFloor, staleImages(msgs)));
+  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, Math.max(imgFloor, staleImages(msgs)), block);
   const reasonFrom = fullFrom ? [...toolOrd].find(([, n]) => n === fullFrom)[0] : 0;
   const chars = Object.fromEntries(SOURCES.map((s) => [s, 0]));
   let images = 0;
@@ -202,7 +202,7 @@ export async function analyzeExport(data, { imageTokens = 1100 } = {}) {
       }
       if (e.failed_attempts != null) { failedAttempts += e.failed_attempts; hasLoggedAttempts = true; }
       if (at == null) return;
-      const { chars, screenshotTokens } = requestComposition(messages, at, { squeeze: e.squeeze || 0, imgFloor: e.img_floor || 0, imageTokens });
+      const { chars, screenshotTokens } = requestComposition(messages, at, { squeeze: e.squeeze || 0, imgFloor: e.img_floor || 0, block: e.trim_block, imageTokens });
       chars.system = systemChars; chars.tools = toolChars;
       const est = Object.fromEntries(SOURCES.map((s) => [s, s === 'screenshots' ? screenshotTokens : chars[s] / CHARS_PER_TOKEN[s]]));
       const sum = Object.values(est).reduce((a, b) => a + b, 0) || 1;

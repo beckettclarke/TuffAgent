@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { complete, apiError, retryAfterOf, streamErrorStatus, refusalFix, forgetRefusals, leakScanner, leakedToolCall, originOf, warmTarget, warmConnection, WARM, RETRY_AFTER_MAX_S } from '../llm.js';
 import { toAnthropic, anthropicParser } from '../anthropic.js';
 import { BACKENDS, backendOf, canReason, cacheMarks, sessionKey, outputCap, OUTPUT_CAP, knownModel } from '../backends.js';
-import { trimCutoffs, buildHistory, admitImages, fitEffort, MAX_SQUEEZE } from '../visual.js';
+import { trimCutoffs, trimBlock, deltaFloor, LONG_STEP, buildHistory, admitImages, fitEffort, MAX_SQUEEZE } from '../visual.js';
 
 // ── Helpers ──
 const sse = (...events) => events.map((e) => (typeof e === 'string' ? e : `data: ${JSON.stringify(e)}`) + '\n\n').join('');
@@ -63,6 +63,31 @@ test('trim: the brief cut-off moves only in a request where the full cut-off mov
     }
     assert.ok(moved > 3, `squeeze ${s}: the brief cut-off still moves (${moved} times)`);
   }
+});
+test('trim: a model whose cache reads are very cheap is cut half as often', () => {
+  const M = 1e-6;
+  // Per token: DeepSeek 1214, Opus 5.5 (writes cost more than plain input), then 1017 on InferenceNet and Haiku 5.5.
+  assert.equal(trimBlock({ in: 0.1 * M, cr: 0.002 * M }, 1_000_000), LONG_STEP);
+  assert.equal(trimBlock({ in: 4 * M, cr: 0.2 * M, cw: 5 * M }, 1_000_000), LONG_STEP);
+  assert.equal(trimBlock({ in: 0.08 * M, cr: 0.008 * M }, 1_000_000), 20);
+  assert.equal(trimBlock({ in: 0.1 * M, cr: 0.01 * M, cw: 0.125 * M }, 1_000_000), 20);
+  // No cache price, no price at all, or a small context: as before.
+  assert.equal(trimBlock({ in: 0.1 * M, cr: 0 }, 1_000_000), 20);
+  assert.equal(trimBlock(null, 1_000_000), 20);
+  assert.equal(trimBlock({ in: 0.1 * M, cr: 0.002 * M }, 128_000), 20);
+  assert.deepEqual([31, 32, 51, 52, 92].map((n) => trimCutoffs(n, 0, 0, 0, LONG_STEP).fullFrom), [0, 0, 0, 40, 80]);
+  // An overflow tightens it just the same.
+  for (let s = 1; s <= MAX_SQUEEZE; s++) assert.deepEqual(trimCutoffs(97, 3, s, 0, LONG_STEP), trimCutoffs(97, 3, s));
+  // The two cut-offs still move together, and a delta's base is cut with it.
+  for (let n = 1; n <= 400; n++) {
+    const a = trimCutoffs(n - 1, 0, 0, 0, LONG_STEP), b = trimCutoffs(n, 0, 0, 0, LONG_STEP);
+    if (b.briefFrom !== a.briefFrom) assert.notEqual(b.fullFrom, a.fullFrom);
+    const base = deltaFloor(n, 0, 0, LONG_STEP);
+    for (let later = n; later < n + 100; later++) { const f = trimCutoffs(later, 0, 0, 0, LONG_STEP).fullFrom; assert.ok(f <= base || f > n, `result ${n}: base ${base} cut at ${f}`); }
+  }
+  const messages = chat(140);
+  const rewrites = (block) => { let last = null, n = 0; for (let i = 3; i <= messages.length; i++) { const r = buildHistory(messages.slice(0, i), { block, last }); if (r.first >= 0) n++; last = r.state; } return n; };
+  assert.ok(rewrites(LONG_STEP) < rewrites(20) * 0.7, `${rewrites(LONG_STEP)} against ${rewrites(20)}`);
 });
 test('trim: never shows the model less than the cut-off counted from the newest result did', () => {
   // Before: results more than 60 behind the newest, in steps of 20.

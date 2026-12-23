@@ -23,7 +23,7 @@ import { validateFile, activeFiles, filesBlock, fileSummary, normalizeFile, file
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from './outputs.js';
 import { confirmMode, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from './safety.js';
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
-import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, imageInView, buildHistory, deltaFloor, MAX_SQUEEZE, isContinuation } from './visual.js';
+import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, imageInView, buildHistory, deltaFloor, trimBlock, MAX_SQUEEZE, isContinuation } from './visual.js';
 import { wantedUrls } from './reader.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, startsTogether, PARALLEL, mergeSteers, steerExtras } from './runlife.js';
 import { explainLog } from './explain.js';
@@ -137,6 +137,8 @@ let route = null;
 // How hard buildMessages trims history: raised when a request overflows the
 // model's context window, reset when a new run starts.
 let squeeze = 0;
+// How many tool results one cut of the history takes, from the model's prices (visual.js trimBlock). Fixed for a run.
+let block = trimBlock();
 let imgFloor = 0;
 let llmCallSeq = 0;
 // What the last request's history looked like (buildHistory's state): where the
@@ -1780,7 +1782,7 @@ function systemPrompt() {
 // trimming and the cache breakpoints are buildHistory's (visual.js).
 function buildMessages() {
   const marks = cachesPrompts();
-  const built = buildHistory(messages, { squeeze, imgFloor, marks, tail: cacheTail, last: sentShape });
+  const built = buildHistory(messages, { squeeze, imgFloor, block, marks, tail: cacheTail, last: sentShape });
   // Whether this request repeats the last one's messages unchanged (the host router's cache check).
   sentReused = !!sentShape && built.first < 0;
   sentShape = built.state;
@@ -2152,6 +2154,7 @@ async function run({ resume = false } = {}) {
   }
   const openItems = () => (checklistLive ? openChecklist() : []);
   squeeze = 0;
+  block = trimBlock(priceOf(S.backend, S.model), modelInfo()?.ctx);
   moreOutput = false;
   capActive = true;
   // The host and price lookup (a network call, once per model) runs while the
@@ -2548,7 +2551,7 @@ async function run({ resume = false } = {}) {
         let done = 0, before = 0;
         messages.forEach((m, j) => { if (m.role === 'tool') { done++; if (j < lastUser) before++; } });
         const ordinal = done + k;
-        return { ordinal, floor: deltaFloor(ordinal, squeeze, before) };
+        return { ordinal, floor: deltaFloor(ordinal, squeeze, before, block) };
       }
 
       // The round's tool screenshots as one user turn (exact repeats left out).
@@ -2730,7 +2733,7 @@ async function run({ resume = false } = {}) {
       msg._callId = callId;
       cutOff = finish === 'length';
       log('llm', {
-        round: i, call_id: callId, msg_count: messages.length, backend: S.backend, requested_model: curModel(), model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze, img_floor: imgFloor,
+        round: i, call_id: callId, msg_count: messages.length, backend: S.backend, requested_model: curModel(), model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze, img_floor: imgFloor, trim_block: block,
         images: lastImages, failed_attempts: failedAttempts || undefined, slow_resends: slowResends || undefined, adjusted: res.adjusted,
         text: msg.content || '', toolCalls: (msg.tool_calls || []).map((tc) => tc.function.name),
       });

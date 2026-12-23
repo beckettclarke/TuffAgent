@@ -9,6 +9,7 @@ Rules that must hold across `prompt.js`, `visual.js`, `sidepanel.js`, and `test/
 2. **Cache-aligned history trimming (`trimCutoffs`).**
    - Tool results and screenshots are evicted in coarse block steps (`FULL_STEP`, `MID_STEP`, `IMG_STEP`) rather than rolling every round, keeping the cached prefix byte-identical between steps.
    - The brief cut-off (`briefFrom`) is counted from the full cut-off (`MID_GAP`, whole `MID_STEP`s), so the two only move in the same request: one history rewrite per step, not two.
+   - How many results one cut takes is settled once, at the start of a run, from the model's prices (`trimBlock`: 20, or `LONG_STEP` 40 where a cache read is at least 20 times cheaper than input and the context is 200,000 tokens or more). `trimCutoffs`, `buildHistory` and `deltaFloor` must all be given the same one, and an overflow (`squeeze`) overrides it.
    - `buildHistory` (in `visual.js`) is the one place the request's history is built; building the same messages again gives byte-identical output (a resend reuses the cache).
 
 5. **Cache marks (`buildHistory` with `marks`, providers per `cacheMarks` in `backends.js`).**
