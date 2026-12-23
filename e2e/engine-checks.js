@@ -233,12 +233,12 @@ export async function runEngineChecks({ base, only = [] } = {}) {
     const r = await run('paste', { target: 'Rich editor', html: '<b>Bold</b> words', text: 'Bold words' });
     const p = (await state()).pastes.at(-1);
     const shown = await inPage(() => document.querySelector('#rich').innerHTML);
-    return p?.where === 'rich' && p.html === '<b>Bold</b> words' && p.text === 'Bold words' && shown.includes('<b>Bold</b>') ? has(r.text, 'Pasted formatted text') : fail({ p, shown, text: r.text });
+    return p?.where === 'rich' && p.html === '<b>Bold</b> words' && p.text === 'Bold words' && shown.includes('<b>Bold</b>') ? has(r.text, 'Pasted formatted text', 'Read back: the text is there') : fail({ p, shown, text: r.text });
   });
   await check('paste: an editor with no handler of its own still gets the text', async () => {
-    const r = await run('paste', { target: 'Bare editor', text: 'plain words' });
+    const r = await run('paste', { target: 'Bare editor', markdown: '# Plain words\n\n- one item\n- two items' });
     const shown = await inPage(() => document.querySelector('#bare').textContent);
-    return shown.includes('plain words') ? has(r.text, 'Pasted') : fail({ shown, text: r.text });
+    return shown.includes('Plain words') ? has(r.text, 'Pasted', 'Read back: all 3 lines are there') : fail({ shown, text: r.text });
   });
   await check('clipboard: a canvas is copied as a PNG and pasted as a file the page can read', async () => {
     T.resetClipboard();

@@ -1711,6 +1711,21 @@ export function findDuplicateParagraphs(html) {
   }
   return dups;
 }
+// The blocks of a paste (its paragraphs, items and cells) and which of them the
+// exported document does not have. Only words are compared: Docs restyles the rest.
+export function pastedBlocks(html, exported) {
+  if (typeof DOMParser === 'undefined' || !html || !exported) return null;
+  const BLOCK = 'p,h1,h2,h3,h4,h5,h6,li,td,th,pre,blockquote,div';
+  const words = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const body = (h) => new DOMParser().parseFromString(h, 'text/html').body;
+  const src = body(html);
+  const leaves = [...src.querySelectorAll(BLOCK)].filter((e) => !e.querySelector(BLOCK));
+  const want = (leaves.length ? leaves : [src]).map((e) => e.textContent.replace(/\s+/g, ' ').trim()).filter((t) => words(t));
+  // Block by block with a space between: two short cells must not read as one word.
+  const doc = body(exported), parts = [...doc.querySelectorAll(BLOCK)].filter((e) => !e.querySelector(BLOCK));
+  const have = words((parts.length ? parts : [doc]).map((e) => e.textContent).join(' '));
+  return { total: want.length, missing: want.filter((t) => !have.includes(words(t))) };
+}
 // Empty paragraphs that still carry Title, Subtitle, or Heading 1–6 style.
 export function emptyStyledParagraphs(html) {
   if (typeof DOMParser === 'undefined' || !html) return [];
@@ -3662,13 +3677,17 @@ async function run(name, a, api) {
           } catch {}
         }
       }
-      // On multi-block HTML pastes, do a quick best-effort duplicate check so a split empty
-      // paragraph or repeated title (e.g. duplicate ¶1/¶2) is flagged immediately.
+      // On multi-block HTML pastes, one export answers what a read afterwards would: is all of
+      // it there, and did a split empty paragraph or a repeated title (duplicate ¶1/¶2) come of it.
+      let landed = '';
       if (html != null && blockCount >= 2 && typeof DOMParser !== 'undefined') {
         try {
           await saved(api, id, 15);
           const ex = await exportDoc(api, id, 'html', 1);
           if (ex?.body) {
+            const there = pastedBlocks(html, ex.body);
+            if (there?.total && !there.missing.length) landed = ` Read back: all ${there.total} blocks are in the document.`;
+            else if (there?.missing.length && there.missing.length < there.total) warn += ` Warning: not in the document's export afterwards: ${there.missing.slice(0, 3).map((t) => `"${clip(t, 50)}"`).join(', ')}${there.missing.length > 3 ? ` (+${there.missing.length - 3} more)` : ''}. gdocs_read before going on.`;
             const dups = findDuplicateParagraphs(ex.body);
             if (dups.length) {
               const desc = dups.slice(0, 3).map((d) => `¶${d.first.pn} (${d.first.kind}) and ¶${d.second.pn} (${d.second.kind}) both read "${clip(d.first.text, 50)}"`).join('; ');
@@ -3684,7 +3703,7 @@ async function run(name, a, api) {
       const caretFont = html != null ? await api.page(id, pageToolbar, ['Font']).catch(() => null) : null;
       const fontNote = caretFont ? ` (font at caret: ${caretFont})` : '';
       const blockNote = html != null && blockCount >= 2 && !dropped.length ? ` (${blockCount} blocks)` : '';
-      return attachExpect({ text: `${verb}${ownNote} ${where}${parts.length ? ': ' + parts.join(', ') : ''}${via}${fontNote}.${warn}${blockNote}`, label: `Wrote ${where}` });
+      return attachExpect({ text: `${verb}${ownNote} ${where}${parts.length ? ': ' + parts.join(', ') : ''}${via}${fontNote}.${warn}${blockNote}${landed}`, label: `Wrote ${where}` });
     }
 
     case 'gdocs_select': {

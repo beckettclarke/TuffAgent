@@ -6,7 +6,7 @@
 // occurrence), a horizontal line split the intro, and the table comment landed on the bullet.
 // The page functions are stubbed (there is no Docs here); the find bar is a counter.
 globalThis.chrome = { tabs: { get: async () => ({ id: 1, url: 'https://docs.google.com/document/d/abc123/edit' }) } };
-const { default: gdocs, matchPlaces, matchPlacesDetailed, summarize, MATCH_KINDS, docOutline, cellLooks, planFormatEdits, autoDisambiguate, verifyDocClaims, findDuplicateParagraphs, emptyStyledParagraphs } = await import('../sites/gdocs.js');
+const { default: gdocs, matchPlaces, matchPlacesDetailed, summarize, MATCH_KINDS, docOutline, cellLooks, planFormatEdits, autoDisambiguate, verifyDocClaims, findDuplicateParagraphs, emptyStyledParagraphs, pastedBlocks } = await import('../sites/gdocs.js');
 
 const toc = (id, name, page) => `<p class="c2"><span class="c4"><a class="c7" href="#${id}">${name}</a></span><span class="c4"><a class="c7" href="#${id}">&nbsp;&nbsp;&nbsp;${page}</a></span></p>`;
 const EXPORT = ({ bookmark = 'intro', header = 'Feature Test Document' } = {}) => `<html><head><style type="text/css">.c1{font-weight:700}.c8{color:#1155cc;text-decoration:underline}</style></head>
@@ -240,6 +240,11 @@ window.runGdocsForensicsChecks = async () => {
   });
   await check('read: a document with nothing odd has no such section', () =>
     lacks(summarize('<html><body><p><a href="#h.a">Intro</a></p><h1 id="h.a">Intro</h1><p>Text with a <a href="#id.b">link</a>.</p><h2 id="h.c">More<a id="id.b"></a></h2></body></html>'), 'Worth checking'));
+  await check('write: a paste is read back block by block from the export', () => {
+    const all = pastedBlocks('<h1>Section One</h1><ul><li>Keep headings consistent.</li></ul><table><tr><td>Alpha</td><td>12</td></tr></table>', EXPORT());
+    const some = pastedBlocks('<p>Name every <b>version</b>.</p><p>Never pasted at all</p>', EXPORT());
+    return all.total === 4 && !all.missing.length && some.missing.length === 1 && some.missing[0] === 'Never pasted at all' ? true : { detail: JSON.stringify({ all, some }) };
+  });
   await check('read: duplicate table-of-contents entries are flagged under Worth checking', () => {
     const dup = EXPORT({ header: 'Draft' }).replace('Section Three</a></span><span class="c4"><a class="c7" href="#h.gxfmzgv3isyl">&nbsp;&nbsp;&nbsp;2</a></span></p>',
       'Section Three</a></span><span class="c4"><a class="c7" href="#h.gxfmzgv3isyl">&nbsp;&nbsp;&nbsp;2</a></span></p>' + toc('h.3gbn9yp98eqe', 'Section One', 2));

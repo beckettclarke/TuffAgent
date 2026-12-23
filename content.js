@@ -4051,8 +4051,29 @@
         return { unhandled: true, desc };
       }
     }
-    return { text: `Pasted ${t.html ? 'formatted ' : ''}text (${(t.text || '').length} chars) into ${desc}` + await finish(80, 900) };
+    const diff = await finish(80, 900);
+    return { text: `Pasted ${t.html ? 'formatted ' : ''}text (${(t.text || '').length} chars) into ${desc}${landed(target, t)}` + diff };
   }
+  // Whether the editor now shows every line that was pasted, said only when it does:
+  // an editor that draws text elsewhere (Google Docs) or only what is in view says
+  // nothing about the rest. Saves the read that used to follow a paste.
+  function landed(target, t) {
+    try {
+      const isField = tag(target) === 'input' || tag(target) === 'textarea';
+      const host = isField ? target : target.closest?.('[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"]');
+      if (!host?.isConnected) return '';
+      const lines = pastedLines(t.html, t.text).map(words).filter(Boolean);
+      const shown = words(isField ? host.value : host.innerText);
+      return lines.length && lines.every((l) => shown.includes(l)) ? `. Read back: ${lines.length === 1 ? 'the text is' : `all ${lines.length} lines are`} there` : '';
+    } catch { return ''; }
+  }
+  const pastedLines = (html, text) => {
+    if (!html) return String(text || '').split('\n');
+    const BLOCK = 'p,h1,h2,h3,h4,h5,h6,li,td,th,pre,blockquote,div';
+    const body = new DOMParser().parseFromString(html, 'text/html').body;
+    const leaves = [...body.querySelectorAll(BLOCK)].filter((e) => !e.querySelector(BLOCK));
+    return (leaves.length ? leaves : [body]).map((e) => e.textContent);
+  };
 
   // Synthetic image paste via ClipboardEvent + DataTransfer File.
   async function pasteImage(t = {}) {
