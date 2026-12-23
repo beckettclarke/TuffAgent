@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0a (2026-12-23)
+
+### Agent behaviour
+- Waiting: the prompt and the `wait` tool's `ms` description now say to avoid long fixed waits (over about 10 s) unless strictly necessary: a duration the page shows, with nothing on it to signal the end. Prompted by a 90 s wait seen in a run, context unknown. Guidance only: `WAIT_MAX` (300 s) and `FIXED_WAIT_FREE` (8 s, needs `reason`) are unchanged. Not measured.
+
+### Added
+- A progress bar on the running step and the activity strip during a `wait`. It fills over the length of a fixed wait, or the time limit of one that ends early when its condition is met. Not shown for waits under 1 s or inside a `batch`.
+
+### Changed
+- Wait labels read in seconds (`Waiting 90s`), minutes past two (`2m 30s`), and milliseconds only under one second.
+
 ## 1.38.0i (2026-12-22)
 
 No change to prompts or tools.
