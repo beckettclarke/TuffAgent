@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0c (2026-12-23)
+
+No change to prompts or tools.
+
+### Changed
+- Every `wait` now shows its progress (ring in the chat step, bar on the strip, no line loader), including waits under a second.
+- A `wait` inside a `batch` does too: while it runs, the step and the strip show the wait, then go back to the batch.
+
 ## 1.39.0b (2026-12-23)
 
 No change to prompts or tools.
