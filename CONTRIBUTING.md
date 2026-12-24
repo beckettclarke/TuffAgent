@@ -17,4 +17,4 @@ Your pull request is reviewed, then squashed into one commit. Merging doesn't pu
 
 ## Check your change
 
-Run `node test/unit.mjs`. For anything that touches pages or the panel, also run `node scripts/run-browser-checks.mjs`, which needs Chrome. Both run on every pull request.
+Run `node test/unit.mjs`. For anything that touches pages or the panel, also run `node scripts/run-browser-checks.mjs`, which needs Chrome. Both run on every pull request, except the `widgets` browser suite, so run that one yourself (`--only widgets`).
