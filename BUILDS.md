@@ -2,6 +2,18 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0f (2026-12-24)
+
+### Agent behaviour
+- `RETRIES` 5 → 4: a failed model call is given up on, or handed to the fallback model, one retry sooner. Slow starts still don't count. Not measured.
+- `read_context` on an attached scan now returns fax (CCITT Group 3 and 4), JBIG2 and one-bit pages as pictures (`fax.js`, `jbig2.js`). They used to be named as unreadable. JPEG 2000 still is. No change to prompts or tool schemas.
+
+### Added
+- MCP servers that sign in with OAuth (`mcpauth.js`): Connect opens the server's sign-in page in a tab, and the sign-in is renewed by itself. When it can't be, the server's row in Settings has a Sign in button. No new permission: the panel reads the answer from the tab's loopback address. Checked in Chrome against a local test server, not against a real provider or in Firefox.
+
+### Measured
+- Hidden tabs on a busy machine: at a load of 140 to 200 on 8 cores, hidden calls took up to 15 s. Traced calls spent it inside single script calls that wait for nothing, not in our waits, so nothing was changed. At a load of 30 to 44, hidden medians were 81 to 227 ms for `read_page` and `click`.
+
 ## 1.39.0e (2026-12-24)
 
 No change to prompts or tools.
