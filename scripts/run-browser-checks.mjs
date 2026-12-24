@@ -6,7 +6,7 @@
 // a pass/fail summary from one command. Zero external dependencies.
 //
 // Usage:
-//   node scripts/run-browser-checks.mjs [--chrome /path/to/chrome] [--headed] [--only name[,name]] [--real-throttling]
+//   node scripts/run-browser-checks.mjs [--chrome /path/to/chrome] [--headed] [--only name[,name]] [--skip name[,name]] [--real-throttling]
 
 import http from 'node:http';
 import fs from 'node:fs';
@@ -154,6 +154,8 @@ async function main() {
   // --only widgets,frames runs just the suites whose file name contains one of these.
   const only = (args.find((a) => a.startsWith('--only='))?.slice(7)
     || (args.includes('--only') ? args[args.indexOf('--only') + 1] : '') || '').split(',').map((x) => x.trim()).filter(Boolean);
+  // --skip widgets runs every suite but those.
+  const skip = (args.includes('--skip') ? args[args.indexOf('--skip') + 1] || '' : '').split(',').map((x) => x.trim()).filter(Boolean);
   const bin = findBrowser(chromeArg);
   if (!bin) {
     console.error('No Chrome/Chromium/Edge binary found. Set CHROME_BIN or pass --chrome /path/to/chrome.');
@@ -187,7 +189,7 @@ async function main() {
       proc.on('exit', (code) => { clearTimeout(timer); reject(new Error(`Chrome exited early (${code})`)); });
     });
 
-    const suites = discoverSuites(baseUrl).filter((s) => !only.length || only.some((o) => s.file.includes(o)));
+    const suites = discoverSuites(baseUrl).filter((s) => !only.length || only.some((o) => s.file.includes(o))).filter((s) => !skip.some((k) => s.file.includes(k)));
     if (!suites.length) throw new Error(`No fixture suite matches --only ${only.join(',')}`);
     let failed = 0;
     for (const s of suites) {
