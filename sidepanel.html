@@ -503,6 +503,24 @@
           </form>
         </div>
         <div class="set-col">
+          <b><i class="set-ic ic" aria-hidden="true"><svg><use href="#i-hourglass"/></svg></i>Scheduled tasks</b>
+          <small class="set-note">Run by themselves in a background tab while the browser is open; a missed one runs when it opens again. They can't ask you anything, and anything that would need your approval is refused. Each run uses your model and is saved in History.</small>
+          <div id="schedList" class="mem-list"></div>
+          <form id="schedForm" class="mem-form">
+            <textarea id="schedPrompt" rows="2" placeholder="What to do, e.g. Tell me if the price dropped" aria-label="What to do"></textarea>
+            <input id="schedUrl" type="text" spellcheck="false" autocomplete="off" placeholder="Page to start on (optional)" aria-label="Page to start on (optional)">
+            <div class="mem-acts sched-when">
+              <span>
+                <select id="schedEvery" aria-label="How often"><option value="day">Every day</option><option value="weekday">Weekdays</option><option value="week">Every week</option><option value="hour">Every hour</option></select>
+                <select id="schedDay" aria-label="Day" hidden><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select>
+                <input id="schedTime" type="time" value="08:00" aria-label="Time">
+              </span>
+              <button class="btn ghost sm" type="submit">Add</button>
+            </div>
+            <p class="set-warn" id="schedErr" hidden></p>
+          </form>
+        </div>
+        <div class="set-col">
           <b><i class="set-ic ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i>MCP servers</b>
           <small class="set-note">Remote tools over HTTP (Streamable HTTP). Their tools join the agent's when a run starts. A server that asks you to sign in opens its page in a tab; others can take a bearer token. Sign-ins and tokens stay on this device.</small>
           <div id="mcpList" class="mem-list"></div>

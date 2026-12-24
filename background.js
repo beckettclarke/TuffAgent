@@ -61,3 +61,33 @@ if (menus) {
     chrome.storage.session?.set({ handoff }).catch(() => {});
   });
 }
+
+// Scheduled tasks (schedules.js, Settings › Agent). One alarm, for the soonest: when it
+// goes off, the panel's page opens in a background tab and runs the task there. The
+// panel sets the alarm when the list changes; this never watches storage, so it stays
+// asleep during ordinary runs.
+const ALARM = 'schedules', MINUTE = 60000;
+async function checkSchedules({ wait = 0 } = {}) {
+  const { schedules = [] } = await chrome.storage.local.get('schedules');
+  const on = schedules.filter((s) => s?.on && s.next), now = Date.now();
+  const arm = (when) => chrome.alarms.create(ALARM, { when: Math.max(when, now + MINUTE / 2) });
+  if (!on.length) return;
+  const task = on.sort((a, b) => a.next - b.next)[0];
+  if (wait || task.next > now) { arm(Math.max(task.next, now + wait)); return; }
+  // One run at a time, and never on top of the user's own: a live run's panel says so
+  // every few seconds (shared.js runClaims).
+  const live = await (chrome.storage.session || chrome.storage.local).get(null);
+  if (Object.entries(live).some(([k, v]) => k.startsWith('liveRun:') && now - v?.at < 75000)) { arm(now + 2 * MINUTE); return; }
+  // The page sets the real next time. Until it has, not again for half an hour.
+  task.next = now + 30 * MINUTE;
+  await chrome.storage.local.set({ schedules });
+  arm(Math.max(Math.min(...on.map((s) => s.next)), now + 2 * MINUTE));
+  const url = chrome.runtime.getURL(`sidepanel.html?task=${encodeURIComponent(task.id)}`);
+  const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+  if (win && !win.incognito) await chrome.tabs.create({ url, active: false, windowId: win.id });
+  else await chrome.windows.create({ url, focused: false });
+}
+chrome.alarms?.onAlarm.addListener((a) => { if (a.name === ALARM) checkSchedules().catch(() => {}); });
+// The browser was closed or updated: a time that passed meanwhile is made up for once, a minute in.
+chrome.runtime.onStartup.addListener(() => { checkSchedules({ wait: MINUTE }).catch(() => {}); });
+chrome.runtime.onInstalled.addListener(() => { checkSchedules({ wait: MINUTE }).catch(() => {}); });

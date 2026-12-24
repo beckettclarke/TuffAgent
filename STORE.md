@@ -109,6 +109,7 @@ Paste these into the Chrome developer dashboard's Privacy tab. AMO reviewers rea
 | `webNavigation` | Know when a navigation the agent triggered has finished loading, and follow single-page-app route changes, before taking the next step. |
 | `webRequest` | Wait for network requests an action started (search results, form posts) to finish before reading the page. Observation only; no requests are blocked or changed. |
 | `debugger` | Send real mouse and keyboard input through the DevTools protocol on sites that ignore synthetic events, answer page dialogs that would otherwise freeze the task, and drive Google Docs and Canva. Attached only to the tab the agent is working on, only during a task, and can be turned off in Settings › Trusted input. |
+| `alarms` | Start the tasks the user schedules (Settings › Agent › Scheduled tasks, none by default) at the time they picked. |
 | `contextMenus` | Adds four right-click items: "Ask TuffAgent about this selection / link / image / page". Clicking one opens the side panel and puts what was clicked (the selected text, link, image address or page) into the message box. Nothing is sent until the user presses send. |
 | `downloads` | List recent downloads so the agent can confirm a file it was asked to download arrived (and didn't download twice). |
 | Host permission `<all_urls>` | The user can ask the agent to work on any site, so it needs to read and act on whichever page is open. It only touches pages while a task is running. |

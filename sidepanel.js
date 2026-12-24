@@ -2,6 +2,7 @@ import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
 import { cleanServers, serverSlug } from './mcp.js';
 import { signIn } from './mcpauth.js';
+import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
 import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
@@ -83,7 +84,13 @@ const DEFAULTS = {
 // Settings › Agent › Cookie banners, as the engine and the prompt take it.
 const cookieChoice = () => (['reject', 'accept', 'off'].includes(S.cookies) ? S.cookies : 'reject');
 // Settings › Agent › Ask before acting, and the Site rules list, as the engine takes them.
-const confirmChoice = () => confirmMode(S.confirm);
+// This page runs a scheduled task in a tab of its own and closes (schedules.js): the task's id.
+const TASK = new URLSearchParams(location.search).get('task') || '';
+let taskNote = '';
+// How the last run ended: 'done', 'wait', 'fail', or '' when stopped.
+let lastEnding = '';
+// With nobody there to stop it, a scheduled task never pays, sends or deletes unasked.
+const confirmChoice = () => (TASK && confirmMode(S.confirm) === 'off' ? 'risky' : confirmMode(S.confirm));
 const siteRulesNow = () => cleanSiteRules(S.siteRules);
 // Settings › Agent › Search engine.
 const searchChoice = () => searchEngine(S.search);
@@ -200,7 +207,7 @@ let steerWake = null;
 // Values this panel writes that another panel (another window) may write too (shared.js, A9).
 const ownWrites = sharedWrites();
 const putShared = (key, value) => { ownWrites.note(key, value); return chrome.storage.local.set({ [key]: value }).catch(() => {}); };
-const writeSettings = () => putShared('settings', S);
+const writeSettings = () => (TASK ? Promise.resolve() : putShared('settings', S));
 // The chats a live panel is running, known to every window's panel (shared.js runClaims).
 const runs = runClaims({ store: chrome.storage.session || chrome.storage.local, priv: !!chrome.extension?.inIncognitoContext });
 const save = () => { queueSettingsSync(); return writeSettings(); };
@@ -249,7 +256,7 @@ async function saveThread() {
       messages: slimMessagesForStorage(messages), log: chatLog, alts: chatAlts,
     }, cache, stored, { keys });
     try {
-      const next = await commitChat(area, id, plan, { chats: [{ ...meta, w: plan.head.w }, ...(got.chats || []).filter((c) => c.id !== id)], currentChat: id });
+      const next = await commitChat(area, id, plan, { chats: [{ ...meta, w: plan.head.w }, ...(got.chats || []).filter((c) => c.id !== id)], ...(TASK ? {} : { currentChat: id }) });
       storeCache = { id, cache: next };
     } catch (e) {
       // Storage unchanged for this chat (chatstore.js): the next save tries again.
@@ -1777,7 +1784,7 @@ const isSingleTab = () => agent.lockedTabId != null;
 
 function systemPrompt() {
   return buildPrompt({
-    single: isSingleTab(), follow: S.mode === 'monitor', firefox: FIREFOX, mac: MAC, vision: modelInfo()?.vision !== false,
+    single: isSingleTab(), follow: S.mode === 'monitor' && !TASK, firefox: FIREFOX, mac: MAC, vision: modelInfo()?.vision !== false,
     consult: consultSpec(), packs: activePacks(), instructions: S.instructions, confirm: running ? agent.confirm : confirmChoice(),
     // Fixed for the run (as the engine's agent.consent is): the prompt stays byte-stable if the setting changes mid-run.
     cookies: running ? agent.consent : cookieChoice(),
@@ -1974,9 +1981,9 @@ async function send(text, { images = [], cut = null, tabs = [], picked = null } 
 async function prepareSend(text, images = [], tabs = [], picked = null) {
   // The last run's cleanup (debugger detach, overlay) lands before this one attaches.
   await runEnded;
-  if (S.mode === 'tab' && agent.lockedTabId == null) await setMode('tab', { silent: true });
+  if (S.mode === 'tab' && agent.lockedTabId == null && !TASK) await setMode('tab', { silent: true });
   agent.shown = null;
-  remember(text);
+  if (!TASK) remember(text);
   // A message answers whatever was waiting: the request_help card, or Resume.
   waitDock?.close();
   for (const st of thread.querySelectorAll('.wait-rec .ap-state')) if (st.textContent === 'Waiting') st.textContent = 'Answered';
@@ -2003,7 +2010,7 @@ async function prepareSend(text, images = [], tabs = [], picked = null) {
   const profBlk = profileBlock(S.profile);
   if (refTabs) log('referenced_tabs', { count: tabs.length });
   if (pickedBlk) log('picked_element', { tag: picked.tag, role: picked.role });
-  const msg = { role: 'user', content: text + rulesBlock(chatRules) + filesBlock(files) + userFilesBlock(chatUserFiles) + refTabs + pickedBlk + profBlk + (mem?.text || '') + sel + (await contextLine()), _display: text, ...(mem ? { _memory: mem.ids.length } : {}) };
+  const msg = { role: 'user', content: text + rulesBlock(chatRules) + filesBlock(files) + userFilesBlock(chatUserFiles) + refTabs + pickedBlk + profBlk + (mem?.text || '') + sel + taskNote + (await contextLine()), _display: text, ...(mem ? { _memory: mem.ids.length } : {}) };
   // An edit or Run again: the new message is the newest version of the one it replaced.
   if (cutState) { msg._alt = cutState.alt; cutState = null; }
   messages.push(msg);
@@ -2057,6 +2064,7 @@ async function run({ resume = false } = {}) {
   agent.chatId = () => chatId;
   agent.userText = () => messages.filter((m) => m.role === 'user' && typeof m._display === 'string').map((m) => m._display).join('\n');
   agent.approve = async (req) => {
+    if (TASK) { log('approval', { action: req.action, site: req.site, ok: false, auto: true }); return false; }
     watch.hold();
     activity.set('wait', 'Waiting for your approval');
     const h0 = performance.now(), seq0 = holdSeq;
@@ -2070,6 +2078,7 @@ async function run({ resume = false } = {}) {
   };
   // ask_user: the run waits for the answers; the time isn't the run's working time.
   agent.ask = async (questions) => {
+    if (TASK) { log('ask', { questions: questions.length, answered: false, auto: true }); return null; }
     watch.hold();
     activity.set('wait', questions.length > 1 ? 'Waiting for your answers' : 'Waiting for your answer');
     const h0 = performance.now();
@@ -2275,6 +2284,7 @@ async function run({ resume = false } = {}) {
     if (!hit) return true;
     const { title, detail } = capText(hit);
     log('cap', { kind: hit.kind, value: hit.kind === 'time' ? Math.round(hit.value) : +hit.value.toFixed(4), limit: hit.limit });
+    if (TASK) { hitLimit = true; return false; }
     turn.clearWait();
     activity.set('wait', title);
     const h0 = performance.now();
@@ -2976,6 +2986,7 @@ async function run({ resume = false } = {}) {
     paintPlan();
     // Toolbar badge: "!" when it ended waiting on the user, "×" on an error, "✓" done.
     const ending = errored ? 'fail' : stopped ? '' : hitLimit || badgeOn === 'wait' ? 'wait' : 'done';
+    lastEnding = ending;
     // Already notified for a card still waiting on the user: not again.
     if (ending && !(ending === 'wait' && badgeOn === 'wait')) notifyRun(ending, ending === 'done' ? lastAssistant?.content : '');
     badge(ending);
@@ -5490,6 +5501,7 @@ function paintSettings() {
   $('#setConfirm').value = confirmChoice();
   $('#setRunJs').checked = S.runJs !== false;
   paintSiteRules();
+  paintSchedules();
   paintMcp();
   $('#setTrusted').closest('.set-row').style.display = CAN_DEBUG ? '' : 'none';
   $('#setSteps').value = S.maxSteps;
@@ -5636,6 +5648,122 @@ $('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); sav
 $('#setConfirm').onchange = (e) => { S.confirm = confirmMode(e.target.value); save(); };
 $('#setRunJs').onchange = (e) => { S.runJs = e.target.checked; save(); };
 // Settings › Agent › Site rules: one row per host, Blocked or Read-only (safety.js).
+// ── Settings › Agent › Scheduled tasks (schedules.js) ──
+let schedules = [];
+// Every change to the list, one page at a time; fn edits it in place. Sets the alarm to match.
+const editSchedules = (fn) => withLock('tuff-schedules', async () => {
+  const { schedules: list = [] } = await chrome.storage.local.get('schedules');
+  const out = await fn(list);
+  await chrome.storage.local.set({ schedules: list });
+  schedules = list;
+  armSchedules(list);
+  return out;
+});
+async function loadSchedules() {
+  ({ schedules = [] } = await chrome.storage.local.get('schedules').catch(() => ({})));
+  if (!schedules.length) return;
+  armSchedules(schedules);
+  seeTaskBadge();
+}
+// A task's page put the badge up and is gone: looking at a panel clears it here, as for a run of its own.
+async function seeTaskBadge() {
+  if (running || badgeOn || !(await globalThis.chrome?.action?.getBadgeText?.({})?.catch?.(() => ''))) return;
+  badgeOn = 'done';
+  if (document.hasFocus()) badge('');
+}
+chrome.storage.onChanged?.addListener((ch, area) => {
+  if (area !== 'local' || !ch.schedules || TASK) return;
+  schedules = ch.schedules.newValue || [];
+  if (document.querySelector('#settings.show')) paintSchedules();
+  seeTaskBadge();
+});
+const openTask = (id) => chrome.tabs.create({ url: chrome.runtime.getURL(`sidepanel.html?task=${encodeURIComponent(id)}`), active: false });
+function paintSchedules() {
+  const box = $('#schedList');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const s of schedules) {
+    const row = el('div', 'mem' + (s.on ? '' : ' off'), `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div><div class="sched-last"></div><div class="sched-acts"><button type="button" class="btn ghost sm">Run now</button></div></div>
+      <input type="checkbox" class="switch" aria-label="Run this on its schedule"><button type="button" class="mem-del" title="Remove task" aria-label="Remove task">${fa('trash-can')}</button>`);
+    row.querySelector('.mem-sites').textContent = describeSchedule(s) + (s.url ? ` · ${hostOfUrl(s.url)}` : '');
+    row.querySelector('.mem-text').textContent = s.prompt;
+    const { last } = s;
+    const how = { done: '', wait: 'Needs you: ', fail: 'Failed: ' };
+    row.querySelector('.sched-last').textContent = last ? `${new Date(last.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}: ${how[last.ending] ?? 'Stopped: '}${last.text || 'no answer'}` : 'Not run yet';
+    const acts = row.querySelector('.sched-acts');
+    acts.querySelector('button').onclick = () => { openTask(s.id).then(() => toast('Running in a background tab')).catch((e) => toast(`Couldn’t start it: ${e.message}`)); };
+    if (last?.chat) {
+      const see = el('button', 'btn ghost sm', 'Open last chat');
+      see.type = 'button';
+      see.onclick = () => openChat(last.chat);
+      acts.appendChild(see);
+    }
+    const sw = row.querySelector('.switch');
+    sw.checked = s.on;
+    sw.onchange = () => editSchedules((list) => { const x = list.find((y) => y.id === s.id); if (x) { x.on = sw.checked; x.next = nextRun(x); } }).then(paintSchedules);
+    row.querySelector('.mem-del').onclick = () => editSchedules((list) => { const i = list.findIndex((y) => y.id === s.id); if (i >= 0) list.splice(i, 1); }).then(paintSchedules);
+    box.appendChild(row);
+  }
+}
+$('#schedEvery').onchange = (e) => { $('#schedDay').hidden = e.target.value !== 'week'; $('#schedTime').hidden = e.target.value === 'hour'; };
+$('#schedForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const r = validateSchedule({ prompt: $('#schedPrompt').value, url: $('#schedUrl').value, every: $('#schedEvery').value, time: $('#schedTime').value, day: $('#schedDay').value }, schedules.length);
+  const err = $('#schedErr');
+  err.textContent = r.error || ''; err.hidden = !r.error;
+  if (r.error) return;
+  await editSchedules((list) => { list.push({ id: newId(), ...r.entry, on: true, next: nextRun(r.entry), chats: [] }); });
+  $('#schedPrompt').value = ''; $('#schedUrl').value = '';
+  paintSchedules();
+  toast(`Scheduled: ${describeSchedule(r.entry).toLowerCase()}`);
+};
+// What this page does when it was opened for a task: run it in a background tab of
+// its own, note how it went, and close.
+async function runTask() {
+  steadyTimers();
+  let work = null;
+  const finish = async (ending, text) => {
+    const old = await editSchedules((list) => {
+      const s = list.find((x) => x.id === TASK);
+      if (!s) return [];
+      s.last = { at: Date.now(), ending, text: String(text || '').trim().slice(0, 1500), ...(chatId ? { chat: chatId } : {}) };
+      s.chats = [...new Set([...(chatId ? [chatId] : []), ...(s.chats || [])])];
+      return s.chats.splice(KEEP_CHATS);
+    });
+    const { chats = [] } = await chrome.storage.local.get('chats');
+    for (const id of old) if (!chats.find((c) => c.id === id)?.starred) await deleteChat(id);
+  };
+  try {
+    // Its next time first, so a page that dies isn't opened again and again.
+    const task = await editSchedules((list) => { const s = list.find((x) => x.id === TASK); if (s) s.next = nextRun(s); return s && { ...s }; });
+    if (!task) return;
+    document.title = `TuffAgent: ${task.prompt.slice(0, 60)}`;
+    S.memSuggest = false;
+    agent.follow = false;
+    if (!isConnected(S.backend) || !S.model) { await finish('fail', 'No model is connected.'); return; }
+    await Promise.all([loadMemory(), loadContextFiles(), Promise.race([loadModels().catch(() => {}), new Promise((r) => setTimeout(r, 8000))])]);
+    paintModel();
+    work = await chrome.tabs.create({ url: task.url || 'about:blank', active: false });
+    for (let i = 0; i < 60 && (await chrome.tabs.get(work.id)).status !== 'complete'; i++) await new Promise((r) => setTimeout(r, 250));
+    await setLockedTab(work.id);
+    chatMeta = { name: `${task.prompt.replace(/\s+/g, ' ').slice(0, 70)} (scheduled)`, starred: false };
+    taskNote = scheduleNote(task);
+    const limit = setTimeout(stop, TASK_LIMIT_MS);
+    await send(task.prompt);
+    await runEnded;
+    clearTimeout(limit);
+    const answer = messages.findLast((m) => m.role === 'assistant' && typeof m.content === 'string' && m.content.trim())?.content;
+    const needs = lastEnding === 'wait' && messages.findLast((m) => m._wait)?._wait.needed_from_user;
+    await finish(lastEnding, needs || (lastEnding === 'fail' && chatLog.findLast((e) => e.type === 'error')?.message) || answer);
+  } catch (e) {
+    await finish('fail', String(e?.message || e)).catch(() => {});
+  } finally {
+    // Waiting on the user (a sign-in): its tab stays for them.
+    if (work && lastEnding !== 'wait') await chrome.tabs.remove(work.id).catch(() => {});
+    const me = await chrome.tabs.getCurrent().catch(() => null);
+    if (me) chrome.tabs.remove(me.id).catch(() => {}); else window.close();
+  }
+}
 // ── Settings › Agent › MCP servers (E5) ──
 const mcpNow = () => cleanServers(S.mcp);
 function keepMcpAuth(srv, oauth) {
@@ -6710,7 +6838,7 @@ $('#promptImport').onclick = () => pickJson((data) => {
 
 // ── Right-click "Ask TuffAgent about…" (D2): background.js leaves it in storage.session ──
 async function takeHandoff(h) {
-  if (!freshHandoff(h, agent.windowId)) return;
+  if (TASK || !freshHandoff(h, agent.windowId)) return;
   chrome.storage.session?.remove('handoff').catch(() => {});
   const text = handoffText(h);
   const cur = input.value.trim();
@@ -6794,7 +6922,7 @@ let syncTimer = 0;
 let syncTooBig = [];
 let syncFailed = '';
 function queueSettingsSync() {
-  if (!S.syncSettings || !SYNC) return;
+  if (!S.syncSettings || !SYNC || TASK) return;
   clearTimeout(syncTimer);
   // Typing in Custom instructions saves on every key: one write once it stops.
   syncTimer = setTimeout(pushSettings, 1500);
@@ -6867,7 +6995,7 @@ async function setSettingsSync(on) {
 }
 $('#setSync').onchange = (e) => setSettingsSync(e.target.checked);
 chrome.storage.onChanged?.addListener((ch, area) => {
-  if (area !== 'sync' || !S.syncSettings || !Object.keys(ch).some((k) => k.startsWith(SYNC_PREFIX))) return;
+  if (area !== 'sync' || TASK || !S.syncSettings || !Object.keys(ch).some((k) => k.startsWith(SYNC_PREFIX))) return;
   pullSettings();
 });
 
@@ -6875,7 +7003,7 @@ chrome.storage.onChanged?.addListener((ch, area) => {
 // A panel in another window wrote settings or a shared list: this panel takes it in, so its
 // next save doesn't put the old copy back. This window's mode (a locked tab) stays its own.
 chrome.storage.onChanged?.addListener((ch, area) => {
-  if (area !== 'local') return;
+  if (area !== 'local' || TASK) return;
   const theirs = (k) => k in ch && ownWrites.foreign(k, ch[k].newValue);
   const nv = (k) => ch[k].newValue;
   if (theirs('settings') && nv('settings') && typeof nv('settings') === 'object') {
@@ -7673,7 +7801,7 @@ function obFinish() {
   S.profile = { ...EMPTY_PROFILE, ...(settings?.profile || {}) };
   if (!BACKENDS[S.backend]) S.backend = OPENROUTER;
   // Another browser may have changed settings while this panel was closed (painted just below).
-  if (S.syncSettings) await pullSettings({ first: true, paint: false }).then(() => pushSettings()).catch(() => {});
+  if (S.syncSettings && !TASK) await pullSettings({ first: true, paint: false }).then(() => pushSettings()).catch(() => {});
   paintLoader();
   paintTheme();
   paintDensity();
@@ -7694,6 +7822,7 @@ function obFinish() {
   agent.tabId = activeTabId;
   if (!MODES[S.mode]) S.mode = 'full';
   agent.follow = S.mode === 'monitor';
+  if (TASK) { await runTask(); return; }
   if (S.mode === 'tab' && activeTabId != null) await setLockedTab(activeTabId);
   if (!isPrivateWindow) {
     if (currentChat) loadChat(await readStoredChat(currentChat));
@@ -7721,6 +7850,7 @@ function obFinish() {
   updateSend();
   // A right-click "Ask TuffAgent about…" that opened the panel (D2).
   checkHandoff();
+  loadSchedules();
   if (!isPrivateWindow) setTimeout(moveOldChats, 5000);
 })();
 

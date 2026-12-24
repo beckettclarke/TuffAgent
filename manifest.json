@@ -26,7 +26,8 @@
     "webRequest",
     "debugger",
     "downloads",
-    "contextMenus"
+    "contextMenus",
+    "alarms"
   ],
   "optional_permissions": ["clipboardRead", "clipboardWrite", "notifications"],
   "host_permissions": ["<all_urls>"],

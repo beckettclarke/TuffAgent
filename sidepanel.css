@@ -2541,6 +2541,10 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .mem-form input:focus { border-color: var(--focus); }
 .mem-acts { display: flex; align-items: center; justify-content: space-between; }
 .mem-acts small { font: 10px var(--mono); color: var(--fg-3); }
+.mem-form input[type="time"] { width: auto; }
+.sched-when > span { display: flex; flex-wrap: wrap; gap: 6px; }
+.sched-last { margin-top: 3px; font-size: 11px; color: var(--fg-3); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sched-acts { display: flex; gap: 6px; margin-top: 6px; }
 .mem.ctx .mem-text b { font-weight: 550; }
 .mem.ctx .mem-text span { color: var(--fg-3); }
 .ctx-every { display: flex; align-items: center; gap: 6px; flex: none; margin-top: 1px; cursor: pointer; }
