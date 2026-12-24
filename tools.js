@@ -5560,22 +5560,25 @@ const mcpClients = new Map();
 const mcpTools = new Map();
 let mcpDefs = [];
 const mcpOk = new Set();
-const clientFor = (server) => {
-  const key = `${server.url}\n${server.token}`;
+const mcpKey = (s) => `${s.url}\n${s.token}\n${s.oauth?.client || ''}`;
+const clientFor = (server, onOauth) => {
+  const key = mcpKey(server);
   if (!mcpClients.has(key)) mcpClients.set(key, new McpClient({ url: server.url, token: server.token }));
-  return mcpClients.get(key);
+  // The settings have the newest sign-in: another window may have renewed it.
+  return Object.assign(mcpClients.get(key), { oauth: server.oauth || null, onOauth: onOauth ? (o) => onOauth(server, o) : null });
 };
 // Connects the enabled servers and lists their tools (each server once a panel
-// session unless `fresh`). Returns per server: { name, tools } or { name, error }.
-export async function loadMcp(servers = [], { fresh = false, signal } = {}) {
+// session unless `fresh`). Returns per server: { name, tools } or { name, error },
+// with `auth` when the server wants a sign-in. onOauth(server, oauth) keeps a renewed one.
+export async function loadMcp(servers = [], { fresh = false, signal, onOauth } = {}) {
   const on = servers.filter((s) => s.enabled !== false);
-  if (fresh) for (const s of on) mcpClients.delete(`${s.url}\n${s.token}`);
+  if (fresh) for (const s of on) mcpClients.delete(mcpKey(s));
   const results = await Promise.all(on.map(async (server) => {
-    const client = clientFor(server);
+    const client = clientFor(server, onOauth);
     try {
       if (fresh || !client.tools) client.tools = await client.listTools(signal);
       return { server, client, tools: client.tools };
-    } catch (e) { return { server, error: e.message }; }
+    } catch (e) { return { server, error: e.message, auth: e.auth }; }
   }));
   mcpTools.clear();
   mcpDefs = [];
@@ -5584,7 +5587,7 @@ export async function loadMcp(servers = [], { fresh = false, signal } = {}) {
     const defs = mcpToolDefs(r.server, r.tools);
     defs.forEach((d, i) => { if (!mcpTools.has(d.function.name)) { mcpTools.set(d.function.name, { server: r.server, client: r.client, tool: r.tools[i] }); mcpDefs.push(d); } });
   }
-  return results.map((r) => (r.error ? { name: r.server.name, error: r.error } : { name: r.server.name, tools: r.tools.map((t) => t.name) }));
+  return results.map((r) => (r.error ? { name: r.server.name, error: r.error, ...(r.auth ? { auth: r.auth } : {}) } : { name: r.server.name, tools: r.tools.map((t) => t.name) }));
 }
 export const mcpServerOf = (name) => mcpTools.get(name)?.server || null;
 async function runMcp(name, a) {

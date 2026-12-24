@@ -133,7 +133,7 @@ On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the
 | **Scripting** | JavaScript in the page or any iframe, run through the DevTools protocol so strict CSP pages work (Chrome) |
 | **Browser data** | bookmarks (search, tree, create, remove), history search, downloads |
 | **Past chats** | `history_search` with `source: "chats"`: earlier chats' requests, answers and the steps that worked or failed on each site |
-| **MCP servers** | tools from remote MCP servers you add (Streamable HTTP, optional bearer token), as `mcp_<server>__<tool>` |
+| **MCP servers** | tools from remote MCP servers you add (Streamable HTTP, with an OAuth sign-in or a bearer token), as `mcp_<server>__<tool>` |
 | **Planning** | a requirements checklist for long tasks |
 | **Asking you** | `ask_user`: 1–4 questions in one card, each with choices (pick one or several) and an Other box for your own words; the card takes the composer's place at the bottom until you answer, then the run carries on. Skip lets it choose |
 | **Expert** | `consult`: ask a stronger model one or many questions in a single call, attaching cropped screenshots, the latest view or page text (optional, off by default) |
@@ -308,7 +308,7 @@ The clock button opens your chat history. Search chats and their messages, click
 | Trusted input | On | Real mouse and keyboard events through the DevTools protocol. Chrome shows a debugging bar while the agent acts. Hidden in Firefox, which doesn't have it. A leftover attachment of TuffAgent's own is replaced; DevTools or another extension attached to the tab gives a clear error. |
 | Ask before acting | Pay, send, delete | Before clicking a send, pay or delete control (or such a menu item), the run waits on an Approve/Deny card. A denied click is refused. **Everything** also asks before submitting, saving, confirming, downloads, uploads, checkout pages and canvas clicks. Even when **Off**, it asks before uploading a file from disk, or typing a password, card number or code you didn't give it. It also asks, once per pair of sites a run, before text read on one site is typed into or sent to another, and before a tool on an MCP server that isn't marked read-only. |
 | Site rules | — | Blocked or Read-only sites. After a provider is first connected, a one-time note offers to block banks and keep webmail read-only. |
-| MCP servers | — | Remote MCP servers (Settings › Agent). Their tools join the agent's when a run starts. Tokens stay on this device: never synced or backed up. |
+| MCP servers | — | Remote MCP servers (Settings › Agent). Their tools join the agent's when a run starts. A server that needs a sign-in opens its page in a tab. Sign-ins and tokens stay on this device: never synced or backed up. |
 | Notify when a run ends | Off | A desktop notification when a run finishes, fails or needs you while the panel isn't in view. Asks for the `notifications` permission when turned on. |
 | Step limit | Off (300) | Model rounds per request. Off by default; turned on, it stops a run at 300 rounds unless you change the number. |
 | Spending and time caps | $0.50 a run, $5 a day, 30 minutes | A run that reaches one pauses with **Continue** / **Stop**. 0 turns a cap off. |

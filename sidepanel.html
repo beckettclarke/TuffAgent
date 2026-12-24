@@ -504,12 +504,12 @@
         </div>
         <div class="set-col">
           <b><i class="set-ic ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i>MCP servers</b>
-          <small class="set-note">Remote tools over HTTP (Streamable HTTP). Their tools join the agent's when a run starts. A token is sent as a bearer token and stays on this device; servers that sign in with OAuth aren't supported.</small>
+          <small class="set-note">Remote tools over HTTP (Streamable HTTP). Their tools join the agent's when a run starts. A server that asks you to sign in opens its page in a tab; others can take a bearer token. Sign-ins and tokens stay on this device.</small>
           <div id="mcpList" class="mem-list"></div>
           <form id="mcpForm" class="mem-form">
             <input id="mcpName" type="text" spellcheck="false" autocomplete="off" placeholder="Name, e.g. Linear" aria-label="Server name">
             <input id="mcpUrl" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.com/mcp" aria-label="Server URL">
-            <input id="mcpToken" type="password" spellcheck="false" autocomplete="off" placeholder="Token (optional)" aria-label="Bearer token (optional)">
+            <input id="mcpToken" type="password" spellcheck="false" autocomplete="off" placeholder="Token (only if it needs one)" aria-label="Bearer token (only if the server needs one)">
             <div class="mem-acts"><small id="mcpNote"></small><button class="btn ghost sm" type="submit" id="mcpAdd">Connect</button></div>
             <p class="set-warn" id="mcpErr" hidden></p>
           </form>

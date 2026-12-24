@@ -1,6 +1,7 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
 import { cleanServers, serverSlug } from './mcp.js';
+import { signIn } from './mcpauth.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
 import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
@@ -67,7 +68,7 @@ const DEFAULTS = {
   ruleOffered: false,
   // A desktop notification when a run ends while the panel isn't in view (C1).
   notify: false,
-  // Remote MCP servers (E5): [{ name, url, token, enabled }]. Per device, never backed up.
+  // Remote MCP servers (E5): [{ name, url, token, enabled, oauth }]. Per device, never backed up.
   mcp: [],
   trusted: true, mode: 'full', maxSteps: 300, unlimited: true, instructions: '', loader: 'line', theme: 'system', recent: [], v: 4,
   // Spending and time caps (runlife.js): a run that reaches one pauses with Continue / Stop. 0 is off.
@@ -2196,7 +2197,7 @@ async function run({ resume = false } = {}) {
     : [...chatRules, ...messages.filter((m) => typed(m) && !m._steer).map((m) => m._display ?? '')].join('\n');
   // MCP servers' tools (E5): listed while the opening view is read, then fixed for the run.
   const mcpServers = cleanServers(S.mcp).filter((x) => x.enabled);
-  const mcpLoad = mcpServers.length ? loadMcp(mcpServers, { signal }).catch((e) => [{ name: 'MCP', error: e.message }]) : Promise.resolve([]);
+  const mcpLoad = mcpServers.length ? loadMcp(mcpServers, { signal, onOauth: keepMcpAuth }).catch((e) => [{ name: 'MCP', error: e.message }]) : Promise.resolve([]);
   let initial = { visual: false, text: '' };
   try {
     initial = await Promise.race([
@@ -2205,6 +2206,7 @@ async function run({ resume = false } = {}) {
     ]);
   } catch (e) { initial = { visual: false, text: signal.aborted ? '' : `Initial page context unavailable: ${e.message}` }; }
   const mcpStatus = await mcpLoad;
+  if (mcpStatus.some((x) => x.auth)) paintMcp({ ...paintMcp.status, ...Object.fromEntries(mcpStatus.filter((x) => x.auth).map((x) => [serverSlug(x.name), x])) });
   agent.mcpOn = mcpStatus.some((x) => x.tools?.length);
   if (mcpStatus.length) log('mcp', { servers: mcpStatus.map((x) => (x.error ? { name: x.name, error: x.error } : { name: x.name, tools: x.tools.length })) });
   for (const x of mcpStatus) if (x.error) toast(`MCP server ${x.name} is unavailable this run: ${x.error}`, 4200);
@@ -5636,6 +5638,45 @@ $('#setRunJs').onchange = (e) => { S.runJs = e.target.checked; save(); };
 // Settings › Agent › Site rules: one row per host, Blocked or Read-only (safety.js).
 // ── Settings › Agent › MCP servers (E5) ──
 const mcpNow = () => cleanServers(S.mcp);
+function keepMcpAuth(srv, oauth) {
+  S.mcp = mcpNow().map((x) => (x.name === srv.name && x.url === srv.url ? { ...x, oauth } : x));
+  save();
+}
+// Shows a sign-in page in a tab and resolves to the loopback address it returns
+// to, read before the browser finds nothing there. The state names our request.
+const SIGN_IN_MS = 5 * 60 * 1000;
+async function signInTab(url, { redirect, state }) {
+  const [from] = await chrome.tabs.query({ active: true, currentWindow: true });
+  let tab = null, off = () => {};
+  try {
+    return await new Promise((resolve, reject) => {
+      const see = (u) => { if (u?.startsWith(redirect) && new URL(u).searchParams.get('state') === state) resolve(u); };
+      const request = (d) => { see(d.url); }, updated = (_, info) => see(info.url);
+      const removed = (id) => { if (id === tab?.id) reject(new Error('The sign-in tab was closed.')); };
+      const timer = setTimeout(() => reject(new Error('The sign-in took too long.')), SIGN_IN_MS);
+      // Match patterns take no port; `see` checks the whole address.
+      chrome.webRequest.onBeforeRequest.addListener(request, { urls: [`http://${new URL(redirect).hostname}/*`], types: ['main_frame'] });
+      chrome.tabs.onUpdated.addListener(updated);
+      chrome.tabs.onRemoved.addListener(removed);
+      off = () => { clearTimeout(timer); chrome.webRequest.onBeforeRequest.removeListener(request); chrome.tabs.onUpdated.removeListener(updated); chrome.tabs.onRemoved.removeListener(removed); };
+      chrome.tabs.create({ url, active: true }).then((t) => { tab = t; }, reject);
+    });
+  } finally {
+    off();
+    if (tab) await chrome.tabs.remove(tab.id).catch(() => {});
+    if (from) await chrome.tabs.update(from.id, { active: true }).catch(() => {});
+  }
+}
+// Signs in to a server and lists its tools: { oauth, status }, or an error thrown.
+async function mcpSignIn(srv, auth) {
+  $('#mcpNote').textContent = `Sign in to ${srv.name} in the new tab`;
+  const oauth = await signIn({ url: srv.url, header: auth?.header, open: signInTab });
+  $('#mcpNote').textContent = 'Connecting…';
+  let kept = oauth;
+  const [status] = await loadMcp([{ ...srv, enabled: true, oauth }], { fresh: true, onOauth: (_, o) => { kept = o; } });
+  if (status?.error) throw new Error(status.error);
+  return { oauth: kept, status };
+}
 function paintMcp(status = paintMcp.status || {}) {
   paintMcp.status = status;
   const box = $('#mcpList');
@@ -5646,11 +5687,25 @@ function paintMcp(status = paintMcp.status || {}) {
       <input type="checkbox" class="switch" aria-label="Use this server"><button type="button" class="mem-del" title="Remove server" aria-label="Remove server">${fa('trash-can')}</button>`);
     row.querySelector('.mem-sites').textContent = `${srv.name} · ${srv.url}`;
     const st = status[serverSlug(srv.name)];
-    row.querySelector('.mem-text').textContent = !st ? (srv.token ? 'Token set' : '') : st.error ? `Unavailable: ${st.error}` : `${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}: ${st.tools.slice(0, 8).join(', ')}${st.tools.length > 8 ? '…' : ''}`;
+    row.querySelector('.mem-text').textContent = !st ? (srv.oauth ? 'Signed in' : srv.token ? 'Token set' : '') : st.error ? `Unavailable: ${st.error}` : `${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}: ${st.tools.slice(0, 8).join(', ')}${st.tools.length > 8 ? '…' : ''}`;
     const sw = row.querySelector('.switch');
     sw.checked = srv.enabled;
     sw.onchange = () => { S.mcp = mcpNow().map((x) => (x.name === srv.name ? { ...x, enabled: sw.checked } : x)); save(); paintMcp(); };
     row.querySelector('.mem-del').onclick = () => { S.mcp = mcpNow().filter((x) => x.name !== srv.name); save(); paintMcp(); };
+    if (st?.auth && !srv.token) {
+      const again = el('button', 'btn ghost sm', 'Sign in');
+      again.type = 'button';
+      again.onclick = async () => {
+        const err = $('#mcpErr');
+        again.disabled = true; err.hidden = true;
+        try {
+          const { oauth, status: now } = await mcpSignIn(srv, st.auth);
+          keepMcpAuth(srv, oauth);
+          paintMcp({ ...paintMcp.status, [serverSlug(srv.name)]: now });
+        } catch (e) { err.textContent = `Couldn’t sign in to ${srv.name}: ${e.message}`; err.hidden = false; again.disabled = false; } finally { $('#mcpNote').textContent = ''; }
+      };
+      row.querySelector('.mem-body').appendChild(again);
+    }
     box.appendChild(row);
   }
 }
@@ -5664,14 +5719,18 @@ $('#mcpForm').onsubmit = async (e) => {
   fail('');
   btn.disabled = true; $('#mcpNote').textContent = 'Connecting…';
   try {
-    const [st] = await loadMcp([added], { fresh: true });
+    let [st] = await loadMcp([added], { fresh: true });
+    if (st?.auth && !added.token) {
+      const done = await mcpSignIn(added, st.auth);
+      added.oauth = done.oauth; st = done.status;
+    }
     if (st?.error) return fail(`Couldn’t connect: ${st.error}`);
     S.mcp = [...mcpNow(), added];
     save();
     paintMcp({ ...paintMcp.status, [serverSlug(added.name)]: st });
     for (const id of ['#mcpName', '#mcpUrl', '#mcpToken']) $(id).value = '';
     toast(`Connected ${added.name}: ${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}`);
-  } finally { btn.disabled = false; $('#mcpNote').textContent = ''; }
+  } catch (e) { fail(`Couldn’t sign in: ${e.message}`); } finally { btn.disabled = false; $('#mcpNote').textContent = ''; }
 };
 function paintSiteRules() {
   const box = $('#ruleList');

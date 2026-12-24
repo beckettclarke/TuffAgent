@@ -1,12 +1,14 @@
 // MCP client (E5): tools from remote MCP servers the user adds in Settings ›
 // Agent › MCP servers, over the Streamable HTTP transport (JSON-RPC 2.0 by POST;
 // the answer comes back as JSON or as a server-sent event stream). It runs in
-// the panel: no companion app, no local process. Servers that need OAuth are
-// not supported; a bearer token can be given instead.
+// the panel: no companion app, no local process. A server takes a bearer token
+// the user gives, or a sign-in with OAuth (mcpauth.js), renewed here when it runs out.
 //
 // Each server's tools join the agent's list as mcp_<server>__<tool>, fetched
 // once when a run starts and kept for the panel session, so the tool list (and
 // the prompt cache) stays the same from round to round.
+
+import { renew, cleanAuth } from './mcpauth.js';
 
 export const MCP_PROTOCOL = '2025-06-18';
 const TIMEOUT_MS = 30000;
@@ -22,7 +24,7 @@ export function mcpToolName(server, tool) {
 export const isMcpTool = (name) => /^mcp_[a-z0-9_]+__/.test(String(name || ''));
 
 // Servers as the settings keep them, checked: a name, an http(s) URL, an
-// optional token, on or off. Names are unique by their slug.
+// optional token or OAuth sign-in, on or off. Names are unique by their slug.
 export function cleanServers(list) {
   const out = [];
   for (const r of Array.isArray(list) ? list : []) {
@@ -30,7 +32,8 @@ export function cleanServers(list) {
     let url;
     try { url = new URL(String(r?.url ?? '').trim()); } catch { continue; }
     if (!name || !/^https?:$/.test(url.protocol) || out.some((x) => serverSlug(x.name) === serverSlug(name))) continue;
-    out.push({ name, url: url.href, token: String(r?.token ?? '').trim(), enabled: r?.enabled !== false });
+    const oauth = cleanAuth(r?.oauth);
+    out.push({ name, url: url.href, token: String(r?.token ?? '').trim(), enabled: r?.enabled !== false, ...(oauth ? { oauth } : {}) });
   }
   return out;
 }
@@ -51,13 +54,23 @@ export function rpcAnswer(body, contentType, id) {
 }
 
 export class McpClient {
-  constructor({ url, token = '', fetch: f = globalThis.fetch?.bind(globalThis), timeoutMs = TIMEOUT_MS } = {}) {
-    this.url = url; this.token = token; this.fetch = f; this.timeoutMs = timeoutMs;
+  // oauth: a sign-in (mcpauth.js) used instead of a token; onOauth gets it when it is renewed.
+  constructor({ url, token = '', oauth = null, onOauth = null, fetch: f = globalThis.fetch?.bind(globalThis), timeoutMs = TIMEOUT_MS } = {}) {
+    this.url = url; this.token = token; this.oauth = oauth; this.onOauth = onOauth; this.renewing = null; this.fetch = f; this.timeoutMs = timeoutMs;
     this.session = ''; this.seq = 0; this.ready = null; this.info = null;
   }
-  async post(msg, signal) {
+  // Renews the sign-in, once for every call waiting on it. False: the user has to sign in again.
+  renew() {
+    if (!this.oauth?.refresh) return Promise.resolve(false);
+    return (this.renewing ||= renew(this.oauth, this.fetch)
+      .then((o) => { this.oauth = o; this.onOauth?.(o); return true; }, (e) => { if (e.refused) return false; throw e; })
+      .finally(() => { this.renewing = null; }));
+  }
+  async post(msg, signal, again = false) {
+    if (this.oauth?.expires && this.oauth.expires - Date.now() < 60000) await this.renew();
+    const bearer = this.oauth?.access || this.token;
     const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': MCP_PROTOCOL };
-    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    if (bearer) headers.Authorization = `Bearer ${bearer}`;
     if (this.session) headers['Mcp-Session-Id'] = this.session;
     const ctl = new AbortController();
     const stop = () => ctl.abort();
@@ -68,7 +81,12 @@ export class McpClient {
       const sid = res.headers?.get?.('mcp-session-id');
       if (sid) this.session = sid;
       const body = await res.text();
-      if (res.status === 401 || res.status === 403) throw new Error(`The server refused the request (${res.status}): it needs a token${this.token ? ', and the one given was not accepted' : ''}. Servers that sign in with OAuth aren't supported.`);
+      if (res.status === 401 && this.oauth && !again && (this.oauth.access !== bearer || await this.renew())) return await this.post(msg, signal, true);
+      if (res.status === 401 || res.status === 403) {
+        const why = this.oauth ? 'sign in again in Settings › Agent › MCP servers' : `it needs a token${this.token ? ', and the one given was not accepted' : ' or a sign-in'}`;
+        const header = res.headers?.get?.('www-authenticate') || '';
+        throw Object.assign(new Error(`The server refused the request (${res.status}): ${why}.`), res.status === 401 || header ? { auth: { header } } : {});
+      }
       if (res.status === 404 && this.session) { this.session = ''; this.ready = null; throw Object.assign(new Error('The server ended the session; it will be opened again.'), { retry: true }); }
       if (!res.ok && res.status !== 202) throw new Error(`The server answered ${res.status}${body ? `: ${body.slice(0, 200)}` : ''}`);
       return { body, type: res.headers?.get?.('content-type') || '' };
