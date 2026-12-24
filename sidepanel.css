@@ -365,26 +365,6 @@ svg { flex: none; }
 .icon-btn:active { background: var(--raise-2); color: var(--fg-strong); }
 .icon-btn i { font-size: 13px; }
 
-.progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 1.5px;
-  overflow: hidden;
-  opacity: 0;
-  transition: opacity .3s ease;
-}
-.progress::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  width: 34%;
-  background: linear-gradient(90deg, transparent, var(--focus), var(--fg-strong), var(--focus), transparent);
-  animation: sweep 1.4s var(--ease) infinite;
-}
-body.running .progress { opacity: 1; }
-
 /* ── Scroll area ── */
 main#scroll {
   flex: 1;
@@ -1301,7 +1281,7 @@ body.running.timed[data-loader="line"][data-phase] .tracer { opacity: 0; }
 /* A loader rests while it is out of sight. activity.js sets these a moment after
    one has faded out and lifts them before it fades back in; left running, they
    kept the panel drawing 60 frames a second for as long as it was open. */
-body.tracer-off .tracer, body.bouncer-off .bouncer .bb, body.sweep-off .progress::after { animation-play-state: paused; }
+body.tracer-off .tracer, body.bouncer-off .bouncer .bb { animation-play-state: paused; }
 body[data-loader="line"] .act-meter { display: none; }
 
 #input {
@@ -2107,7 +2087,6 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 @keyframes stepIn { from { opacity: 0; transform: translateX(-4px); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes blink { 0% { opacity: 1; } 100% { opacity: 0; } }
-@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 @keyframes shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
 @keyframes shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
 @keyframes flash { 0% { color: var(--fg-strong); } 100% { color: inherit; } }

@@ -33,7 +33,7 @@ const FPS = { wait: 14, think: 10, write: 14, plan: 9, act: 16 };
 const $ = (s) => document.querySelector(s);
 
 // The line loaders (the trace round the composer, the bar that bounces under
-// its rim) and the header's sweep are CSS animations that never end. Shown or
+// its rim) are CSS animations that never end. Shown or
 // not, they made the panel style, lay out and paint 60 times a second, with no
 // run going on at all. Each one now rests while it is out of sight: a class on
 // body pauses it (sidepanel.css), added a moment after the loader has faded out
@@ -41,7 +41,7 @@ const $ = (s) => document.querySelector(s);
 // can be seen is always moving.
 const REST_AFTER_MS = 500;
 const TRACE = ['write', 'plan', 'act'], BOUNCE = ['wait', 'think'];
-const resting = { tracer: 0, bouncer: 0, sweep: 0 };
+const resting = { tracer: 0, bouncer: 0 };
 function rest(name, off) {
   const cls = `${name}-off`, list = document.body.classList;
   if (!off) { clearTimeout(resting[name]); resting[name] = 0; list.remove(cls); return; }
@@ -55,10 +55,9 @@ function loaders(phase) {
   const line = document.body.dataset.loader === 'line';
   rest('tracer', !(line && !timed && TRACE.includes(phase)));
   rest('bouncer', !(line && BOUNCE.includes(phase)));
-  rest('sweep', !phase);
 }
 // Nothing runs when the panel opens.
-document.body.classList.add('tracer-off', 'bouncer-off', 'sweep-off');
+document.body.classList.add('tracer-off', 'bouncer-off');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 let kind = '', key = '', timed = false, t0 = 0, frame = 0, tick = 0;
 
