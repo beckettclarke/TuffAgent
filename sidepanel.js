@@ -95,7 +95,7 @@ function pageLabel(name, args) {
   return preLabel(name, args);
 }
 // Retries per model call (rate limits, overloaded providers, dropped streams).
-const RETRIES = 5;
+const RETRIES = 4;
 function isParallelCall(tc) {
   return startsTogether(...normalize(tc.function.name, parseArgs(tc.function.arguments) || {}));
 }
