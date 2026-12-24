@@ -1947,7 +1947,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .set-row small { display: block; color: var(--fg-3); font-size: 11.5px; line-height: 1.42; margin-top: 2px; overflow-wrap: anywhere; }
 #setModel, #setKey { font-family: var(--mono); font-size: 10.5px; }
 .set-col { flex-direction: column; align-items: stretch; gap: 8px; }
-.set-col textarea, .set-row select, .num {
+.set-col textarea, .set-row select, .mem-acts select, .num {
   border: 1px solid var(--line-2);
   background: var(--surface);
   border-radius: 10px;
@@ -1958,9 +1958,9 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 }
 .set-col textarea { padding: 9px 11px; resize: vertical; min-height: 68px; }
 .set-col textarea::placeholder { color: var(--fg-3); }
-.set-row select { height: 30px; padding: 0 9px; font: 11.5px var(--font); }
+.set-row select, .mem-acts select { height: 30px; padding: 0 9px; font: 11.5px var(--font); }
 .num { width: 66px; height: 30px; padding: 0 9px; text-align: right; font-size: 11.5px; font-family: var(--mono); }
-.set-col textarea:focus, .set-row select:focus, .num:focus { border-color: var(--focus); }
+.set-col textarea:focus, .set-row select:focus, .mem-acts select:focus, .num:focus { border-color: var(--focus); }
 .set-foot { text-align: center; color: var(--fg-3); font: 10px var(--mono); margin: 16px 0 0; }
 
 .switch {
