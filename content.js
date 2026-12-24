@@ -5253,7 +5253,7 @@
 
   // ── Screenshot labels: a ref tag on every clickable element in view ──
   function markable(max = 120) {
-    const out = [], t0 = performance.now();
+    const out = [], boxes = new Map(), t0 = performance.now();
     let n = 0;
     for (const el of elements(document.body || document.documentElement)) {
       if ((++n & 255) === 0 && performance.now() - t0 > 120) break;
@@ -5261,6 +5261,8 @@
       if (!isInteractive(el, role)) continue;
       const r = inView(el);
       if (!r || r.w < 4 || r.h < 4 || !(onTop(el, r) || strokeOnTop(el))) continue;
+      // Scrolled out of its list: where it would be shows bare page, which onTop lets through.
+      if (clippedOut(el, r, boxes)) continue;
       // Skip a child that just repeats its interactive parent's box.
       const p = out[out.length - 1];
       if (p && within(p.el, el) && Math.abs(p.r.x - r.x) < 5 && Math.abs(p.r.y - r.y) < 5 && Math.abs(p.r.w - r.w) < 8 && Math.abs(p.r.h - r.h) < 8) continue;

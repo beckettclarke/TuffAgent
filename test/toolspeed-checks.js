@@ -121,6 +121,17 @@ window.runToolspeedChecks = async () => {
       return ok !== true ? ok : marks >= 2 || { pass: false, detail: `${marks} tags drawn` };
     } finally { clear(); }
   });
+  await check('screenshot legend: links scrolled out of a short list get no tag, a menu hanging out of its box does', async () => {
+    const link = (i) => `<a href="#l${i}" style="display:block;height:20px">Row ${i}</a>`;
+    build(`<div style="height:300px"><div style="height:50px;overflow:auto">${Array.from({ length: 9 }, (_, i) => link(i)).join('')}</div></div>
+      <div style="height:30px;overflow:hidden"><button style="position:fixed;top:400px;left:300px">Hanging item</button></div>`);
+    try {
+      const prep = await T.capturePrep({});
+      T.captureDone();
+      const ok = has(prep.legend, 'link "Row 0"', 'link "Row 1"', 'button "Hanging item"');
+      return ok !== true ? ok : !/Row [4-8]/.test(prep.legend) || { pass: false, detail: prep.legend };
+    } finally { clear(); }
+  });
 
   // ── What counts as a control (one style lookup instead of two) ──
   await check('snapshot: pointer, grab and draggable elements are controls; their children, headings and canvases are not', async () => {
