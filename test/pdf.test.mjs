@@ -107,17 +107,17 @@ test('scans: the largest picture on each page comes out as a JPEG or as grey/RGB
   const big = stream('/Type /XObject /Subtype /Image /Width 1700 /Height 2200 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode', JPEG);
   const logo = stream('/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8', Buffer.from([0, 255, 255, 0]));
   const grey = stream('/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode', zlib.deflateSync(Buffer.from([10, 20, 30, 40])));
-  const fax = stream('/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode', Buffer.from([0]));
+  const jpx = stream('/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JPXDecode', Buffer.from([0]));
   const bytes = pagesPdf([
     'q 20 0 0 20 0 0 cm /Logo Do Q q 612 0 0 792 0 0 cm /Scan Do Q',
     'q 612 0 0 792 0 0 cm /Grey Do Q',
-    'q 612 0 0 792 0 0 cm /Fax Do Q',
+    'q 612 0 0 792 0 0 cm /Jpx Do Q',
     'BT /F1 12 Tf 72 700 Td (Just text) Tj ET',
-  ], { resources: '/XObject << /Scan 4 0 R /Logo 5 0 R /Grey 6 0 R /Fax 7 0 R >>', extra: { 4: big, 5: logo, 6: grey, 7: fax } });
+  ], { resources: '/XObject << /Scan 4 0 R /Logo 5 0 R /Grey 6 0 R /Jpx 7 0 R >>', extra: { 4: big, 5: logo, 6: grey, 7: jpx } });
   const [p1, p2, p3, p4] = await pdfScans(bytes, { pages: [1, 2, 3, 4, 9] });
   assert.deepEqual({ page: p1.page, width: p1.width, height: p1.height, jpeg: [...p1.jpeg] }, { page: 1, width: 1700, height: 2200, jpeg: [...JPEG] });
   assert.deepEqual({ samples: [...p2.samples], comps: p2.comps }, { samples: [10, 20, 30, 40], comps: 1 });
-  assert.match(p3.error, /CCITTFaxDecode/);
+  assert.match(p3.error, /JPXDecode/);
   assert.equal(p4.error, 'no picture on this page');
 });
 

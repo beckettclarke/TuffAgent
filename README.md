@@ -318,7 +318,7 @@ The clock button opens your chat history. Search chats and their messages, click
 | Backup | — | Settings, notes, prompts and files as one JSON file, to export or import. Provider keys are never included. |
 | Lifetime usage | — | Input, cached, output and reasoning tokens, cost and runs since counting began, with the expert's usage apart. Deleting chat history keeps it. |
 
-The microphone button in the composer (Chrome) turns speech into text with the browser's own speech recognition; the first time, a tab opens to allow the microphone. An attached PDF that is a scan comes to the model as page pictures (up to 6) when it reads the file.
+The microphone button in the composer (Chrome) turns speech into text with the browser's own speech recognition; the first time, a tab opens to allow the microphone. An attached PDF that is a scan comes to the model as page pictures (up to 6) when it reads the file. That covers pages stored as JPEG, fax (CCITT), JBIG2 or plain samples; JPEG 2000 pages can't be read this way.
 
 Settings also lists the keyboard shortcuts and links to the source, the privacy policy and the issue tracker.
 

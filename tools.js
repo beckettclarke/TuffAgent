@@ -334,7 +334,7 @@ async function scanPictures(bytes, pages, signal) {
   for (const s of got) {
     try {
       const url = await scanUrl(s);
-      if (url) images.push({ url, text: `Page ${s.page}: scanned image (${s.width}×${s.height}). Read it from this picture.` });
+      if (url) images.push({ url, text: `Page ${s.page}: scanned image (${s.width}×${s.height}${s.partial ? ', damaged: part of it is missing' : ''}). Read it from this picture.` });
       else failed.push(s.page);
     } catch { failed.push(s.page); }
   }

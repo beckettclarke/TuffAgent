@@ -1,5 +1,5 @@
-// Reads the text of a PDF file: bytes in, pages of text out. No dependency and no
-// DOM, so it runs in the side panel, in a worker and in Node 18+ (the tests).
+// Reads the text of a PDF file: bytes in, pages of text out. No outside dependency
+// and no DOM, so it runs in the side panel, in a worker and in Node 18+ (the tests).
 //
 // What it reads: classic cross-reference tables and cross-reference streams,
 // incremental updates, object streams, and a scan of the whole file when the
@@ -13,6 +13,9 @@
 //
 // It draws nothing and has no OCR: a scanned page comes back as "no text layer",
 // for the caller to screenshot instead. Right-to-left scripts are not reordered.
+
+import { decodeFax, BitmapError } from './fax.js';
+import { decodeJbig2 } from './jbig2.js';
 
 export class PdfError extends Error {
   constructor(code, message) { super(message); this.name = 'PdfError'; this.code = code; }
@@ -775,8 +778,9 @@ class Doc {
   }
 
   // A stream's bytes, decrypted and decoded. image: an image stream instead,
-  // stopping at its image filter: { jpeg } for a JPEG (DCTDecode), else the
-  // decoded samples; other image codings (JPEG 2000, fax, JBIG2) throw UNSUPPORTED.
+  // stopping at its image filter: { jpeg } for a JPEG (DCTDecode), { bits, black }
+  // for a fax or JBIG2 bitmap (a byte per pixel, 1 = black, and the sample value
+  // that stands for black), else the decoded samples; JPEG 2000 throws UNSUPPORTED.
   async data(s, cap = PDF_LIMITS.stream, { image = false } = {}) {
     aborted(this.signal);
     const dict = s.dict;
@@ -800,10 +804,27 @@ class Doc {
         case 'RunLengthDecode': case 'RL': d = runLength(d); break;
         case 'Crypt': break;
         case 'DCTDecode': case 'DCT': if (image) return { jpeg: d }; // falls through
+        case 'CCITTFaxDecode': case 'CCF': case 'JBIG2Decode':
+          if (image) return this.bitmap(d, names[i], p, dict); // falls through
         default: throw new PdfError('UNSUPPORTED', image ? `the page image uses ${names[i]}, which can't be decoded here` : `A stream uses the ${names[i]} filter, which holds an image, not text.`);
       }
     }
     return image ? { samples: d } : d;
+  }
+  async bitmap(d, filter, p, dict) {
+    const parm = async (k) => (isDict(p) ? this.get(p.get(k)) : undefined);
+    try {
+      if (filter === 'JBIG2Decode') {
+        const shared = await parm('JBIG2Globals');
+        return { bits: decodeJbig2(d, shared instanceof Stream ? await this.data(shared) : null), black: 0 };
+      }
+      const rows = int(await this.get(dict.get('Height') ?? dict.get('H'))) || int(await parm('Rows'));
+      const bits = decodeFax(d, { k: int(await parm('K')), columns: int(await parm('Columns'), 1728), rows, byteAlign: (await parm('EncodedByteAlign')) === true });
+      return { bits, black: (await parm('BlackIs1')) === true ? 1 : 0 };
+    } catch (e) {
+      if (e instanceof BitmapError) throw new PdfError('UNSUPPORTED', `the page image can't be decoded: ${e.message}`);
+      throw e;
+    }
   }
 
   // Every "n g obj" in the file, later ones over earlier ones: what a reader
@@ -1557,6 +1578,29 @@ async function readPage(doc, pg) {
   return { text, state, sparse, glyphs: st.glyphs, missing: st.bad, images: st.images, cut: st.cut, scan: st.scan || null };
 }
 
+// A one-bit image as grey samples. /Decode and an indexed colour space can each
+// swap which value is the dark one.
+async function twoTone(doc, d, { bits, black, samples }, width, height, mask) {
+  let tone = [0, 255];
+  const cs = await doc.get(d.get('ColorSpace')), kind = nameOf(Array.isArray(cs) ? await doc.get(cs[0]) : cs);
+  if (!mask && (kind === 'Indexed' || kind === 'I')) {
+    const base = await doc.get(cs[1]), look = await doc.get(cs[3]);
+    const n = { DeviceGray: 1, G: 1, CalGray: 1, DeviceRGB: 3, RGB: 3, CalRGB: 3 }[nameOf(Array.isArray(base) ? await doc.get(base[0]) : base)]
+      || (Array.isArray(base) && nameOf(base[0]) === 'ICCBased' ? int((await doc.get(base[1]))?.dict?.get('N')) : 0);
+    const table = look instanceof Stream ? await doc.data(look) : look instanceof Uint8Array ? look : null;
+    if (![1, 3].includes(n) || !table || table.length < n * 2) throw new PdfError('UNSUPPORTED', 'the page image is in a colour format that can\'t be drawn here');
+    const grey = (i) => (n === 1 ? table[i] : Math.round(table[i * 3] * 0.3 + table[i * 3 + 1] * 0.59 + table[i * 3 + 2] * 0.11));
+    tone = [grey(0), grey(1)];
+  }
+  const decode = await doc.get(d.get('Decode'));
+  if (Array.isArray(decode) && (await doc.get(decode[0])) > (await doc.get(decode[1]))) tone.reverse();
+  if (bits) return { samples: bits.d.map((v) => tone[v ? black : 1 - black]), width: bits.w, height: bits.h, ...(bits.partial ? { partial: true } : {}) };
+  const stride = (width + 7) >> 3, out = new Uint8Array(width * height);
+  if (samples.length < stride * height) throw new PdfError('UNSUPPORTED', 'the page image is cut short');
+  for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++) out[i++] = tone[(samples[y * stride + (x >> 3)] >> (7 - (x & 7))) & 1];
+  return { samples: out, width, height };
+}
+
 // The largest picture on a page, as bytes a browser can show: a JPEG as it is
 // stored, or 8-bit grey/RGB samples to be drawn ({ samples, width, height, comps }).
 async function scanImage(doc, xo) {
@@ -1564,10 +1608,12 @@ async function scanImage(doc, xo) {
   const width = int(await doc.get(d.get('Width'))), height = int(await doc.get(d.get('Height')));
   const out = await doc.data(xo, PDF_LIMITS.stream * 4, { image: true });
   if (out.jpeg) return { jpeg: out.jpeg, width, height };
+  // One bit a pixel: a fax or JBIG2 bitmap, or plain samples packed eight to a byte.
+  const bpc = int(await doc.get(d.get('BitsPerComponent')), 8), mask = (await doc.get(d.get('ImageMask'))) === true;
+  if (out.bits || bpc === 1 || mask) return { ...(await twoTone(doc, d, out, width, height, mask)), comps: 1 };
   let cs = await doc.get(d.get('ColorSpace'));
   if (Array.isArray(cs) && nameOf(cs[0]) === 'ICCBased') { const icc = await doc.get(cs[1]); cs = icc instanceof Stream && int(await doc.get(icc.dict.get('N'))) === 1 ? new Name('DeviceGray') : new Name('DeviceRGB'); }
   const comps = { DeviceGray: 1, G: 1, DeviceRGB: 3, RGB: 3 }[nameOf(cs)];
-  const bpc = int(await doc.get(d.get('BitsPerComponent')), 8);
   if (!comps || bpc !== 8 || out.samples.length < width * height * comps) throw new PdfError('UNSUPPORTED', 'the page image is in a colour format that can\'t be drawn here');
   return { samples: out.samples, width, height, comps };
 }
