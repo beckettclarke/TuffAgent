@@ -2,6 +2,18 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0g (2026-12-24)
+
+### Agent behaviour
+- No change to ordinary runs: same prompt, tools and loop. `office-flow` replay against 1.39.0f, 10 runs each, turn about: best 3.87 s and 3.84 s, median 5.15 s and 4.82 s on a busy machine, all passed.
+- A scheduled run is a Confined run in a background tab with a note added to its message: nobody is watching, plus what it reported last time. Approvals are refused, questions are skipped, and Ask before acting counts as at least "Pay, send, delete". It stops at a spending or time cap, or after 20 minutes (`TASK_LIMIT_MS`).
+
+### Added
+- Settings › Agent › Scheduled tasks: hourly, daily, weekday or weekly prompts, with Run now and the last result. `background.js` keeps one alarm and opens `sidepanel.html?task=<id>` in a background tab, which runs the task and closes. It waits while another run is going, and a missed time is made up for once. New permission: `alarms` (no install warning). Checked in Chrome with a scripted model and real tab throttling, not in Firefox.
+
+### Changed
+- The drop-downs in Site rules look like the other settings.
+
 ## 1.39.0f (2026-12-24)
 
 ### Agent behaviour
