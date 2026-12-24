@@ -9,6 +9,12 @@
 //   node scripts/check-hidden-tab.mjs [--rounds 3] [--max-ms 5000] [--long [seconds]]
 //                                     [--trusted] [--ext /build] [--chrome /path] [--headed] [--harness-flags]
 //
+// A failure with a high load (printed with the results) is not a wait of ours. At
+// a load of 140 to 200 on 8 cores, hidden calls took 2 to 15 s, and the time was
+// inside single script calls: one get_text, which waits for nothing, took 2.4 s
+// hidden and 17 ms active. The browser gives a hidden tab's process little of a
+// busy machine. Run it again with the machine idle before looking for a cause.
+//
 // Times read_page, get_text, click and wait on the same page while it is the
 // active tab and while another tab is in front of it, turn about, and prints the
 // median of each. Before every timing it checks document.hidden in the page, so
