@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0h (2026-12-24)
+
+### Agent behaviour
+- A whole-viewport screenshot of a hidden tab on a high-density screen is drawn by Chrome at the size the model gets (`scaledClip`), instead of at full size and shrunk here. Measured at 2× on `heavy-page.html`, 9 captures each, two rounds: 215 → 123 ms and 209 → 137 ms. Text in it is a little sharper. The tab in view, crops, saved files, zoomed pages, pages that scroll sideways and 1× screens are captured as before.
+- `pixel_changed` is `null` when one of the two screenshots was scaled that way and the other wasn't (the tab went from hidden to in view, or back).
+- Ref tags and the legend leave out controls scrolled out of a list inside the page. They were drawn over bare page and used up the 120 tags.
+- Replays with real throttling (1× screen, 3 runs each, no older build beside them): `wiring`, `gauntlet-medium` and `office-flow` all passed.
+
 ## 1.39.0g (2026-12-24)
 
 ### Agent behaviour
