@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0e (2026-12-24)
+
+No change to prompts or tools.
+
+### Changed
+- The line that moved under the panel's header during a run is gone.
+
 ## 1.39.0d (2026-12-23)
 
 No change to prompts or tools.
