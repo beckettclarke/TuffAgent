@@ -1,8 +1,8 @@
 name: Tests
 
-# Manual only: run it from the Actions tab (or `gh workflow run Tests`).
-# It used to run on every push and email a failure each time.
+# Runs on pull requests, and by hand from the Actions tab. Not on every push to main.
 on:
+  pull_request:
   workflow_dispatch:
 
 permissions:
