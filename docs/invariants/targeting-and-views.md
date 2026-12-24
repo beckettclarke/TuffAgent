@@ -13,6 +13,7 @@ Rules that must hold across `visual.js`, `tools.js`, `content.js`, and `expect.j
 
 3. **Pixels are diagnostic, never proof.**
    - `pixel_changed` compares only compatible whole-viewport frames (crops never serve as full-frame baselines). Missing or incompatible baselines produce `null`, never `false`.
+   - A hidden tab's whole-viewport capture may be scaled by Chrome (`scaledClip`; the view is marked `scaled`). It is never compared with one shrunk by us: every edge would differ.
    - `view:"none"` always reports `screenshotSkipped=true` and `pixel_changed=null`.
    - Unmet `expect` postconditions are diagnostic reports; `expect.text_landed` requires an absent-to-present transition so pre-existing text cannot verify an edit.
 

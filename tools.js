@@ -2571,6 +2571,17 @@ async function maskBlocked(id, raw, size, offset = { x: 0, y: 0 }) {
   return { raw: await blobToDataURL(await c.convertToBlob({ type, quality: 0.95 })), note: ` Grey: ${rects.length === 1 ? 'an embedded frame' : `${rects.length} embedded frames`} from a site on the user's Blocked list, not shown.` };
 }
 
+// A hidden tab on a high-density screen, wanted whole: Chrome draws it at the size the
+// model gets, instead of a frame four times as large that is shrunk here (about 190 → 75 ms).
+// Not for a tab in view, where the scaling could show as a flicker, nor for crops and
+// saved files, which want every pixel. A clip is measured from the document's corner in
+// unzoomed pixels, so a zoomed page or one that scrolls sideways is captured the usual way.
+export function scaledClip({ vp, scroll, flat } = {}, width, zoom) {
+  if (!flat || zoom !== 1 || scroll?.x !== 0 || !(vp?.w > 0 && vp.h > 0 && vp.dpr > 0)) return null;
+  const scale = width / (vp.w * vp.dpr);
+  return scale < 0.9 ? { x: 0, y: scroll.y, width: vp.w, height: vp.h, scale } : null;
+}
+
 export async function captureView(tabId, a = {}) {
   const id = tabId ?? await resolveTab(a);
   const detail = DETAIL[a.detail] ? a.detail : 'normal';
@@ -2690,10 +2701,20 @@ export async function captureView(tabId, a = {}) {
   const rawQuality = saveSpec ? 95 : spec.quality;
   const capOpts = rawFormat === 'png' ? { format: 'png' } : { format: 'jpeg', quality: rawQuality };
   const cdpOpts = rawFormat === 'png' ? { format: 'png', fromSurface: true } : { format: 'jpeg', quality: rawQuality, fromSurface: true };
-  let raw;
+  let raw, scaled = false;
+  const clip = !tab.active && CAN_DEBUG && !crop && !crops && !saveSpec && !toClipboard
+    ? scaledClip(prep, spec.width, await Promise.resolve(chrome.tabs.getZoom?.(id)).catch(() => 0)) : null;
   const c0 = performance.now();
   try {
-    if (!tab.active) {
+    if (clip) {
+      const shot = await cdp(id, 'Page.captureScreenshot', { ...cdpOpts, quality: 95, clip });
+      // The page scrolled meanwhile: that clip is no longer what is on screen.
+      const now = await cs(id, 'viewMeta').catch(() => null);
+      if (now?.scroll.y === clip.y) { raw = `data:image/jpeg;base64,${shot.data}`; scaled = true; }
+    }
+    if (scaled) {
+      // Captured above.
+    } else if (!tab.active) {
       if (CAN_DEBUG) {
         const shot = await cdp(id, 'Page.captureScreenshot', cdpOpts);
         raw = `data:image/${rawFormat};base64,${shot.data}`;
@@ -2843,7 +2864,7 @@ export async function captureView(tabId, a = {}) {
   const encodeMs = performance.now() - e0;
   const info = { tabId: id, url, documentId: prep.documentId, layout: prep.layout,
     viewport: vp, scroll: prep.scroll, width: w, height: h, scale, origin: crop ? { x: origin.x, y: origin.y } : null,
-    ...(thumb ? { thumb } : {}) };
+    ...(scaled ? { scaled } : {}), ...(thumb ? { thumb } : {}) };
   if (!register) return { image, view: info, metrics: { view_mode: detail, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) }, ...(outputFile ? { outputFile } : {}), ...(toClipboard ? { clipboardImage: agentClipboard.imageDataUrl } : {}) };
   const entry = views.add(info, clean);
   const cropText = crop ? ` Crop origin (${crop.x}, ${crop.y}), ${crop.w}×${crop.h} CSS pixels.` : '';
@@ -2925,6 +2946,8 @@ async function openingContext(id, vision) {
 // anyLayout: compare across a layout-fingerprint change (staleButUnchanged).
 async function pixelEvidence(before, after, regions, { anyLayout = false } = {}) {
   if ((!before?.image && !before?.thumb) || (!after?.image && !after?.thumb) || !(anyLayout ? sameViewExceptLayout : sameView)(before, after) || before.width !== after.width || before.height !== after.height) return null;
+  // Shrunk by Chrome or by us, the same page differs at every edge.
+  if (!before.scaled !== !after.scaled) return null;
   try {
     const w = Math.max(1, Math.min(after.width, 480));
     const h = Math.max(1, Math.round(after.height * (w / after.width)));

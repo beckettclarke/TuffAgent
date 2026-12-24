@@ -5290,7 +5290,9 @@
     }
     await fx.capture(true);
     // Few refs, or a canvas that dominates the page: the panel adds a coordinate grid to the model's copy.
-    return { ...meta, vp: meta.viewport, legend, refs, canvas: labels ? autoView().visual : false };
+    const root = document.scrollingElement || document.documentElement;
+    // flat: nothing to scroll sideways and no pinch zoom, so a hidden tab's capture may be scaled (tools.js scaledClip).
+    return { ...meta, flat: root.scrollWidth <= root.clientWidth && (visualViewport?.scale ?? 1) === 1, vp: meta.viewport, legend, refs, canvas: labels ? autoView().visual : false };
   }
   function captureDone() { fx.capture(false); return true; }
 

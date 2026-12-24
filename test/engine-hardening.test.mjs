@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const {
-  exec, agent, bindRun, captureView, detachAll, scheduleIdleDetach, cancelIdleDetach,
+  exec, agent, bindRun, captureView, scaledClip, detachAll, scheduleIdleDetach, cancelIdleDetach,
   resetCallGuard, resetSnapshots, CDP_TIMEOUT_MS,
 } = await import('../tools.js');
 const { analyzeExport, requestComposition, round1Rereads } = await import('../scripts/analyze-log.mjs');
@@ -368,6 +368,43 @@ test('fallback capture: re-measures viewport after attaching debugger on capture
     globalThis.chrome = oldChrome;
     agent.trusted = false;
     agent.tabId = null;
+  }
+});
+
+test('scaled capture: a hidden high-density tab is drawn at the model\'s size; anything a clip could misplace is not', async () => {
+  const vp = { w: 1500, h: 800, dpr: 2 }, scroll = { x: 0, y: 600.5 };
+  assert.deepEqual(scaledClip({ vp, scroll, flat: true }, 1440, 1), { x: 0, y: 600.5, width: 1500, height: 800, scale: 0.48 });
+  assert.equal(scaledClip({ vp, scroll, flat: true }, 1440, 1.5), null, 'zoomed');
+  assert.equal(scaledClip({ vp, scroll, flat: true }, 1440, 0), null, 'zoom unknown');
+  assert.equal(scaledClip({ vp, scroll, flat: false }, 1440, 1), null, 'scrolls sideways');
+  assert.equal(scaledClip({ vp, scroll: { x: -5, y: 0 }, flat: true }, 1440, 1), null);
+  assert.equal(scaledClip({ vp: { ...vp, dpr: 1 }, scroll, flat: true }, 1440, 1), null, 'nothing to gain');
+
+  const oldChrome = globalThis.chrome, stub = makeBitmapCanvasStub();
+  let active = false, y = 600.5, shots = [];
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 48, windowId: 1, active, title: 'Hidden', url: 'https://h.test/' }), getZoom: async () => 1, captureVisibleTab: async () => 'data:image/jpeg;base64,AA==' },
+    scripting: { executeScript: async ({ args: [method] = [] }) => {
+      if (method === 'capturePrep') return [{ result: { v: { vp, flat: true, scroll, url: 'https://h.test/', documentId: 'd1', layout: 'l1', legend: '' } } }];
+      if (method === 'viewport') return [{ result: { v: vp } }];
+      if (method === 'viewMeta') return [{ result: { v: { viewport: vp, scroll: { x: 0, y }, layout: 'l1' } } }];
+      return [{ result: { v: true } }];
+    } },
+    debugger: { attach: async () => {}, detach: async () => {}, sendCommand: async (_s, m, p) => { if (m === 'Page.captureScreenshot') { shots.push(p.clip?.scale || 0); return { data: 'AA==' }; } return {}; } },
+  };
+  agent.tabId = 48; agent.trusted = true; agent.overlay = false;
+  try {
+    assert.equal((await captureView(48, {})).view.scaled, true);
+    assert.equal((await captureView(48, { crop: { x: 0, y: 0, w: 100, h: 100 } })).view.scaled, undefined);
+    assert.deepEqual(shots.splice(0), [0.48, 0]);
+    y = 900;
+    assert.equal((await captureView(48, {})).view.scaled, undefined);
+    assert.deepEqual(shots.splice(0), [0.48, 0], 'the page scrolled during the capture: taken again whole');
+    active = true;
+    assert.equal((await captureView(48, {})).view.scaled, undefined);
+    assert.deepEqual(shots, [], 'a tab in view is never scaled');
+  } finally {
+    await detachAll(); stub.restore(); globalThis.chrome = oldChrome; agent.trusted = false; agent.tabId = null;
   }
 });
 
