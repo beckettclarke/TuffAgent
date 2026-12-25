@@ -2,6 +2,11 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0j (2026-12-25)
+
+### Agent behaviour
+- A view of the screen (`viewportOnly`: what an action returns after a major update, `read_page` with `viewport_only`) lists what an open modal dialog has past the edge of the window, marked `·off`. A calendar opened by a field near the bottom of the window used to come back as its month heading alone, which cost another read. Rows scrolled out of a list inside the dialog are still left out. Such results are longer, within the same character limit. No replays run.
+
 ## 1.39.0i (2026-12-25)
 
 ### Agent behaviour
