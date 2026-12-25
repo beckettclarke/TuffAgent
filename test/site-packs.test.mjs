@@ -7,10 +7,11 @@ import gsheets from '../sites/gsheets.js';
 import gslides from '../sites/gslides.js';
 import github from '../sites/github.js';
 import gmail from '../sites/gmail.js';
+import notion from '../sites/notion.js';
 import canva from '../sites/canva.js';
 import { sheetsEnv } from './sheets-env.mjs';
 
-const packs = [gdocs, gsheets, gslides, github, gmail, canva];
+const packs = [gdocs, gsheets, gslides, github, gmail, notion, canva];
 
 test('every pack finalCheck names one of its own tools that runs with no arguments', () => {
   for (const p of packs) {

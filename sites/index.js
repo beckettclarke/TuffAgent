@@ -11,10 +11,11 @@ import gsheets from './gsheets.js';
 import gslides from './gslides.js';
 import github from './github.js';
 import gmail from './gmail.js';
+import notion from './notion.js';
 import canva from './canva.js';
 
 // All packs drive their apps through the DevTools protocol, so Firefox gets none.
-export const PACKS = CAN_DEBUG ? [gdocs, gsheets, gslides, github, gmail, canva] : [];
+export const PACKS = CAN_DEBUG ? [gdocs, gsheets, gslides, github, gmail, notion, canva] : [];
 
 const byTool = new Map(PACKS.flatMap((p) => p.tools.map((t) => [t.function.name, p])));
 export const packOf = (toolName) => byTool.get(toolName);
