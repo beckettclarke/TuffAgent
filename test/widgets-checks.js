@@ -216,6 +216,29 @@ window.runWidgetChecks = async () => {
     if (!W.checkin.open) return judge(r, false, W.checkin);
     return tells(r, /button "Next Month"[\s\S]*option "Choose Thursday, December 24th, 2026"/, 'the calendar is not in the result');
   });
+  await check('react-datepicker: opening it at the bottom of the window still returns the calendar', async () => {
+    const input = $('#dp-checkin');
+    scrollTo(0, 0);
+    document.body.style.paddingTop = `${Math.max(0, innerHeight - 10 - input.getBoundingClientRect().bottom)}px`;
+    scrollBy(0, input.getBoundingClientRect().bottom - (innerHeight - 10));
+    try {
+      const r = await act('click', { target: 'Check-in' });
+      if (!W.checkin.open) return judge(r, false, W.checkin);
+      if ($('[role=dialog][aria-label="Choose Date"]').getBoundingClientRect().top < innerHeight - 10) return fail('fixture: the calendar did not open below the window');
+      return tells(r, /button "Next Month"[\s\S]*option "Choose Thursday, December 24th, 2026"/, 'the calendar is not in the result');
+    } finally { document.body.style.paddingTop = ''; scrollTo(0, 0); }
+  });
+  await check('Dialog with a long scrolling list: a view of the screen leaves out the rows scrolled away', async () => {
+    const box = document.createElement('div');
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Pick a row');
+    box.style.cssText = 'position:fixed;top:10px;left:10px;width:300px;height:200px;overflow:auto;background:#fff;z-index:99';
+    box.innerHTML = Array.from({ length: 80 }, (_, i) => `<div><button>Row ${i + 1}</button></div>`).join('');
+    document.body.append(box);
+    try {
+      const s = await T.snapshot({ mode: 'all', viewportOnly: true, maxChars: 5000 });
+      return /button "Row 1"/.test(s) && !/button "Row 80"/.test(s) ? true : fail(`(c) rows out of the list's own view were listed, or the first was not: ${cut(s)}`);
+    } finally { box.remove(); }
+  });
   await check('react-datepicker: next month, then a day by its label', async () => {
     await act('click', { target: 'Check-in' });
     await act('click', { target: 'Next Month' });

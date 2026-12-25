@@ -1222,6 +1222,18 @@
     }
     return false;
   }
+  // Outside the box of a scroll container around it, wherever that is: clippedOut
+  // leaves what is off the screen to its caller.
+  function scrolledOut(el, r) {
+    const x = r.x - r.ox, y = r.y - r.oy;
+    for (let p = upOf(el), k = 0; p && k < 12 && p !== document.body && p !== document.documentElement; p = upOf(p), k++) {
+      const st = styleOf(p);
+      if (st.overflowX === 'visible' && st.overflowY === 'visible') continue;
+      const box = p.getBoundingClientRect();
+      if (x >= box.right - 1 || x + r.w <= box.left + 1 || y >= box.bottom - 1 || y + r.h <= box.top + 1) return true;
+    }
+    return false;
+  }
   const inertOf = (el) => { for (let n = el; n; n = n.getRootNode().host) if (n.closest('[inert]')) return true; return false; };
 
   // The page in reading order: text blocks, headings, table rows and controls
@@ -1333,8 +1345,12 @@
       if (!off && clippedOut(at, r, boxes)) off = 'clipped';
       if (off === 'above') above++;
       if (off === 'below') below++;
-      const dist = modal && within(modal, at) ? -1 : off === 'above' ? -(r.y + r.h) : off === 'below' ? r.y - vh : off === 'clipped' ? 1 : off ? vw : 0;
-      const it = viewportOnly && off ? null : { s: off ? s + ' ·off' : s, dist, n: found++ };
+      const inModal = !!modal && within(modal, at);
+      // A calendar opened under a field near the bottom of the window hangs past its edge:
+      // a scroll away, and the header says a dialog's contents are listed. After the ones on screen.
+      const hangs = viewportOnly && inModal && off && off !== 'clipped' && !scrolledOut(at, r);
+      const dist = hangs ? -0.5 : inModal ? -1 : off === 'above' ? -(r.y + r.h) : off === 'below' ? r.y - vh : off === 'clipped' ? 1 : off ? vw : 0;
+      const it = viewportOnly && off && !hangs ? null : { s: off ? s + ' ·off' : s, dist, n: found++ };
       // A control's ref remembers where it was and what row it sat in, so a
       // re-rendered replacement can be told from a different row's control.
       const rid = /^\[((?:f\d+)?e\d+)\]/.exec(s)?.[1];
