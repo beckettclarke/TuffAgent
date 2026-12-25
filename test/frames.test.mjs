@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeDoc, makeWorld, shop, net } from './frames-world.mjs';
 
-const { exec, agent, detachAll, resetCallGuard, resetSnapshots, _dialogs, DISABLED_TOOLS } = await import('../tools.js');
+const { exec, agent, detachAll, resetCallGuard, resetSnapshots, _dialogs } = await import('../tools.js');
 const { FRAMES, FRAME_LINE, matchFrames, frameBlock, frameBudget, refPrefix } = await import('../frames.js');
 
 const fire = (key, d) => (listeners[key] || []).forEach((f) => f(d));
@@ -390,9 +390,8 @@ test('upload takes frame refs for synthetic attachment and rejects stale frame r
 
 test('reorder takes frame refs, routes plan/drag/status into the frame, and rejects mixed frames', () => withWorld(shop, {}, async ({ w, pay }) => {
   await exec('read_page', {});
-  DISABLED_TOOLS.delete('reorder');
   w.reset();
-  try {
+  {
     const r = await exec('reorder', { order: ['f1e2', 'f1e1'] });
     assert.deepEqual(pay.reordered, ['f1e2', 'f1e1']);
     assert.equal(w.did(0, 'reorderPlan').length, 0, 'top frame is not asked for a frame reorder');
@@ -403,9 +402,15 @@ test('reorder takes frame refs, routes plan/drag/status into the frame, and reje
     await assert.rejects(exec('reorder', { order: ['f1e1', 'e2'] }), /same document/);
     await assert.rejects(exec('reorder', { order: ['e2', 'f1e1'] }), /same document/);
     await assert.rejects(exec('reorder', { order: ['f9e1', 'f9e2'] }), /stale or unknown: no frame f9/);
-  } finally {
-    DISABLED_TOOLS.add('reorder');
   }
+}));
+
+test('drag_paths wires a drawing in a frame by refs, and refuses mixed frames or measured points there', () => withWorld(shop, {}, async ({ w }) => {
+  await exec('read_page', {});
+  w.reset();
+  await assert.rejects(exec('drag_paths', { paths: [{ ref: 'f1e1', to_ref: 'e2' }] }), /All ends must be in the same document/);
+  await assert.rejects(exec('drag_paths', { paths: [{ ref: 'f1e1', to_x: 5, to_y: 6 }] }), /need a ref at both ends/);
+  assert.equal(w.did(6, 'dragPoints').length, 0);
 }));
 
 test('wait stable watches text streaming into a cross-origin frame and reports what arrived there', () => withWorld(shop, {}, async ({ w, top, pay }) => {

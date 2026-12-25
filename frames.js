@@ -426,18 +426,18 @@ export function createFrames({ cs, sleep, move, onFrame, rule = () => null, gate
     if (to !== from) throw new Error('A drag has to start and end in the same document: one end is in an embedded frame and the other is not. Nothing was done.');
     return from;
   }
-  // A list of refs (reorder.order), checked to be in one document.
-  function placeList(tabId, refs = [], a = null) {
+  // A list of refs (reorder.order, the ends of drag_paths), checked to be in one document.
+  function placeList(tabId, refs = [], a = null, what = 'items to reorder') {
     if (!Array.isArray(refs) || !refs.length) return tabId;
     let target = null, sawTop = false;
     for (const raw of refs) {
       const pre = refPrefix(raw);
       if (pre) {
         const f = handle(tabId, pre, String(raw).trim());
-        if (sawTop || (target && target !== f)) throw new Error('All items to reorder must be in the same document: some refs are in an embedded frame and others are not. Nothing was done.');
+        if (sawTop || (target && target !== f)) throw new Error(`All ${what} must be in the same document: some refs are in an embedded frame and others are not. Nothing was done.`);
         target = f;
       } else {
-        if (target) throw new Error('All items to reorder must be in the same document: some refs are in an embedded frame and others are not. Nothing was done.');
+        if (target) throw new Error(`All ${what} must be in the same document: some refs are in an embedded frame and others are not. Nothing was done.`);
         sawTop = true;
       }
     }

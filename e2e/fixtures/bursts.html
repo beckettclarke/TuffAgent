@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Release board</title>
+<style>
+  body { margin: 0; padding: 20px 40px; font: 15px system-ui; }
+  ol { width: 340px; padding: 0; list-style: none; }
+  li { display: flex; gap: 10px; align-items: center; height: 40px; margin: 6px 0; padding: 0 10px; border: 1px solid #aaa; border-radius: 8px; background: #fff; }
+  li button { border: 0; background: none; font-size: 18px; cursor: grab; touch-action: none; }
+  svg { display: block; margin: 12px 0; border: 1px solid #999; touch-action: none; user-select: none; }
+</style>
+<h1 style="font-size:20px">Release board</h1>
+<h2>Most votes first</h2>
+<ol id="list"></ol>
+<h2>Wire the stages</h2>
+<svg id="board" width="640" height="260" aria-label="Stages"><g id="lines"></g><g id="nodes"></g></svg>
+<button id="submit">Submit</button> <span id="said" role="status"></span>
+<script>
+  // A list that moves only by its rows' handles, and a drawing whose every part is
+  // drawn anew (new elements) a beat after each new line. Both are common in real apps.
+  const S = window.S = { order: ['Ash', 'Birch', 'Cedar', 'Dogwood', 'Elm'], lines: [], drops: 0, submits: 0, wrong: 0, done: false };
+  const VOTES = { Ash: 12, Birch: 55, Cedar: 31, Dogwood: 78, Elm: 40 };
+  const NODES = { Draft: [20, 30], Test: [240, 30], Sign: [480, 30], Ship: [240, 180] };
+  const WANT = ['Draft>Test', 'Test>Sign', 'Test>Ship'];
+  const list = document.getElementById('list'), board = document.getElementById('board');
+  const drawList = () => { list.innerHTML = S.order.map((n) => `<li data-n="${n}"><button aria-label="Move ${n}">⠿</button><span>${n}: ${VOTES[n]} votes</span></li>`).join(''); };
+  let held = null;
+  list.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) held = e.target.closest('li').dataset.n; });
+  addEventListener('pointerup', (e) => {
+    if (!held) return;
+    const n = held, rows = [...list.children].filter((li) => li.dataset.n !== n);
+    held = null; S.drops++;
+    const at = rows.findIndex((li) => { const r = li.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+    const rest = S.order.filter((x) => x !== n);
+    rest.splice(at < 0 ? rest.length : at, 0, n);
+    S.order = rest; drawList();
+  });
+  // ?controls: the drawing's parts are buttons to assistive tech, as some editors make them.
+  const role = (name) => (location.search === '?controls' ? { role: 'button', 'aria-label': name } : {});
+  const NS = 'http://www.w3.org/2000/svg';
+  const make = (tag, at, into, title) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (title) { const t = document.createElementNS(NS, 'title'); t.textContent = title; e.append(t); } into.append(e); return e; };
+  function drawBoard() {
+    const nodes = document.getElementById('nodes'), lines = document.getElementById('lines');
+    nodes.replaceChildren(); lines.replaceChildren();
+    for (const [name, [x, y]] of Object.entries(NODES)) {
+      const g = make('g', { 'data-n': name, ...role(name) }, nodes);
+      make('rect', { x, y, width: 120, height: 46, rx: 8, fill: '#dde7ff', stroke: '#345' }, g);
+      make('text', { x: x + 40, y: y + 28 }, g).textContent = name;
+      make('circle', { cx: x + 120, cy: y + 23, r: 8, fill: '#345', 'data-from': name, ...role(`${name} output`) }, nodes, `${name} output`);
+    }
+    for (const l of S.lines) {
+      const [a, b] = l.split('>').map((n) => NODES[n]);
+      make('path', { d: `M${a[0] + 120} ${a[1] + 23} L${b[0]} ${b[1] + 23}`, stroke: '#c33', 'stroke-width': 2, fill: 'none', 'pointer-events': 'none' }, lines);
+    }
+  }
+  let from = null;
+  board.addEventListener('pointerdown', (e) => { from = e.target.closest('[data-from]')?.dataset.from || null; });
+  addEventListener('pointerup', (e) => {
+    const a = from, b = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest('[data-n]')).find(Boolean)?.dataset.n;
+    from = null;
+    if (a && b && a !== b) setTimeout(() => { S.lines.push(`${a}>${b}`); drawBoard(); }, 120);
+  });
+  document.getElementById('submit').onclick = () => {
+    S.submits++;
+    S.done = S.order.join() === 'Dogwood,Birch,Elm,Cedar,Ash' && S.lines.join() === WANT.join();
+    if (!S.done) S.wrong++;
+    document.getElementById('said').textContent = S.done ? 'Correct.' : 'Not quite.';
+  };
+  drawList(); drawBoard();
+</script>
+</html>

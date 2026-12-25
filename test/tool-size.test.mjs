@@ -2,7 +2,8 @@
 // cost on every call (20,623 characters at 1.16.0, 33,087 before the cut of
 // 2026-12-15). Make room before adding to a description.
 // 31,000 → 31,500 in 1.37.0a for ask_user (826), → 28,000 in 1.38.0f, when the
-// descriptions were cut to 27,087 characters.
+// descriptions were cut to 27,087 characters. → 29,000 in 1.39.0i, when
+// drag_paths and reorder were turned on (1,462).
 // Run with: node --test test/tool-size.test.mjs (test/unit.mjs runs it too).
 import './stub-chrome.mjs';
 import test from 'node:test';
@@ -11,7 +12,7 @@ import assert from 'node:assert/strict';
 const { toolsFor } = await import('../tools.js');
 const { systemPrompt } = await import('../prompt.js');
 
-const TOOLS_CEILING = 28000;
+const TOOLS_CEILING = 29000;
 
 test('standing tools stay under their size ceiling', () => {
   const tools = toolsFor(true);

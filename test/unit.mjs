@@ -209,18 +209,19 @@ await test('repeat: bounded ordinary-element repetition rejects ambiguous side-e
 });
 await test('disabled tools: hidden from toolsFor and blocked in exec by default', async () => {
   const exposed = toolsFor(true, []).map((t) => t.function.name);
-  for (const name of ['surface_inspect', 'drag_paths', 'reorder']) {
+  for (const name of ['surface_inspect']) {
     assert.ok(DISABLED_TOOLS.has(name), `${name} should be in DISABLED_TOOLS`);
     assert.equal(exposed.includes(name), false, `${name} should be hidden from toolsFor`);
     await assert.rejects(exec(name, {}), /currently disabled/);
   }
-  await assert.rejects(exec('drag', { paths: [{ x: 1, y: 2, to_x: 3, to_y: 4 }] }), /currently disabled/);
   // Borderline real-world tools remain enabled.
   assert.ok(exposed.includes('click_points'));
+  assert.ok(exposed.includes('drag_paths'));
+  assert.ok(exposed.includes('reorder'));
   assert.ok(exposed.includes('scroll'));
   assert.ok(exposed.includes('screenshot'));
 });
-await test('drag paths: complete plural validation happens before input when enabled', async () => {
+await test('drag paths: complete plural validation happens before input', async () => {
   const a = validateDragPathsArgs({ paths: [{ x: 1, y: 2, to_x: 3, to_y: 4 }] });
   assert.deepEqual(a.paths, [{ x: 1, y: 2, to_x: 3, to_y: 4 }]);
   assert.deepEqual(validateDragPathsArgs({ paths: [[1, 2, 3, 4], { ref: 'e1', to_ref: 'e2' }, { ref: 'e3', to_x: 5, to_y: 6 }] }).paths,
@@ -228,13 +229,12 @@ await test('drag paths: complete plural validation happens before input when ena
   for (const paths of [[], Array.from({ length: 21 }, () => ({ x: 1, y: 2, to_x: 3, to_y: 4 })), [{ x: 1, y: 2, to_x: 3 }], [{ ref: 'e1', x: 1, y: 2, to_x: 3, to_y: 4 }]]) assert.throws(() => validateDragPathsArgs({ paths }), /INVALID_ARGUMENT/);
   assert.throws(() => validateDragPathsArgs({ paths: [{ x: 1, y: 2, to_x: 3, to_y: 4 }], x: 1 }), /INVALID_ARGUMENT/);
   const old = globalThis.chrome;
-  DISABLED_TOOLS.delete('drag_paths');
   globalThis.chrome = new Proxy({}, { get: () => { throw new Error('browser API touched'); } });
   try {
     await assert.rejects(exec('drag', { paths: [{ x: 1, y: 2, to_x: 3 }] }), /INVALID_ARGUMENT/);
     await assert.rejects(exec('drag_paths', { paths: [{ x: 1, y: 2, to_x: 3 }] }), /INVALID_ARGUMENT/);
   }
-  finally { DISABLED_TOOLS.add('drag_paths'); globalThis.chrome = old; }
+  finally { globalThis.chrome = old; }
 });
 await test('schemas: click, drag, and surface_inspect have no nested keys colliding with outer coordinates', () => {
   for (const name of ['click', 'drag', 'surface_inspect']) {
@@ -294,19 +294,19 @@ await test('drag: stray to_y alongside to_ref does not fail coordinate validatio
     assert.equal(seen.to_y, undefined);
   } finally { agent.trusted = oldTrusted; globalThis.chrome = oldChrome; }
 });
-await test('tools: drag_paths measures incremental SVG state per stroke and always releases mouse on failure', async () => {
+await test('tools: drag_paths aims each stroke afresh, says what it drew, and always releases the mouse on failure', async () => {
   const oldChrome = globalThis.chrome;
-  const events = [], stateCalls = [];
-  let stroke = 0, failMove = false;
+  const events = [], aimed = [];
+  let failMove = false, scrollY = 0, scrolls = false, surface = true;
   const page = { tabId: 9, url: 'https://svg.test/', documentId: 'doc', layout: 'stable', viewport: { w: 800, h: 600, dpr: 1 }, scroll: { x: 0, y: 0 } };
   globalThis.chrome = {
     tabs: { get: async () => ({ id: 9, windowId: 1, active: true, title: 'SVG', url: page.url }) },
     scripting: { executeScript: async ({ args }) => {
       const [method, values] = args || [];
-      if (method === 'viewMeta') return [{ result: { v: structuredClone(page) } }];
-      if (method === 'dragBurstPoints') return [{ result: { v: values[0].paths.map((p, i) => ({ x1: p.x ?? 10, y1: p.y ?? 20, x2: p.to_x ?? 100, y2: p.to_y ?? 120, desc: `p${i}`, surface: true, draggable: false, vectorBefore: { shapes: 2, paths: 0, signature: 's0', pathDs: [] } })) } }];
-      if (method === 'surfaceState') { stateCalls.push(stroke); return [{ result: { v: { shapes: 2 + stroke, paths: stroke, signature: `s${stroke}`, pathDs: [] } } }]; }
-      if (method === 'surfaceDone') { stroke++; return [{ result: { v: ` (SVG structure changed: ${values[0].paths}→${stroke} paths)` } }]; }
+      if (method === 'viewMeta') return [{ result: { v: { ...structuredClone(page), scroll: { x: 0, y: scrollY } } } }];
+      if (method === 'dragBurstPoints') { if (scrolls) scrollY = 300; return [{ result: { v: values[0].paths.map((p) => ({ x1: p.x ?? 10, y1: p.y ?? 20, x2: p.to_x ?? 100, y2: p.to_y ?? 120 })) } }]; }
+      if (method === 'dragPoints') { const p = values[0]; aimed.push(p); return [{ result: { v: { x1: p.x ?? 10, y1: p.y ?? 20, x2: p.to_x ?? 100, y2: p.to_y ?? 120, desc: `p${aimed.length}`, surface, draggable: false, drawing: true } } }]; }
+      if (method === 'drawn') return [{ result: { v: ' (a new line now joins the two)' } }];
       if (method === 'paintSettle') return [{ result: { v: 5 } }];
       throw new Error(`unexpected page method ${method}`);
     } },
@@ -322,12 +322,12 @@ await test('tools: drag_paths measures incremental SVG state per stroke and alwa
     },
   };
   agent.tabId = 9; agent.trusted = true; agent.overlay = false;
-  DISABLED_TOOLS.delete('drag_paths');
   try {
     const r = await exec('drag_paths', { paths: [{ x: 10, y: 20, to_x: 100, to_y: 120 }, { x: 30, y: 40, to_x: 200, to_y: 150 }], view: 'none' });
-    assert.match(r.text, /0→1 paths/);
-    assert.match(r.text, /1→2 paths/);
-    assert.deepEqual(stateCalls, [1]);
+    assert.match(r.text, /Dragged p1 \(a new line now joins the two\)\nDragged p2 \(a new line now joins the two\)/);
+    assert.match(r.text, /\nAll 2 new lines join the two ends they were dragged between\./);
+    assert.ok(!/Whole-burst/.test(r.text), r.text);
+    assert.deepEqual(aimed.map((p) => p.x), [10, 30]);
     assert.equal(events.some((e) => e.method === 'Input.setInterceptDrags'), false);
     assert.equal(events.filter((e) => e.type === 'mouseReleased').length, 2);
 
@@ -336,8 +336,15 @@ await test('tools: drag_paths measures incremental SVG state per stroke and alwa
     const beforeRel = events.filter((e) => e.type === 'mouseReleased').length;
     await assert.rejects(exec('drag_paths', { paths: [{ x: 10, y: 20, to_x: 100, to_y: 120 }], view: 'none' }), /move boom/);
     assert.equal(events.filter((e) => e.type === 'mouseReleased').length, beforeRel + 1);
+
+    // An end that is gone by its turn is refused before input, and bringing a ref
+    // into view voids points measured before it.
+    failMove = false; surface = false; events.length = 0;
+    await assert.rejects(exec('drag_paths', { paths: [{ ref: 'e1', to_ref: 'e2' }], view: 'none' }), /stopped after 0 of 1 completed; path 1 received no input\. The start is no longer on the drawing surface/);
+    surface = true; scrolls = true;
+    await assert.rejects(exec('drag_paths', { paths: [{ x: 10, y: 20, to_x: 100, to_y: 120 }, { ref: 'e1', to_ref: 'e2' }], view: 'none' }), /STALE_VIEW|moved the points measured before/);
+    assert.equal(events.filter((e) => e.type === 'mousePressed').length, 0);
   } finally {
-    DISABLED_TOOLS.add('drag_paths');
     await detachAll();
     globalThis.chrome = oldChrome; agent.trusted = false; agent.tabId = null;
   }
@@ -3633,7 +3640,7 @@ await test('analyzers: analyze-latency and analyze-failures summarize exported c
 });
 
 await test('contract: standing core tool count stays disciplined and every tool has a valid object schema', () => {
-  const STANDING_TOOL_CAP = 35;
+  const STANDING_TOOL_CAP = 37;
   const core = toolsFor(true, []);
   assert.equal(core.length, STANDING_TOOL_CAP, `standing core tool count is ${core.length}, expected ${STANDING_TOOL_CAP} (update STANDING_TOOL_CAP and docs/STATUS.md intentionally when adding/removing tools)`);
   for (const t of core) {

@@ -2,7 +2,7 @@
 
 - **Current version:** `version_name` in [`manifest.json`](../manifest.json); what each build changed is in [`BUILDS.md`](../BUILDS.md).
 - **Architecture:** Self-contained MV3 extension (Chrome trusted CDP + Firefox CDP-free fallbacks, zero build step, zero npm dependencies).
-- **Standing core tool count:** `35`, 27,503 characters of schema at 1.39.0g (with vision enabled, no site packs active, no MCP servers added; held under 28,000 by [`test/tool-size.test.mjs`](../test/tool-size.test.mjs)). `surface_inspect`, `drag_paths` and `reorder` exist but are off (`DISABLED_TOOLS` in `tools.js`). Tools from MCP servers the user adds join the run as `mcp_<server>__<tool>`.
+- **Standing core tool count:** `37`, 28,965 characters of schema at 1.39.0i (with vision enabled, no site packs active, no MCP servers added; held under 29,000 by [`test/tool-size.test.mjs`](../test/tool-size.test.mjs)). `surface_inspect` exists but is off (`DISABLED_TOOLS` in `tools.js`). Tools from MCP servers the user adds join the run as `mcp_<server>__<tool>`.
 - **System prompt budget:** `18,800` characters for the heaviest setup (vision + expert + largest site pack + context files + ask-first; enforced by [`test/unit.mjs`](../test/unit.mjs)).
 
 - **Site packs:** Google Docs, Google Sheets and Canva (`sites/`), Chrome only.

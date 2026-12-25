@@ -286,6 +286,24 @@ window.runChecks = async () => {
     try { T.reorderPlan({ order: [await ref('Alpha'), await ref('Beta')] }); return { pass: false, detail: 'no error' }; }
     catch (e) { return [...document.querySelectorAll('#sortable li')].map((l) => l.textContent).join(',') === before ? has(e.message, 'every visible direct child') : { pass: false, detail: 'list changed' }; }
   });
+  await check('reorder: drag handles stand for their rows, and the result says whether the order is right', async () => {
+    const box = document.createElement('div');
+    box.innerHTML = '<ol>' + ['Kiwi', 'Lime', 'Plum'].map((n) => `<li><button aria-label="Move ${n}">⠿</button> <span>${n}</span></li>`).join('') + '</ol>';
+    document.body.append(box);
+    try {
+      const ref = async (name) => (await T.point({ target: `Move ${name}` })).desc.match(/^\[(e\d+)\]/)?.[1];
+      const [k, l, p] = [await ref('Kiwi'), await ref('Lime'), await ref('Plum')];
+      const plan = T.reorderPlan({ order: [p, k, l] });
+      if (plan.operations.length !== 1 || plan.operations[0].ref !== p) return { pass: false, detail: JSON.stringify(plan) };
+      const before = T.reorderStatus(plan.first_ref, [p, k, l]);
+      const ol = box.firstChild; ol.prepend(ol.lastChild);
+      const after = T.reorderStatus(plan.first_ref, [p, k, l]);
+      let left = '';
+      try { T.reorderPlan({ order: [p, k] }); } catch (e) { left = e.message; }
+      const ok = has(before, 'NOT in the order'), ok2 = has(after, 'is in the order asked for'), ok3 = has(left, 'Left out', 'Lime');
+      return [ok, ok2, ok3].find((x) => x !== true) ?? true;
+    } finally { box.remove(); }
+  });
   await check('drag: HTML5 drag-and-drop', async () => {
     $('#native').scrollIntoView({ block: 'center' });
     const r = await T.drag({ target: 'One', to_target: 'Three' });
@@ -532,13 +550,13 @@ window.runChecks = async () => {
     const explicit = performance.now() - started;
     return adaptive < 500 && explicit >= 25 && explicit < 300 || { pass: false, detail: JSON.stringify({ adaptive, explicit }) };
   });
-  await check('SVG: a connector drag reports structural evidence, not a false movement failure', async () => {
+  await check('SVG: a connector drag says the new line joins its ends, not a false movement failure', async () => {
     $('#vectorPad').scrollIntoView({ block: 'center' });
     const a = $('#vectorStart').getBoundingClientRect(), b = $('#vectorEnd').getBoundingClientRect();
     const before = a.x;
     const r = await T.drag({ x: a.x + a.width / 2, y: a.y + a.height / 2, to_x: b.x + b.width / 2, to_y: b.y + b.height / 2, report: true });
     return r.surface === true && $('#vectorEdges').children.length === 1 && $('#vectorStart').getBoundingClientRect().x === before ?
-      has(r.text, 'SVG structure changed', '2→3 shapes', '0→1 paths') : { pass: false, detail: JSON.stringify(r) };
+      has(r.text, '(a new line now joins the two)') : { pass: false, detail: JSON.stringify(r) };
   });
   await check('surface inspect: SVG labels, shapes and connector paths are structured with CSS centers', async () => {
     const info = T.surfaceInspect({ selector: '#vectorPad' });
@@ -555,7 +573,7 @@ window.runChecks = async () => {
     try { await T.dragBurst({ paths: [valid, { x: 1, y: 1, to_x: 2, to_y: 2 }] }); return { pass: false, detail: 'invalid burst ran' }; }
     catch (e) { if ($('#vectorEdges').children.length !== 1) return { pass: false, detail: 'input fired before validation' }; }
     const r = await T.dragBurst({ paths: [valid], settle_ms: 30 });
-    return $('#vectorEdges').children.length === 2 && r.texts.length === 1 && r.settleMs >= 25 ? true : { pass: false, detail: JSON.stringify(r) };
+    return $('#vectorEdges').children.length === 2 && r.texts.length === 1 && r.settleMs >= 25 ? has(r.texts[0], 'Dragged') : { pass: false, detail: JSON.stringify(r) };
   });
   await check('canvas: unmoving surface gets a synthetic wheel fallback', async () => {
     const app = document.createElement('div'); app.setAttribute('role', 'application');

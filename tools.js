@@ -613,7 +613,7 @@ function stripBatchMajor(text) {
 }
 
 // Internal page calls that never show the "Working" overlay pill.
-const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'entersStep', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'surfaceState', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect', 'fullPageSize', 'expectText', 'resolveDownloadLink', 'findFileInput', 'dropWatch', 'dropSeen', 'dropRelease', 'verifyFileInput', 'tableRead', 'tableSlice', 'tableRestore',
+const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'entersStep', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect', 'fullPageSize', 'expectText', 'resolveDownloadLink', 'findFileInput', 'dropWatch', 'dropSeen', 'dropRelease', 'verifyFileInput', 'tableRead', 'tableSlice', 'tableRestore',
   'cursorTo', 'quiet', 'changes', 'capturePrep', 'paintSettle', 'begin', 'viewport', 'frames', 'frameInfo', 'frameBox', 'activeFrame', 'labelProbe', 'pointerAt', 'arrived', 'drawn', 'hrefs', 'uncover', 'consentNext', 'caretMark', 'caretCheck']);
 // Page calls whose result can list a cross-origin frame: a snapshot, or an
 // action's report of what came on screen. frames.js writes the frame's contents in.
@@ -3215,10 +3215,23 @@ async function repeatedClick(id, a, repeat, prepared, t0, at = id) {
   return { text: text + inputBasis(prepared) + out.text, image: out.image, imageText: out.imageText, metrics: out.metrics, label: firstLine(text) };
 }
 
-async function dragPathBurst(id, a, burst, t0) {
+// What a drag in an SVG drawing says when its new line was seen to join its two ends.
+const JOINED = '(a new line now joins the two)';
+// Every line asked for was seen to appear, end to end: six of them in one picture took a
+// run 1,400 tokens of thought to trace, to find the same thing.
+const allJoined = (texts, drags) => {
+  const n = texts.filter((l) => l.includes(JOINED)).length;
+  return n > 1 && n === drags ? `All ${n} new lines join the two ends they were dragged between. That was checked in the drawing itself, so the picture needs no tracing.` : '';
+};
+
+async function dragPathBurst(id, a, burst, t0, hooks = {}) {
   const tab = await chrome.tabs.get(id);
   if (packsForUrl(tab.url).some((p) => p.id === 'gdocs' || p.id === 'canva')) throw visualError('UNSUPPORTED_BURST', 'Semantic document/design editors require their dedicated tools; no input was sent.');
   if (agent.trusted) await ready(id);
+  const usesCoords = burst.paths.some((p) => p.x != null || p.to_x != null);
+  // Refs may all belong to one embedded frame; measured points are the page's own.
+  const at = FR.placeList(id, burst.paths.flatMap((p) => [p.ref, p.to_ref]).filter((r) => r != null), a, 'ends');
+  if (typeof at === 'object' && usesCoords) throw visualError('INVALID_ARGUMENT', 'Paths in an embedded frame need a ref at both ends. No input was sent.');
   let meta, view, paths, keptBaseline = null, keptNote = '';
   const mapPaths = (v, m) => burst.paths.map((p) => {
     const out = {};
@@ -3230,7 +3243,6 @@ async function dragPathBurst(id, a, burst, t0) {
   });
   try {
     meta = await cs(id, 'viewMeta');
-    const usesCoords = burst.paths.some((p) => p.x != null || p.to_x != null);
     view = usesCoords || burst.view_id != null || burst.space === 'image'
       ? coordinateView(views, { tabId: id, view_id: burst.view_id, space: burst.space, meta })
       : views.latest(id, meta);
@@ -3246,31 +3258,52 @@ async function dragPathBurst(id, a, burst, t0) {
     view = e.view; meta = kept.meta; keptBaseline = kept.baseline; keptNote = kept.note;
     paths = mapPaths(view, meta);
   }
-  const checked = await cs(id, 'dragBurstPoints', { paths });
+  let checked;
+  try { checked = await cs(at, 'dragBurstPoints', { paths }); }
+  catch (e) {
+    if (!/not all on one drawing surface/.test(e.message)) throw e;
+    // Ends that are controls of their own (HTML nodes, or SVG parts with a role) are
+    // ordinary drags: nothing was sent yet, so make them, rather than have it asked for again.
+    if (usesCoords || paths.length < 2 || paths.length > BATCH_MAX) throw new Error(`${e.message} Use drag for each, together in one batch.`);
+    return run('batch', { actions: paths.map((p) => ({ action: 'drag', ...p, ...(a.modifiers ? { modifiers: a.modifiers } : {}) })), tab_id: a.tab_id }, hooks);
+  }
   if (!checked) throw new Error('Page is navigating; no drag-path input was sent.');
+  // Aiming at a ref may scroll it into view, and measured points don't follow.
+  if (usesCoords) {
+    const now = await cs(id, 'viewMeta');
+    if (now?.scroll && meta?.scroll && (now.scroll.x !== meta.scroll.x || now.scroll.y !== meta.scroll.y)) return refuseWithView(id, visualError('STALE_VIEW', 'A ref in paths was off screen, and bringing it into view moved the points measured before. No input was sent; measure them again.'));
+  }
   const baseline = keptBaseline || (view && !view.origin ? view : views.latest(id, meta, { full: true })), texts = [];
   let settleMs = 0;
   if (agent.trusted) {
-    for (let i = 0; i < checked.length; i++) {
-      const p = checked[i];
+    for (let i = 0; i < paths.length; i++) {
+      let sent = false;
       try {
-        const before = i ? await cs(id, 'surfaceState', p.x1, p.y1) : p.vectorBefore;
-        await cdpDrag(id, p, mouseMods(a.modifiers), a.hold);
-        texts.push(`Dragged ${p.desc}${await cs(id, 'surfaceDone', before, p.x1, p.y1) || ''}`);
-      } catch (e) { throw new Error(`Drag burst stopped after ${i} of ${checked.length} completed; the current path may have received input and was not retried. ${e.message}`); }
-      if (navStartedSince(id, t0)) throw new Error(`Drag burst stopped after ${i + 1} of ${checked.length} because navigation started; no completed path was retried.`);
+        // Aimed again for each drag: the one before may have drawn its ends anew.
+        const p = await cs(at, 'dragPoints', paths[i]);
+        if (!p?.surface) throw new Error(p ? 'The start is no longer on the drawing surface.' : 'Page is navigating.');
+        const top = await FR.dragToTop(at, p);
+        sent = true;
+        await cdpDrag(id, top, mouseMods(a.modifiers), a.hold);
+        // Waits for a line the page adds a beat after the mouse-up.
+        texts.push(`Dragged ${p.desc}${p.drawing ? (await after(cs(at, 'drawn'))) || '' : ''}`);
+      } catch (e) {
+        throw new Error(`Drag burst stopped after ${i} of ${paths.length} completed; path ${i + 1} ${sent ? 'may have received input and was not retried' : 'received no input'}. ${e.message}${texts.length ? `\nDone before it (not undone):\n${texts.join('\n')}` : ''}`);
+      }
+      if (navStartedSince(id, t0)) throw new Error(`Drag burst stopped after ${i + 1} of ${paths.length} because navigation started; no completed path was retried.`);
     }
-    settleMs = await cs(id, 'paintSettle', burst.settle_ms);
+    settleMs = await after(cs(at, 'paintSettle', burst.settle_ms)) || 0;
   } else {
-    const r = await cs(id, 'dragBurst', { paths: checked, hold: a.hold, modifiers: a.modifiers, settle_ms: burst.settle_ms, validated: true });
+    const r = await cs(at, 'dragBurst', { paths, hold: a.hold, modifiers: a.modifiers, settle_ms: burst.settle_ms, validated: true });
     texts.push(...r.texts); settleMs = r.settleMs;
   }
   const state = { tabId: id };
   let text = await afterAction(id, t0, `Executed ${checked.length} independent surface drag path${checked.length === 1 ? '' : 's'} in one burst.\n${texts.join('\n')}`, state) + inputBasis({ view, kept: keptNote });
-  const regions = checked.flatMap((p) => [{ x: p.x1, y: p.y1 }, { x: p.x2, y: p.y2 }]);
+  // A frame's points are its own, not the page's.
+  const regions = at === id ? checked.flatMap((p) => [{ x: p.x1, y: p.y1 }, { x: p.x2, y: p.y2 }]) : null;
   const out = await finishView(state.tabId || id, { ...a, view: burst.view }, { spatial: true, surface: true, baseline, regions, settleMs });
   const pixel = out.pixel?.changed ?? null;
-  text += `\nWhole-burst pixel_changed=${pixel}; this is diagnostic and not proof of individual connections.`;
+  text += `\n${allJoined(texts, paths.length) || `Whole-burst pixel_changed=${pixel}; this is diagnostic and not proof of individual connections.`}`;
   return { text: text + out.text, image: out.image, imageText: out.imageText,
     metrics: { ...out.metrics, input_view_id: view?.view_id ?? null, input_scale: view?.scale || null }, label: `Dragged ${checked.length} surface paths` };
 }
@@ -3449,11 +3482,11 @@ export const TOOLS = [
     hold: { type: 'integer', description: 'ms to hold before moving (long-press UIs)' },
     modifiers: { type: 'string' }, tab_id: tabId,
   }),
-  fn('drag_paths', 'Execute 1–20 independent surface drag strokes in one burst (e.g. wiring all flowchart connectors at once). Validates every endpoint before one shared settle and final view. Each path is {x,y,to_x,to_y} or {ref,to_ref}/{ref,to_x,to_y}.', {
+  fn('drag_paths', 'Make 1–20 independent drags on one canvas or SVG drawing in one call, e.g. every connector of a flowchart. All ends are checked before the first is sent, and the result says what each drag drew. A path runs from ref or x,y to to_ref or to_x,to_y.', {
     paths: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, to_x: { type: 'number' }, to_y: { type: 'number' }, ref: { type: 'string' }, to_ref: { type: 'string' } } } },
     ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400 }, hold: { type: 'integer' }, modifiers: { type: 'string' }, tab_id: tabId,
   }, ['paths']),
-  fn('reorder', 'Reorder one visible sortable list with sequential drags. Pass every direct child ref in the desired final order. Validates the complete plan first, stops on failure, and returns the actual full order.', {
+  fn('reorder', 'Put a visible sortable list in order in one call. order: a ref for every item (the item or its drag handle), first to last. Stops if a drag fails, and returns the order the list ends in.', {
     order: { type: 'array', minItems: 2, maxItems: 20, items: { type: 'string' } }, tab_id: tabId,
   }, ['order']),
   fn('scroll', 'Scroll the page or a scrollable container. With text: scan a long or virtualized list/feed until it appears and return its controls with refs. x/y set the wheel centre in CSS coordinates.', {
@@ -3582,7 +3615,7 @@ export const TOOLS = [
 // Benchmark-targeted tools kept in the codebase but turned off by default so
 // agent performance reflects general real-world capabilities.
 export const DISABLED_TOOLS = new Set([
-  'surface_inspect', 'drag_paths', 'reorder',
+  'surface_inspect',
 ]);
 
 // Browser-wide tools hidden and blocked in single-tab mode.
@@ -4415,10 +4448,8 @@ async function run(name, a, hooks = {}) {
       batchSawMajor = false;
       const ran = labels.length, total = plan.cut?.total ?? plan.length;
       if (plan.cut && ran === plan.length) lines.push(`Step${plan.cut.from === total ? ` ${total}` : `s ${plan.cut.from}–${total}`} did not run: a coordinate drag has to come before any step that can change the view it was measured on. Measure it on the fresh view.`);
-      // Every line asked for was seen to appear, end to end: six of them in one picture took a
-      // run 1,400 tokens of thought to trace, to find the same thing.
-      const joined = lines.filter((l) => l.includes('(a new line now joins the two)')).length;
-      if (joined > 1 && joined === plan.filter(([n]) => n === 'drag').length) lines.push(`All ${joined} new lines join the two ends they were dragged between. That was checked in the drawing itself, so the picture needs no tracing.`);
+      const joined = allJoined(lines, plan.filter(([n]) => n === 'drag').length);
+      if (joined) lines.push(joined);
       const label = ran === total
         ? `${ran} actions: ${labels.map((l) => clip(l, 40)).join(' · ')}`
         : `Ran ${ran} of ${total} actions`;
@@ -4436,7 +4467,7 @@ async function run(name, a, hooks = {}) {
       const burst = validateDragPathsArgs(a);
       if (!burst.paths) throw visualError('INVALID_ARGUMENT', 'drag_paths requires paths (1–20 surface strokes).');
       const id = await resolveTab(a);
-      return dragPathBurst(id, a, burst, t0);
+      return dragPathBurst(id, a, burst, t0, hooks);
     }
 
     case 'drag': {
@@ -4445,7 +4476,7 @@ async function run(name, a, hooks = {}) {
       }
       const burst = validateDragPathsArgs(a);
       const id = await resolveTab(a);
-      if (burst.paths) return dragPathBurst(id, a, burst, t0);
+      if (burst.paths) return dragPathBurst(id, a, burst, t0, hooks);
       const isCoordDrag = (a.start_x != null || a.start_y != null || a.x != null || a.y != null || a.to_x != null || a.to_y != null)
         && !a.ref && !a.target && !a.to_ref && !a.to_target;
       if (isCoordDrag) {
@@ -4472,8 +4503,7 @@ async function run(name, a, hooks = {}) {
           // ("a new line now joins the two"). Without it a batch of connections
           // comes back as seven bare "Dragged" lines and a picture of crossing lines.
           const drew = p.drawing ? (await after(cs(at, 'drawn'))) || '' : '';
-          const vecNote = !DISABLED_TOOLS.has('drag_paths') ? (await after(cs(at, 'surfaceDone', p.vectorBefore, p.x1, p.y1)) || '') : '';
-          text = `Dragged ${p.desc}${note}${vecNote || drew}`;
+          text = `Dragged ${p.desc}${note}${drew}`;
         } else {
           const q0 = performance.now();
           // Parts of a drawing that are controls (a role of their own) join up late too.
@@ -4484,7 +4514,7 @@ async function run(name, a, hooks = {}) {
         }
       } else {
         await FR.watch(at);
-        const r = await cs(at, 'drag', { ...a, report: true, settle_ms: prepared.options.settle_ms, vectorEvidence: !DISABLED_TOOLS.has('drag_paths') });
+        const r = await cs(at, 'drag', { ...a, report: true, settle_ms: prepared.options.settle_ms });
         text = r && typeof r === 'object' ? r.text : r ?? 'Dragged (page navigated)';
         if (r && typeof r === 'object') { surface = r.surface; settleMs = r.settleMs; }
       }
@@ -4517,12 +4547,12 @@ async function run(name, a, hooks = {}) {
       for (const op of plan.operations) {
         try { await run('drag', { ...op, view: 'none', _reorder: true }); done++; }
         catch (e) {
-          const current = await cs(at, 'reorderStatus', plan.first_ref).catch(() => '');
+          const current = await cs(at, 'reorderStatus', plan.first_ref, a.order).catch(() => '');
           throw new Error(`Reorder stopped after ${done} of ${plan.operations.length} planned drags; completed work was not repeated. ${e.message}${current}`);
         }
       }
-      const current = await cs(at, 'reorderStatus', plan.first_ref);
-      return { text: `Reordered list with ${done} sequential drag${done === 1 ? '' : 's'}; verify this measured final order:${current}`, label: `Reordered ${a.order.length} items` };
+      const current = await cs(at, 'reorderStatus', plan.first_ref, a.order);
+      return { text: `Reordered list with ${done} sequential drag${done === 1 ? '' : 's'}.${current}`, label: `Reordered ${a.order.length} items` };
     }
 
     case 'type': {

@@ -314,7 +314,7 @@ export function reasoningEffort(task, selected = 'auto', { visual = false, exper
 // failed (twice), a click or drag that changed nothing, and an answer the page
 // turned down (twice).
 const LOOKS = new Set(['run_js', 'screenshot', 'surface_inspect']);
-const AIMED = new Set(['click', 'click_points', 'drag']);
+const AIMED = new Set(['click', 'click_points', 'drag', 'drag_paths']);
 export const NO_CHANGE = /pixel_changed[:=] ?false|nothing moved|did not move|nothing in the drawing changed/i;
 const TURNED_DOWN = /\nNew text:[\s\S]*\b(?:incorrect|not quite|wrong answer)\b/i;
 export class ProbeCount {
@@ -323,7 +323,7 @@ export class ProbeCount {
   reset() { this.n = 0; this.row = 0; this.seen = new Set(); }
   // sig: the call and its arguments. text: its result. kind: converge.js callKind.
   note({ name, sig = '', ok = true, text = '', kind = 'neutral' } = {}) {
-    if (name === 'drag' && !ok) { this.n += 2; return this.n; }
+    if ((name === 'drag' || name === 'drag_paths') && !ok) { this.n += 2; return this.n; }
     if (!LOOKS.has(name)) {
       if (AIMED.has(name) && NO_CHANGE.test(text)) this.n++;
       if (ok && kind === 'edit' && TURNED_DOWN.test(text)) this.n += 2;

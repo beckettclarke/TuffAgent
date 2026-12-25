@@ -21,7 +21,7 @@ window.runForensicsChecks = async () => {
     return hit.length ? { pass: false, detail: `should not say ${JSON.stringify(hit)}:\n${String(s).slice(0, 800)}` } : true;
   };
   const $ = (s) => document.querySelector(s);
-  const drag = (t) => T.drag({ report: true, vectorEvidence: false, ...t });
+  const drag = (t) => T.drag({ report: true, ...t });
   scrollTo(0, 0);
 
   await check('drawing: a link the page commits after the mouse-up is waited for and said to join the two', async () => {

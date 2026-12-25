@@ -2539,41 +2539,6 @@
     return hit && surfaceOf(hit);
   }
 
-  function vectorState(surface) {
-    if (!surface || tag(surface) !== 'svg') return null;
-    const shapes = [...surface.querySelectorAll('path,line,polyline,polygon,rect,circle,ellipse')];
-    let hash = 2166136261;
-    const add = (s) => { for (let i = 0; i < s.length; i++) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619); };
-    const pathDs = [];
-    for (const el of shapes.slice(0, 600)) {
-      const tk = tag(el);
-      add(tk);
-      const d = el.getAttribute('d') || '';
-      if (['path', 'line', 'polyline', 'polygon'].includes(tk) && d) pathDs.push(d);
-      for (const k of ['d', 'points', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height']) add(el.getAttribute(k) || '');
-    }
-    return { shapes: shapes.length, paths: shapes.filter((el) => ['path', 'line', 'polyline', 'polygon'].includes(tag(el))).length, signature: (hash >>> 0).toString(36), pathDs: pathDs.slice(-40) };
-  }
-  function vectorChange(before, after) {
-    if (!before || !after) return '';
-    if (before.signature === after.signature) return ' (SVG structure unchanged; no structural evidence of a connection)';
-    if (before.shapes === after.shapes && before.paths === after.paths) {
-      return ` (SVG attributes changed without adding a shape/path: ${after.shapes} shapes, ${after.paths} paths — check if a drag preview or handle moved instead of completing a connection)`;
-    }
-    const prev = new Set(before.pathDs || []);
-    const added = (after.pathDs || []).filter((d) => d && !prev.has(d));
-    const sample = added.length ? `; new path: "${clip(added.at(-1), 70)}"` : '';
-    return ` (SVG structure changed: ${before.shapes}→${after.shapes} shapes, ${before.paths}→${after.paths} paths${sample}; intended outcome still needs verification)`;
-  }
-  function surfaceDone(before, x, y) {
-    const hit = hitDeep(x, y).el;
-    return vectorChange(before, vectorState(hit && surfaceOf(hit)));
-  }
-  function surfaceState(x, y) {
-    const hit = hitDeep(x, y).el;
-    return vectorState(hit && surfaceOf(hit));
-  }
-
   function surfaceTarget(t = {}) {
     if ((t.x == null) !== (t.y == null)) throw new Error('Both x and y are required to aim at a surface point.');
     if (t.x != null && !(+t.x >= 0 && +t.y >= 0 && +t.x <= innerWidth && +t.y <= innerHeight)) throw new Error(`Surface point (${t.x}, ${t.y}) is outside the viewport.`);
@@ -2988,47 +2953,62 @@
     let root = null;
     const paths = t.paths.map((p, i) => {
       const { from, to } = dragEnds(p), surface = opaqueSurface(from.el), end = hitDeep(to.x, to.y).el;
-      if (!surface || surfaceOf(end) !== surface) throw new Error(`Path ${i + 1} must start and end on one opaque canvas/SVG surface; no input was sent.`);
-      if (root && root !== surface) throw new Error(`Path ${i + 1} is on a different surface; no input was sent.`);
+      if (!surface || surfaceOf(end) !== surface) throw new Error(`The paths are not all on one drawing surface (canvas or SVG): path ${i + 1} isn't. No input was sent.`);
+      if (root && root !== surface) throw new Error(`The paths are not all on one drawing surface (canvas or SVG): path ${i + 1} is on another. No input was sent.`);
       root ||= surface;
       dragged = null; unwire();
-      return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, desc: `${from.desc} to ${to.desc}`, surface: true, draggable: !!dragSource(from.el), vectorBefore: vectorState(surface) };
+      return { x1: from.x, y1: from.y, x2: to.x, y2: to.y };
     });
     return paths;
   }
   async function dragBurst(t = {}) {
-    const paths = t.validated ? t.paths : dragBurstPoints(t), texts = [];
-    for (let i = 0; i < paths.length; i++) {
-      const p = paths[i];
-      try {
-        const r = await drag({ x: p.x1, y: p.y1, to_x: p.x2, to_y: p.y2, report: true, deferSurface: true, hold: t.hold, modifiers: t.modifiers });
-        texts.push(r.text);
-      } catch (e) { throw new Error(`Drag burst stopped after ${i} of ${paths.length} completed; the current path may have received input and was not retried. ${e.message}`); }
+    if (!t.validated) dragBurstPoints(t);
+    const texts = [];
+    for (const p of t.paths) {
+      // Aimed again for each drag: the one before may have drawn its ends anew.
+      try { texts.push((await drag({ ...p, report: true, deferSurface: true, hold: t.hold, modifiers: t.modifiers })).text); }
+      catch (e) { throw new Error(`Drag burst stopped after ${texts.length} of ${t.paths.length} completed; the current path may have received input and was not retried. ${e.message}${texts.length ? `\nDone before it (not undone):\n${texts.join('\n')}` : ''}`); }
     }
     return { texts, settleMs: await paintSettle(t.settle_ms) };
   }
   function reorderPlan({ order = [] } = {}) {
     if (!Array.isArray(order) || order.length < 2 || order.length > 20) throw new Error('reorder needs 2–20 element refs in the desired final order.');
-    const els = order.map((r) => byRef(String(r).replace(/^\[|\]$/g, '')));
-    if (els.some((el) => !el) || new Set(els).size !== els.length) throw new Error('Every desired-order ref must be a unique, current list item; read_page before reordering.');
-    const parent = els[0].parentElement;
-    if (!parent || els.some((el) => el.parentElement !== parent)) throw new Error('All reorder items must have the same direct parent; no input was sent.');
+    const given = order.map((r) => byRef(String(r).replace(/^\[|\]$/g, '')));
+    if (given.some((el) => !el) || new Set(given).size !== given.length) throw new Error('Every desired-order ref must be a unique, current list item; read_page before reordering.');
+    // The refs may be the items' drag handles: the items are what holds them in their common parent.
+    let parent = given[0].parentElement;
+    while (parent && !given.every((el) => el !== parent && parent.contains(el))) parent = parent.parentElement;
+    const els = given.map((el) => itemOf(el, parent));
+    if (!parent || new Set(els).size !== els.length) throw new Error('The refs must be the items of one list, one ref for each; no input was sent.');
     const siblings = [...parent.children].filter(visible);
-    if (siblings.length !== els.length || siblings.some((el) => !els.includes(el))) throw new Error('The desired order must include every visible direct child exactly once; no input was sent.');
+    if (siblings.length !== els.length || siblings.some((el) => !els.includes(el))) {
+      const missing = siblings.filter((el) => !els.includes(el)).slice(0, 8).map((el) => describe(el));
+      throw new Error(`The desired order must include every visible direct child exactly once; no input was sent.${missing.length ? ` Left out: ${missing.join(', ')}.` : ''}`);
+    }
     for (const el of els) refOf(el, roleOf(el) || tag(el), nameOf(el));
     const current = [...siblings], operations = [];
     for (let i = 0; i < els.length; i++) {
       if (current[i] === els[i]) continue;
       const at = current.indexOf(els[i]);
       if (at < 0) throw new Error(`Cannot plan position ${i + 1}; no input was sent.`);
-      operations.push({ ref: refOf(els[i]), to_ref: refOf(current[i]), to_position: 'top' });
+      operations.push({ ref: refOf(given[i], roleOf(given[i]) || tag(given[i]), nameOf(given[i])), to_ref: refOf(current[i]), to_position: 'top' });
       current.splice(at, 1); current.splice(i, 0, els[i]);
     }
     return { operations, before: listOrder(parent), first_ref: refOf(els[0]), parent_ref: refOf(parent) };
   }
-  function reorderStatus(ref) {
+  // The part of a list (a child of `parent`) that holds an element.
+  function itemOf(el, parent) {
+    while (el && el.parentElement !== parent) el = el.parentElement;
+    return el;
+  }
+  // The list as it is now, and whether that is the order asked for.
+  function reorderStatus(ref, order = []) {
     const el = byRef(ref);
-    return el ? listOrder(el.parentElement) : '\nCurrent list order unavailable; read_page to verify.';
+    if (!el) return '\nCurrent list order unavailable; read_page to verify.';
+    const parent = el.parentElement, now = [...parent.children].filter(visible);
+    const want = order.map((r) => itemOf(byRef(String(r).replace(/^\[|\]$/g, '')), parent));
+    const said = !want.length || want.some((e) => !e) ? '' : want.length === now.length && want.every((e, i) => e === now[i]) ? '\nThe list is in the order asked for.' : '\nThe list is NOT in the order asked for.';
+    return said + listOrder(parent);
   }
 
   // In single-tab mode, keep links/forms that target a new tab inside this tab
@@ -3333,7 +3313,7 @@
     // The panel reads no change report after a drag on a surface.
     if (surfaceEl) { dragged = null; endWatch(); }
     return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, desc: `${from.desc} to ${to.desc}`, coordinate: t.x != null || t.to_x != null, surface: !!surfaceEl,
-      draggable: !!dragSource(from.el), vectorBefore: vectorState(surfaceEl), drawing: !!wired };
+      draggable: !!dragSource(from.el), drawing: !!wired };
   }
   function listOrder(parent) {
     const items = parent ? [...parent.children].filter(visible) : [];
@@ -3386,8 +3366,6 @@
   async function drag(t) {
     const { from, to } = dragEnds(t);
     const surface = opaqueSurface(from.el);
-    if (surface && t.deferSurface) unwire();
-    const vectorBefore = vectorState(surface);
     const mods = MODS(t.modifiers);
     // Let the ghost cursor land on the grab point before pressing; it then tracks the drag move for move.
     const glide = fx.cursor(from.x, from.y);
@@ -3446,9 +3424,7 @@
       dragged = null;
       endWatch();
       const settleMs = t.deferSurface ? 0 : await paintSettle(t.settle_ms);
-      const drew = await drawn();
-      const vec = t.vectorEvidence !== false ? vectorChange(vectorBefore, vectorState(surface)) : '';
-      const text = `Dragged ${from.desc} to ${to.desc}${how}${vec || drew}`;
+      const text = `Dragged ${from.desc} to ${to.desc}${how}${await drawn()}`;
       return t.report ? { text, surface: true, settleMs } : text;
     }
     const q0 = performance.now(), drew = await drawn(), diff = await finish(100, 900);
@@ -6584,7 +6560,7 @@
   }
 
   window.__tuff = {
-    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceDone, surfaceState, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, menuSubs, elementRect,
+    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, menuSubs, elementRect,
     fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, dropWatch, dropSeen, dropRelease, dropFiles, tableRead, tableWrite, tableSlice, tableRestore,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock, backgroundHint,
