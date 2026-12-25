@@ -3140,7 +3140,7 @@ function inputBasis(prepared) {
 
 async function clickBurst(id, a, burst, t0) {
   const tab = await chrome.tabs.get(id);
-  if (packsForUrl(tab.url).some((p) => p.id === 'gdocs' || p.id === 'canva')) throw visualError('UNSUPPORTED_BURST', 'Semantic document/design editors require their dedicated tools; no input was sent.');
+  if (packsForUrl(tab.url).some((p) => p.id === 'gdocs' || p.id === 'gslides' || p.id === 'canva')) throw visualError('UNSUPPORTED_BURST', 'Semantic document/design editors require their dedicated tools; no input was sent.');
   if (agent.trusted) await ready(id);
   let meta, view, points, keptBaseline = null, keptNote = '';
   try {
@@ -3226,7 +3226,7 @@ const allJoined = (texts, drags) => {
 
 async function dragPathBurst(id, a, burst, t0, hooks = {}) {
   const tab = await chrome.tabs.get(id);
-  if (packsForUrl(tab.url).some((p) => p.id === 'gdocs' || p.id === 'canva')) throw visualError('UNSUPPORTED_BURST', 'Semantic document/design editors require their dedicated tools; no input was sent.');
+  if (packsForUrl(tab.url).some((p) => p.id === 'gdocs' || p.id === 'gslides' || p.id === 'canva')) throw visualError('UNSUPPORTED_BURST', 'Semantic document/design editors require their dedicated tools; no input was sent.');
   if (agent.trusted) await ready(id);
   const usesCoords = burst.paths.some((p) => p.x != null || p.to_x != null);
   // Refs may all belong to one embedded frame; measured points are the page's own.
@@ -5660,7 +5660,7 @@ async function runMcp(name, a) {
 
 // What site packs get to work with.
 const API = {
-  agent, MAC, sleep, clip, resolveTab, cs, cdp, page, afterAction,
+  agent, MAC, sleep, clip, resolveTab, cs, cdp, page, afterAction, askMode, askUser,
   exec: (n, args, hooks = {}) => exec(n, args, { ...hooks, _internal: true }),
   downloadsSince, fmtDownload,
   sameValue: (shown, typed, replace) => globalThis.TuffKeys.sameValue(shown, typed, replace),

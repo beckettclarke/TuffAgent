@@ -4,10 +4,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import gdocs from '../sites/gdocs.js';
 import gsheets from '../sites/gsheets.js';
+import gslides from '../sites/gslides.js';
 import canva from '../sites/canva.js';
 import { sheetsEnv } from './sheets-env.mjs';
 
-const packs = [gdocs, gsheets, canva];
+const packs = [gdocs, gsheets, gslides, canva];
 
 test('every pack finalCheck names one of its own tools that runs with no arguments', () => {
   for (const p of packs) {
