@@ -5,7 +5,7 @@
 - **Standing core tool count:** `37`, 28,965 characters of schema at 1.39.0i (with vision enabled, no site packs active, no MCP servers added; held under 29,000 by [`test/tool-size.test.mjs`](../test/tool-size.test.mjs)). `surface_inspect` exists but is off (`DISABLED_TOOLS` in `tools.js`). Tools from MCP servers the user adds join the run as `mcp_<server>__<tool>`.
 - **System prompt budget:** `18,800` characters for the heaviest setup (vision + expert + largest site pack + context files + ask-first; enforced by [`test/unit.mjs`](../test/unit.mjs)).
 
-- **Site packs:** Google Docs, Google Sheets and Canva (`sites/`), Chrome only.
+- **Site packs:** Google Docs, Google Sheets, Google Slides, GitHub, Gmail, Notion and Canva (`sites/`), Chrome only.
 - **Scheduled tasks:** `schedules.js` and one alarm in `background.js`; a task runs in a background tab at `sidepanel.html?task=<id>`.
 
 ## Subsystem Invariants

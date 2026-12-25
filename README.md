@@ -56,7 +56,7 @@ It reads pages, clicks, types, drags and works your tabs, with any tool-calling 
   </tr>
   <tr>
     <td width="190"><b>Site packs</b></td>
-    <td>Dedicated tools for Google Docs, Google Sheets and Canva that check their own work.</td>
+    <td>Dedicated tools for Google Docs, Google Sheets, Google Slides, GitHub, Gmail, Notion and Canva that check their own work.</td>
   </tr>
   <tr>
     <td width="190"><b>Full logs</b></td>
@@ -187,6 +187,54 @@ Some sites get extra tools (Chrome only: the packs drive their apps through the 
 | `canva_create` · `canva_rename` · `canva_download` | Cover the rest. `canva_download` won't download the same design twice unless asked, and it confirms the file in Chrome's downloads. |
 
 After a click in a Canva design, the result says what got selected, for example `Selected: c2 shape 980×230 at (50, 113); fill #ffffff` or `page background`.
+
+</details>
+
+<details>
+<summary><b>Google Slides</b> &nbsp;<code>docs.google.com/presentation</code> · <code>slides.new</code></summary>
+<br>
+
+| Tool | What it does |
+| --- | --- |
+| `gslides_read` | Reads the deck from its export with slide numbers, titles, text, active slide and speaker notes; supports `slides` ranges (`"1-5"`) and `query`. |
+| `gslides_slide` | Navigates to, adds (with optional layout), duplicates, deletes, moves or renames slides, checking slide count and active index. |
+| `gslides_edit` | Updates or appends speaker notes with readback, or runs Find & Replace across the deck with export verification. |
+
+</details>
+
+<details>
+<summary><b>GitHub</b> &nbsp;<code>github.com</code></summary>
+<br>
+
+| Tool | What it does |
+| --- | --- |
+| `github_read` | Reads issues, PRs (metadata, description, comments, CI checks, or full unified diff via `include:"diff"` / `file`), code files, directory trees and lists without page chrome. |
+| `github_search` | Jumps straight to filtered issues, PRs, code, repos or commits and returns the structured list in one call. |
+| `github_comment` · `github_issue` | Posts markdown comments, closes/reopens or creates issues with thread readback and Ask-before-acting approval. |
+
+</details>
+
+<details>
+<summary><b>Gmail</b> &nbsp;<code>mail.google.com</code></summary>
+<br>
+
+| Tool | What it does |
+| --- | --- |
+| `gmail_read` | Reads visible thread lists (numbered rows, unread/starred/attachment state) or full expanded email threads and open compose drafts. |
+| `gmail_search` · `gmail_open` | Jumps to a Gmail query, folder or label, or opens a thread by index/words and returns the expanded conversation in one call. |
+| `gmail_compose` · `gmail_action` | Composes drafts, replies or forwards (draft by default; asks before sending when Ask-before-acting is on), and archives, deletes, stars or marks threads read/unread. |
+
+</details>
+
+<details>
+<summary><b>Notion</b> &nbsp;<code>notion.so</code> · <code>*.notion.site</code></summary>
+<br>
+
+| Tool | What it does |
+| --- | --- |
+| `notion_read` | Reads breadcrumbs, page properties, numbered Markdown blocks (headings, to-dos, lists, toggles, code) and inline databases. |
+| `notion_write` | Appends Markdown/text, replaces a block, checks/unchecks to-dos or sets the page title with readback. |
+| `notion_navigate` | Jumps directly to another workspace page via Quick Find and returns its structured content. |
 
 </details>
 
@@ -415,7 +463,7 @@ python3 -m http.server
 | [`keys.js`](keys.js) | Key-sequence parsing shared by the page and the panel |
 | [`md.js`](md.js) · [`docmd.js`](docmd.js) | Markdown for the panel, and markdown to HTML for pasting into rich editors |
 | [`activity.js`](activity.js) · [`icons.js`](icons.js) · [`iconset.js`](iconset.js) | Activity strip, tool icons, bundled Lucide icon set |
-| [`sites/`](sites) | Site packs (Google Docs, Google Sheets, Canva) |
+| [`sites/`](sites) | Site packs (Google Docs, Google Sheets, Google Slides, GitHub, Gmail, Notion, Canva) |
 | [`test/`](test) | Unit tests and browser fixtures |
 | [`scripts/pack.mjs`](scripts/pack.mjs) | Builds the Chrome and Firefox store zips |
 | [`scripts/analyze-log.mjs`](scripts/analyze-log.mjs) | Prompt-token breakdown of exported chats |
