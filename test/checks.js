@@ -55,7 +55,11 @@ window.runChecks = async () => {
     const el = document.elementFromPoint(p.x, p.y);
     return el?.dataset.row === 'bob' || { pass: false, detail: p.desc };
   });
-  await check('target: ambiguous label says so', async () => has((await T.point({ target: 'Delete' })).desc, '3 matches'));
+  await check('target: ambiguous non-risky label says so', async () => has((await T.point({ target: 'Details' })).desc, '3 matches'));
+  await check('target: ambiguous risky label requires near or nth', async () => {
+    try { return { pass: false, detail: (await T.point({ target: 'Delete' })).desc }; }
+    catch (e) { return has(e.message, '3 matches for risky control "Delete"', 'not clicked', 'Alice', 'Bob', 'Carol', 'near'); }
+  });
   await check('target: nth picks in page order', async () => {
     const p = await T.point({ target: 'Delete', nth: 3 });
     return document.elementFromPoint(p.x, p.y)?.dataset.row === 'carol' || { pass: false, detail: p.desc };

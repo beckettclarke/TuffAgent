@@ -1444,7 +1444,10 @@
   // partial match carrying one ("Position" → "Lock position and appearance",
   // "Bookmark" → "Move to previous bookmark") is never clicked on a guess.
   const RISKY = /\b(lock|unlock|delete|remove|move to|trash|discard|clear|reset|erase|archive|uninstall|unsubscribe|leave|sign out|log out|revoke|disconnect|replace all|change all|apply to all)\b/i;
+  // Controls that commit something hard to undo (mirrored in safety.js RISKY).
+  const ASK_RISKY = /\b(send|pay|pay now|purchase|buy|buy now|place (?:your )?order|complete (?:order|purchase|payment)|confirm (?:order|purchase|payment|transfer|deletion)|delete|erase|destroy|empty trash|move to trash|cancel (?:subscription|order|account|membership)|close account|publish|post|tweet|reply|transfer|withdraw|donate)\b/i;
   const risky = (name, want) => RISKY.test(name) && !RISKY.test(want);
+  const riskyControl = (name) => RISKY.test(name) || ASK_RISKY.test(name);
 
   // Words in a descriptive query ("Roboto option in the font list") that say
   // what kind of thing to look for, not what its label says.
@@ -1625,6 +1628,16 @@
     if (nth) {
       const c = tier[Math.max(0, Math.min(tier.length, +nth) - 1)];
       return chosen(c.el, tier.length > 1 ? ` (match ${Math.min(tier.length, +nth)} of ${tier.length})` : '');
+    }
+    if (tier.length > 1 && (riskyControl(want) || tier.some((c) => riskyControl(nameOf(c.el, roleOf(c.el)) || clean(ownText(c.el)))))) {
+      const wantRe = new RegExp(want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig');
+      const list = tier.slice(0, 8).map((c) => {
+        const g = c.el.closest(GROUP_SEL);
+        const own = g && tier.filter((o) => g.contains(o.el)).length === 1;
+        const ctx = own ? clean(g.innerText || g.textContent || '').replace(wantRe, '').replace(/\s+/g, ' ').trim() : '';
+        return describe(c.el) + (ctx ? ` — in "${clip(ctx, 60)}"` : '');
+      }).join('\n');
+      throw new Error(`${tier.length} matches for risky control "${target}" — not clicked:\n${list}\nPass near, nth, or a ref to choose.`);
     }
     const pick = tier.find((c) => viewRect(c.el)) || tier[0];
     const others = tier.filter((c) => c !== pick).slice(0, 6).map((c) => refOf(c.el));
@@ -3537,7 +3550,7 @@
   // Settings › Agent › Ask before acting: 'risky' asks before clicking one;
   // 'all' also before ASK_COMMITS (submit, save, confirm…) and canvas clicks.
   // Mirror RISKY and COMMITS in safety.js (test/unit.mjs checks they match).
-  const ASK_RISKY = /\b(send|pay|pay now|purchase|buy|buy now|place (?:your )?order|complete (?:order|purchase|payment)|confirm (?:order|purchase|payment|transfer|deletion)|delete|erase|destroy|empty trash|move to trash|cancel (?:subscription|order|account|membership)|close account|publish|post|tweet|reply|transfer|withdraw|donate)\b/i;
+  // ASK_RISKY is defined alongside RISKY above.
   const ASK_COMMITS = /\b(submit|confirm|continue|proceed|save|approve|merge|archive|accept|agree|authori[sz]e|allow|grant|remove|discard|unsubscribe|check ?out|share|reserve|book(?: now)?|sign up|subscribe|install|apply)\b/i;
   function riskOf(t = {}) {
     // Coordinates aim at whatever is under them, including x/y on a surface ref (as aim() does).
