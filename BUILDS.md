@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0k (2026-12-25)
+
+### Agent behaviour
+- `byLabel` in `content.js` now refuses to guess when a risky control's exact label (`RISKY` / `ASK_RISKY`, e.g. `Delete`, `Remove`, `Send`, `Pay`, `Archive`) matches more than one element and neither `near` nor `nth` is passed, returning each match's ref and row/card context instead of clicking the first visible match. Non-risky duplicate labels keep picking the first visible one with the match count note. Checked with `fixture.html` (119/119); not live-benchmarked.
+- System prompt site-pack hint lists Docs, Sheets, Slides, Canva, Gmail, GitHub and Notion (1 character shorter; standing tool schema unchanged).
+
+### Added
+- Four new Chrome site packs (`sites/gslides.js`, `sites/github.js`, `sites/gmail.js`, `sites/notion.js`) registered in `sites/index.js`, with unit tests (`test/gslides.test.mjs`, `test/github.test.mjs`, `test/gmail.test.mjs`, `test/notion.test.mjs`) and Ask-before-acting approval hooks (`askMode`, `askUser`) exposed on site-pack `API` in `tools.js`. Checked in Node unit suites (`node test/unit.mjs`); not exercised against live sites.
+
 ## 1.39.0j (2026-12-25)
 
 ### Agent behaviour
