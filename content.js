@@ -3208,7 +3208,9 @@
   const drawnLines = (root) => [...root.querySelectorAll(DRAWN.lines)].filter((el) => !el.closest('defs, marker, symbol, pattern, clipPath, mask'));
   function wire(from, to, toEl) {
     unwire();
-    const root = from.el?.ownerSVGElement;
+    // A measured start is aimed at the whole drawing: what was grabbed is the part under it.
+    const start = tag(from.el) === 'svg' ? hitDeep(from.x, from.y).el : from.el;
+    const root = start?.ownerSVGElement;
     if (!root) return;
     const lines = drawnLines(root);
     if (lines.length > DRAWN.max) return;
@@ -3220,8 +3222,10 @@
       const whole = area(root) || 1;
       for (let e = hitDeep(to.x, to.y).el; e && e !== root && within(root, e); e = e.parentElement) if (area(e) <= whole / 4) dest = e;
     }
-    const r = rectOf(from.el);
-    const w = { root, el: from.el, x: r.x, y: r.y, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, dest, count: lines.length, keys: new Set(lines.map(lineKey)), kids: false, attrs: false };
+    const r = rectOf(start);
+    // The ends' places in the drawing, for an editor that draws them anew with the line.
+    const base = rectOf(root), spot = (el) => { if (!el) return null; const b = rectOf(el); return { x: b.x - base.x, y: b.y - base.y, w: b.w, h: b.h }; };
+    const w = { root, fromAt: spot(start), toAt: spot(dest), el: start, x: r.x, y: r.y, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, dest, count: lines.length, keys: new Set(lines.map(lineKey)), kids: false, attrs: false };
     w.mo = new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'childList') w.kids = true; else w.attrs = true; } });
     w.mo.observe(root, { subtree: true, childList: true, attributes: true });
     wired = w;
@@ -3262,8 +3266,8 @@
         return put && !w.kids && !w.attrs ? ' (nothing in the drawing changed)' : '';
       }
       const off = rectOf(w.root), reach = DRAWN.reach;
-      const box = (el) => { if (!el?.isConnected) return null; const b = rectOf(el); return { x1: b.x - reach, y1: b.y - reach, x2: b.x + b.w + reach, y2: b.y + b.h + reach }; };
-      const fromBox = box(w.el), toBox = box(w.dest);
+      const box = (el, was) => { if (!el) return null; const b = el.isConnected ? rectOf(el) : { x: off.x + was.x, y: off.y + was.y, w: was.w, h: was.h }; return { x1: b.x - reach, y1: b.y - reach, x2: b.x + b.w + reach, y2: b.y + b.h + reach }; };
+      const fromBox = box(w.el, w.fromAt), toBox = box(w.dest, w.toAt);
       const on = (p, pt, b) => Math.hypot(p.x - pt.x, p.y - pt.y) <= reach || (!!b && p.x >= b.x1 && p.x <= b.x2 && p.y >= b.y1 && p.y <= b.y2);
       const joins = fresh.some((el) => {
         const ends = lineEnds(el, off);
@@ -3327,7 +3331,7 @@
     const { from, to } = dragEnds(t);
     const surfaceEl = opaqueSurface(from.el);
     // The panel reads no change report after a drag on a surface.
-    if (surfaceEl) { dragged = null; endWatch(); } else unwire();
+    if (surfaceEl) { dragged = null; endWatch(); }
     return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, desc: `${from.desc} to ${to.desc}`, coordinate: t.x != null || t.to_x != null, surface: !!surfaceEl,
       draggable: !!dragSource(from.el), vectorBefore: vectorState(surfaceEl), drawing: !!wired };
   }
@@ -3345,10 +3349,12 @@
     const root = el?.ownerSVGElement || (tag(el) === 'svg' ? el : el?.closest?.('svg'));
     return root ? root.querySelectorAll('path, line, polyline').length : null;
   }
-  function dragCheck() {
+  // drew: what drawn() saw, for a drag between two parts of an SVG drawing.
+  function dragCheck(drew = '') {
     const d = dragged;
     dragged = null;
     if (!d) return { text: '', moved: true };
+    if (/new line|gained/.test(drew)) return { text: drew, moved: true };
     const el = d.el.isConnected ? d.el : byRef(d.ref);
     if (!el) return { text: ' (the dragged element was re-rendered; check the result)', moved: true };
     const r = rectOf(el);
@@ -3380,7 +3386,7 @@
   async function drag(t) {
     const { from, to } = dragEnds(t);
     const surface = opaqueSurface(from.el);
-    if (!surface || t.deferSurface) unwire();
+    if (surface && t.deferSurface) unwire();
     const vectorBefore = vectorState(surface);
     const mods = MODS(t.modifiers);
     // Let the ghost cursor land on the grab point before pressing; it then tracks the drag move for move.
@@ -3445,9 +3451,9 @@
       const text = `Dragged ${from.desc} to ${to.desc}${how}${vec || drew}`;
       return t.report ? { text, surface: true, settleMs } : text;
     }
-    const q0 = performance.now(), diff = await finish(100, 900);
+    const q0 = performance.now(), drew = await drawn(), diff = await finish(100, 900);
     const settleMs = Math.round(performance.now() - q0);
-    const check = dragCheck();
+    const check = dragCheck(drew);
     const fail = dragFailed(`${from.desc} to ${to.desc}`, check, diff);
     if (fail) throw fail;
     const text = `Dragged ${from.desc} to ${to.desc}${how}${check.text}` + diff;
@@ -6583,7 +6589,7 @@
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock, backgroundHint,
     comboInfo, optionFind, comboValue, comboDone, comboMiss, lateChanges,
-    dragDone: (desc, diff) => { const c = dragCheck(); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },
+    dragDone: (desc, diff, drew) => { const c = dragCheck(drew); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },
     text, waitFor, arrived, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext, changeReport, headingWait, entersStep, surfaceAppeared,
     settle: (q, c) => finish(q, c),
     // Tests: how long the whole-page walk behind the change report may take.

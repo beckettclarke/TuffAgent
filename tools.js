@@ -4476,9 +4476,11 @@ async function run(name, a, hooks = {}) {
           text = `Dragged ${p.desc}${note}${vecNote || drew}`;
         } else {
           const q0 = performance.now();
+          // Parts of a drawing that are controls (a role of their own) join up late too.
+          const drew = p.drawing ? (await after(cs(at, 'drawn'))) || '' : '';
           const diff = await settleAfter(at, t0, a._reorder ? 50 : 100, a._reorder ? 400 : 900);
           settleMs = Math.round(performance.now() - q0);
-          text = `Dragged ${p.desc}${note}${(await after(cs(at, 'dragDone', p.desc, diff))) || ''}` + diff;
+          text = `Dragged ${p.desc}${note}${(await after(cs(at, 'dragDone', p.desc, diff, drew))) || ''}` + diff;
         }
       } else {
         await FR.watch(at);

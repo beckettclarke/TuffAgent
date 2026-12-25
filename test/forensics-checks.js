@@ -21,7 +21,6 @@ window.runForensicsChecks = async () => {
     return hit.length ? { pass: false, detail: `should not say ${JSON.stringify(hit)}:\n${String(s).slice(0, 800)}` } : true;
   };
   const $ = (s) => document.querySelector(s);
-  // The panel's own drag leaves the wide "SVG structure" note off (it belongs to a tool that is disabled).
   const drag = (t) => T.drag({ report: true, vectorEvidence: false, ...t });
   scrollTo(0, 0);
 
@@ -39,6 +38,33 @@ window.runForensicsChecks = async () => {
     if (window.links.length !== 2) return { pass: false, detail: `links: ${JSON.stringify(window.links)} — ${r.text}` };
     const ok = has(r.text, '(a new line now joins the two)');
     return ok === true ? lacks(r.text, 'gained', 'lost') : ok;
+  });
+  await check('drawing: a line is said to join two shapes that were drawn anew with it', async () => {
+    const pad = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const draw = (line) => { pad.innerHTML = '<circle id="reA" cx="30" cy="40" r="8"><title>Re out</title></circle><g id="reB"><title>Re box</title><rect x="200" y="10" width="120" height="60"/></g>' + (line || ''); };
+    pad.setAttribute('width', 400); pad.setAttribute('height', 100);
+    pad.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#fff';
+    draw(); document.body.append(pad);
+    // Ends on the box's edge, far from the middle where the drag drops.
+    const up = () => setTimeout(() => draw('<path d="M30 40 L200 40" stroke="red"/>'), 60);
+    addEventListener('pointerup', up, { once: true });
+    try {
+      const mid = (q) => { const b = pad.querySelector(q).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+      const [x, y] = mid('#reA'), [to_x, to_y] = mid('#reB rect');
+      return has((await drag({ x, y, to_x, to_y })).text, '(a new line now joins the two)');
+    }
+    finally { removeEventListener('pointerup', up); pad.remove(); }
+  });
+  await check('drawing: parts that are buttons, joined a beat after the drop, are not said to have stayed put', async () => {
+    const pad = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    pad.innerHTML = '<circle role="button" aria-label="Late out" cx="30" cy="40" r="8"/><g role="button" aria-label="Late box"><rect x="200" y="10" width="120" height="60"/></g>';
+    pad.setAttribute('width', 400); pad.setAttribute('height', 100);
+    pad.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#fff';
+    document.body.append(pad);
+    const up = () => setTimeout(() => pad.insertAdjacentHTML('beforeend', '<path d="M30 40 L200 40" stroke="red"/>'), 250);
+    addEventListener('pointerup', up, { once: true });
+    try { return has((await drag({ target: 'Late out', to_target: 'Late box' })).text, '(a new line now joins the two)'); }
+    finally { removeEventListener('pointerup', up); pad.remove(); }
   });
   await check('drawing: a port drag that connects nothing says the drawing did not change', async () => {
     const before = window.links.length;

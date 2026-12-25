@@ -393,7 +393,7 @@ window.runChecks = async () => {
     pad.addEventListener('mouseup', wire, { once: true });
     try {
       const r = await T.drag({ target: 'Port A', to_target: 'Enter email' });
-      return has(String(r?.text ?? r), 'connector line');
+      return has(String(r?.text ?? r), 'a new line now joins the two');
     } finally { pad.removeEventListener('mouseup', wire); pad.querySelectorAll('path').forEach((p) => p.remove()); scrollTo(0, y0); }
   });
   await check('drag: an offset that leaves the viewport is refused before input', async () => {
