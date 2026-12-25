@@ -134,7 +134,7 @@ async function main() {
     try { proc.kill('SIGKILL'); } catch {}
     provider.server.close();
     provider.server.closeAllConnections?.();
-    setTimeout(() => { try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 }); } catch {} }, 300).unref?.();
+    process.once('exit', () => { try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} });
   }
   console.log(failed ? `\n${failed} failed` : '\nall passed');
   process.exitCode = failed ? 1 : 0;

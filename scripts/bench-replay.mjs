@@ -300,7 +300,9 @@ export async function launch(bin, ext, { headed = false, size = [1500, 1000], re
     try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 }); } catch {}
     throw e;
   });
-  const close = () => { try { proc.kill('SIGKILL'); } catch {} setTimeout(() => { try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 }); } catch {} }, 300).unref?.(); };
+  const wipe = () => { try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} };
+  // The timer doesn't hold the script open, so the last run's profile goes as it exits.
+  const close = () => { try { proc.kill('SIGKILL'); } catch {} setTimeout(wipe, 300).unref?.(); process.once('exit', wipe); };
   return { port, close };
 }
 
