@@ -1,0 +1,543 @@
+// Gmail site pack (Chrome / trusted CDP).
+// Gmail uses obfuscated class names, collapsed message threads and layered
+// compose popups. This pack extracts clean thread lists and full expanded
+// conversations, jumps directly to searches/folders/labels, opens threads in
+// one call, and composes drafts (or asks before sending/deleting).
+
+const GMAIL_RE = /^https:\/\/mail\.google\.com\/mail\/(?:u\/\d+\/)?/i;
+
+export function parseGmailUrl(raw) {
+  let u;
+  try { u = new URL(String(raw || '')); } catch { return { kind: 'other', account: '0', folder: '', threadId: '' }; }
+  if (u.hostname.toLowerCase() !== 'mail.google.com') return { kind: 'other', account: '0', folder: '', threadId: '' };
+  const accM = /\/mail\/u\/(\d+)\//.exec(u.pathname);
+  const account = accM ? accM[1] : '0';
+  const hash = (u.hash || '').replace(/^#/, '');
+  const parts = hash.split('/').filter(Boolean);
+  if (!parts.length) return { kind: 'list', account, folder: 'inbox', query: '', label: '', threadId: '' };
+  const head = parts[0].toLowerCase();
+  if (head === 'search') {
+    const query = decodeURIComponent((parts[1] || '').replace(/\+/g, ' '));
+    const threadId = parts[2] || '';
+    return { kind: threadId ? 'thread' : 'list', account, folder: 'search', query, label: '', threadId };
+  }
+  if (head === 'label') {
+    const label = decodeURIComponent((parts[1] || '').replace(/\+/g, ' '));
+    const threadId = parts[2] || '';
+    return { kind: threadId ? 'thread' : 'list', account, folder: 'label', query: '', label, threadId };
+  }
+  const threadId = parts[1] || '';
+  return { kind: threadId ? 'thread' : 'list', account, folder: head, query: '', label: '', threadId };
+}
+
+export function buildGmailUrl(baseUrl, { folder = '', label = '', query = '' } = {}) {
+  const parsed = parseGmailUrl(baseUrl);
+  const prefix = `https://mail.google.com/mail/u/${parsed.account}/`;
+  if (query && String(query).trim()) {
+    return `${prefix}#search/${encodeURIComponent(String(query).trim())}`;
+  }
+  if (label && String(label).trim()) {
+    return `${prefix}#label/${encodeURIComponent(String(label).trim())}`;
+  }
+  const f = String(folder || 'inbox').trim().toLowerCase();
+  const map = { inbox: 'inbox', sent: 'sent', drafts: 'drafts', starred: 'starred', snoozed: 'snoozed', all: 'all', spam: 'spam', trash: 'trash', important: 'imp' };
+  return `${prefix}#${map[f] || 'inbox'}`;
+}
+
+const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
+
+export function formatGmailList(data, { query = '', maxChars = 14000 } = {}) {
+  const rows = Array.isArray(data?.rows) ? data.rows : [];
+  const head = [
+    `Gmail — ${data?.view || 'Inbox'} (${rows.length} thread${rows.length === 1 ? '' : 's'} shown)`,
+    data?.drafts?.length ? `Open compose draft${data.drafts.length === 1 ? '' : 's'}: ${data.drafts.map((d) => `"${clip(d.subject || '(no subject)', 40)}" → ${d.to || '(no recipient)'}`).join('; ')}` : '',
+  ].filter(Boolean).join('\n');
+
+  const terms = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const lines = [head, ''];
+  let chars = head.length + 2;
+  let shown = 0, matched = 0, cut = false;
+  for (const r of rows) {
+    const flags = [r.unread ? 'UNREAD' : '', r.starred ? '★' : '', r.hasAttachment ? '📎' : ''].filter(Boolean).join(' ');
+    const line = `${r.index}. ${flags ? `[${flags}] ` : ''}${r.sender || '(unknown)'} — ${r.subject || '(no subject)'}${r.snippet ? ` — ${clip(r.snippet, 120)}` : ''}${r.date ? ` (${r.date})` : ''}`;
+    if (terms.length) {
+      if (!terms.every((t) => line.toLowerCase().includes(t))) continue;
+      matched++;
+    }
+    if (chars + line.length + 1 > maxChars && shown > 0) { cut = true; break; }
+    lines.push(line);
+    chars += line.length + 1;
+    shown++;
+  }
+  if (!rows.length) lines.push('(no threads visible in this view)');
+  else if (terms.length && !matched) lines.push(`(no visible threads matched "${query}")`);
+  if (cut) lines.push(`… (${(terms.length ? matched : rows.length) - shown} more threads cut at ${maxChars} chars)`);
+  return lines.join('\n');
+}
+
+export function formatGmailThread(data, { query = '', offset = 0, maxChars = 14000 } = {}) {
+  const msgs = Array.isArray(data?.messages) ? data.messages : [];
+  const lines = [
+    `Subject: ${data?.subject || '(no subject)'}`,
+    data?.labels?.length ? `Labels: ${data.labels.join(', ')}` : '',
+    `Messages: ${msgs.length}${data?.collapsedCount ? ` (${data.collapsedCount} still collapsed)` : ''}`,
+    '',
+  ].filter((l, i) => i >= 3 || l !== '');
+
+  msgs.forEach((m, i) => {
+    lines.push(`--- [${i + 1}] From: ${m.from || '(unknown)'}${m.to ? ` | To: ${m.to}` : ''}${m.date ? ` | ${m.date}` : ''} ---`);
+    if (m.attachments?.length) lines.push(`Attachments: ${m.attachments.join(', ')}`);
+    lines.push(m.body || '(collapsed or empty message)');
+    lines.push('');
+  });
+  if (data?.drafts?.length) {
+    lines.push('--- Open compose/reply draft ---');
+    for (const d of data.drafts) {
+      lines.push(`To: ${d.to || '(empty)'} | Subject: ${d.subject || '(empty)'}`);
+      if (d.body) lines.push(clip(d.body, 500));
+    }
+  }
+  let full = lines.join('\n').trimEnd();
+  const terms = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length) {
+    const hits = full.split('\n').filter((l) => terms.every((t) => l.toLowerCase().includes(t)));
+    if (!hits.length) return `(no lines matched "${query}" in thread "${data?.subject || ''}")`;
+    full = hits.join('\n');
+  }
+  const start = Math.max(0, Math.floor(+offset || 0));
+  const slice = full.slice(start, start + maxChars);
+  const more = full.length - (start + slice.length);
+  return more > 0 ? `${slice}\n… (${more} more chars; pass offset:${start + slice.length} or query)` : slice;
+}
+
+// ── Page-side DOM helpers (run inside the Gmail tab via api.page) ──
+
+function pageGmailRead() {
+  const txt = (el) => (el?.innerText || el?.textContent || '').replace(/\r\n?/g, '\n').trim();
+  const visible = (el) => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 2 && r.height > 2 && getComputedStyle(el).visibility !== 'hidden';
+  };
+  const drafts = [...document.querySelectorAll('div[role="dialog"], .M9')].map((dlg) => {
+    const bodyEl = dlg.querySelector('div[role="textbox"][aria-label*="Message Body" i], div.Am.Al.editable');
+    if (!bodyEl || !visible(bodyEl)) return null;
+    const toVals = [...dlg.querySelectorAll('[data-hovercard-id], span[email]')].map((x) => x.getAttribute('email') || x.getAttribute('data-hovercard-id') || txt(x)).filter(Boolean);
+    const subj = dlg.querySelector('input[name="subjectbox"]')?.value || '';
+    return { to: [...new Set(toVals)].join(', '), subject: subj, body: txt(bodyEl) };
+  }).filter(Boolean);
+
+  const subjectEl = document.querySelector('h2.hP');
+  const inThread = !!(subjectEl && visible(subjectEl));
+  if (inThread) {
+    const labels = [...document.querySelectorAll('.hN')].filter(visible).map(txt).filter(Boolean);
+    const expandBtn = document.querySelector('button[aria-label*="Expand all" i], .adx');
+    const collapsed = [...document.querySelectorAll('.kv, .kQ')].filter(visible);
+    const msgNodes = [...document.querySelectorAll('.adn, .h7, .gs')].filter((el) => visible(el) && el.querySelector('.a3s, .gD'));
+    const seenBody = new Set();
+    const messages = [];
+    for (const n of msgNodes) {
+      const bodyEl = n.querySelector('.a3s.aiL, .a3s');
+      if (bodyEl && seenBody.has(bodyEl)) continue;
+      if (bodyEl) seenBody.add(bodyEl);
+      const fromEl = n.querySelector('.gD');
+      const fromName = txt(fromEl);
+      const fromEmail = fromEl?.getAttribute('email') || '';
+      const from = fromEmail && fromName && fromName !== fromEmail ? `${fromName} <${fromEmail}>` : (fromEmail || fromName);
+      const toEls = [...n.querySelectorAll('.g2')];
+      const to = [...new Set(toEls.map((x) => x.getAttribute('email') || txt(x)).filter(Boolean))].join(', ');
+      const date = n.querySelector('.g3')?.getAttribute('title') || txt(n.querySelector('.g3'));
+      const attachments = [...new Set([...n.querySelectorAll('.aZo .aV3, .aQH span.aV3, [download_url]')].map(txt).filter(Boolean))];
+      messages.push({ from, to, date, attachments, body: txt(bodyEl) });
+    }
+    return {
+      kind: 'thread',
+      subject: txt(subjectEl),
+      labels,
+      collapsedCount: collapsed.length,
+      hasExpandAll: !!(expandBtn && visible(expandBtn)),
+      messages,
+      drafts,
+    };
+  }
+
+  const rowEls = [...document.querySelectorAll('div[role="main"] tr.zA, tr.zA')].filter(visible);
+  const rows = rowEls.slice(0, 50).map((tr, i) => {
+    const r = tr.getBoundingClientRect();
+    const senderEl = tr.querySelector('.yX .yW span[email], .yX .yW');
+    const sender = txt(senderEl) || senderEl?.getAttribute('email') || '';
+    const subject = txt(tr.querySelector('.bog, .y6 span:first-child'));
+    const snippet = txt(tr.querySelector('.y2')).replace(/^\s*[-–—]\s*/, '');
+    const date = tr.querySelector('.xW span')?.getAttribute('title') || txt(tr.querySelector('.xW'));
+    const unread = tr.classList.contains('zE');
+    const starred = !!tr.querySelector('.T-KT-Jp, [aria-label="Starred"]');
+    const hasAttachment = !!tr.querySelector('.yf img, [aria-label*="Attachment" i]');
+    return {
+      index: i + 1,
+      sender,
+      subject,
+      snippet,
+      date,
+      unread,
+      starred,
+      hasAttachment,
+      x: Math.round(r.left + Math.min(r.width * 0.45, 280)),
+      y: Math.round(r.top + r.height / 2),
+    };
+  });
+  return {
+    kind: 'list',
+    view: document.title.replace(/\s*-\s*[^-]+@[^-]+\s*-\s*Gmail$/i, '').replace(/\s*-\s*Gmail$/i, '').trim() || 'Inbox',
+    rows,
+    drafts,
+  };
+}
+
+function pageGmailExpandThread() {
+  const btn = document.querySelector('button[aria-label*="Expand all" i]');
+  if (btn && btn.getBoundingClientRect().width > 2) {
+    const r = btn.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), kind: 'expand_all' };
+  }
+  const collapsed = [...document.querySelectorAll('.kv, .kQ')].filter((el) => el.getBoundingClientRect().width > 2);
+  if (collapsed.length) {
+    const r = collapsed[0].getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), kind: 'one', remaining: collapsed.length };
+  }
+  return null;
+}
+
+function pageGmailComposeTrigger(mode) {
+  const visible = (el) => el && el.getBoundingClientRect().width > 2 && el.getBoundingClientRect().height > 2;
+  const center = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; };
+  if (mode === 'new') {
+    const btn = [...document.querySelectorAll('div[role="button"], button')].find((b) => visible(b) && /^compose$/i.test((b.textContent || '').trim()));
+    return btn ? center(btn) : null;
+  }
+  const want = mode === 'reply_all' ? /^reply all$/i : mode === 'forward' ? /^forward$/i : /^reply$/i;
+  const btn = [...document.querySelectorAll('span[role="link"], div[role="button"], button')].find((b) => visible(b) && want.test((b.getAttribute('aria-label') || b.textContent || '').trim()));
+  return btn ? center(btn) : null;
+}
+
+function pageGmailComposeControls() {
+  const visible = (el) => el && el.getBoundingClientRect().width > 2 && el.getBoundingClientRect().height > 2;
+  const center = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left + Math.min(r.width / 2, 120)), y: Math.round(r.top + Math.min(r.height / 2, 30)) }; };
+  const bodies = [...document.querySelectorAll('div[role="textbox"][aria-label*="Message Body" i], div.Am.Al.editable')].filter(visible);
+  const bodyEl = bodies.at(-1);
+  if (!bodyEl) return null;
+  const dlg = bodyEl.closest('div[role="dialog"], .M9, .AD') || document;
+  const toEl = dlg.querySelector('input[aria-label*="To recipients" i], input[peoplekit-id], textarea[name="to"], input[aria-label="To" i]');
+  const ccEl = dlg.querySelector('input[aria-label*="Cc recipients" i], textarea[name="cc"], input[aria-label="Cc" i]');
+  const bccEl = dlg.querySelector('input[aria-label*="Bcc recipients" i], textarea[name="bcc"], input[aria-label="Bcc" i]');
+  const ccToggle = [...dlg.querySelectorAll('span[role="link"], button')].find((x) => visible(x) && /^cc$/i.test((x.textContent || '').trim()));
+  const bccToggle = [...dlg.querySelectorAll('span[role="link"], button')].find((x) => visible(x) && /^bcc$/i.test((x.textContent || '').trim()));
+  const subjEl = dlg.querySelector('input[name="subjectbox"]');
+  const sendBtn = [...dlg.querySelectorAll('div[role="button"], button')].find((b) => visible(b) && /^send\b/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()));
+  const toChips = [...dlg.querySelectorAll('[data-hovercard-id], span[email]')].map((x) => x.getAttribute('email') || x.getAttribute('data-hovercard-id') || '').filter(Boolean);
+  return {
+    to: toEl && visible(toEl) ? { ...center(toEl), value: toEl.value || '' } : null,
+    cc: ccEl && visible(ccEl) ? center(ccEl) : null,
+    bcc: bccEl && visible(bccEl) ? center(bccEl) : null,
+    ccToggle: ccToggle ? center(ccToggle) : null,
+    bccToggle: bccToggle ? center(bccToggle) : null,
+    subject: subjEl && visible(subjEl) ? { ...center(subjEl), value: subjEl.value || '' } : null,
+    body: { ...center(bodyEl), text: (bodyEl.innerText || bodyEl.textContent || '').trim() },
+    send: sendBtn ? center(sendBtn) : null,
+    recipients: [...new Set(toChips)],
+  };
+}
+
+function pageGmailActionButton(action) {
+  const patterns = {
+    archive: /^archive$/i,
+    delete: /^delete$/i,
+    mark_read: /^mark as read$/i,
+    mark_unread: /^mark as unread$/i,
+    star: /^(?:add star|not starred)$/i,
+    unstar: /^(?:remove star|starred)$/i,
+  };
+  const re = patterns[action];
+  if (!re) return null;
+  const btns = [...document.querySelectorAll('div[role="button"], button, span[role="button"]')];
+  const hit = btns.find((b) => {
+    const r = b.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return false;
+    const lbl = (b.getAttribute('aria-label') || b.getAttribute('data-tooltip') || b.textContent || '').trim();
+    return re.test(lbl);
+  });
+  if (!hit) return null;
+  const r = hit.getBoundingClientRect();
+  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), label: (hit.getAttribute('aria-label') || hit.getAttribute('data-tooltip') || '').trim() };
+}
+
+function pageGmailRowCheckbox(index) {
+  const rows = [...document.querySelectorAll('div[role="main"] tr.zA, tr.zA')].filter((tr) => tr.getBoundingClientRect().width > 2);
+  const tr = rows[index - 1];
+  if (!tr) return null;
+  const cb = tr.querySelector('div[role="checkbox"]');
+  if (!cb) return null;
+  const r = cb.getBoundingClientRect();
+  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), checked: cb.getAttribute('aria-checked') === 'true' };
+}
+
+// ── Pack orchestration ──
+
+async function expandIfRequested(api, id, expand) {
+  if (!expand) return;
+  for (let i = 0; i < 6; i++) {
+    const hit = await api.page(id, pageGmailExpandThread);
+    if (!hit) break;
+    await api.click(id, hit.x, hit.y);
+    await api.sleep(250);
+    if (hit.kind === 'expand_all') break;
+  }
+}
+
+async function enterAddresses(api, id, pt, raw) {
+  const list = String(raw || '').split(/[,;]+/).map((s) => s.trim()).filter(Boolean);
+  if (!list.length) return;
+  await api.click(id, pt.x, pt.y);
+  await api.sleep(80);
+  for (const addr of list) {
+    await api.insertText(id, addr);
+    await api.keys(id, 'Enter');
+    await api.sleep(60);
+  }
+}
+
+async function run(name, a, api) {
+  const id = await api.resolveTab(a);
+  const tab = await chrome.tabs.get(id);
+  if (!GMAIL_RE.test(tab.url || '')) {
+    throw new Error('This tab is not open on Gmail (mail.google.com).');
+  }
+  const mod = api.MAC ? 'Meta' : 'Control';
+
+  switch (name) {
+    case 'gmail_read': {
+      const maxChars = Math.max(500, Math.min(40000, Math.floor(+a.max_chars || 14000)));
+      const offset = Math.max(0, Math.floor(+a.offset || 0));
+      let data = await api.page(id, pageGmailRead);
+      if (data?.kind === 'thread' && a.expand !== false && (data.hasExpandAll || data.collapsedCount > 0)) {
+        await expandIfRequested(api, id, true);
+        data = await api.page(id, pageGmailRead);
+      }
+      if (data?.kind === 'thread') {
+        return {
+          text: formatGmailThread(data, { query: a.query || '', offset, maxChars }),
+          label: `Read email “${api.clip(data.subject || 'thread', 30)}”`,
+        };
+      }
+      return {
+        text: formatGmailList(data, { query: a.query || '', maxChars }),
+        label: `Read Gmail (${data?.rows?.length || 0} threads)`,
+      };
+    }
+
+    case 'gmail_search': {
+      const url = buildGmailUrl(tab.url, { folder: a.folder || '', label: a.label || '', query: a.query || '' });
+      await api.exec('navigate', { url, tab_id: id });
+      await api.sleep(400);
+      const data = await api.page(id, pageGmailRead);
+      return {
+        text: formatGmailList(data, { maxChars: 14000 }),
+        label: a.query ? `Searched Gmail “${api.clip(a.query, 24)}”` : `Opened Gmail ${a.label || a.folder || 'inbox'}`,
+      };
+    }
+
+    case 'gmail_open': {
+      const data = await api.page(id, pageGmailRead);
+      if (data?.kind === 'thread') {
+        return run('gmail_read', { expand: a.expand, tab_id: a.tab_id }, api);
+      }
+      const rows = data?.rows || [];
+      let hit = null;
+      if (a.index != null) {
+        const idx = Math.floor(+a.index);
+        hit = rows.find((r) => r.index === idx);
+        if (!hit) throw new Error(`Thread index ${a.index} is out of range (${rows.length} threads visible).`);
+      } else if (a.match) {
+        const terms = String(a.match).trim().toLowerCase().split(/\s+/).filter(Boolean);
+        hit = rows.find((r) => terms.every((t) => `${r.sender} ${r.subject} ${r.snippet}`.toLowerCase().includes(t)));
+        if (!hit) throw new Error(`No visible thread matched "${a.match}".`);
+      } else {
+        throw new Error('gmail_open needs index (1-based row) or match (sender/subject words).');
+      }
+      await api.click(id, hit.x, hit.y);
+      await api.sleep(450);
+      if (a.expand !== false) await expandIfRequested(api, id, true);
+      const thread = await api.page(id, pageGmailRead);
+      if (thread?.kind !== 'thread') throw new Error(`Clicked thread "${clip(hit.subject, 50)}", but the thread view did not open.`);
+      return {
+        text: formatGmailThread(thread, { maxChars: 14000 }),
+        label: `Opened “${api.clip(thread.subject || hit.subject, 30)}”`,
+      };
+    }
+
+    case 'gmail_compose': {
+      const mode = String(a.mode || 'new').toLowerCase();
+      if (!['new', 'reply', 'reply_all', 'forward'].includes(mode)) {
+        throw new Error('gmail_compose mode must be "new", "reply", "reply_all", or "forward".');
+      }
+      let ctl = await api.page(id, pageGmailComposeControls);
+      if (!ctl) {
+        const trig = await api.page(id, pageGmailComposeTrigger, [mode]);
+        if (!trig) throw new Error(`Could not find the "${mode}" button on this Gmail view.`);
+        await api.click(id, trig.x, trig.y);
+        await api.sleep(350);
+        ctl = await api.page(id, pageGmailComposeControls);
+      }
+      if (!ctl) throw new Error('Could not open the Gmail compose box.');
+
+      if (a.to && ctl.to) await enterAddresses(api, id, ctl.to, a.to);
+      if (a.cc) {
+        if (!ctl.cc && ctl.ccToggle) { await api.click(id, ctl.ccToggle.x, ctl.ccToggle.y); await api.sleep(150); ctl = await api.page(id, pageGmailComposeControls); }
+        if (ctl?.cc) await enterAddresses(api, id, ctl.cc, a.cc);
+      }
+      if (a.bcc) {
+        if (!ctl.bcc && ctl.bccToggle) { await api.click(id, ctl.bccToggle.x, ctl.bccToggle.y); await api.sleep(150); ctl = await api.page(id, pageGmailComposeControls); }
+        if (ctl?.bcc) await enterAddresses(api, id, ctl.bcc, a.bcc);
+      }
+      if (a.subject != null && ctl?.subject) {
+        await api.click(id, ctl.subject.x, ctl.subject.y);
+        await api.keys(id, `${mod}+a`);
+        await api.insertText(id, String(a.subject));
+      }
+      if (a.markdown != null || a.body != null) {
+        await api.click(id, ctl.body.x, ctl.body.y);
+        if (a.markdown != null && api.paste && api.mdToHtml) {
+          await api.paste(id, { html: api.mdToHtml(String(a.markdown)), text: String(a.markdown) });
+        } else {
+          await api.insertText(id, String(a.body ?? ''));
+        }
+      }
+      await api.sleep(200);
+      const after = await api.page(id, pageGmailComposeControls);
+      const toSummary = after?.recipients?.length ? after.recipients.join(', ') : (a.to || '(existing recipients)');
+      const subjSummary = after?.subject?.value || a.subject || '(current thread)';
+
+      if (a.send === true) {
+        if (api.askMode?.() && api.askMode() !== 'off' && api.askUser) {
+          await api.askUser(id, `Send email “${clip(subjSummary, 40)}” to ${clip(toSummary, 50)}`, 'The user denied sending the email, so it remains saved as a draft.');
+        }
+        if (!after?.send) throw new Error('Could not find the Send button; the email remains saved as a draft.');
+        await api.click(id, after.send.x, after.send.y);
+        await api.sleep(450);
+        return {
+          text: `Sent email "${subjSummary}" to ${toSummary}.`,
+          label: `Sent “${api.clip(subjSummary, 28)}”`,
+        };
+      }
+      return {
+        text: `Draft ready (${mode}) — To: ${toSummary} | Subject: ${subjSummary} | Body: ${after?.body?.text?.length || 0} chars. (Not sent; pass send:true to send.)`,
+        label: `Drafted “${api.clip(subjSummary, 28)}”`,
+      };
+    }
+
+    case 'gmail_action': {
+      const action = String(a.action || '').toLowerCase();
+      if (!['archive', 'delete', 'mark_read', 'mark_unread', 'star', 'unstar'].includes(action)) {
+        throw new Error('gmail_action action must be "archive", "delete", "mark_read", "mark_unread", "star", or "unstar".');
+      }
+      if ((action === 'delete' || (action === 'archive' && api.askMode?.() === 'all')) && api.askMode?.() !== 'off' && api.askUser) {
+        await api.askUser(id, `Gmail: ${action.replace('_', ' ')}${a.index ? ` thread #${a.index}` : ' current thread'}`, `The user denied ${action.replace('_', ' ')}, so nothing was changed.`);
+      }
+      if (a.index != null) {
+        const cb = await api.page(id, pageGmailRowCheckbox, [Math.floor(+a.index)]);
+        if (!cb) throw new Error(`Could not find checkbox for thread row ${a.index}.`);
+        if (!cb.checked) {
+          await api.click(id, cb.x, cb.y);
+          await api.sleep(200);
+        }
+      }
+      const btn = await api.page(id, pageGmailActionButton, [action]);
+      if (!btn) throw new Error(`Could not find the Gmail "${action.replace('_', ' ')}" toolbar button.`);
+      await api.click(id, btn.x, btn.y);
+      await api.sleep(300);
+      return {
+        text: `Applied "${btn.label || action}"${a.index != null ? ` to thread #${a.index}` : ''}.`,
+        label: `Gmail: ${btn.label || action}`,
+      };
+    }
+
+    default:
+      throw new Error(`Unknown Gmail tool ${name}`);
+  }
+}
+
+const fn = (name, description, properties, required = []) => ({
+  type: 'function',
+  function: { name, description, parameters: { type: 'object', properties, required } },
+});
+
+const tabProp = { tab_id: { type: 'integer', description: 'Optional tab id; defaults to current tab' } };
+
+export default {
+  id: 'gmail',
+  title: 'Gmail',
+  match: (url) => GMAIL_RE.test(String(url || '')),
+  prompt: `Gmail tools are loaded:
+- Read the current inbox/search list or full open email thread with gmail_read (expands collapsed messages automatically).
+- Jump to a folder, label or Gmail search in one call with gmail_search(query:"from:alice has:attachment") or gmail_search(folder:"sent").
+- Open and read a thread from the list in one call with gmail_open(index:1) or gmail_open(match:"Invoice").
+- Compose a draft, reply or forward with gmail_compose(body:"...", subject:"...", to:"a@b.com") (saves as a draft by default; set send:true only when asked to send).
+- Archive, delete, star or mark read/unread with gmail_action(action:"archive").`,
+  icon(name, a = {}) {
+    switch (name) {
+      case 'gmail_read': return 'message-square-text';
+      case 'gmail_search': return 'search';
+      case 'gmail_open': return 'message-square';
+      case 'gmail_compose': return a.send ? 'send' : a.mode === 'reply' || a.mode === 'reply_all' ? 'reply' : 'square-pen';
+      case 'gmail_action': return a.action === 'delete' ? 'trash-2' : a.action === 'archive' ? 'archive' : a.action === 'star' ? 'star' : 'tag';
+      default: return 'message-square';
+    }
+  },
+  preLabel(name, a = {}) {
+    switch (name) {
+      case 'gmail_read': return 'Reading Gmail';
+      case 'gmail_search': return a.query ? `Searching Gmail “${a.query}”` : `Opening ${a.label || a.folder || 'Gmail'}`;
+      case 'gmail_open': return a.index ? `Opening thread #${a.index}` : 'Opening email thread';
+      case 'gmail_compose': return a.send ? 'Sending email' : 'Drafting email';
+      case 'gmail_action': return `Gmail: ${(a.action || 'action').replace('_', ' ')}`;
+      default: return name;
+    }
+  },
+  tools: [
+    fn('gmail_read', 'Read the visible Gmail thread list (with 1-based row indexes, unread/starred state and senders) or the open email thread (expanding collapsed messages).', {
+      expand: { type: 'boolean', description: 'Expand collapsed messages in an open thread (default true)' },
+      max_chars: { type: 'integer', description: 'Character cap (default 14000, max 40000)' },
+      offset: { type: 'integer', minimum: 0, description: 'Start reading a long thread at this character offset' },
+      query: { type: 'string', description: 'Optional space-separated terms to filter visible rows or thread lines' },
+      ...tabProp,
+    }),
+    fn('gmail_search', 'Jump directly to a Gmail search query, folder (inbox, sent, drafts, starred, trash, spam, all) or label and return the thread list.', {
+      folder: { type: 'string', enum: ['inbox', 'sent', 'drafts', 'starred', 'snoozed', 'all', 'spam', 'trash'], description: 'Standard Gmail folder' },
+      label: { type: 'string', description: 'Gmail label name' },
+      query: { type: 'string', description: 'Gmail search query (e.g. "from:alice is:unread")' },
+      ...tabProp,
+    }),
+    fn('gmail_open', 'Open a thread from the visible Gmail list by 1-based index or sender/subject words and return the full expanded conversation.', {
+      expand: { type: 'boolean', description: 'Expand collapsed messages (default true)' },
+      index: { type: 'integer', minimum: 1, description: '1-based row index from gmail_read' },
+      match: { type: 'string', description: 'Words matching the thread sender, subject or snippet' },
+      ...tabProp,
+    }),
+    fn('gmail_compose', 'Compose a new email, reply, reply-all, or forward in Gmail. Saves as a draft by default; set send:true only when sending is requested.', {
+      bcc: { type: 'string', description: 'Comma-separated Bcc addresses' },
+      body: { type: 'string', description: 'Plain text message body' },
+      cc: { type: 'string', description: 'Comma-separated Cc addresses' },
+      markdown: { type: 'string', description: 'Optional formatted markdown body (pasted as rich HTML)' },
+      mode: { type: 'string', enum: ['new', 'reply', 'reply_all', 'forward'], description: 'Compose mode (default new)' },
+      send: { type: 'boolean', description: 'Send immediately (default false; leaves a draft)' },
+      subject: { type: 'string', description: 'Email subject line' },
+      ...tabProp,
+      to: { type: 'string', description: 'Comma-separated To addresses' },
+    }),
+    fn('gmail_action', 'Archive, delete, star/unstar, or mark read/unread the open Gmail thread or a numbered row in the list.', {
+      action: { type: 'string', enum: ['archive', 'delete', 'mark_read', 'mark_unread', 'star', 'unstar'], description: 'Action to perform' },
+      index: { type: 'integer', minimum: 1, description: 'Optional 1-based thread row in list view (omit for open thread)' },
+      ...tabProp,
+    }, ['action']),
+  ],
+  exec: run,
+};
