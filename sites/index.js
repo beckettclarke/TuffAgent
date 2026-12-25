@@ -9,10 +9,11 @@ import { CAN_DEBUG } from '../compat.js';
 import gdocs from './gdocs.js';
 import gsheets from './gsheets.js';
 import gslides from './gslides.js';
+import github from './github.js';
 import canva from './canva.js';
 
 // All packs drive their apps through the DevTools protocol, so Firefox gets none.
-export const PACKS = CAN_DEBUG ? [gdocs, gsheets, gslides, canva] : [];
+export const PACKS = CAN_DEBUG ? [gdocs, gsheets, gslides, github, canva] : [];
 
 const byTool = new Map(PACKS.flatMap((p) => p.tools.map((t) => [t.function.name, p])));
 export const packOf = (toolName) => byTool.get(toolName);
