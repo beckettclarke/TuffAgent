@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0i (2026-12-25)
+
+### Agent behaviour
+- `drag_paths` and `reorder` are on (out of `DISABLED_TOOLS`; `surface_inspect` stays off). Standing schema 27,503 → 28,965 characters, 37 tools; the test ceiling is 29,000. Not run with a real model. In the `bursts` replay (scripted, 6 runs each) wiring three lines took about 2.5 s with `drag_paths` and 1.9 s with three drags in one `batch`, in the same number of rounds, so any gain has to come from the model choosing it where it would have dragged one at a time.
+- `drag_paths` aims each drag afresh, waits for the line and says what it drew, as `drag` does. When its ends are controls of their own and all given by ref, it makes them as a batch of drags. Refs in an embedded frame work.
+- `reorder` takes the rows' drag handles as well as the rows, names any row left out, and says whether the list ended in the order asked for.
+- `drag` in an SVG drawing: "a new line now joins the two" is also said when the editor draws its shapes anew with the line, when the start was given as a point, and when the parts are buttons. In the last case a line added a beat late used to be reported as "did not move", a failed drag.
+- Replays `bursts`, `pipeline`, `wiring` and `gauntlet-medium` passed, 2 runs each.
+
 ## 1.39.0h (2026-12-24)
 
 ### Agent behaviour
