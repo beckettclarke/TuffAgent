@@ -37,6 +37,4 @@ jobs:
       - name: In-browser fixture checks
         env:
           CHROME_BIN: /usr/bin/google-chrome
-        # One date picker check in widgets.html fails on GitHub's runners but passes locally.
-        # Drop the skip once that's fixed.
-        run: node scripts/run-browser-checks.mjs --skip widgets
+        run: node scripts/run-browser-checks.mjs
