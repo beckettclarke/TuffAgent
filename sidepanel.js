@@ -7317,7 +7317,7 @@ async function pullSettings({ first = false, paint = true } = {}) {
   if (changed.length) {
     S = next;
     writeSettings();
-    if (paint) { paintTheme(); paintDensity(); paintLoader(); if (document.querySelector('#settings.show')) paintSettings(); }
+    if (paint) { paintTheme(); paintDensity(); paintLoader(); paintMode(); if (document.querySelector('#settings.show')) paintSettings(); }
   }
   return Object.keys(synced).length;
 }
@@ -7362,7 +7362,7 @@ chrome.storage.onChanged?.addListener((ch, area) => {
   const nv = (k) => ch[k].newValue;
   if (theirs('settings') && nv('settings') && typeof nv('settings') === 'object') {
     S = { ...DEFAULTS, ...nv('settings'), mode: S.mode };
-    paintTheme(); paintDensity(); paintLoader(); paintModel(); paintKeys();
+    paintTheme(); paintDensity(); paintLoader(); paintModel(); paintMode(); paintKeys();
     if (document.querySelector('#settings.show')) paintSettings();
   }
   if (theirs('memory')) { memory = Array.isArray(nv('memory')) ? nv('memory') : []; paintMemory(); }
