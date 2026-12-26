@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0n (2026-12-25)
+
+### Agent behaviour
+- No change.
+
+### Fixed
+- Settings and the companion's error message name the 1Password setting as the app does now: "Integrate with 1Password SDKs".
+
 ## 1.39.0m (2026-12-25)
 
 ### Agent behaviour
