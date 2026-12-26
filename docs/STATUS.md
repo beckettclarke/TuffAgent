@@ -13,6 +13,7 @@
 - [`docs/invariants/targeting-and-views.md`](invariants/targeting-and-views.md) — `ViewRegistry`, stale-view refusal, full-page caps, multi-region geometry revalidation, bounded deltas, debugger viewport settle.
 - [`docs/invariants/site-packs.md`](invariants/site-packs.md) — run-scoped pack activation, Docs readback/multi-edit/page-setup/table depth, Docs `expect`, alphabetical key-order discipline.
 - [`docs/invariants/agent-loop.md`](invariants/agent-loop.md) — `guard.js` loop guard & Docs failure circuit, streaming tool starts, `plan.js` revisions & nudge budgets, `request_help`, turn recovery, slow-host routing (`routing.js`), next-step waits, final-check confirmation, expert time budget.
+- [`docs/invariants/companion.md`](invariants/companion.md) — the optional Mac companion: off means off, pairing, whose approval counts, what other agents may see.
 - [`docs/invariants/context-trimming.md`](invariants/context-trimming.md) — byte-stable system prompt, `trimCutoffs`, exact-only image deduplication, upward-only Auto reasoning escalation.
 
 ## `TUFF>CRAZY.md` Port Status
@@ -32,7 +33,7 @@
 | 3.3 Menu suffix cleanup & viewport settle | Shipped (1.20.0) | Shortcut/badge stripping, `data-tooltip`, bounded `viewport()` settle on first attach |
 | 3.4 Bounded deltas, stats, UI polish, memory suggestions, routing | Shipped (1.20.0–1.21.0) | Popup-first 20-line delta cap, `longestMs`, Compact/Verbose toggle, opt-in `:nitro`/`:floor`, opt-in post-run memory suggestions |
 | 4.1–4.3 E2E runner, scenario eval, analyzers, invariants, turn recovery | Shipped (1.20.0–1.21.0) | `run-browser-checks.mjs`, `model-eval.mjs`, `e2e/scenarios.js`, `analyze-latency.mjs`, `analyze-failures.mjs` |
-| 5 Companion-only features | Out of scope | Per `HANDOFF.md` (no companion app or background daemon) |
+| 5 Companion-only features | Out of scope | The optional companion ([`docs/invariants/companion.md`](invariants/companion.md)) lets other agents in; it takes over none of the extension's work |
 
 ## Verification Gate
 
