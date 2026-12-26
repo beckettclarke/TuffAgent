@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0q (2026-12-25)
+
+### Agent behaviour
+- No change.
+
+### Changed
+- `sign_in` is shown as a chip like the expert's, with the 1Password logo, "Signing in with 1Password" and the moving border while it works. The logo is also on the approval card, its record in the chat and the status line.
+
+### Fixed
+- The expert's chip had no card (border, background, rounded corners) since 2026-12-10: a broken comment in `sidepanel.css` made browsers drop the rule. A unit test now checks the comments.
+
 ## 1.39.0p (2026-12-25)
 
 ### Agent behaviour
