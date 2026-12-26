@@ -242,3 +242,25 @@ test('companion: a question about logins ends with its answer, a stop or a lost 
   p3.onDisconnect.fire();
   await assert.rejects(lost, /went away/);
 });
+
+test('companion: a beat from the program is answered, and looking for a missing one again doesn’t flicker', async () => {
+  const w = browser({ companion: on });
+  await tick();
+  const p = w.page('companion');
+  p.onMessage.fire({ op: 'status' });
+  await tick();
+  w.chrome.runtime.lastError = { message: 'Specified native messaging host not found.' };
+  w.hosts[0].onDisconnect.fire({});
+  await tick();
+  assert.equal(p.sent.at(-1).status.state, 'missing');
+  p.onMessage.fire({ op: 'status' });
+  await tick();
+  assert.equal(w.hosts.length, 2, 'looked for again');
+  assert.equal(p.sent.at(-1).status.state, 'missing');
+  w.chrome.runtime.lastError = null;
+  w.hosts[1].onMessage.fire({ hello: { version: '0.2.1', wire: 1, can: ['1password'] } });
+  await tick();
+  assert.equal(p.sent.at(-1).status.state, 'connected');
+  w.hosts[1].onMessage.fire({ beat: 1 });
+  assert.deepEqual(w.hosts[1].sent, [{ beat: 1 }]);
+});

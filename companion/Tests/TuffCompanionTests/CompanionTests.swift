@@ -113,6 +113,26 @@ final class CompanionTests: XCTestCase {
         XCTAssertEqual(mode, 0o600)
     }
 
+    /// Tuff can drop a connection without closing it: a program nobody answers has to end.
+    func testTheHostEndsWhenItsBeatsAreNoLongerAnswered() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("tc\(getpid())")
+        setenv("TUFFAGENT_HOME", home.path, 1)
+        defer { unsetenv("TUFFAGENT_HOME"); try? FileManager.default.removeItem(at: home) }
+        for answersFirst in [true, false] {
+            let toHost = Pipe(), fromHost = Pipe(), ended = expectation(description: "ended")
+            ended.isInverted = !answersFirst
+            if answersFirst { toHost.fileHandleForWriting.write(NativeFrames.pack(Data(#"{"beat":1}"#.utf8))) }
+            DispatchQueue.global().async {
+                try? Host.run(input: toHost.fileHandleForReading.fileDescriptor, output: fromHost.fileHandleForWriting.fileDescriptor, beat: 0.05)
+                ended.fulfill()
+            }
+            // An extension from before there were beats never answers, and is left alone.
+            wait(for: [ended], timeout: answersFirst ? 5 : 0.8)
+            try toHost.fileHandleForWriting.close()
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+    }
+
     // MARK: 1Password
 
     func testLoginsStayOnTheirSites() {

@@ -8,7 +8,9 @@
 // storage.local "companion": { on, instance, agents: [{ id, name, hash, at }], op: { on, account } }.
 // storage.session "companionRuns": what is known of the runs, for a restarted worker.
 // The native host sends { hello }, { c, m } (a message from connection c), { c, closed } and
-// { op } (an answer about logins); it is sent { c, m } and { op }. A run is a page of its own (sidepanel.html?run=<id>), which reports
+// { op } (an answer about logins); it is sent { c, m } and { op }. It also sends { beat },
+// and gets it back: Tuff puts this script to sleep after half a minute without a browser
+// event (a port's message isn't one), and doesn't tell either end of a port. A run is a page of its own (sidepanel.html?run=<id>), which reports
 // over a port and takes orders on it.
 (() => {
   const HOST = 'ca.beckettclarke.tuffagent', KEY = 'companion', RUNS = 'companionRuns', ALARM = 'companion';
@@ -75,7 +77,8 @@
   }
   function browserName() {
     const ua = navigator.userAgent, brands = (navigator.userAgentData?.brands || []).map((b) => b.brand);
-    return /Tuff/i.test(ua) ? 'Tuff' : /Firefox/.test(ua) ? 'Firefox' : brands.find((b) => /Edge|Brave|Opera|Vivaldi|Arc/.test(b)) || (/Chrome/.test(ua) ? 'Chrome' : 'Browser');
+    // WebKit with an extension like this one is Tuff; it doesn't say so.
+    return /Tuff/i.test(ua) || (/Safari/.test(ua) && !/Chrome|Firefox/.test(ua)) ? 'Tuff' : /Firefox/.test(ua) ? 'Firefox' : brands.find((b) => /Edge|Brave|Opera|Vivaldi|Arc/.test(b)) || (/Chrome/.test(ua) ? 'Chrome' : 'Browser');
   }
 
   // ── Requests ──
@@ -91,6 +94,12 @@
         return;
       }
       setLink({ state: 'connected', version: m.hello.version, can: Array.isArray(m.hello.can) ? m.hello.can : [] });
+      return;
+    }
+    if (m?.beat) {
+      try { host.postMessage({ beat: 1 }); } catch {}
+      // The change is the event that keeps this script awake (its listener is below). In memory only.
+      chrome.storage.session?.set({ companionBeat: Date.now() }).catch(() => {});
       return;
     }
     if (m?.op) { const q = questions.get(m.op.id); questions.delete(m.op.id); q?.(m.op); return; }
@@ -127,6 +136,9 @@
     // After any change to the settings still being written.
     const { on, op } = await turn.catch(() => {}).then(read);
     if (!on || !op.on || !op.account) return done({ error: { message: '1Password is off in Settings › Agent › Companion.' } });
+    // Just woken: the connection may be on its way back.
+    await connect();
+    for (let i = 0; i < 50 && link.state !== 'connected' && link.state !== 'missing'; i++) await new Promise((r) => setTimeout(r, 100));
     if (!host || link.state !== 'connected') return done({ error: { message: 'The companion isn’t connected. Settings › Agent › Companion says why.' } });
     if (!link.can.includes('1password')) return done({ error: { message: 'The companion is too old for 1Password. Install it again.' } });
     const id = token().slice(0, 12);
@@ -339,6 +351,7 @@
     port.onMessage.addListener((m) => { settingsPage(port, m).catch((e) => { try { port.postMessage({ error: String(e?.message || e) }); } catch {} }); });
     port.onDisconnect.addListener(() => panels.delete(port));
   });
+  chrome.storage.onChanged?.addListener(() => {});
   chrome.alarms?.onAlarm.addListener((a) => { if (a.name === ALARM) connect().catch(() => {}); });
   // Each time this script starts, which it does with the browser (background.js onStartup).
   connect().catch(() => {});

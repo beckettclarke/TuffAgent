@@ -6,8 +6,8 @@ import Foundation
 /// and what they get, is the extension's business. It also asks 1Password for logins, for the
 /// extension alone (OnePassword.swift).
 ///
-/// To the extension: { hello }, { c, m } (a message from connection c), { c, closed }, { op }.
-/// From it: { c, m }, { op } (a question about logins, answered with the same id).
+/// To the extension: { hello }, { c, m } (a message from connection c), { c, closed }, { op },
+/// { beat }. From it: { c, m }, { op } (a question about logins, answered with the same id), { beat }.
 enum Host {
     /// Whether the browser started us, going by what each one passes: Chrome and Tuff the
     /// extension's address, Firefox our manifest's path and the extension's id.
@@ -15,7 +15,13 @@ enum Host {
         arguments.dropFirst().contains { $0.hasPrefix("chrome-extension://") || $0 == Companion.geckoID }
     }
 
-    static func run(input: Int32 = STDIN_FILENO, output: Int32 = STDOUT_FILENO) throws {
+    /// How often the extension hears from us. Tuff puts an extension's background script to sleep
+    /// after half a minute without an event, which ends the connection without telling either side.
+    static let beat: TimeInterval = 10
+    /// Beats without an answer after which nobody is there.
+    static let missed = 4
+
+    static func run(input: Int32 = STDIN_FILENO, output: Int32 = STDOUT_FILENO, beat: TimeInterval = Host.beat) throws {
         signal(SIGPIPE, SIG_IGN)
         try Paths.makePrivate(Paths.home)
         try Paths.makePrivate(Paths.sockets)
@@ -42,16 +48,26 @@ enum Host {
         }
         guard tell(["hello": ["version": Companion.version, "wire": Companion.wire, "can": ["1password"]]]) else { return }
 
+        // Only an extension that answers beats is held to it.
+        var unanswered = 0, answers = false, due = Date().addingTimeInterval(beat)
         while true {
+            if Date() >= due {
+                if answers, unanswered >= missed { return }
+                guard tell(["beat": 1]) else { return }
+                unanswered += 1
+                due = Date().addingTimeInterval(beat)
+            }
             let ids = Array(clients.keys)
             var fds = [pollfd(fd: input, events: Int16(POLLIN), revents: 0), pollfd(fd: door, events: Int16(POLLIN), revents: 0)]
             fds += ids.map { pollfd(fd: clients[$0]!.fd, events: Int16(POLLIN), revents: 0) }
-            if poll(&fds, nfds_t(fds.count), -1) < 0 { if errno == EINTR { continue }; return }
+            if poll(&fds, nfds_t(fds.count), Int32(max(0, due.timeIntervalSinceNow) * 1000) + 1) < 0 { if errno == EINTR { continue }; return }
 
             if fds[0].revents != 0 {
                 // The browser closed our input: it quit, or the switch went off.
                 guard let chunk = Sock.read(input) else { return }
+                unanswered = 0
                 for frame in try frames.add(chunk) {
+                    if JSON.object(frame)?["beat"] != nil { answers = true; continue }
                     if let question = JSON.object(frame)?["op"] as? JSONObject {
                         asking.async { _ = tell(["op": logins.answer(question).merging(["id": question["id"] ?? NSNull()]) { a, _ in a }]) }
                         continue

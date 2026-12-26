@@ -38,6 +38,7 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - A run is a page of its own (`sidepanel.html?run=<id>`) in a background tab, like a scheduled task, with a tab of its own to work in. At most `MAX_RUNS` at a time.
    - The page holds the truth about its run and sends it over a port. If the background script is restarted, the page connects again and sends it afresh.
    - `wait` answers at once for something the agent hasn't been told yet, and otherwise when something changes or its time is up, so a waiting agent never spins.
+   - Tuff puts the background script to sleep after half a minute without a browser event, without closing its ports. The program sends `{ beat }` every 10 seconds; the script answers and makes a storage change, which counts as an event. A program whose beats go unanswered ends. Settings says a message again on a new port when nothing comes back.
 
 6. **Logins from 1Password.**
    - **Off means off here too.** It has a switch of its own under the companion's, and needs an account name. Off, `sign_in` isn't in the tool list and the companion never opens 1Password's library. Scheduled tasks never get it.

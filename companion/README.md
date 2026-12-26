@@ -49,7 +49,7 @@ When a task needs you signed in, TuffAgent asks which login to use, fills it in,
 
 A login is used only on the websites saved in it, and it follows each website's autofill setting in 1Password. It doesn't create accounts, change passwords or use passkeys, and it can't read codes sent by text or email.
 
-If you installed the companion before version 0.2.0, install it again.
+If you installed the companion before version 0.2.1, install it again.
 
 ## In scripts
 

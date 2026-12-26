@@ -3,7 +3,7 @@ import Foundation
 public typealias JSONObject = [String: Any]
 
 public enum Companion {
-    public static let version = "0.2.0"
+    public static let version = "0.2.1"
     /// Raised when the messages between the companion and the extension change incompatibly.
     public static let wire = 1
     public static let hostName = "ca.beckettclarke.tuffagent"
