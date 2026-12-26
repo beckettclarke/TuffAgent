@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0r (2026-12-25)
+
+### Agent behaviour
+- No change.
+
+### Changed
+- Removed the note above the chat that offered to block banks and keep email read-only. First-run setup still has the choice, and Settings › Agent › Site rules still has "Add banks and email". Rules already added stay.
+
 ## 1.39.0q (2026-12-25)
 
 ### Agent behaviour
