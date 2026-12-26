@@ -4519,14 +4519,14 @@ async function newChat({ ask = true } = {}) {
 }
 $('#newBtn').onclick = newChat;
 
-// ── Tab access mode (Full Access / Monitored / Locked) & current tab chip ──
-// S.mode keeps its stored values: 'full', 'monitor', and 'tab' (Locked).
+// ── Tab access mode (Everything / Active Tab / This Tab) & current tab chip ──
+// S.mode keeps its stored values: 'full', 'monitor', and 'tab' (This Tab).
 let activeTabId = null;
 
 const MODES = {
-  full: { icon: 'browsers', name: 'Full Access', desc: 'Works across all your tabs, opening and switching as it needs.' },
-  monitor: { icon: 'display-arrow-down', name: 'Monitored', desc: 'Works across all your tabs, and brings you along to whichever one it is working in.' },
-  tab: { icon: 'lock', name: 'Locked', desc: 'Locked to one tab. Keeps working there if you switch away.' },
+  full: { icon: 'browsers', name: 'Everything', desc: 'Works across all your tabs, opening and switching as it needs.' },
+  monitor: { icon: 'display-arrow-down', name: 'Active Tab', desc: 'Works across all your tabs, and brings you along to whichever one it is working in.' },
+  tab: { icon: 'lock', name: 'This Tab', desc: 'Locked to one tab. Keeps working there if you switch away.' },
 };
 
 const SUGGESTIONS = {
@@ -4621,7 +4621,7 @@ async function setMode(mode, { tabId, silent = false } = {}) {
   save();
   paintMode();
   refreshTab();
-  if (!silent) toast(mode === 'monitor' ? 'Monitored: you\'ll follow the agent\'s tab' : 'Full Access');
+  if (!silent) toast(mode === 'monitor' ? 'You\'ll follow the agent from tab to tab' : 'Working across all tabs');
 }
 
 async function pinActiveTab() {
