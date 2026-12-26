@@ -4568,7 +4568,6 @@ function paintMode() {
   btn.classList.toggle('locked', locked);
   btn.classList.toggle('monitor', mode === 'monitor');
   btn.querySelector('.mode-ic').outerHTML = fa(m.icon, 'mode-ic');
-  $('#modeLabel').textContent = m.name;
   btn.title = `${m.name}: ${m.desc} Click to change.`;
   btn.setAttribute('aria-label', `Tab access: ${m.name}`);
   document.querySelectorAll('#modeMenu .mode-opt').forEach((o) => o.setAttribute('aria-checked', String(o.dataset.mode === mode)));
