@@ -2,6 +2,19 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0l (2026-12-25)
+
+### Agent behaviour
+- No change to ordinary runs: same prompt, tools and loop. `office-flow` replay: best 3.72 s, median 3.80 s, 3 runs, all passed (no older build beside it).
+- A run started through the companion is a Confined run in a background tab with a note added to its message: which agent gave it, and who answers what. Ask before acting counts as at least "Pay, send, delete", the agent's spending and time limits can only lower the user's, and with no time cap set it stops after 60 minutes (`RUN_MINUTES`).
+
+### Added
+- The optional Mac companion (Settings › Agent › Companion, off by default): other agents, such as Claude Code over MCP, can start runs, wait for them, steer, pause, stop and answer their questions. The user allows each agent once, and only the user can approve actions. New optional permission `nativeMessaging`, given back when the switch goes off. The program is in `companion/`.
+- `scripts/check-companion.mjs`: all of it in headless Chrome with a stand-in model. Not yet run in Tuff or Firefox, with a real model, or through the browser's own permission prompt.
+
+### Changed
+- The approval card says which agent asked, in a run another agent started.
+
 ## 1.39.0k (2026-12-25)
 
 ### Agent behaviour
