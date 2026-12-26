@@ -8098,6 +8098,7 @@ function obSaveSafety() {
     S.siteRules = cleanSiteRules(ob.rules ? [...own, ...SUGGESTED_SITE_RULES] : own);
   }
   save();
+  paintMode();
 }
 async function obSaveTabs() {
   if (ob.mode !== S.mode) await setMode(ob.mode, { silent: true });
