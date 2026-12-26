@@ -13,7 +13,7 @@ const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fi
 const pipe = (name, sender) => { const p = { name, sender, sent: [], onMessage: event(), onDisconnect: event(), postMessage: (m) => p.sent.push(structuredClone(m)), disconnect: () => { p.closed = true; } }; return p; };
 
 // companionbg.js on a fake browser.
-function browser({ companion, native = true } = {}) {
+function browser({ companion, native = true, granted = true } = {}) {
   const w = { local: companion ? { companion } : {}, session: {}, hosts: [], alarms: new Set(), tabs: [], windows: [], reads: 0 };
   const area = (o) => ({ get: async (k) => { w.reads++; return k in o ? { [k]: structuredClone(o[k]) } : {}; }, set: async (v) => { Object.assign(o, structuredClone(v)); } });
   const onConnect = event(), onAlarm = event();
@@ -22,6 +22,7 @@ function browser({ companion, native = true } = {}) {
       id: 'me', lastError: null, onConnect, getURL: (p) => `chrome-extension://me/${p}`, getManifest: () => ({ version: '1.0.0.1', version_name: '1.0.0a' }),
       ...(native ? { connectNative: (name) => { const p = pipe(name); w.hosts.push(p); return p; } } : {}),
     },
+    permissions: { contains: async () => granted },
     storage: { local: area(w.local), session: area(w.session) },
     alarms: { create: (n) => w.alarms.add(n), clear: (n) => w.alarms.delete(n), onAlarm },
     windows: { onRemoved: event(), getLastFocused: async () => ({ id: 1 }), create: async (o) => { w.windows.push(o); return { id: 50 + w.windows.length }; }, remove: async () => {} },
@@ -67,6 +68,27 @@ test('companion: its permission is optional, and what it stores stays out of the
   assert.deepEqual(m.background.scripts, ['companionbg.js', 'background.js']);
   assert.doesNotMatch(fs.readFileSync(new URL('../sidepanel.js', import.meta.url), 'utf8'), /\bS\.companion\b/);
   assert.match(fs.readFileSync(new URL('../scripts/pack.mjs', import.meta.url), 'utf8'), /'pair\.html'/);
+});
+
+test('companion: without its permission (Tuff drops it at a restart), Settings is told to ask again and nothing is waited for', async () => {
+  const w = browser({ companion: { ...on, op: { on: true, account: 'A' } }, native: false, granted: false });
+  await tick();
+  const p = w.page('companion');
+  p.onMessage.fire({ op: 'status' });
+  await tick();
+  assert.equal(p.sent.at(-1).status.state, 'ungranted');
+  assert.equal(w.alarms.size, 0);
+  const asked = w.page('companion-logins'), t0 = Date.now();
+  asked.onMessage.fire({ method: 'check' });
+  await tick(50);
+  assert.match(asked.sent[0].error.message, /isn’t connected/);
+  assert.ok(Date.now() - t0 < 1000);
+  // Allowed again: the next time Settings asks, it connects.
+  w.chrome.runtime.connectNative = (name) => { const h = pipe(name); w.hosts.push(h); return h; };
+  p.onMessage.fire({ op: 'status' });
+  await tick();
+  assert.equal(w.hosts.length, 1);
+  assert.equal(p.sent.at(-1).status.state === 'ungranted', false);
 });
 
 test('companion: not installed, it says so and stops trying; an old one is turned down', async () => {

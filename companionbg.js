@@ -44,8 +44,15 @@
   const missing = (e) => /not found|no such native|forbidden/i.test(e);
   async function connect() {
     if (host || !(await read()).on || host) return;
-    // Just allowed: a running worker may only get the API when it next starts, which the alarm brings on.
-    if (!chrome.runtime.connectNative) { chrome.alarms.create(ALARM, { periodInMinutes: 1 }); await setLink({ state: 'blocked' }); return; }
+    if (!chrome.runtime.connectNative) {
+      // Tuff forgets an optional permission when the extension or the browser restarts. Only a
+      // click in Settings can ask for it again, so there is nothing to wait for.
+      if (!(await chrome.permissions.contains({ permissions: ['nativeMessaging'] }).catch(() => true))) { chrome.alarms.clear(ALARM); await setLink({ state: 'ungranted' }); return; }
+      // Just allowed: a running worker may only get the API when it next starts, which the alarm brings on.
+      chrome.alarms.create(ALARM, { periodInMinutes: 1 });
+      await setLink({ state: 'blocked' });
+      return;
+    }
     let port;
     try { port = host = chrome.runtime.connectNative(HOST); } catch (e) { host = null; await setLink({ state: 'lost', error: String(e?.message || e) }); return; }
     // Looked for again: what was wrong stands until it isn't.
@@ -138,7 +145,7 @@
     if (!on || !op.on || !op.account) return done({ error: { message: '1Password is off in Settings › Agent › Companion.' } });
     // Just woken: the connection may be on its way back.
     await connect();
-    for (let i = 0; i < 50 && link.state !== 'connected' && link.state !== 'missing'; i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 50 && !['connected', 'missing', 'ungranted'].includes(link.state); i++) await new Promise((r) => setTimeout(r, 100));
     if (!host || link.state !== 'connected') return done({ error: { message: 'The companion isn’t connected. Settings › Agent › Companion says why.' } });
     if (!link.can.includes('1password')) return done({ error: { message: 'The companion is too old for 1Password. Install it again.' } });
     const id = token().slice(0, 12);

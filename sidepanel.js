@@ -5848,6 +5848,7 @@ const COMPANION_STATES = {
   connected: (s) => `Connected (companion ${s.version})`,
   missing: () => 'Not installed yet, or not for this browser. See the steps below.',
   lost: (s) => `Lost the connection${s.error ? `: ${s.error}` : ''}. Trying again.`,
+  ungranted: () => 'The browser no longer lets TuffAgent talk to the companion. Some browsers forget this when they or the extension restart.',
   blocked: () => 'Allowed. Connecting can take a minute or two the first time.',
   version: (s) => (s.older ? 'The companion is too old for this version of TuffAgent. Install it again.' : 'TuffAgent is too old for this companion. Update TuffAgent.'),
 };
@@ -5871,7 +5872,8 @@ function paintCompanion(s) {
   $('#setCompanion').checked = s.on;
   $('#companionMore').hidden = !s.on;
   $('#companionState').textContent = COMPANION_STATES[s.state]?.(s) || '';
-  $('#companionSetup').hidden = s.state === 'connected' || s.state === 'connecting';
+  $('#companionSetup').hidden = ['connected', 'connecting', 'ungranted'].includes(s.state);
+  $('#companionAllow').hidden = s.state !== 'ungranted';
   $('#companionCmd').textContent = `cd companion && swift run -c release tuffagent install --extension ${chrome.runtime.id}`;
   paintLogins(s);
   const box = $('#companionList');
@@ -5886,10 +5888,15 @@ function paintCompanion(s) {
 }
 // A Mac program: elsewhere there is nothing to switch on.
 $('#companionRow').hidden = !MAC;
+const askNative = () => chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false);
+$('#companionAllow').onclick = async () => {
+  if (await askNative()) tellCompanion({ op: 'status' });
+  else toast('The browser wasn’t allowed to talk to the companion', 3200);
+};
 $('#setCompanion').onchange = async (e) => {
   const on = e.target.checked;
   // Asked for from the click itself, before anything is awaited (Firefox).
-  const ok = on ? await chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false) : true;
+  const ok = on ? await askNative() : true;
   if (!ok) { e.target.checked = false; toast('Not turned on: the browser wasn’t allowed to talk to the companion', 3200); return; }
   tellCompanion({ op: 'set', on });
   if (!on) chrome.permissions.remove({ permissions: ['nativeMessaging'] }).catch(() => {});

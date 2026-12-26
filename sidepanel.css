@@ -2545,6 +2545,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .sched-when > span { display: flex; flex-wrap: wrap; gap: 6px; }
 .sched-last { margin-top: 3px; font-size: 11px; color: var(--fg-3); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .companion-cmd { display: flex; align-items: center; gap: 8px; }
+#companionAllow { align-self: flex-start; }
 .companion-cmd input { flex: 1; min-width: 0; }
 .set-sub { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
 .set-sub .set-row { padding: 4px 0; border: 0; }
