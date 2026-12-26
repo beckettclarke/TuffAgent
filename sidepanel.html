@@ -532,6 +532,19 @@
             <p class="set-warn" id="mcpErr" hidden></p>
           </form>
         </div>
+        <label class="set-row" id="companionRow">
+          <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i><div><b>Companion</b><small>Optional. Lets other agents on this Mac, like Claude Code, give TuffAgent tasks</small></div>
+          <input type="checkbox" class="switch" id="setCompanion">
+        </label>
+        <div class="set-col" id="companionMore" hidden>
+          <small class="set-note" id="companionState" role="status"></small>
+          <div id="companionSetup" class="mem-form">
+            <small class="set-note">In a copy of TuffAgent's source, run this in Terminal, then open Settings again:</small>
+            <div class="companion-cmd"><code id="companionCmd"></code><button type="button" class="btn ghost sm" id="companionCopy">Copy</button></div>
+          </div>
+          <small class="set-note">You allow each agent once. It sees only the tasks it started, and only you can approve paying, sending or deleting.</small>
+          <div id="companionList" class="mem-list"></div>
+        </div>
         <label class="set-row">
           <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-infinity"/></svg></i><div><b>No step limit</b><small>Let the agent keep going until it's done or you stop it</small></div>
           <input type="checkbox" class="switch" id="setUnlimited">

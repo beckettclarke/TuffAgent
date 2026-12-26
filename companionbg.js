@@ -1,0 +1,319 @@
+// The optional companion (companion/, Settings › Agent › Companion): lets other agents on
+// this Mac, such as Claude Code, start TuffAgent runs, follow them and answer their
+// questions. Off unless the user turns it on; off, this file does nothing but read that.
+// The rules it keeps are in docs/invariants/companion.md.
+//
+// storage.local "companion": { on, instance, agents: [{ id, name, hash, at }] }.
+// storage.session "companionRuns": what is known of the runs, for a restarted worker.
+// The native host sends { hello }, { c, m } (a message from connection c) and { c, closed };
+// it is sent { c, m }. A run is a page of its own (sidepanel.html?run=<id>), which reports
+// over a port and takes orders on it.
+(() => {
+  const HOST = 'ca.beckettclarke.tuffagent', KEY = 'companion', RUNS = 'companionRuns', ALARM = 'companion';
+  const WIRE = 1, MAX_RUNS = 3, KEEP = 20, PROMPT_CHARS = 20000, PAIR_MS = 120000, DENIED_MS = 60000;
+  const session = chrome.storage?.session || chrome.storage?.local;
+  const LIVE = new Set(['starting', 'running', 'paused', 'approval', 'question', 'help']);
+  const isLive = (r) => LIVE.has(r.status);
+  class Refusal extends Error { constructor(message, code = 'failed') { super(message); this.code = code; } }
+
+  // ── What is kept ──
+  let turn = Promise.resolve();
+  const read = async () => ({ on: false, instance: '', agents: [], ...((await chrome.storage.local.get(KEY))[KEY] || {}) });
+  // One change at a time, each made to what is stored then.
+  const edit = (fn) => (turn = turn.catch(() => {}).then(async () => { const c = await read(); fn(c); await chrome.storage.local.set({ [KEY]: c }); return c; }));
+  const token = () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const hashOf = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(t))))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+  // ── The connection ──
+  let host = null, link = { state: 'off' };
+  const panels = new Set(); // Settings pages showing how it stands
+  async function status() {
+    const c = await read();
+    return { ...link, on: c.on, agents: c.agents.map(({ id, name, at }) => ({ id, name, at })) };
+  }
+  async function setLink(next) {
+    link = next;
+    const s = await status();
+    for (const p of panels) try { p.postMessage({ status: s }); } catch {}
+  }
+  // The browser gives this for a host that isn't installed, or doesn't list this extension.
+  const missing = (e) => /not found|no such native|forbidden/i.test(e);
+  async function connect() {
+    if (host || !(await read()).on || host) return;
+    // Just allowed: a running worker may only get the API when it next starts, which the alarm brings on.
+    if (!chrome.runtime.connectNative) { chrome.alarms.create(ALARM, { periodInMinutes: 1 }); await setLink({ state: 'blocked' }); return; }
+    let port;
+    try { port = host = chrome.runtime.connectNative(HOST); } catch (e) { host = null; await setLink({ state: 'lost', error: String(e?.message || e) }); return; }
+    link = { state: 'connecting' };
+    port.onMessage.addListener((m) => { if (host === port) fromHost(m); });
+    port.onDisconnect.addListener((p) => {
+      const error = String(chrome.runtime.lastError?.message || p?.error?.message || '');
+      if (host !== port) return;
+      host = null;
+      waits.clear();
+      if (missing(error)) { chrome.alarms.clear(ALARM); setLink({ state: 'missing', error }); return; }
+      // It crashed or was replaced by a newer one: back in a moment, or by the alarm.
+      setLink({ state: 'lost', error });
+      setTimeout(connect, 2000);
+    });
+    chrome.alarms.create(ALARM, { periodInMinutes: 1 });
+  }
+  async function disconnect() {
+    chrome.alarms.clear(ALARM);
+    const port = host;
+    host = null;
+    waits.clear();
+    await loaded;
+    for (const r of runs.values()) end(r).catch(() => {});
+    try { port?.disconnect(); } catch {}
+    await setLink({ state: 'off' });
+  }
+  function browserName() {
+    const ua = navigator.userAgent, brands = (navigator.userAgentData?.brands || []).map((b) => b.brand);
+    return /Tuff/i.test(ua) ? 'Tuff' : /Firefox/.test(ua) ? 'Firefox' : brands.find((b) => /Edge|Brave|Opera|Vivaldi|Arc/.test(b)) || (/Chrome/.test(ua) ? 'Chrome' : 'Browser');
+  }
+
+  // ── Requests ──
+  const send = (c, m) => { try { host?.postMessage({ c, m }); } catch {} };
+  function fromHost(m) {
+    if (m?.hello) {
+      if (m.hello.wire !== WIRE) {
+        const port = host;
+        host = null;
+        chrome.alarms.clear(ALARM);
+        try { port.disconnect(); } catch {}
+        setLink({ state: 'version', version: m.hello.version, older: m.hello.wire < WIRE });
+        return;
+      }
+      setLink({ state: 'connected', version: m.hello.version });
+      return;
+    }
+    if (m?.closed) { hungUp(m.c); return; }
+    if (!m?.m || m.c == null) return;
+    const { id, method } = m.m;
+    answer(m.c, m.m).then(
+      (result) => send(m.c, { id, result }),
+      (e) => { if (!(e instanceof Refusal)) console.warn('TuffAgent companion:', method, e); send(m.c, { id, error: { code: e.code || 'failed', message: String(e?.message || e) } }); },
+    );
+  }
+  async function answer(c, { method, params, name, token: t }) {
+    params = params && typeof params === 'object' ? params : {};
+    if (method === 'info') {
+      let conf = await read();
+      if (!conf.instance) conf = await edit((x) => { x.instance ||= token().slice(0, 16); });
+      const m = chrome.runtime.getManifest();
+      return { browser: browserName(), version: m.version_name || m.version, instance: conf.instance };
+    }
+    if (method === 'pair') return pair(c, name);
+    const hash = t ? await hashOf(t) : '';
+    const agent = hash && (await read()).agents.find((a) => a.hash === hash);
+    if (!agent) throw new Refusal('This agent isn’t allowed in this browser.', 'unpaired');
+    if (!Object.hasOwn(METHODS, method)) throw new Refusal(`The browser doesn’t know “${String(method).slice(0, 40)}”. Update TuffAgent.`);
+    await loaded;
+    return METHODS[method](agent, params, c);
+  }
+
+  // ── Pairing: the user says yes or no in a window of the extension's ──
+  let asking = null; // { id, c, name, done, win }
+  const denied = new Map();
+  async function pair(c, name) {
+    name = String(name ?? '').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 60) || 'Unnamed agent';
+    if (asking) throw new Refusal(`The user is being asked about “${asking.name}”. Try again once they have answered.`, 'busy');
+    if (Date.now() - (denied.get(name) || 0) < DENIED_MS) throw new Refusal(`The user didn’t allow “${name}”. Don’t ask again unless they tell you to.`, 'denied');
+    const id = token().slice(0, 12);
+    let timer;
+    const ok = await new Promise((done) => {
+      asking = { id, c, name, done, win: null };
+      timer = setTimeout(() => done(false), PAIR_MS);
+      const url = chrome.runtime.getURL(`pair.html?ask=${id}`);
+      chrome.windows.create({ url, type: 'popup', width: 420, height: 300, focused: true })
+        .then((w) => { if (asking?.id === id) asking.win = w?.id ?? null; else if (w?.id != null) chrome.windows.remove(w.id).catch(() => {}); }, () => done(false));
+    });
+    clearTimeout(timer);
+    const { win } = asking;
+    asking = null;
+    if (win != null) chrome.windows.remove(win).catch(() => {});
+    // null: the one asking left, so there is nobody to give a token to.
+    if (ok !== true) { if (ok === false) denied.set(name, Date.now()); throw new Refusal(`The user didn’t allow “${name}”. Don’t ask again unless they tell you to.`, 'denied'); }
+    denied.delete(name);
+    const t = token(), hash = await hashOf(t);
+    await edit((x) => { x.agents = [...x.agents, { id: token().slice(0, 12), name, hash, at: Date.now() }].slice(-50); });
+    setLink(link);
+    return { token: t };
+  }
+  chrome.windows?.onRemoved?.addListener((id) => { if (asking && asking.win === id) asking.done(false); });
+
+  // ── Runs ──
+  const runs = new Map(); // id → { id, agent, prompt, url, limits, made, status, …what the page last said, told }
+  const pages = new Map(); // id → the run page's port
+  const waits = new Set(); // { c, run, go }
+  const orders = new Map(); // an order given to a page → { ok, no }
+  const loaded = Promise.resolve(session?.get(RUNS)).then((s) => { for (const r of s?.[RUNS] || []) if (!runs.has(r.id)) runs.set(r.id, r); }).catch(() => {});
+  let kept = '';
+  function keep() {
+    const list = [...runs.values()];
+    for (const r of list.filter((x) => !isLive(x)).slice(0, -KEEP)) runs.delete(r.id);
+    // Not at every step: only what a restarted worker can't get from the page.
+    const now = JSON.stringify(list.map((r) => [r.id, r.status, r.ask?.key]));
+    if (now === kept) return;
+    kept = now;
+    session?.set({ [RUNS]: [...runs.values()] }).catch(() => {});
+  }
+  const shown = ({ agent, by, told, page, limits, made, keepTab, startUrl, ...r }) => r;
+  function update(r, said) {
+    if (!isLive(r)) return;
+    Object.assign(r, said);
+    if (!isLive(r)) { r.ask = null; r.step = ''; }
+    keep();
+    for (const w of [...waits]) if (w.run === r.id && worthTelling(r)) w.go();
+  }
+  // Something the agent hasn't been told: the end, or a stop it needs to know of.
+  const worthTelling = (r) => !isLive(r) || (!!r.ask && r.ask.key !== r.told);
+  const tell = (r) => { r.told = r.ask?.key || ''; return shown(r); };
+  function hungUp(c) {
+    for (const w of [...waits]) if (w.c === c) { waits.delete(w); w.go(); }
+    if (asking?.c === c) asking.done(null);
+  }
+  function mine(agent, id) {
+    const r = runs.get(String(id ?? ''));
+    if (!r || r.agent !== agent.id) throw new Refusal(`There is no run ${String(id ?? '').slice(0, 40)}. The browser keeps the last ${KEEP}, until it is closed.`, 'unknown');
+    return r;
+  }
+  // Tells a run's page to do something, and waits until it has.
+  function order(r, o) {
+    const port = pages.get(r.id);
+    if (!isLive(r)) return Promise.reject(new Refusal(`That run is over (${r.status}).`, 'over'));
+    if (!port) return Promise.reject(new Refusal('That run is still starting. Try again in a moment.', 'starting'));
+    const n = token().slice(0, 12);
+    return new Promise((ok, no) => {
+      const timer = setTimeout(() => { orders.delete(n); no(new Refusal('The run’s page didn’t answer.')); }, 15000);
+      orders.set(n, { ok: (v) => { clearTimeout(timer); ok(v); }, no: (e) => { clearTimeout(timer); no(e); }, run: r.id });
+      port.postMessage({ ...o, n });
+    });
+  }
+  // Stops a run, whatever it is doing. One whose page isn't here yet finds that out when it asks.
+  async function end(r) {
+    if (!isLive(r)) return;
+    if (pages.has(r.id)) await order(r, { op: 'stop' }); else update(r, { status: 'stopped' });
+  }
+  const limit = (v, what) => {
+    if (v == null) return 0;
+    if (!Number.isFinite(+v) || +v <= 0) throw new Refusal(`${what} needs a number above 0.`);
+    return +v;
+  };
+  const METHODS = {
+    async run(agent, p) {
+      const prompt = String(p.prompt ?? '').trim();
+      if (!prompt) throw new Refusal('Say what it should do.');
+      if (prompt.length > PROMPT_CHARS) throw new Refusal(`Keep the task under ${PROMPT_CHARS} characters.`);
+      let url = '';
+      if (p.url) {
+        try { url = new URL(String(p.url)); } catch { throw new Refusal('url isn’t a web address. Give it in full, like https://example.com.'); }
+        if (!/^https?:$/.test(url.protocol)) throw new Refusal('url has to start with http:// or https://.');
+        url = url.href;
+      }
+      const limits = { cost: limit(p.max_cost, 'max_cost'), minutes: limit(p.max_minutes, 'max_minutes') };
+      if ([...runs.values()].filter(isLive).length >= MAX_RUNS) throw new Refusal(`${MAX_RUNS} runs are going already. Wait for one to finish, or stop one.`, 'busy');
+      const r = { id: `r${token().slice(0, 10)}`, agent: agent.id, by: agent.name, prompt, startUrl: url, limits, keepTab: p.keep_tab === true, made: Date.now(), status: 'starting' };
+      runs.set(r.id, r);
+      keep();
+      try {
+        const page = chrome.runtime.getURL(`sidepanel.html?run=${r.id}`);
+        const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+        if (win && !win.incognito) r.page = (await chrome.tabs.create({ url: page, active: false, windowId: win.id }))?.id;
+        else r.page = (await chrome.windows.create({ url: page, focused: false }))?.tabs?.[0]?.id;
+      } catch (e) { update(r, { status: 'failed', error: `Couldn’t open a tab: ${e?.message || e}` }); }
+      setTimeout(() => { if (r.status === 'starting' && !pages.has(r.id)) update(r, { status: 'failed', error: 'The run’s page didn’t open.' }); }, 30000);
+      return tell(r);
+    },
+    async runs(agent) {
+      return { runs: [...runs.values()].filter((r) => r.agent === agent.id).reverse().map(shown) };
+    },
+    async wait(agent, p, c) {
+      const r = mine(agent, p.id), ms = Math.min(55, Math.max(0, +p.seconds || 0)) * 1000;
+      if (ms && !worthTelling(r)) {
+        await new Promise((done) => {
+          const w = { c, run: r.id, go: () => { clearTimeout(timer); waits.delete(w); done(); } };
+          const timer = setTimeout(w.go, ms);
+          waits.add(w);
+        });
+      }
+      return tell(r);
+    },
+    async steer(agent, p) {
+      const r = mine(agent, p.id), text = String(p.text ?? '').trim().slice(0, PROMPT_CHARS);
+      if (!text) throw new Refusal('Say what to tell it.');
+      await order(r, { op: 'steer', text });
+      return shown(r);
+    },
+    async answer(agent, p) {
+      const r = mine(agent, p.id), answers = (Array.isArray(p.answers) ? p.answers : [p.answers]).map((x) => String(x ?? '').trim().slice(0, 2000));
+      if (r.status === 'approval') throw new Refusal('Only the user can approve that, in the browser.', 'user');
+      if (!answers.some(Boolean)) throw new Refusal('answers is empty.');
+      await order(r, { op: 'answer', answers });
+      return shown(r);
+    },
+    async pause(agent, p) { const r = mine(agent, p.id); await order(r, { op: 'pause' }); return tell(r); },
+    async resume(agent, p) { const r = mine(agent, p.id); await order(r, { op: 'resume' }); return shown(r); },
+    async stop(agent, p) {
+      const r = mine(agent, p.id);
+      await end(r);
+      return tell(r);
+    },
+  };
+
+  // ── The extension's own pages ──
+  const FIELDS = ['status', 'step', 'steps', 'cost', 'seconds', 'title', 'url', 'plan', 'ask', 'answer', 'error', 'chat'];
+  async function runPage(port, id) {
+    await loaded;
+    const r = runs.get(id);
+    if (!r || !isLive(r)) { port.postMessage({ op: 'gone' }); return; }
+    pages.set(id, port);
+    port.postMessage({ spec: { id, by: r.by, prompt: r.prompt, url: r.startUrl, limits: r.limits, keepTab: r.keepTab } });
+    port.onMessage.addListener((m) => {
+      if (m.state) update(r, Object.fromEntries(FIELDS.filter((k) => k in m.state).map((k) => [k, m.state[k]])));
+      const o = m.n && orders.get(m.n);
+      if (o) { orders.delete(m.n); if (m.error) o.no(new Refusal(String(m.error))); else o.ok(); }
+    });
+    port.onDisconnect.addListener(() => {
+      if (pages.get(id) !== port) return;
+      pages.delete(id);
+      for (const [n, o] of orders) if (o.run === id) { orders.delete(n); o.no(new Refusal('The run’s page was closed.')); }
+      // It connects again at once if only the connection went.
+      setTimeout(() => { if (!pages.has(id)) update(r, { status: 'stopped', error: 'Its page in the browser was closed.' }); }, 3000);
+    });
+  }
+  async function settingsPage(port, m) {
+    if (m.op === 'set') {
+      await edit((c) => { c.on = m.on === true; });
+      if (m.on === true) await connect(); else await disconnect();
+    } else if (m.op === 'forget') {
+      await edit((c) => { c.agents = c.agents.filter((a) => a.id !== m.id); });
+      for (const r of runs.values()) if (r.agent === m.id) end(r).catch(() => {});
+    } else if (m.op === 'status') {
+      panels.add(port);
+      // Installed since, perhaps.
+      if (!host) await connect();
+    }
+    port.postMessage({ status: await status() });
+  }
+  chrome.runtime.onConnect?.addListener((port) => {
+    // Content scripts have the extension's id too: only its own pages may talk here.
+    if (!/^companion/.test(port.name)) return;
+    if (port.sender?.id !== chrome.runtime.id || !String(port.sender?.url || '').startsWith(chrome.runtime.getURL(''))) { port.disconnect(); return; }
+    if (port.name.startsWith('companion-run:')) { runPage(port, port.name.slice('companion-run:'.length)); return; }
+    if (port.name.startsWith('companion-pair:')) {
+      const id = port.name.slice('companion-pair:'.length);
+      if (asking?.id !== id) { port.postMessage({ gone: true }); return; }
+      port.postMessage({ name: asking.name });
+      port.onMessage.addListener((m) => { if (asking?.id === id) asking.done(m.ok === true); });
+      return;
+    }
+    if (port.name !== 'companion') return;
+    port.onMessage.addListener((m) => { settingsPage(port, m).catch((e) => { try { port.postMessage({ error: String(e?.message || e) }); } catch {} }); });
+    port.onDisconnect.addListener(() => panels.delete(port));
+  });
+  chrome.alarms?.onAlarm.addListener((a) => { if (a.name === ALARM) connect().catch(() => {}); });
+  // Each time this script starts, which it does with the browser (background.js onStartup).
+  connect().catch(() => {});
+})();

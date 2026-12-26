@@ -2,6 +2,7 @@ import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
 import { cleanServers, serverSlug } from './mcp.js';
 import { signIn } from './mcpauth.js';
+import { tighten, runNote, answersFrom, runLink, HELP_MS } from './companion.js';
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
@@ -85,7 +86,14 @@ const DEFAULTS = {
 const cookieChoice = () => (['reject', 'accept', 'off'].includes(S.cookies) ? S.cookies : 'reject');
 // Settings › Agent › Ask before acting, and the Site rules list, as the engine takes them.
 // This page runs a scheduled task in a tab of its own and closes (schedules.js): the task's id.
-const TASK = new URLSearchParams(location.search).get('task') || '';
+// Or a run another agent started through the companion (companion.js): the run's id. It is
+// unattended like a task, except that there is someone to ask.
+const BRIDGED = new URLSearchParams(location.search).get('run') || '';
+const TASK = BRIDGED || new URLSearchParams(location.search).get('task') || '';
+// That run's reports to its agent, set by runBridged.
+let bridge = null;
+// Waits on fn (a card in this page) while the agent is told what the run waits for.
+const asking = (kind, about, fn) => (bridge ? bridge.during(kind, about, fn) : fn());
 let taskNote = '';
 // How the last run ended: 'done', 'wait', 'fail', or '' when stopped.
 let lastEnding = '';
@@ -1547,7 +1555,8 @@ function waitCard(turn, w, { open = true, quiet = false } = {}) {
 // are several (tabs to move between them), each with its choices and an Other
 // box for the user's own words. Resolves with one { picked, other } per
 // question, or null when skipped or stopped. The chat keeps what was answered.
-function askCard(turn, questions, signal) {
+// remote: handed a function that answers in the user's place (a companion run's agent).
+function askCard(turn, questions, signal, remote) {
   return new Promise((resolve) => {
     const n = questions.length;
     const state = questions.map(() => ({ picked: [], other: '', useOther: false }));
@@ -1689,6 +1698,7 @@ function askCard(turn, questions, signal) {
       if (i < questions[at].options.length) { e.preventDefault(); pick(i); }
     });
     paint();
+    remote?.((answers) => finish(answers, `Answered by ${bridge.by}`));
     dockOpen(card);
     follow(true);
     attention(card, `${n > 1 ? `${n} questions` : 'A question'} from the agent: ${questions[0].question}`, { focus: false });
@@ -2064,11 +2074,11 @@ async function run({ resume = false } = {}) {
   agent.chatId = () => chatId;
   agent.userText = () => messages.filter((m) => m.role === 'user' && typeof m._display === 'string').map((m) => m._display).join('\n');
   agent.approve = async (req) => {
-    if (TASK) { log('approval', { action: req.action, site: req.site, ok: false, auto: true }); return false; }
+    if (TASK && !BRIDGED) { log('approval', { action: req.action, site: req.site, ok: false, auto: true }); return false; }
     watch.hold();
     activity.set('wait', 'Waiting for your approval');
     const h0 = performance.now(), seq0 = holdSeq;
-    const ok0 = await askApproval(turn, req, signal);
+    const ok0 = await asking('approval', { text: `${req.action}${req.site ? ` on ${req.site}` : ''}` }, () => askApproval(turn, req, signal));
     heldMs += performance.now() - h0;
     // Asked before the user took over: the page it was about may be another now.
     const ok = ok0 && holdSeq === seq0;
@@ -2078,11 +2088,11 @@ async function run({ resume = false } = {}) {
   };
   // ask_user: the run waits for the answers; the time isn't the run's working time.
   agent.ask = async (questions) => {
-    if (TASK) { log('ask', { questions: questions.length, answered: false, auto: true }); return null; }
+    if (TASK && !BRIDGED) { log('ask', { questions: questions.length, answered: false, auto: true }); return null; }
     watch.hold();
     activity.set('wait', questions.length > 1 ? 'Waiting for your answers' : 'Waiting for your answer');
     const h0 = performance.now();
-    const answers = await askCard(turn, questions, signal);
+    const answers = await asking('question', { questions }, () => askCard(turn, questions, signal, bridge?.answerer));
     heldMs += performance.now() - h0;
     log('ask', { questions: questions.length, answered: Array.isArray(answers), ms: Math.round(performance.now() - h0) });
     activity.set('act', answers ? 'Answered' : 'Skipped');
@@ -3554,8 +3564,10 @@ function updateSend() {
 // Focus stays in the composer if the user is typing there (a Space or Enter meant
 // for a steer message must not approve a payment); otherwise it goes to Deny.
 async function askApproval(turn, { action, site }, signal) {
+  // A run another agent started says so: its prompt isn't something the user typed.
+  const sub = [site && `on ${site}`, bridge && `asked by ${bridge.by}`].filter(Boolean).join(' · ');
   const id = await turn.ask({
-    icon: 'hand', title: 'Approve this action?', detail: action, sub: site ? `on ${site}` : '',
+    icon: 'hand', title: 'Approve this action?', detail: action, sub,
     buttons: [{ id: 'deny', label: 'Deny', done: 'Denied' }, { id: 'ok', label: 'Approve', done: 'Approved', primary: true }],
   }, signal);
   return id === 'ok';
@@ -5503,6 +5515,7 @@ function paintSettings() {
   paintSiteRules();
   paintSchedules();
   paintMcp();
+  if (MAC) companionLink().postMessage({ op: 'status' });
   $('#setTrusted').closest('.set-row').style.display = CAN_DEBUG ? '' : 'none';
   $('#setSteps').value = S.maxSteps;
   $('#setUnlimited').checked = S.unlimited;
@@ -5761,6 +5774,160 @@ async function runTask() {
     // Waiting on the user (a sign-in): its tab stays for them.
     if (work && lastEnding !== 'wait') await chrome.tabs.remove(work.id).catch(() => {});
     const me = await chrome.tabs.getCurrent().catch(() => null);
+    if (me) chrome.tabs.remove(me.id).catch(() => {}); else window.close();
+  }
+}
+// ── Settings › Agent › Companion (companionbg.js holds the connection and what is stored) ──
+let companionPort = null;
+function companionLink() {
+  if (companionPort) return companionPort;
+  companionPort = chrome.runtime.connect({ name: 'companion' });
+  companionPort.onMessage.addListener((m) => { if (m.error) toast(m.error, 4000); else if (m.status) paintCompanion(m.status); });
+  companionPort.onDisconnect.addListener(() => { companionPort = null; });
+  return companionPort;
+}
+const COMPANION_STATES = {
+  connecting: () => 'Connecting…',
+  connected: (s) => `Connected (companion ${s.version})`,
+  missing: () => 'Not installed yet, or not for this browser. See the steps below.',
+  lost: (s) => `Lost the connection${s.error ? `: ${s.error}` : ''}. Trying again.`,
+  blocked: () => 'Allowed. Connecting can take a minute or two the first time.',
+  version: (s) => (s.older ? 'The companion is too old for this version of TuffAgent. Install it again.' : 'TuffAgent is too old for this companion. Update TuffAgent.'),
+};
+function paintCompanion(s) {
+  $('#setCompanion').checked = s.on;
+  $('#companionMore').hidden = !s.on;
+  $('#companionState').textContent = COMPANION_STATES[s.state]?.(s) || '';
+  $('#companionSetup').hidden = s.state === 'connected' || s.state === 'connecting';
+  $('#companionCmd').textContent = `cd companion && swift run -c release tuffagent install --extension ${chrome.runtime.id}`;
+  const box = $('#companionList');
+  box.innerHTML = '';
+  for (const a of s.agents) {
+    const row = el('div', 'mem', `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div></div><button type="button" class="mem-del" title="Remove agent" aria-label="Remove agent">${fa('trash-can')}</button>`);
+    row.querySelector('.mem-sites').textContent = a.name;
+    row.querySelector('.mem-text').textContent = `Allowed ${new Date(a.at).toLocaleDateString([], { dateStyle: 'medium' })}`;
+    row.querySelector('.mem-del').onclick = () => companionLink().postMessage({ op: 'forget', id: a.id });
+    box.appendChild(row);
+  }
+}
+// A Mac program: elsewhere there is nothing to switch on.
+$('#companionRow').hidden = !MAC;
+$('#setCompanion').onchange = async (e) => {
+  const on = e.target.checked;
+  // Asked for from the click itself, before anything is awaited (Firefox).
+  const ok = on ? await chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false) : true;
+  if (!ok) { e.target.checked = false; toast('Not turned on: the browser wasn’t allowed to talk to the companion', 3200); return; }
+  const port = companionLink();
+  port.postMessage({ op: 'status' });
+  port.postMessage({ op: 'set', on });
+  if (!on) chrome.permissions.remove({ permissions: ['nativeMessaging'] }).catch(() => {});
+};
+$('#companionCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('#companionCmd').textContent); toast('Copied'); } catch { toast('Couldn’t copy'); }
+};
+
+// What this page does when an agent started it: works in a background tab of its own,
+// tells the agent how it stands, takes its orders, and closes.
+async function runBridged() {
+  steadyTimers();
+  let ask = null, give = null, reply = null, work = null, stopped = false, ended = null;
+  const report = () => {
+    if (ended) return;
+    const step = chatLog.findLast((e) => e.type === 'tool' && e.label && !e.auto);
+    link.say({
+      status: hold ? 'paused' : ask ? ask.kind : running ? 'running' : 'starting',
+      ask: hold ? { kind: 'paused', key: `hold${holdSeq}`, text: '' } : ask,
+      step: step ? plainLabel(step.label) : '', steps: chatLog.filter((e) => e.type === 'tool' && !e.auto).length,
+      cost: spent(), seconds: worked(), plan: plan.items.map((x) => ({ text: x.text, status: x.status })),
+    });
+  };
+  // This chat's runs so far: a run that asked for help goes on in a second one.
+  const sum = (k) => chatLog.reduce((n, e) => n + (e.type === 'end' ? (k === 'cost' ? (e.cost || 0) + (e.consult?.cost || 0) : e.ms || 0) : 0), 0);
+  const spent = () => sum('cost') + (live ? live.cost + live.consult.cost : 0);
+  const worked = () => Math.round((sum('ms') + (live ? performance.now() - live.t0 : 0)) / 1000);
+  const link = runLink(BRIDGED, (o) => {
+    if (o.op === 'stop') { stopped = true; reply?.(null); stop(); }
+    else if (o.op === 'pause') { if (!hold && !takeOver('agent')) throw new Error('There is nothing to pause right now.'); }
+    else if (o.op === 'resume') { if (!hold) throw new Error('It isn’t paused.'); letGo(); }
+    else if (o.op === 'answer' && give) give(answersFrom(ask.questions, o.answers));
+    else if ((o.op === 'answer' || o.op === 'steer') && reply) reply(o.text || o.answers.filter(Boolean).join('\n'));
+    else if (o.op === 'answer') throw new Error('It isn’t asking anything right now.');
+    else if (o.op === 'steer') { if (!running) throw new Error('It is still starting. Try again in a moment.'); queueSteer(o.text); }
+    // What the agent gets back says how it stands after this.
+    return new Promise((r) => setTimeout(() => { report(); r(); }, 60));
+  });
+  const spec = await link.spec;
+  if (!spec) { window.close(); return; }
+  const me = await chrome.tabs.getCurrent().catch(() => null);
+  bridge = {
+    by: spec.by,
+    answerer: (fn) => { give = fn; },
+    async during(kind, about, fn) {
+      ask = { kind, key: newId(), ...about };
+      report();
+      // An approval is the user's: this tab comes forward for it, and goes back after.
+      const [was] = kind === 'approval' && me ? await chrome.tabs.query({ active: true, windowId: me.windowId }).catch(() => []) : [];
+      if (was && was.id !== me.id) {
+        await chrome.tabs.update(me.id, { active: true }).catch(() => {});
+        chrome.windows.update(me.windowId, { drawAttention: true }).catch(() => {});
+      }
+      try { return await fn(); }
+      finally {
+        ask = give = null;
+        report();
+        if (was && was.id !== me.id && (await chrome.tabs.get(me.id).catch(() => null))?.active) await chrome.tabs.update(was.id, { active: true }).catch(() => {});
+      }
+    },
+  };
+  // A stop that came before the run could be aborted is made good here.
+  const ticking = setInterval(() => { if (stopped && running) stop(); report(); }, 1000);
+  let out = { status: 'failed', error: '' };
+  try {
+    document.title = `TuffAgent: ${spec.prompt.slice(0, 60)}`;
+    S.memSuggest = false;
+    Object.assign(S, tighten(S, spec.limits));
+    agent.follow = false;
+    if (!isConnected(S.backend) || !S.model) { out.error = 'No model is connected in TuffAgent. The user has to add one in its settings.'; return; }
+    await Promise.all([loadMemory(), loadContextFiles(), Promise.race([loadModels().catch(() => {}), new Promise((r) => setTimeout(r, 8000))])]);
+    paintModel();
+    work = await chrome.tabs.create({ url: spec.url || 'about:blank', active: false, ...(me ? { windowId: me.windowId } : {}) });
+    for (let i = 0; i < 60 && !stopped && (await chrome.tabs.get(work.id)).status !== 'complete'; i++) await new Promise((r) => setTimeout(r, 250));
+    await setLockedTab(work.id);
+    chatMeta = { name: `${spec.prompt.replace(/\s+/g, ' ').slice(0, 70)} (${spec.by})`, starred: false };
+    taskNote = runNote(spec);
+    for (let text = spec.prompt; !stopped;) {
+      if (text != null) await send(text);
+      taskNote = '';
+      await runEnded;
+      // request_help ended it: the answer, from the agent or from the user in this page, starts it again.
+      const needs = lastEnding === 'wait' && messages.findLast((m) => m._wait || typed(m))?._wait;
+      if (!needs || stopped) break;
+      text = await bridge.during('help', { text: [needs.needed_from_user, needs.reason].filter(Boolean).join('\n') }, () => new Promise((done) => {
+        const over = setTimeout(() => done(''), HELP_MS), look = setInterval(() => { if (running) end(null, true); }, 250);
+        const end = (v, own) => { clearTimeout(over); clearInterval(look); reply = null; done(own ? undefined : v); };
+        reply = (v) => end(v);
+      }));
+      if (text === null || text === '') { stopped = true; break; }
+    }
+    const answer = messages.findLast((m) => m.role === 'assistant' && typeof m.content === 'string' && m.content.trim())?.content || '';
+    const tab = await chrome.tabs.get(agent.tabId ?? work.id).catch(() => null);
+    out = {
+      status: stopped ? 'stopped' : { done: 'done', fail: 'failed', wait: 'limit' }[lastEnding] || 'stopped', answer: answer.slice(0, 200000),
+      error: lastEnding === 'fail' ? String(chatLog.findLast((e) => e.type === 'error')?.message || 'It failed.') : '',
+      title: tab?.title || '', url: /^https?:/.test(tab?.url || '') ? tab.url : '',
+    };
+  } catch (e) {
+    out = { status: 'failed', error: String(e?.message || e) };
+  } finally {
+    clearInterval(ticking);
+    report();
+    ended = out;
+    link.say({ steps: chatLog.filter((e) => e.type === 'tool' && !e.auto).length, cost: spent(), seconds: worked(), chat: chatId || '', ...out });
+    link.close();
+    // A tab the user stepped into (Take over, or their own Stop) is theirs now.
+    const theirs = holdSeq > 0 || (out.status === 'stopped' && !stopped);
+    if (work && !spec.keepTab && !theirs) await chrome.tabs.remove(work.id).catch(() => {});
+    await new Promise((r) => setTimeout(r, 400));
     if (me) chrome.tabs.remove(me.id).catch(() => {}); else window.close();
   }
 }
@@ -7822,6 +7989,7 @@ function obFinish() {
   agent.tabId = activeTabId;
   if (!MODES[S.mode]) S.mode = 'full';
   agent.follow = S.mode === 'monitor';
+  if (BRIDGED) { await runBridged(); return; }
   if (TASK) { await runTask(); return; }
   if (S.mode === 'tab' && activeTabId != null) await setLockedTab(activeTabId);
   if (!isPrivateWindow) {

@@ -2544,6 +2544,8 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .mem-form input[type="time"] { width: auto; }
 .sched-when > span { display: flex; flex-wrap: wrap; gap: 6px; }
 .sched-last { margin-top: 3px; font-size: 11px; color: var(--fg-3); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.companion-cmd { display: flex; align-items: center; gap: 8px; }
+.companion-cmd code { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--code-inline-bg); color: var(--code-inline); font: 11px/1.45 var(--mono); overflow-wrap: anywhere; user-select: all; }
 .sched-acts { display: flex; gap: 6px; margin-top: 6px; }
 .mem.ctx .mem-text b { font-weight: 550; }
 .mem.ctx .mem-text span { color: var(--fg-3); }

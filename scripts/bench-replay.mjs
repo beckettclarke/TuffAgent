@@ -303,7 +303,7 @@ export async function launch(bin, ext, { headed = false, size = [1500, 1000], re
   const wipe = () => { try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} };
   // The timer doesn't hold the script open, so the last run's profile goes as it exits.
   const close = () => { try { proc.kill('SIGKILL'); } catch {} setTimeout(wipe, 300).unref?.(); process.once('exit', wipe); };
-  return { port, close };
+  return { port, close, userDataDir };
 }
 
 export const extensionId = (dir) => [...createHash('sha256').update(fs.realpathSync(dir)).digest('hex').slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');

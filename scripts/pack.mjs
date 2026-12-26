@@ -21,7 +21,7 @@ if (version.split('.').length > 3 && !process.env.PACK_LETTERED) {
 // Everything the extension loads at runtime, and nothing else.
 const FILES = [
   ...readdirSync(root).filter((f) => f.endsWith('.js')),
-  'sidepanel.html', 'mic.html', 'sidepanel.css', 'icons', 'sites',
+  'sidepanel.html', 'mic.html', 'pair.html', 'sidepanel.css', 'icons', 'sites',
 ];
 
 const TARGETS = {

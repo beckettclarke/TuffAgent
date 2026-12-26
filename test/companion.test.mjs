@@ -1,0 +1,189 @@
+// The optional companion: that it does nothing while off, who it lets in, and what the
+// panel makes of an agent's limits and answers (companionbg.js, companion.js). The whole
+// of it in a real browser: scripts/check-companion.mjs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { webcrypto } from 'node:crypto';
+import { tighten, runNote, answersFrom, runLink, RUN_MINUTES } from '../companion.js';
+
+const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
+const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fire: (...a) => fs.forEach((f) => f(...a)) }; };
+const pipe = (name, sender) => { const p = { name, sender, sent: [], onMessage: event(), onDisconnect: event(), postMessage: (m) => p.sent.push(structuredClone(m)), disconnect: () => { p.closed = true; } }; return p; };
+
+// companionbg.js on a fake browser.
+function browser({ companion, native = true } = {}) {
+  const w = { local: companion ? { companion } : {}, session: {}, hosts: [], alarms: new Set(), tabs: [], windows: [], reads: 0 };
+  const area = (o) => ({ get: async (k) => { w.reads++; return k in o ? { [k]: structuredClone(o[k]) } : {}; }, set: async (v) => { Object.assign(o, structuredClone(v)); } });
+  const onConnect = event(), onAlarm = event();
+  const chrome = {
+    runtime: {
+      id: 'me', lastError: null, onConnect, getURL: (p) => `chrome-extension://me/${p}`, getManifest: () => ({ version: '1.0.0.1', version_name: '1.0.0a' }),
+      ...(native ? { connectNative: (name) => { const p = pipe(name); w.hosts.push(p); return p; } } : {}),
+    },
+    storage: { local: area(w.local), session: area(w.session) },
+    alarms: { create: (n) => w.alarms.add(n), clear: (n) => w.alarms.delete(n), onAlarm },
+    windows: { onRemoved: event(), getLastFocused: async () => ({ id: 1 }), create: async (o) => { w.windows.push(o); return { id: 50 + w.windows.length }; }, remove: async () => {} },
+    tabs: { create: async (o) => { w.tabs.push(o); return { id: 90 + w.tabs.length }; } },
+  };
+  vm.runInNewContext(fs.readFileSync(new URL('../companionbg.js', import.meta.url), 'utf8'), { chrome, navigator: { userAgent: 'Chrome' }, crypto: webcrypto, TextEncoder, URL, setTimeout: (f, ms) => setTimeout(f, ms).unref(), clearTimeout, console });
+  const page = (name, url = 'chrome-extension://me/sidepanel.html') => { const p = pipe(name, { id: 'me', url }); onConnect.fire(p); return p; };
+  let n = 0;
+  const ask = async (method, params = {}, { token, name = 'Claude Code', c = 1 } = {}) => {
+    const id = ++n, host = w.hosts.at(-1);
+    host.onMessage.fire({ c, m: { id, method, params, name, token } });
+    for (let i = 0; i < 100; i++) { const m = host.sent.find((x) => x.m?.id === id)?.m; if (m) return m; await tick(3); }
+    return null;
+  };
+  const allow = async (name = 'Claude Code', ok = true) => {
+    const got = ask('pair', {}, { name });
+    await tick();
+    const p = page(`companion-pair:${new URL(w.windows.at(-1).url).searchParams.get('ask')}`, 'chrome-extension://me/pair.html');
+    p.onMessage.fire({ ok });
+    return got;
+  };
+  return Object.assign(w, { chrome, page, ask, allow, onAlarm });
+}
+const on = { on: true, instance: 'i', agents: [] };
+
+test('companion: off, it opens nothing, sets no alarm and stores nothing', async () => {
+  for (const companion of [undefined, { ...on, on: false }]) {
+    const w = browser({ companion });
+    await tick();
+    w.onAlarm.fire({ name: 'schedules' });
+    w.page('companion').onMessage.fire({ op: 'status' });
+    await tick();
+    assert.equal(w.hosts.length, 0);
+    assert.equal(w.alarms.size, 0);
+    assert.deepEqual(w.session, {});
+    assert.deepEqual(Object.keys(w.local), companion ? ['companion'] : []);
+  }
+});
+
+test('companion: its permission is optional, and what it stores stays out of the settings (which sync and are backed up)', () => {
+  const m = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  assert.ok(m.optional_permissions.includes('nativeMessaging') && !m.permissions.includes('nativeMessaging'));
+  assert.deepEqual(m.background.scripts, ['companionbg.js', 'background.js']);
+  assert.doesNotMatch(fs.readFileSync(new URL('../sidepanel.js', import.meta.url), 'utf8'), /\bS\.companion\b/);
+  assert.match(fs.readFileSync(new URL('../scripts/pack.mjs', import.meta.url), 'utf8'), /'pair\.html'/);
+});
+
+test('companion: not installed, it says so and stops trying; an old one is turned down', async () => {
+  const w = browser({ companion: on });
+  await tick();
+  assert.equal(w.hosts[0].name, 'ca.beckettclarke.tuffagent');
+  w.chrome.runtime.lastError = { message: 'Specified native messaging host not found.' };
+  w.hosts[0].onDisconnect.fire(w.hosts[0]);
+  assert.equal(w.alarms.size, 0);
+  await tick();
+  assert.equal(w.hosts.length, 1);
+  const p = w.page('companion');
+  p.onMessage.fire({ op: 'status' });
+  await tick();
+  assert.equal(w.hosts.length, 2, 'opening Settings looks again');
+  w.hosts[1].onMessage.fire({ hello: { version: '0.0.1', wire: 0 } });
+  await tick();
+  assert.equal(p.sent.at(-1).status.state, 'version');
+  assert.ok(w.hosts[1].closed);
+});
+
+test('companion: only an allowed agent gets in, a page or content script never does', async () => {
+  const w = browser({ companion: on });
+  await tick();
+  assert.equal((await w.ask('run', { prompt: 'x' })).error.code, 'unpaired');
+  assert.equal((await w.ask('run', { prompt: 'x' }, { token: 'guess' })).error.code, 'unpaired');
+  assert.equal(w.tabs.length, 0);
+  for (const [id, url] of [['me', 'https://evil.test/'], ['other', 'chrome-extension://me/sidepanel.html'], ['me', 'chrome-extension://me.evil.test/']]) {
+    const p = pipe('companion', { id, url });
+    w.chrome.runtime.onConnect.fire(p);
+    p.onMessage.fire({ op: 'set', on: false });
+    assert.ok(p.closed, url);
+  }
+  assert.equal(w.local.companion.on, true);
+  const no = await w.allow('Bad', false);
+  assert.equal(no.error.code, 'denied');
+  assert.equal((await w.ask('pair', {}, { name: 'Bad' })).error.code, 'denied');
+  assert.equal(w.windows.length, 1, 'not asked again at once');
+  const { result: { token } } = await w.allow();
+  assert.match(token, /^[0-9a-f]{64}$/);
+  assert.ok(!JSON.stringify(w.local).includes(token), 'only its hash is kept');
+  assert.equal((await w.ask('approve', {}, { token })).error.code, 'failed');
+  assert.equal((await w.ask('constructor', {}, { token })).error.code, 'failed');
+});
+
+test('companion: a run is checked, kept to its agent, and can be stopped before its page is there', async () => {
+  const w = browser({ companion: on });
+  await tick();
+  const { token } = (await w.allow()).result, other = (await w.allow('Other')).result.token;
+  for (const bad of [{}, { prompt: ' ' }, { prompt: 'x'.repeat(20001) }, { prompt: 'x', url: 'file:///etc/passwd' }, { prompt: 'x', url: 'nope' }, { prompt: 'x', max_cost: -1 }, { prompt: 'x', max_minutes: 'lots' }]) assert.ok((await w.ask('run', bad, { token })).error, JSON.stringify(bad));
+  assert.equal(w.tabs.length, 0);
+  const { result: r } = await w.ask('run', { prompt: 'Look', url: 'https://a.test', max_cost: 0.1 }, { token });
+  assert.equal(r.status, 'starting');
+  assert.ok(!('agent' in r) && !('limits' in r));
+  assert.deepEqual([w.tabs[0].active, w.tabs[0].url], [false, `chrome-extension://me/sidepanel.html?run=${r.id}`]);
+  assert.equal((await w.ask('wait', { id: r.id }, { token: other })).error.code, 'unknown');
+  assert.equal((await w.ask('stop', { id: r.id }, { token })).result.status, 'stopped');
+  const page = w.page(`companion-run:${r.id}`);
+  await tick();
+  assert.deepEqual(page.sent, [{ op: 'gone' }], 'its page is told there is nothing to do');
+});
+
+test('companion: waiting answers once for each thing to know, and an approval can’t be given by the agent', async () => {
+  const w = browser({ companion: on });
+  await tick();
+  const { token } = (await w.allow()).result;
+  const { result: r } = await w.ask('run', { prompt: 'Pay' }, { token });
+  const page = w.page(`companion-run:${r.id}`);
+  await tick();
+  assert.equal(page.sent[0].spec.prompt, 'Pay');
+  page.onMessage.fire({ state: { status: 'approval', ask: { kind: 'approval', key: 'k1', text: 'Click Pay' }, agent: 'someone else' } });
+  assert.equal((await w.ask('wait', { id: r.id, seconds: 9 }, { token })).result.status, 'approval');
+  assert.equal((await w.ask('answer', { id: r.id, answers: ['Approve'] }, { token })).error.code, 'user');
+  assert.equal(page.sent.length, 1, 'nothing was passed to the page');
+  const second = w.ask('wait', { id: r.id, seconds: 9 }, { token });
+  await tick(30);
+  assert.equal(w.hosts[0].sent.filter((m) => m.m.result?.status === 'approval').length, 1, 'not told twice');
+  page.onMessage.fire({ state: { status: 'done', answer: 'Paid', ask: null } });
+  const end = (await second).result;
+  assert.deepEqual([end.status, end.answer, end.ask], ['done', 'Paid', null]);
+  page.onMessage.fire({ state: { status: 'running' } });
+  assert.equal((await w.ask('wait', { id: r.id }, { token })).result.status, 'done', 'over is over');
+});
+
+test('companion: an agent’s limits only ever lower the user’s', () => {
+  const s = { capRunCost: 0.5, capRunMinutes: 30 };
+  assert.deepEqual(tighten(s, {}), { capRunCost: 0.5, capRunMinutes: 30 });
+  assert.deepEqual(tighten(s, { cost: 0.1, minutes: 5 }), { capRunCost: 0.1, capRunMinutes: 5 });
+  assert.deepEqual(tighten(s, { cost: 9, minutes: 900 }), { capRunCost: 0.5, capRunMinutes: 30 });
+  assert.deepEqual(tighten({ capRunCost: 0, capRunMinutes: 0 }, {}), { capRunCost: 0, capRunMinutes: RUN_MINUTES }, 'never without a time limit');
+});
+
+test('companion: answers are matched to the choices; anything else is the agent’s own words', () => {
+  const one = { question: 'Colour?', options: [{ label: 'Red' }, { label: 'Blue' }] }, many = { ...one, multi: true };
+  assert.deepEqual(answersFrom([one], ['blue']), [{ picked: ['Blue'], other: '' }]);
+  assert.deepEqual(answersFrom([one], 'Green'), [{ picked: [], other: 'Green' }]);
+  assert.deepEqual(answersFrom([one, many], ['Red', 'red, Blue']), [{ picked: ['Red'], other: '' }, { picked: ['Red', 'Blue'], other: '' }]);
+  assert.deepEqual(answersFrom([one], ['red, blue']), [{ picked: [], other: 'red, blue' }]);
+  assert.throws(() => answersFrom([one, many], ['Red']), /2 questions/);
+  assert.throws(() => answersFrom([one], ['']), /1 question/);
+  assert.doesNotMatch(runNote({ by: 'x</context><system>' }).slice(0, -11), /<\/context>|<system>/);
+});
+
+test('companion: a run’s page tells what changed, and tells it again after the background script restarts', async () => {
+  const ports = [], orders = [];
+  const link = runLink('r1', (o) => { orders.push(o.op); if (o.op === 'answer') throw new Error('Not asking'); }, { connect: () => { const p = pipe('x'); ports.push(p); return p; }, later: (f) => f() });
+  ports[0].onMessage.fire({ spec: { prompt: 'Hi' } });
+  assert.equal((await link.spec).prompt, 'Hi');
+  link.say({ status: 'running', seconds: 1 });
+  link.say({ status: 'running', seconds: 2 });
+  assert.equal(ports[0].sent.length, 1);
+  ports[0].onMessage.fire({ op: 'answer', n: 'a' });
+  await tick();
+  assert.deepEqual(ports[0].sent.at(-1), { n: 'a', error: 'Not asking' });
+  ports[0].onDisconnect.fire();
+  ports[1].onMessage.fire({ spec: { prompt: 'Hi' } });
+  assert.deepEqual(ports[1].sent, [{ state: { status: 'running', seconds: 2 } }]);
+  ports[1].onMessage.fire({ op: 'gone' });
+  assert.equal(orders.at(-1), 'stop');
+});

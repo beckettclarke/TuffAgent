@@ -1,5 +1,7 @@
 // The agent loop lives in the side panel (no message hops = lower latency).
-// The worker only wires the toolbar button to the panel.
+// The worker only wires the toolbar button to the panel, starts scheduled tasks, and
+// holds the optional companion's connection (companionbg.js; Firefox lists it in the manifest).
+if (typeof importScripts === 'function') importScripts('companionbg.js');
 
 // After an update to a public release the panel shows a one-line "what's new" note until
 // dismissed. Lettered builds between releases ("version" with a fourth number) don't, since

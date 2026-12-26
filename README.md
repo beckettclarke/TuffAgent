@@ -358,6 +358,7 @@ The clock button opens your chat history. Search chats and their messages, click
 | Site rules | — | Blocked or Read-only sites. After a provider is first connected, a one-time note offers to block banks and keep webmail read-only. |
 | Scheduled tasks | — | Prompts that run by themselves every hour, day, weekday or week, in a background tab while the browser is open (one missed while it was closed runs once when it opens). They wait while another run is going, stop after 20 minutes, can't ask you anything, and are refused anything that needs approval, even with Ask before acting off. Each result is saved in History (the last 10 per task). |
 | MCP servers | — | Remote MCP servers (Settings › Agent). Their tools join the agent's when a run starts. A server that needs a sign-in opens its page in a tab. Sign-ins and tokens stay on this device: never synced or backed up. |
+| Companion (Mac) | Off | Optional. Lets other agents on this Mac, such as Claude Code, start TuffAgent tasks, follow them and answer its questions, through a small program you install ([`companion/`](companion)). You allow each agent once, and only you can approve paying, sending or deleting. Asks for the `nativeMessaging` permission when turned on and gives it back when turned off. |
 | Notify when a run ends | Off | A desktop notification when a run finishes, fails or needs you while the panel isn't in view. Asks for the `notifications` permission when turned on. |
 | Step limit | Off (300) | Model rounds per request. Off by default; turned on, it stops a run at 300 rounds unless you change the number. |
 | Spending and time caps | $0.50 a run, $5 a day, 30 minutes | A run that reaches one pauses with **Continue** / **Stop**. 0 turns a cap off. |
@@ -448,7 +449,8 @@ python3 -m http.server
 | File | Role |
 | --- | --- |
 | [`manifest.json`](manifest.json) | MV3 manifest: permissions, side panel (Chrome) and sidebar (Firefox), shortcut |
-| [`background.js`](background.js) | Background script; only wires the toolbar button to the panel |
+| [`background.js`](background.js) | Background script: wires the toolbar button to the panel and starts scheduled tasks |
+| [`companion/`](companion) · [`companionbg.js`](companionbg.js) · [`companion.js`](companion.js) · [`pair.html`](pair.html) | The optional Mac companion: the program, its connection, the page of a run another agent started, and the window that asks to allow an agent |
 | [`compat.js`](compat.js) | Firefox shims: promise-based `chrome`, and whether the DevTools protocol is there |
 | [`sidepanel.html`](sidepanel.html) · [`sidepanel.css`](sidepanel.css) · [`sidepanel.js`](sidepanel.js) | The panel UI and the agent loop |
 | [`llm.js`](llm.js) | Streaming client for OpenAI-compatible providers and Claude, with retries and resolved-model metrics |

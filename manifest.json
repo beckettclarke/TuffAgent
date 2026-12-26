@@ -29,9 +29,9 @@
     "contextMenus",
     "alarms"
   ],
-  "optional_permissions": ["clipboardRead", "clipboardWrite", "notifications"],
+  "optional_permissions": ["clipboardRead", "clipboardWrite", "notifications", "nativeMessaging"],
   "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "background": { "service_worker": "background.js", "scripts": ["companionbg.js", "background.js"] },
   "side_panel": { "default_path": "sidepanel.html" },
   "sidebar_action": {
     "default_panel": "sidepanel.html",
