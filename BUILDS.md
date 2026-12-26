@@ -2,6 +2,27 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0t (2026-12-25)
+
+### Agent behaviour
+- The error when the locked tab was closed now ends "Pin another tab or switch Tab access to All tabs." (was "switch to Full Access mode"). Nothing else the model sees changed: same prompt, tools, defaults and stored settings. No live model run. The scripted `office-flow` replay ran at a median of 3.73s over 3 runs, with no failed calls.
+
+### Changed
+- A finished run's steps and thinking fold into one row ("7 steps · 12s") above the answer; click it to open them. Its cost, tokens and version show on hover. It stays open in Verbose, when the run has no answer text, when a step is already open, or when you have scrolled up. Runs with no steps have no row.
+- What the agent is doing now shows once, in the strip above the composer. The waiting row, spinner and shimmer in the step list are gone.
+- Step, thinking and run times under a second are left out. A step's exact time is on hover.
+- Checklist updates are left out of the step list unless they failed or Verbose is on; the plan bar shows them.
+- The approval card asks about the action itself ("Click “Place order”?") and leaves out the control's internal ID.
+- Pinned rules, attached files and queued messages share one row above the composer. Queued messages open from a chip.
+- Copy and edit float beside a message instead of taking a row, except on messages with several versions.
+- Tab access choices are All tabs, Follow along and One tab, with the name on the button when the panel is wide enough. Settings search still finds the old names.
+- The start screen lost its second logo, the 01–04 numbers and Lifetime stats (still in Settings › Usage and data). The PRO badge is gone.
+- The text meter is no longer redrawn while the line indicator is in use.
+
+### Fixed
+- The plan bar and note suggestions showed oversized text, from a font variable that didn't exist.
+- The status strip stopped short of the card's edge while the agent was asking something.
+
 ## 1.39.0s (2026-12-25)
 
 ### Agent behaviour
