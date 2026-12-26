@@ -254,3 +254,11 @@ export function outgoingText(name, a = {}) {
   walk(a, '');
   return out.join('\n');
 }
+
+// The action an approval card asks about, as the user reads it. The page scripts
+// name a control for the model ('[e3] button "Place order"'); the user gets
+// '“Place order”', or "an unnamed button". Only that first tag is rewritten:
+// the rest can be the page's own text and is shown as it is.
+export function plainAction(action) {
+  return String(action ?? '').replace(/\[(?:f\d+)?e\d+\] ([\w-]+)(?: "(.*)"(?= \(|$))?/s, (_, role, name) => (name ? `“${name}”` : `an unnamed ${role}`));
+}

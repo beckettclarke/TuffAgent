@@ -392,3 +392,14 @@ test('history_search source chats: reads saved chats, leaves out the one being r
     assert.equal(r.label, 'Found 1 past chat');
   } finally { globalThis.chrome = old; agent.chatId = keep; }
 });
+
+test('approval card: a control is named for the user, without its ref or role', () => {
+  assert.equal(S.plainAction('Click [e3] button "Place order"'), 'Click “Place order”');
+  assert.equal(S.plainAction('Press Enter on [f2e14] link "Pay now"'), 'Press Enter on “Pay now”');
+  assert.equal(S.plainAction('Press Enter in [e2] textbox "Card" (Enter submits “Place order”)'), 'Press Enter in “Card” (Enter submits “Place order”)');
+  assert.equal(S.plainAction('Type into the password field [e1] textbox "Password"'), 'Type into the password field “Password”');
+  assert.equal(S.plainAction('Click [e9] button'), 'Click an unnamed button');
+  // The page's own text is kept whole: quotes, and anything shaped like a ref.
+  assert.equal(S.plainAction('Click [e9] button "Delete "old" [e4] file"'), 'Click “Delete "old" [e4] file”');
+  assert.equal(S.plainAction('Go to the checkout page https://shop.test/pay'), 'Go to the checkout page https://shop.test/pay');
+});

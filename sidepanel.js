@@ -24,7 +24,7 @@ import { callKind, closingStretch, verifyRound, verifyStart } from './converge.j
 import { BatchHint } from './batch.js';
 import { validateFile, activeFiles, filesBlock, fileSummary, normalizeFile, fileListed, filesOfChats, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from './context.js';
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from './outputs.js';
-import { confirmMode, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from './safety.js';
+import { confirmMode, plainAction, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from './safety.js';
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
 import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, imageInView, buildHistory, deltaFloor, trimBlock, MAX_SQUEEZE, isContinuation } from './visual.js';
 import { wantedUrls } from './reader.js';
@@ -3594,7 +3594,7 @@ async function askApproval(turn, { action, site }, signal) {
   // A run another agent started says so: its prompt isn't something the user typed.
   const sub = [site && `on ${site}`, bridge && `asked by ${bridge.by}`].filter(Boolean).join(' · ');
   const id = await turn.ask({
-    icon: 'hand', title: 'Approve this action?', detail: action, sub,
+    icon: 'hand', title: 'Approve this action?', detail: plainAction(action), sub,
     buttons: [{ id: 'deny', label: 'Deny', done: 'Denied' }, { id: 'ok', label: 'Approve', done: 'Approved', primary: true }],
   }, signal);
   return id === 'ok';
