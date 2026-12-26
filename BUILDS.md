@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0w (2026-12-26)
+
+### Agent behaviour
+- The error when the locked tab was closed says "switch to Full Access mode" again, as before 1.39.0t. Nothing else the model sees changed. No benchmark was run.
+
+### Changed
+- Tab access choices are Full Access, Monitored and Locked, in the menu, Settings and first-run setup. Settings search also finds the names used in 1.39.0t and Confined.
+- The tab access button shows only its icon and chevron at every panel width. The name is in its tooltip and menu.
+
 ## 1.39.0v (2026-12-26)
 
 No change to agent behaviour: same prompt, tools and defaults. No benchmark was run.
