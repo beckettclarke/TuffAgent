@@ -168,6 +168,8 @@ let moreOutput = false;
 // releases carry a letter (1.35.0b) in version_name; "version" only takes numbers (AGENTS.md).
 const VERSION = chrome.runtime.getManifest().version_name || chrome.runtime.getManifest().version;
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);
+// Whether there can be a companion (companion/): not where a browser can't start a program.
+const COMPANION = !/Android|CrOS/.test(navigator.userAgent);
 // Shortcut text for this platform: ⌘⇧O on macOS, Ctrl+Shift+O elsewhere.
 const keyCombo = (...k) => (MAC ? k.map((x) => ({ Mod: '⌘', Shift: '⇧', Alt: '⌥' })[x] || x).join('') : k.map((x) => (x === 'Mod' ? 'Ctrl' : x)).join('+'));
 // Current chat: messages above, plus a debug log of every run.
@@ -5561,7 +5563,7 @@ function paintSettings() {
   paintSiteRules();
   paintSchedules();
   paintMcp();
-  if (MAC) { companionShown = ''; tellCompanion({ op: 'status' }); }
+  if (COMPANION) { companionShown = ''; tellCompanion({ op: 'status' }); }
   $('#trustedRow').hidden = !CAN_DEBUG;
   paintCaps();
   paintFallback();
@@ -5923,7 +5925,7 @@ function paintCompanion(s) {
   setCount('#setAgentsN', s.agents.length);
   $('#companionSetup').hidden = ['connected', 'connecting', 'ungranted'].includes(s.state);
   $('#companionAllow').hidden = s.state !== 'ungranted';
-  $('#companionCmd').textContent = `cd companion && swift run -c release tuffagent install --extension ${chrome.runtime.id}`;
+  $('#companionCmd').textContent = `go run github.com/beckettclarke/TuffAgent/companion@main install --extension ${chrome.runtime.id}`;
   paintLogins(s);
   if (s.on && !companionNudged && !['connected', 'connecting'].includes(s.state)) { companionNudged = true; openItem($('#companionLink')); }
   const box = $('#companionList');
@@ -5936,9 +5938,9 @@ function paintCompanion(s) {
     box.appendChild(row);
   }
 }
-// A Mac program: elsewhere there is nothing to switch on.
-$('#companionSec').hidden = $('#setRail [data-cat="comp"]').hidden = !MAC;
-$('#loginsRow').hidden = !MAC;
+// macOS, Windows and Linux: elsewhere there is nothing to switch on.
+$('#companionSec').hidden = $('#setRail [data-cat="comp"]').hidden = !COMPANION;
+$('#loginsRow').hidden = !COMPANION;
 $('#loginsGo').onclick = () => showSetting($('#setCompanion').checked ? $('#companionLink') : $('#companionRow'));
 const askNative = () => chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false);
 $('#companionAllow').onclick = async () => {

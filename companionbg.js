@@ -1,5 +1,5 @@
 // The optional companion (companion/, Settings › Companion): lets other agents on
-// this Mac, such as Claude Code, start TuffAgent runs, follow them and answer their
+// this computer, such as Claude Code, start TuffAgent runs, follow them and answer their
 // questions. Off unless the user turns it on; off, this file does nothing but read that.
 // The rules it keeps are in docs/invariants/companion.md.
 //
