@@ -3718,7 +3718,7 @@ export function preLabel(name, a = {}) {
     case 'clipboard': return { copy: `Copying${at}`, read: 'Reading clipboard', write: 'Writing clipboard', paste: `Pasting${at}`, clear: 'Clearing clipboard' }[a.action] || 'Clipboard';
     case 'table': return a.action === 'write' ? `Editing table${a.table ? ` ${a.table}` : ''}` : `Reading table${a.table ? ` ${a.table}` : ''}`;
     case 'request_help': return 'Waiting for user';
-    case 'sign_in': return 'Signing in';
+    case 'sign_in': return 'Signing in with 1Password';
     case 'ask_user': { const n = Array.isArray(a.questions) ? a.questions.length : 1; return n > 1 ? `Asking you ${n} questions` : 'Asking you a question'; }
     case 'surface_inspect': return `Inspecting ${a.operation || 'surface'}`;
     case 'run_js': return 'Running JavaScript';

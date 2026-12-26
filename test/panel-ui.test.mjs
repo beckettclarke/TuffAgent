@@ -113,6 +113,12 @@ test('icons: every name the panel uses draws a bundled symbol', () => {
   assert.match(providerIcon('subq-savant-1.4'), /data-provider="subq"/);
 });
 
+test('styles: every comment is whole (a stray end of one makes the browser drop the next rule)', () => {
+  const css = read('sidepanel.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.ok(!css.includes('*/') && !css.includes('/*'));
+  assert.match(css, /\n\.step\.boxed \{/);
+});
+
 test('icons: no remote icon stylesheet, no Font Awesome classes left', () => {
   const html = read('sidepanel.html');
   assert.ok(!/<link[^>]+https?:/i.test(html), 'no remote stylesheet');

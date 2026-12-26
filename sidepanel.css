@@ -888,7 +888,7 @@ main#scroll {
   transition: grid-template-rows .25s var(--out);
   margin-left: 24px;
 }
-.step.open .step-body, body.verbose .step:not(.consult):not(.running) .step-body { grid-template-rows: 1fr; }
+.step.open .step-body, body.verbose .step:not(.boxed):not(.running) .step-body { grid-template-rows: 1fr; }
 .step-body > div { overflow: hidden; }
 
 /* Live Plan bar in dockbar: one line (ring · current item · count · caret)
@@ -1022,8 +1022,8 @@ main#scroll {
 .step-fold .ic { font-size: 9px; transition: transform .2s var(--out); }
 .turn:not(.folding) .step-fold .ic { transform: rotate(90deg); }
 
-/* Consulting expert chip: bordered card with model logo & uniform SVG perimeter tracer */
-.step.consult {
+/* Chips for the expert and 1Password: a bordered card with its logo & uniform SVG perimeter tracer */
+.step.boxed {
   position: relative;
   margin: 4px 0;
   border-radius: 13px;
@@ -1032,10 +1032,10 @@ main#scroll {
   box-shadow: inset 0 1px 0 var(--rim-top), var(--card-shadow);
   transition: border-color .25s, box-shadow .25s;
 }
-.step.consult.running {
+.step.boxed.running {
   border-color: var(--composer-border);
 }
-.consult-tracer {
+.step-tracer {
   position: absolute;
   left: -1px;
   top: -1px;
@@ -1049,8 +1049,8 @@ main#scroll {
   --l1: 10; --l2: 20; --l3: 32; --o2: 5; --o3: 11; --rep: 100; --dur: 2.2s;
   animation: trace var(--dur) linear infinite;
 }
-.step.consult.running .consult-tracer { opacity: 1; }
-.consult-tracer rect {
+.step.boxed.running .step-tracer { opacity: 1; }
+.step-tracer rect {
   x: .5px;
   y: .5px;
   width: calc(100% - 1px);
@@ -1063,13 +1063,13 @@ main#scroll {
   stroke-dasharray: var(--l) calc(var(--rep) - var(--l));
   stroke-dashoffset: calc(var(--o) + var(--trace));
 }
-.consult-tracer .ct1 { --l: var(--l1); --o: 0; }
-.consult-tracer .ct2 { --l: var(--l2); --o: var(--o2); stroke-opacity: .38; }
-.consult-tracer .ct3 { --l: var(--l3); --o: var(--o3); stroke-opacity: .14; }
-.step.consult.fail {
+.step-tracer .ct1 { --l: var(--l1); --o: 0; }
+.step-tracer .ct2 { --l: var(--l2); --o: var(--o2); stroke-opacity: .38; }
+.step-tracer .ct3 { --l: var(--l3); --o: var(--o3); stroke-opacity: .14; }
+.step.boxed.fail {
   border-color: color-mix(in oklch, var(--err) 40%, var(--line-2));
 }
-.step.consult .step-head {
+.step.boxed .step-head {
   width: 100%;
   margin: 0;
   min-height: 36px;
@@ -1077,7 +1077,7 @@ main#scroll {
   gap: 9px;
   border-radius: 12px;
 }
-.step.consult .sicon {
+.step.boxed .sicon {
   width: 22px;
   height: 22px;
   border-radius: 7px;
@@ -1085,14 +1085,15 @@ main#scroll {
   border: 1px solid var(--line-2);
   color: var(--fg-strong);
 }
-.step.consult .sicon .prov-wrap { width: 13px; height: 13px; }
-.step.consult.running .sicon .prov-wrap { animation: breathe 1.4s ease-in-out infinite; }
-.step.consult .slabel { font-weight: 550; color: var(--fg-strong); }
-.step.consult .consult-cost { font-weight: 450; color: var(--fg-3); }
-.step.consult:not(.open) .consult-cost { display: none; }
-.step.consult .step-body { margin-left: 0; }
-.step.consult .step-body > div { padding: 0 11px; }
-.step.consult.open .step-body > div { padding: 4px 11px 10px; border-top: 1px solid var(--line); }
+.step.boxed .sicon .prov-wrap { width: 13px; height: 13px; }
+.step.boxed .sicon .onepass { width: 15px; height: 15px; }
+.step.boxed.running .sicon .prov-wrap:not(.onepass) { animation: breathe 1.4s ease-in-out infinite; }
+.step.boxed .slabel { font-weight: 550; color: var(--fg-strong); }
+.step.boxed .consult-cost { font-weight: 450; color: var(--fg-3); }
+.step.boxed:not(.open) .consult-cost { display: none; }
+.step.boxed .step-body { margin-left: 0; }
+.step.boxed .step-body > div { padding: 0 11px; }
+.step.boxed.open .step-body > div { padding: 4px 11px 10px; border-top: 1px solid var(--line); }
 
 /* Meta + notices */
 .meta {
@@ -1590,6 +1591,7 @@ body.running .send .sq { transform: none; opacity: 1; }
 .ap-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--fg-strong); overflow-wrap: anywhere; }
 .ap-text b { font: 600 10px var(--mono); color: var(--warn-fg); letter-spacing: .04em; }
 .ap-text b i { margin-right: 6px; }
+.ap-text b .prov-wrap { width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; }
 .ap-text small { color: var(--fg-2); font-size: 11px; }
 .ap-acts { display: flex; gap: 6px; flex: none; }
 .ap-acts .ap-ok { background: var(--accent-bg); color: var(--accent-fg); }

@@ -11,7 +11,7 @@ import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from '
 import { DEFAULT_MAX_CALLS } from './consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
-import { fa, toolIcon, providerIcon } from './icons.js';
+import { fa, toolIcon, providerIcon, ONEPASSWORD } from './icons.js';
 import { activity } from './activity.js';
 import { systemPrompt as buildPrompt, searchEngine } from './prompt.js';
 import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from './rules.js';
@@ -501,7 +501,11 @@ const consultLabel = () => {
   return name ? `Asking ${name}` : 'Consulting expert';
 };
 const stepLabel = (name, args) => (name === 'consult' ? consultLabel() : preLabel(name, args));
-const icon = (name, args, modelId) => (name === 'consult' ? providerIcon(consultModelId(modelId)) : fa(toolIcon(name, args)));
+const icon = (name, args, modelId) => (name === 'consult' ? providerIcon(consultModelId(modelId)) : name === 'sign_in' ? ONEPASSWORD : fa(toolIcon(name, args)));
+// An icon's name, or a logo's own markup.
+const iconOf = (x) => (x.startsWith('<') ? x : fa(x));
+// Steps shown as a chip with a logo.
+const BOXED = new Set(['consult', 'sign_in']);
 const CHEV = fa('chevron-right', 'scaret');
 const XMARK = fa('xmark', 'xmark');
 
@@ -1046,9 +1050,9 @@ class Turn {
 
   step(name, label, { model } = {}) {
     this.clearWait();
-    const isConsult = name === 'consult';
-    const s = el('div', isConsult ? 'step consult running' : 'step running');
-    const tracer = isConsult ? '<svg class="consult-tracer" aria-hidden="true"><rect class="ct3" pathLength="100"/><rect class="ct2" pathLength="100"/><rect class="ct1" pathLength="100"/></svg>' : '';
+    const isConsult = name === 'consult', boxed = BOXED.has(name);
+    const s = el('div', boxed ? 'step boxed running' : 'step running');
+    const tracer = boxed ? '<svg class="step-tracer" aria-hidden="true"><rect class="ct3" pathLength="100"/><rect class="ct2" pathLength="100"/><rect class="ct1" pathLength="100"/></svg>' : '';
     s.innerHTML = `${tracer}<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${icon(name, undefined, model)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"><i class="ring"></i></span></button><div class="step-body"><div></div></div>`;
     const setLabel = (l) => {
       const txt = plainLabel(l);
@@ -1130,8 +1134,8 @@ class Turn {
         };
         if (s.classList.contains('open') || document.body.classList.contains('verbose')) fill();
         else { body.textContent = ''; stepBodies.set(s, fill); }
-        // The expert's tracer has faded out by now; left in the page it would go on animating, unseen.
-        if (isConsult) setTimeout(() => s.querySelector('.consult-tracer')?.remove(), 600);
+        // The tracer has faded out by now; left in the page it would go on animating, unseen.
+        if (boxed) setTimeout(() => s.querySelector('.step-tracer')?.remove(), 600);
         follow();
       },
     };
@@ -1284,16 +1288,16 @@ function paintDock() {
 // A bottom-bar card: its head (icon, title, and Stop while a run waits on it);
 // the caller adds the body and buttons.
 function dockCard({ icon, title, cls = '', canStop = false }) {
-  const card = el('div', `dock-card ${cls}`.trim(), `<div class="dk-head">${fa(icon)}<b></b>${canStop ? '<button type="button" class="dk-stop" title="Stop the agent (Esc)" aria-label="Stop the agent"><span class="sq"></span></button>' : ''}</div>`);
+  const card = el('div', `dock-card ${cls}`.trim(), `<div class="dk-head">${iconOf(icon)}<b></b>${canStop ? '<button type="button" class="dk-stop" title="Stop the agent (Esc)" aria-label="Stop the agent"><span class="sq"></span></button>' : ''}</div>`);
   card.querySelector('.dk-head b').textContent = title;
   card.querySelector('.dk-stop')?.addEventListener('click', () => stop());
   return card;
 }
 // What a bottom-bar card leaves in the chat: what was asked and how it ended.
 function recordCard({ icon, title, detail = '', sub = '', state = '', ok = true, cls = '', silent = false }) {
-  const rec = el('div', `approve-card rec ${ok ? 'approved' : 'denied'} ${cls}`.trim(), `<div class="ap-text"><b>${fa(icon)}</b><span></span><small></small></div><div class="ap-acts"><span class="ap-state"></span></div>`);
+  const rec = el('div', `approve-card rec ${ok ? 'approved' : 'denied'} ${cls}`.trim(), `<div class="ap-text"><b>${iconOf(icon)}</b><span></span><small></small></div><div class="ap-acts"><span class="ap-state"></span></div>`);
   rec.querySelector('b').append(title);
-  rec.querySelector('span').textContent = detail;
+  rec.querySelector('.ap-text > span').textContent = detail;
   rec.querySelector('small').textContent = sub;
   rec.querySelector('.ap-state').textContent = state;
   if (silent) rec.style.animation = 'none';
@@ -2120,9 +2124,9 @@ async function run({ resume = false } = {}) {
   if (companion?.on && companion.op?.on && companion.op.account && (!TASK || BRIDGED)) {
     const held = async (text, fn) => {
       watch.hold();
-      activity.set('wait', text);
+      activity.set('wait', text, ONEPASSWORD);
       const h0 = performance.now();
-      try { return await fn(); } finally { heldMs += performance.now() - h0; activity.set('act', 'Signing in'); }
+      try { return await fn(); } finally { heldMs += performance.now() - h0; activity.set('act', 'Signing in', ONEPASSWORD); }
     };
     agent.logins = {
       find: async (urls) => (await held('Waiting for 1Password', () => askLogins('find', { urls }, signal))).logins || [],
@@ -3607,7 +3611,7 @@ async function askLogin(turn, logins, { site, inside }, signal) {
   }
   const [l] = logins;
   const id = await turn.ask({
-    icon: 'key', title: 'Sign in with 1Password?', detail: l.username ? `${l.username} (${l.title})` : l.title, sub: [on, bridge && `asked by ${bridge.by}`].filter(Boolean).join(' · '),
+    icon: ONEPASSWORD, title: 'Sign in with 1Password?', detail: l.username ? `${l.username} (${l.title})` : l.title, sub: [on, bridge && `asked by ${bridge.by}`].filter(Boolean).join(' · '),
     buttons: [{ id: 'deny', label: 'Deny', done: 'Denied' }, { id: 'ok', label: 'Sign in', done: 'Approved', primary: true }],
   }, signal);
   return id === 'ok' ? l.id : null;
