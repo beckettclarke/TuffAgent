@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0u (2026-12-26)
+
+No change to agent behaviour on a Mac: same prompt, tools and defaults. On Windows and Linux, `sign_in` joins the tools once the user turns the companion and 1Password on. No benchmark was run.
+
+### Changed
+- The companion (now 0.3.0) runs on macOS, Windows and Linux. It is rewritten in Go; the messages to the extension, the pairings and the folder on a Mac are the same, so a 0.2.1 already installed keeps working.
+- Settings shows Companion and 1Password on Windows and Linux too, and leaves them out only on Android and ChromeOS.
+- Installing takes one command and no copy of the source: `go run github.com/beckettclarke/TuffAgent/companion@main install --extension <id>`. It needs Go instead of Xcode.
+- The Tests workflow runs the companion's unit tests and `check-companion.mjs` on all three systems.
+
 ## 1.39.0t (2026-12-25)
 
 ### Agent behaviour
