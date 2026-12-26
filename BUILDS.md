@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0v (2026-12-26)
+
+No change to agent behaviour: same prompt, tools and defaults. No benchmark was run.
+
+### Fixed
+- The "Scroll to end" pill no longer shows on the start screen when the panel is too short to fit it. Checked in Tuff.
+
 ## 1.39.0u (2026-12-26)
 
 No change to agent behaviour on a Mac: same prompt, tools and defaults. On Windows and Linux, `sign_in` joins the tools once the user turns the companion and 1Password on. No benchmark was run.
