@@ -81,7 +81,7 @@ jobs:
         run: |
           case "$RUNNER_OS" in
             macOS) brew install --cask 1password ;;
-            Linux) curl -fsSLo op.deb https://downloads.1password.com/linux/debian/amd64/stable/1password-latest.deb && sudo apt-get install -y ./op.deb && rm op.deb ;;
+            Linux) curl -fsSLo op.deb https://downloads.1password.com/linux/debian/amd64/stable/1password-latest.deb && sudo apt-get install -y ./op.deb && rm op.deb && ls -ld / /opt /opt/1Password /opt/1Password/libop_sdk_ipc_client.so ;;
             Windows) curl -fsSLo op.msi https://downloads.1password.com/win/1PasswordSetup-latest.msi && MSYS_NO_PATHCONV=1 msiexec /i op.msi /qn && rm op.msi ;;
           esac
       - name: Its own library is trusted, loads and answers
