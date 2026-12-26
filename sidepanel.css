@@ -919,6 +919,9 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
 .run-fold { align-self: flex-start; margin: 0 0 0 -4px; font-size: 12.5px; cursor: pointer; font-variant-numeric: tabular-nums; }
 .run-fold ~ :is(.steps, .think) { margin-left: 6px; padding-left: 14px; border-left: 1px solid var(--line-2); }
 .run-fold + :is(.steps, .think) { margin-top: -5px; }
+/* Its tooltip waits for a pause, and stays off the steps once they are open. */
+.step-fold.run-fold:hover .tip { transition-delay: .4s; }
+.run-fold[aria-expanded="true"] .tip { display: none; }
 
 /* Chips for the expert and 1Password: a bordered card with its logo & uniform SVG perimeter tracer */
 .step.boxed {
