@@ -2,6 +2,19 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0z (2026-12-26)
+
+### Agent behaviour
+- With Permission on Full Access (`S.confirm` `off`) nothing waits for the user. The prompt says so in place of "ask the user to confirm with ask_user first", and four other lines that told it to stop or ask are left out. `ask_user` returns at once and tells the model to choose. Prompts for the other two permissions are unchanged.
+- `sign_in`'s description no longer says it asks the user (every permission, only when 1Password is on). With Full Access its results point to the user's mailbox for an emailed code.
+- No live model run and no benchmark, so whether models follow the new wording is untested. The panel itself no longer asks whatever the model does.
+
+### Changed
+- Full Access no longer asks before uploading a file from disk, typing a password, card number or code you didn't give it, or using an MCP tool. Each is noted in the exported log (`approval`, `auto: true`).
+- Full Access signs in with 1Password without asking. With several logins it takes the first, moves on when a site refuses one, tries none more than twice, and tells the model which it used. If 1Password doesn't answer in 90s (`VAULT_MS`) the run goes on without it.
+- Scheduled tasks follow Full Access: they get 1Password and nothing is refused. Before, they were held to "Ask before risky actions".
+- Unchanged: runs other agents start through the companion always ask, spending and time limits still pause or end a run, and site rules still hold.
+
 ## 1.39.0y (2026-12-26)
 
 ### Agent behaviour
