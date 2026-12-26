@@ -827,6 +827,10 @@ function liveTotals(on) {
   paintTotals();
 }
 
+// Times under a second say nothing at a glance: a step has its own on hover.
+const LONG_MS = 1000;
+const thoughtFor = (ms) => (ms >= LONG_MS ? `Thought for ${fmtMs(ms)}` : 'Thought');
+
 // Finished steps whose details are not in the page yet: step element → the
 // function that builds them (run on its first opening, or when Verbose is switched on).
 const stepBodies = new WeakMap();
@@ -883,7 +887,7 @@ class Turn {
     const d = this.root.appendChild(el('div', 'think', `<button type="button" class="think-head" aria-expanded="false">${fa('chevron-right')}<span></span></button><div class="think-body"><div><div class="tbody"></div></div></div>`));
     d.dataset.done = 1;
     d.style.animation = 'none';
-    d.querySelector('.think-head span').textContent = ms > 0 ? `Thought for ${fmtMs(ms)}` : 'Thought';
+    d.querySelector('.think-head span').textContent = thoughtFor(ms);
     d.querySelector('.tbody').textContent = text;
     const head = d.querySelector('.think-head');
     head.onclick = () => head.setAttribute('aria-expanded', String(d.classList.toggle('open')));
@@ -975,7 +979,7 @@ class Turn {
           const s = thinkEl.querySelector('.think-head span');
           s.className = '';
           thinkMs = Math.round(performance.now() - thinkStart);
-          s.textContent = `Thought for ${fmtMs(thinkMs)}`;
+          s.textContent = thoughtFor(thinkMs);
           setThinkOpen(false);
         }
       },
@@ -1075,9 +1079,9 @@ class Turn {
         s.classList.add(ok ? 'ok' : 'fail');
         if (label || args) api.label(label || s.querySelector('.slabel').textContent, args);
         const rawLab = plainLabel(label) || '';
-        s.querySelector('.slabel').title = isConsult ? rawLab.replace(/\s·\s≈?\$[\d.]+$/, '') : rawLab;
+        s.querySelector('.slabel').title = [isConsult ? rawLab.replace(/\s·\s≈?\$[\d.]+$/, '') : rawLab, ms != null && fmtMs(ms)].filter(Boolean).join(' · ');
         s.querySelector('.sstate').innerHTML = ok ? CHEV : XMARK;
-        if (ms != null) s.querySelector('.stime').textContent = fmtMs(ms);
+        if (ms >= LONG_MS) s.querySelector('.stime').textContent = fmtMs(ms);
         const body = s.querySelector('.step-body > div');
         streamEl = null;
         // The details are built when the step is first opened (stepbody.js), or now
