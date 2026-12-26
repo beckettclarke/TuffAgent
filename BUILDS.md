@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0x (2026-12-26)
+
+### Agent behaviour
+- Changing the permission (`S.confirm`) mid-run now counts from the agent's next action; it used to wait for the next run. The run's prompt keeps the wording it started with, so prompt caching isn't affected.
+- The error when the locked tab was closed says "switch Tab access to Everything". Nothing else the model sees changed. No benchmark was run.
+
+### Changed
+- The menu beside the message box has two groups, Permission (Full Access, Ask before risky actions, Always ask) and Tab Access (Everything, Active Tab, This Tab), without descriptions. The button's tooltip names both choices.
+- "Ask before acting" is Permission in Settings, with the same three names there and in first-run setup. Stored values and the default (Ask before risky actions) are unchanged. Settings search still finds the old names.
+
 ## 1.39.0w (2026-12-26)
 
 ### Agent behaviour
