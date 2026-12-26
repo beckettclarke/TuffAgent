@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0o (2026-12-25)
+
+### Agent behaviour
+- No change without the companion. `sign_in` waits up to 5 seconds for the companion to come back instead of failing at once.
+
+### Fixed
+- Settings kept saying "Not installed yet" after the companion was installed, and hid the 1Password account field. It now asks again every 3 seconds while open, and uses a new connection when the old one goes silent.
+- In Tuff the companion lost its connection after about 35 seconds and came back up to a minute later, because Tuff puts the background script to sleep. The companion (0.2.1, install it again) now keeps it awake while it is on. Checked in a Tuff debug build: connected for 65 seconds until it quit, then a full sign-in with the stand-in 1Password.
+- Tuff is called Tuff in `tuffagent status`, not Browser.
+
 ## 1.39.0n (2026-12-25)
 
 ### Agent behaviour
