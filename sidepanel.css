@@ -1020,7 +1020,9 @@ main#scroll {
 }
 .step-fold:hover { color: var(--fg-strong); background: var(--hover); }
 .step-fold .ic { font-size: 9px; transition: transform .2s var(--out); }
-.turn:not(.folding) .step-fold .ic { transform: rotate(90deg); }: bordered card with model logo & uniform SVG perimeter tracer */
+.turn:not(.folding) .step-fold .ic { transform: rotate(90deg); }
+
+/* Consulting expert chip: bordered card with model logo & uniform SVG perimeter tracer */
 .step.consult {
   position: relative;
   margin: 4px 0;
