@@ -515,14 +515,16 @@ const XMARK = fa('xmark', 'xmark');
 // ── Scroll management: follow output unless the user scrolled up ──
 const scroller = $('#scroll');
 let stick = true;
+// The start screen can be taller than a short panel, but it has no end to go to.
+const paintJump = () => $('#jump').classList.toggle('show', !stick && thread.children.length > 0);
 scroller.addEventListener('scroll', () => {
   stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
-  $('#jump').classList.toggle('show', !stick);
+  paintJump();
   if (replayCursor > 0 && !scrollQueued && !stick && scroller.scrollTop < 160) loadMoreReplay();
 }, { passive: true });
 let scrollQueued = false;
 function follow(force) {
-  if (force) stick = true;
+  if (force) { stick = true; paintJump(); }
   if (!stick || scrollQueued) return;
   scrollQueued = true;
   requestAnimationFrame(() => { scrollQueued = false; scroller.scrollTop = scroller.scrollHeight; });
@@ -531,7 +533,7 @@ $('#jump').onclick = () => { scroller.scrollTo({ top: scroller.scrollHeight, beh
 
 // ── Rendering ──
 const thread = $('#thread');
-const setEmpty = () => { $('#empty').hidden = thread.children.length > 0; };
+const setEmpty = () => { $('#empty').hidden = thread.children.length > 0; paintJump(); };
 
 // Copy button that sits under a message and shows on hover.
 function copyBtn(text) {
@@ -4509,8 +4511,8 @@ async function newChat({ ask = true } = {}) {
   waitDock?.close();
   thread.innerHTML = '';
   paintTotals();
+  setEmpty();
   const em = $('#empty');
-  em.hidden = false;
   em.style.animation = 'none'; void em.offsetWidth; em.style.animation = '';
   em.querySelectorAll('.sugg').forEach((s) => { s.style.animation = 'none'; void s.offsetWidth; s.style.animation = ''; });
   input.focus();
