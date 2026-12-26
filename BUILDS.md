@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0m (2026-12-25)
+
+### Agent behaviour
+- No change with 1Password off: same prompt and tools (28,965 characters). `office-flow` replay beside 1.39.0l: median 3.78 s against 3.79 s, 3 runs each, all passed.
+- With it on, runs get one more tool, `sign_in` (538 characters). It asks the user, fills and submits the sign-in form, goes through username, password and code steps, and empties the password again if the site refuses it or the run is stopped. The time spent waiting for the user or 1Password isn't counted as working time. Scheduled tasks don't get it.
+
+### Added
+- Signing in with 1Password (Settings › Agent › Companion › 1Password, off by default). The companion (now 0.2.0, install it again) reads logins from the 1Password app and gives a password only to a page that matches the login's website. The model never sees it.
+- `scripts/check-companion.mjs --part logins`, with a stand-in for 1Password. Not yet run against the real 1Password app, a real site, a real model, Tuff or Firefox.
+
 ## 1.39.0l (2026-12-25)
 
 ### Agent behaviour
