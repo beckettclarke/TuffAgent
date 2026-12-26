@@ -913,7 +913,12 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
 }
 .step-fold:hover { color: var(--fg-strong); background: var(--hover); }
 .step-fold .ic { font-size: 9px; transition: transform .2s var(--out); }
-.turn:not(.folding) .step-fold .ic { transform: rotate(90deg); }
+.turn:not(.folding) .step-fold:not(.run-fold) .ic, .run-fold[aria-expanded="true"] .ic { transform: rotate(90deg); }
+/* A finished run: its steps behind one row, hung from a line when open (Turn.wrapUp). */
+.turn.shut > :is(.steps, .think) { display: none; }
+.run-fold { align-self: flex-start; margin: 0 0 0 -4px; font-size: 12.5px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.run-fold ~ :is(.steps, .think) { margin-left: 6px; padding-left: 14px; border-left: 1px solid var(--line-2); }
+.run-fold + :is(.steps, .think) { margin-top: -5px; }
 
 /* Chips for the expert and 1Password: a bordered card with its logo & uniform SVG perimeter tracer */
 .step.boxed {
@@ -988,26 +993,7 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
 .step.boxed .step-body > div { padding: 0 11px; }
 .step.boxed.open .step-body > div { padding: 4px 11px 10px; border-top: 1px solid var(--line); }
 
-/* Meta + notices */
-.meta {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  font: 10px var(--mono);
-  color: var(--fg-3);
-  font-variant-numeric: tabular-nums;
-  padding-top: 2px;
-  animation: fade .4s ease .1s both;
-}
-.meta::before { content: ""; width: 12px; height: 1px; background: var(--line-3); }
-/* :not(:first-child), not "span + span": a sibling rule whose left side is a bare
-   tag makes the browser restyle every span under a parent each time a child is
-   added to it or taken away (the whole turn, on every step of a run). */
-.meta > span:not(:first-child)::before { content: "·"; margin-right: 10px; opacity: .55; }
-.meta .meta-ver { opacity: .72; }
-/* Narrow panels: items wrap whole ("4 steps"), never inside themselves. */
-.meta { flex-wrap: wrap; row-gap: 2px; }
-.meta > span { white-space: nowrap; }
+/* Notices */
 .notice { font: 11.5px var(--font); color: var(--fg-3); display: flex; align-items: center; gap: 6px; animation: fade .25s ease both; }
 .err-card {
   border: 1px solid color-mix(in oklch, var(--err) 35%, transparent);

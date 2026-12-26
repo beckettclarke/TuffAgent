@@ -662,8 +662,6 @@ function perfTip(p) {
   const foot = `Avg of ${plural(n, 'call')}${p.n && p.n < n ? ` (${p.n.toLocaleString()} for speed)` : ''}`;
   return `${speed}${lat}<div class="tip-foot">${foot}</div>`;
 }
-// A token count that shows provider speed and latency on hover (plain when nothing was timed).
-const tokHtml = (text, pf) => (pf ? `<span class="has-tip" tabindex="0">${text}${tipBox(perfTip(pf))}</span>` : text);
 // Keeps a tooltip inside whatever clips it (the panel, a scroller): nudges it sideways,
 // and flips it below its anchor when there's no room above.
 function clipBox(node) {
@@ -878,6 +876,36 @@ class Turn {
     if (first && this.foldBtn.nextElementSibling !== first) first.before(this.foldBtn);
     this.foldBtn.querySelector('span').textContent = `${n} earlier step${n === 1 ? '' : 's'}`;
   }
+  // The run is over: its steps and thinking go behind one "▸ 7 steps · 12s" row
+  // above the answer, with what it cost and the build that ran it on hover. Left
+  // open when there is no answer to show instead, in Verbose, and when the user
+  // is looking at them (one is open, or they scrolled up). ms: how long it took;
+  // steps: the run's own count, which is more than this turn's after a steer.
+  wrapUp({ ms = 0, steps = 0, tip = '', live = false, answered = true } = {}) {
+    const seen = [...this.root.querySelectorAll(':scope > .steps > .step')].filter(seenStep).length;
+    if (!seen) return;
+    const open = this.unfolded || document.body.classList.contains('verbose') || (live && !stick)
+      || (answered && !this.root.querySelector(':scope > .md')) || !!this.root.querySelector(':scope > .think.open, :scope > .steps > .step.open');
+    this.foldBtn?.remove();
+    this.foldBtn = null;
+    this.root.classList.remove('folding');
+    for (const e of this.root.querySelectorAll('.fold-old')) e.classList.remove('fold-old');
+    // A resumed run replays into the same turn: one row for both.
+    this.ms = (this.ms || 0) + ms;
+    this.sumBtn?.remove();
+    const n = Math.min(steps || seen, seen);
+    const label = `${n} step${n === 1 ? '' : 's'}`, took = this.ms ? (this.ms < 1000 ? fmtMs(this.ms) : fmtDur(this.ms)) : '';
+    const b = this.sumBtn = el('button', `step-fold run-fold${tip ? ' has-tip' : ''}`, `${fa('chevron-right')}<span>${label}${took ? ` · <span class="rf-time">${took}</span>` : ''}</span>${tipBox(tip)}`);
+    b.type = 'button';
+    b.setAttribute('aria-label', took ? `${label}, ${took}` : label);
+    b.onclick = () => this.showSteps(this.root.classList.contains('shut'));
+    this.root.querySelector(':scope > :is(.think, .steps:not(.only-plan))').before(b);
+    this.showSteps(open);
+  }
+  showSteps(on) {
+    this.root.classList.toggle('shut', !on);
+    this.sumBtn.setAttribute('aria-expanded', String(on));
+  }
   // Said in the strip on the composer only, like everything that is going on now.
   waiting(label = 'Thinking') {
     activity.set('wait', /^(Thinking|Working)$/.test(label) ? waitingOn() : label);
@@ -1049,6 +1077,7 @@ class Turn {
     setLabel(label);
     const head = s.querySelector('.step-head');
     head.onclick = () => { stepBodies.get(s)?.(); head.setAttribute('aria-expanded', String(s.classList.toggle('open'))); };
+    if (this.sumBtn) this.showSteps(true);
     const group = this.stepsGroup();
     if (!planStep) group.classList.remove('only-plan');
     else if (!group.children.length) group.classList.add('only-plan');
@@ -1142,19 +1171,12 @@ class Turn {
     follow();
   }
 
-  meta({ steps, ms, cost, tokens, est, consult, perf, providers, version }) {
-    const parts = [];
-    if (steps) parts.push(`${steps} step${steps === 1 ? '' : 's'}`);
-    parts.push(fmtMs(ms));
-    const all = tokens + (consult?.tokens || 0);
-    if (all) parts.push(tokHtml(`${fmtTok(all)} tok`, perf));
-    if (cost || consult?.cost) {
-      const tip = tipBox(costTip({ cost, tokens, est }, consult ? { ...consult, est: consult.estimated } : null, providers));
-      parts.push(`<span class="has-tip" tabindex="0">${fmtCost(cost + (consult?.cost || 0), est || consult?.estimated)}${tip}</span>`);
-    }
+  // What a run took, from its totals: on hover on its row (the chat's own are in the footer).
+  meta({ steps, ms, cost, tokens, est, consult, perf, providers, version }, { live = false } = {}) {
+    const spent = tokens || cost || consult?.cost ? costTip({ cost, tokens, est }, consult ? { ...consult, est: consult.estimated } : null, providers) : '';
     // The build that ran it (runs saved before 1.8.2 don't have one).
-    if (version) parts.push(`<span class="meta-ver" title="TuffAgent version that ran this">v${esc(version)}</span>`);
-    this.root.appendChild(el('div', 'meta', parts.map((p) => `<span>${p}</span>`).join('')));
+    const ver = version ? `<div class="tip-foot">Ran on v${esc(version)}</div>` : '';
+    this.wrapUp({ ms, steps, live, tip: `${spent}${perfTip(perf)}${ver}` });
     follow();
   }
   notice(text) { this.root.appendChild(el('div', 'notice', esc(text))); follow(); }
@@ -1417,6 +1439,8 @@ function renderReplayRange(slices, from, to, results, { lastTyped, lastReply }) 
           turn.root.lastElementChild.style.animation = 'none';
         }
       }
+      // Steered, or saved without its totals: folded all the same once something follows it.
+      if (turn && !turn.sumBtn && s < slices.length - 1) turn.wrapUp({ answered: false });
     }
   }
   return frag;
@@ -2409,6 +2433,7 @@ async function run({ resume = false } = {}) {
           turnOutputs = [];
         }
         userBubble(said, { images: sImages });
+        turn.wrapUp({ live: true, answered: false });
         turn = new Turn();
         follow(true);
         saveThread();
@@ -2997,7 +3022,7 @@ async function run({ resume = false } = {}) {
       turn.changes(changed);
       if (lastAssistant) lastAssistant._changes = changed;
     }
-    turn.meta(meta);
+    turn.meta(meta, { live: true });
     recordStats({ ...meta, usage: runUsage });
     // Today's spend, for the daily cap (the expert's bill included).
     chrome.storage.local.get('daySpend').then(({ daySpend: d }) => chrome.storage.local.set({ daySpend: addDaySpend(d, cost + (consult?.cost || 0)) })).catch(() => {});

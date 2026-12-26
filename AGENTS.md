@@ -17,7 +17,7 @@ The version **number** changes only when a release goes public (store upload or 
 | 2nd build after it | `1.35.0.2` | `1.35.0b` |
 | 27th build after it | `1.35.0.27` | `1.35.0aa` |
 
-The fourth number is the letter's position (a = 1, z = 26, aa = 27). `node test/unit.mjs` fails if the two disagree. The panel shows `version_name` on each run's line in the chat (`… / $0.013 / v1.35.0b`) and logs it on the `run` and `end` entries of every exported chat.
+The fourth number is the letter's position (a = 1, z = 26, aa = 27). `node test/unit.mjs` fails if the two disagree. The panel shows `version_name` when you hover a finished run's "7 steps · 12s" row in the chat (runs with no steps have no row) and logs it on the `run` and `end` entries of every exported chat.
 
 - **Each turn that hands back a runnable change moves to the next letter, once.** That includes prompt wording, tool descriptions, defaults, timeouts and CSS, because any of them can change how a run behaves. One letter per turn, not per commit: a turn with six bug fixes is six commits for the fixes, then one more commit for the letter. That last commit holds only the letter bump and its `BUILDS.md` entry. Never fold a change into it.
 - **Not on a branch or in a pull request.** Leave `manifest.json` and `BUILDS.md` alone there, since two branches would claim the same letter. The next letter is added on `main` after the merge.

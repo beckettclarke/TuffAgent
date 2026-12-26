@@ -113,7 +113,9 @@ const BOOT = `(() => {
 const THREAD = (open) => `(() => {
   if (${open}) for (const h of document.querySelectorAll('#thread .step-head')) if (!h.closest('.step').classList.contains('open')) h.click();
   const c = document.querySelector('#thread').cloneNode(true);
-  for (const e of c.querySelectorAll('.stime, .meta, .think-head span')) e.textContent = '~';
+  for (const e of c.querySelectorAll('.stime, .meta, .rf-time, .run-fold .tip, .think-head span')) e.textContent = '~';
+  for (const e of c.querySelectorAll('.slabel[title]')) e.title = e.title.replace(/ · [\\d.]+m?s$/, '');
+  for (const e of c.querySelectorAll('.run-fold')) e.removeAttribute('aria-label');
   for (const e of c.querySelectorAll('img')) e.setAttribute('src', 'IMG');
   if (!${open}) for (const e of c.querySelectorAll('.step-body > div')) e.textContent = '';
   return c.innerHTML;
