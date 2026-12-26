@@ -1876,6 +1876,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .set-more textarea::placeholder { color: var(--fg-3); }
 .set-line select, .mem-acts select, .mem > select { height: 30px; padding: 0 9px; font: 11.5px var(--font); }
 .set-line select { flex: 0 1 auto; min-width: 0; max-width: 156px; text-overflow: ellipsis; }
+#setConfirm { max-width: 180px; }
 .num { width: 66px; height: 30px; padding: 0 9px; text-align: right; font-size: 11.5px; font-family: var(--mono); }
 .set-num { flex: none; width: 104px; height: 30px; display: flex; align-items: center; gap: 4px; padding: 0 9px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); font-size: 11.5px; color: var(--fg-3); }
 .set-num .num { flex: 1; width: 0; height: 100%; padding: 0; border: 0; background: none; appearance: textfield; -moz-appearance: textfield; }
