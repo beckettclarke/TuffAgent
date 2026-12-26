@@ -6280,7 +6280,7 @@ function paintPlan() {
   const next = now || items.find((x) => x.status === 'todo');
   const lead = now ? (now.status === 'in_progress' ? '' : 'Blocked') : next ? 'Next' : '';
   const label = next
-    ? `${lead ? `<em>${lead}</em>` : ''}<span class="plan-id">${esc(next.id)}</span><span class="plan-text">${esc(next.text)}</span>`
+    ? `${lead ? `<em>${lead}</em>` : ''}<span class="plan-text">${esc(next.text)}</span>`
     : `<span class="plan-text">All ${items.length} done</span>`;
   bar.classList.toggle('open', planExpanded);
   bar.classList.toggle('stuck', !!now && now.status !== 'in_progress');
