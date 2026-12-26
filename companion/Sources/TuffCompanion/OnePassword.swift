@@ -215,7 +215,7 @@ final class OnePasswordLibrary {
         let code = message.withUnsafeBytes { sendMessage($0.bindMemory(to: UInt8.self).baseAddress!, message.count, &out, &length, &capacity) }
         switch code {
         case 0: break
-        case -3, -7: throw Problem("1Password isn’t taking connections. Open it, and turn on Settings › Developer › Integrate with other apps.", code: "off")
+        case -3, -7: throw Problem("1Password isn’t taking connections. Open it, and turn on Settings › Developer › Integrate with 1Password SDKs.", code: "off")
         default: throw Problem("1Password didn’t answer (code \(code)).")
         }
         guard let out else { throw Problem("1Password sent nothing back.") }

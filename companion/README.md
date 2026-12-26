@@ -41,7 +41,7 @@ It can't approve anything for you. Paying, sending, deleting and typing password
 
 Off until you turn it on.
 
-1. In the 1Password app, turn on **Settings › Developer › Integrate with other apps**.
+1. In the 1Password app, turn on **Settings › Developer › Integrate with 1Password SDKs**.
 2. In TuffAgent, turn on **Settings › Agent › Companion › 1Password** and type your account's name, as it appears at the top of 1Password's sidebar.
 3. Press **Test**. 1Password asks whether to let `tuffagent` in.
 
