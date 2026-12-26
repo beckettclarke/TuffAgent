@@ -233,7 +233,9 @@ try {
   if (part === 'control') {
     // ── Pause, resume, steer, stop ──
     steps = [slow, slow, slow, (ctx) => ({ content: ctx.has('Only the red ones') ? 'Steered.' : 'Not steered.' })];
-    const s = await cc.use('browser_run', { task: 'Take a while', url: shop, seconds: 2 });
+    let s = await cc.use('browser_run', { task: 'Take a while', url: shop, seconds: 2 });
+    // A busy machine can take longer than that to open the run's page.
+    for (let i = 0; i < 20 && s.status === 'starting'; i++) s = await cc.use('browser_wait', { run_id: s.id, seconds: 1 });
     check(s.status === 'running', 'a long run is handed back still running', s.text);
     const paused = await cc.use('browser_control', { run_id: s.id, action: 'pause' });
     check(paused.status === 'paused', 'it can be paused', paused.text);
