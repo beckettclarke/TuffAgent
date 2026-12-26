@@ -306,7 +306,8 @@ export async function launch(bin, ext, { headed = false, size = [1500, 1000], re
   return { port, close, userDataDir };
 }
 
-export const extensionId = (dir) => [...createHash('sha256').update(fs.realpathSync(dir)).digest('hex').slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
+// The id Chrome makes from a folder's path, which on Windows it holds in two-byte characters.
+export const extensionId = (dir) => [...createHash('sha256').update(Buffer.from(fs.realpathSync.native(dir), process.platform === 'win32' ? 'utf16le' : 'utf8')).digest('hex').slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
 export const targets = async (port) => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
 // The panel page in a window of its own, over a raw DevTools connection to that
 // page only. Its own window keeps it visible, as a side panel is (a panel tab

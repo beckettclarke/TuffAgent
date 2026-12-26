@@ -1,16 +1,18 @@
 # Invariants: Companion
 
-The companion is a small Mac program (`companion/`, Swift, no dependencies) that lets other agents on the same Mac, such as Claude Code, start and watch TuffAgent runs, and lets TuffAgent sign in with logins from 1Password. Both are optional.
+The companion is a small program for macOS, Windows and Linux (`companion/`, Go) that lets other agents on the same computer, such as Claude Code, start and watch TuffAgent runs, and lets TuffAgent sign in with logins from 1Password. Both are optional.
 
 ```
 Claude Code ─MCP─ tuffagent mcp ─┐
-scripts ───────── tuffagent run ─┴─ Unix socket ─ tuffagent (native host) ─ companionbg.js ─ sidepanel.html?run=<id>
+scripts ───────── tuffagent run ─┴─ local socket ─ tuffagent (native host) ─ companionbg.js ─ sidepanel.html?run=<id>
 ```
 
 The browser starts the native host itself when the switch is on, and it ends with the browser. There is no daemon, login item or network port.
 
+What differs between the systems is in the files that end in their names (`os_darwin.go`, `os_linux.go`, `os_windows.go`). Everything else is shared, and it uses no cgo, so any machine can build it for all three. Its only dependencies are purego (calls 1Password's library without cgo) and `golang.org/x`.
+
 ```
-sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent (OnePassword.swift) ─ 1Password app
+sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent (onepassword.go) ─ 1Password app
 ```
 
 1. **Off means off.**
@@ -19,7 +21,7 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - A missing or broken companion is only ever reported in Settings, never during a run. The one exception is `sign_in`'s own result, which exists only once the user has turned 1Password on.
 
 2. **Who may ask.**
-   - The socket is in a folder only the user can open, and the host refuses a peer with another user id.
+   - The socket is a file, not a network port, in a folder only the user can open, and the host refuses a peer that belongs to another user. All three systems have such sockets and can say whose the peer is.
    - Each agent is paired once, in a window of the extension's own (`pair.html`). The browser keeps a hash of its token. An unpaired agent can only ask to pair and read which browser this is.
    - An agent sees and controls only the runs it started.
    - This keeps out other users, web pages and programs the user didn't agree to. It does not protect against malware already running as the user, which could read the token file.
@@ -46,7 +48,11 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - **The model never has a password or code.** Values go from 1Password through the companion and the extension into the page. They are never in a tool's arguments or result, a log, a saved chat or storage. `sign_in` returns only what happened.
    - **One call does all of it.** It fills, submits and waits for the form to go. Whatever the outcome, and after a stop, every field a secret went into is emptied before the page can be read again (`signInClear`, which goes out even when halted; a timer in the page does it if the panel is gone). `scrub` then takes a used password out of any tool result, as a second line of defence; plain words are left alone.
    - **The user says yes** to one login on one site, once per run, whatever Ask before acting is set to. An agent that started the run can't, and isn't told which login. A refused sign-in needs a new yes.
-   - **The companion decides what fits where** (`OnePassword.matches`), not the extension: https only (or this machine), only items it offered for that page, only the kinds of value asked for. For a form in a frame, the frame and every page around it must match. It follows the website's own autofill setting in 1Password, and never goes sideways: a login for `accounts.example.com` isn't for `shop.example.com`.
+   - **The companion decides what fits where** (`matches` in `onepassword.go`), not the extension: https only (or this machine), only items it offered for that page, only the kinds of value asked for. For a form in a frame, the frame and every page around it must match. It follows the website's own autofill setting in 1Password, and never goes sideways: a login for `accounts.example.com` isn't for `shop.example.com`.
    - The extension's own pages alone can ask. The socket has no method for it.
-   - Only a library signed by 1Password is loaded. The stand-in used by the checks is compiled into debug builds only.
+   - Only 1Password's own library is loaded. macOS and Windows check who signed it. Linux has no such signature, so there it must be a file only root could have put in place. The stand-in used by the checks is taken only by a build made with `-tags standin`.
    - Left alone: forms that create an account or set a new password, codes the site sent by message, passkeys.
+
+7. **Installing.**
+   - Everything is in the user's own account: a folder of its own, and one entry for each browser (a file, or a registry key on Windows). `uninstall` takes all of it away.
+   - Never create `~/.mozilla` on Linux. Since version 147 Firefox keeps profiles in `~/.config/mozilla` unless that old folder exists, so making it would seem to lose the user's profile.

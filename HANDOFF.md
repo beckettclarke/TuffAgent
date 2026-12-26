@@ -11,7 +11,7 @@ The goal is to approach CrazyAgent's benchmark latency while preserving TuffAgen
 ## Hard requirements
 
 - The agent must work completely inside the extension. **No Node process, localhost server, DSH runtime, new service, or new dependency.**
-- The Mac companion ([`companion/`](companion)) is the one exception, and it is **optional**: off by default, and nothing in the extension may need it, suggest it during a run, or behave differently without it. Its permission (`nativeMessaging`) is optional too, asked for by its switch and given back when the switch goes off. The agent loop, the chat and the model keys stay in the extension. [`docs/invariants/companion.md`](docs/invariants/companion.md) has the rules.
+- The companion ([`companion/`](companion), a Go program for macOS, Windows and Linux) is the one exception, and it is **optional**: off by default, and nothing in the extension may need it, suggest it during a run, or behave differently without it. Its permission (`nativeMessaging`) is optional too, asked for by its switch and given back when the switch goes off. The agent loop, the chat and the model keys stay in the extension. [`docs/invariants/companion.md`](docs/invariants/companion.md) has the rules.
 - Modify only TuffAgent. CrazyAgent is a read-only reference at `/Users/beckett/Developer/crazyAgent`; never change, install, start, or update it.
 - Preserve trusted CDP input where available and graceful synthetic fallbacks in Firefox. Do not make ordinary Chrome-only optimizations break Firefox.
 - Do not trade accuracy for speed. Acceptance remains **115/115 points, zero wrong submissions, zero skipped tasks** on the user's Medium benchmark.

@@ -1,0 +1,221 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// The native messaging host. The browser starts it when the companion is switched on in
+// TuffAgent's settings and ends it by closing its input. It passes messages between the
+// extension and the agents connected to its socket, and decides nothing there: who may ask,
+// and what they get, is the extension's business. It also asks 1Password for logins, for the
+// extension alone (onepassword.go).
+//
+// To the extension: { hello }, { c, m } (a message from connection c), { c, closed }, { op },
+// { beat }. From it: { c, m }, { op } (a question about logins, answered with the same id), { beat }.
+
+// Whether the browser started us, going by what each one passes: Chrome and Tuff the
+// extension's address, Firefox our manifest's path and the extension's id.
+func startedByBrowser(arguments []string) bool {
+	for i, a := range arguments {
+		if i > 0 && (strings.HasPrefix(a, "chrome-extension://") || a == geckoID) {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	// How often the extension hears from us. Tuff puts an extension's background script to sleep
+	// after half a minute without an event, which ends the connection without telling either side.
+	beatEvery = 10 * time.Second
+	// Beats without an answer after which nobody is there.
+	missedBeats = 4
+	maxClients  = 64
+)
+
+func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
+	for _, folder := range []string{home(), socketsPath()} {
+		if err := makePrivate(folder); err != nil {
+			return err
+		}
+	}
+	path := filepath.Join(socketsPath(), fmt.Sprintf("%d.sock", os.Getpid()))
+	door, err := listenAt(path)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(path)
+	defer door.Close()
+
+	var writing sync.Mutex
+	tell := func(message any) bool {
+		data, err := encode(message)
+		if err != nil {
+			return true
+		}
+		writing.Lock()
+		defer writing.Unlock()
+		_, err = output.Write(packFrame(data))
+		return err == nil
+	}
+	if !tell(object{"hello": object{"version": version, "wire": wire, "can": []string{"1password"}}}) {
+		return nil
+	}
+
+	// Everything arrives here, and is dealt with one thing at a time.
+	type arrival struct {
+		id   int
+		data []byte
+	}
+	frames, joined, said := make(chan []byte), make(chan net.Conn), make(chan arrival)
+	over := make(chan struct{})
+	defer close(over)
+	go func() {
+		defer close(frames)
+		in := bufio.NewReader(input)
+		for {
+			frame, err := readFrame(in)
+			if err != nil {
+				return
+			}
+			select {
+			case frames <- frame:
+			case <-over:
+				return
+			}
+		}
+	}()
+	go func() {
+		for {
+			c, err := door.Accept()
+			if err != nil {
+				select {
+				case <-over:
+					return
+				case <-time.After(100 * time.Millisecond):
+					continue
+				}
+			}
+			select {
+			case joined <- c:
+			case <-over:
+				c.Close()
+				return
+			}
+		}
+	}()
+
+	clients, next := map[int]net.Conn{}, 1
+	defer func() {
+		for _, c := range clients {
+			c.Close()
+		}
+	}()
+	drop := func(id int) {
+		if c := clients[id]; c != nil {
+			delete(clients, id)
+			c.Close()
+			tell(object{"c": id, "closed": true})
+		}
+	}
+	// 1Password answers only once the user has said yes, so its questions wait apart from the rest.
+	var logins logins
+
+	// Only an extension that answers beats is held to it.
+	unanswered, answers := 0, false
+	ticks := time.NewTicker(beat)
+	defer ticks.Stop()
+	for {
+		select {
+		case <-ticks.C:
+			if answers && unanswered >= missedBeats {
+				return nil
+			}
+			if !tell(object{"beat": 1}) {
+				return nil
+			}
+			unanswered++
+
+		case frame, open := <-frames:
+			// The browser closed our input: it quit, or the switch went off.
+			if !open {
+				return nil
+			}
+			unanswered = 0
+			var m struct {
+				Beat any             `json:"beat"`
+				Op   object          `json:"op"`
+				C    int             `json:"c"`
+				M    json.RawMessage `json:"m"`
+			}
+			if json.Unmarshal(frame, &m) != nil {
+				continue
+			}
+			if m.Beat != nil {
+				answers = true
+			} else if m.Op != nil {
+				go func() {
+					reply := logins.answer(m.Op)
+					reply["id"] = m.Op["id"]
+					tell(object{"op": reply})
+				}()
+			} else if c := clients[m.C]; c != nil && m.M != nil {
+				var line bytes.Buffer
+				if json.Compact(&line, m.M) == nil && sendLine(c, line.Bytes()) != nil {
+					drop(m.C)
+				}
+			}
+
+		case c := <-joined:
+			if len(clients) >= maxClients || !sameUser(c) {
+				c.Close()
+				continue
+			}
+			id := next
+			next++
+			clients[id] = c
+			go func() {
+				in := bufio.NewReader(c)
+				for {
+					line, err := readLine(in)
+					// Only a JSON object is passed on; anything else ends the connection.
+					if err == nil && (!utf8.Valid(line) || decode(line) == nil) {
+						err = io.ErrUnexpectedEOF
+					}
+					if err != nil {
+						line = nil
+					}
+					select {
+					case said <- arrival{id, line}:
+					case <-over:
+						return
+					}
+					if err != nil {
+						return
+					}
+				}
+			}()
+
+		case a := <-said:
+			if clients[a.id] == nil {
+				continue
+			}
+			if a.data == nil {
+				drop(a.id)
+			} else if !tell(object{"c": a.id, "m": json.RawMessage(a.data)}) {
+				return nil
+			}
+		}
+	}
+}

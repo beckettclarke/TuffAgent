@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 // The optional companion, end to end: a real browser with the real extension, the real
 // `tuffagent` program as native host and as MCP server, and a scripted stand-in model.
-// Mac only. Everything is kept in temporary folders: no real browser is touched.
+// macOS, Windows and Linux, with Go and a C compiler (gcc on Windows). Everything is kept in
+// temporary folders and no real browser is touched, except that browsers on Windows look for
+// native hosts in the registry: there the entries of an installed companion are replaced, then
+// removed, so install yours again afterwards.
 //
 //   node scripts/check-companion.mjs [--chrome /path] [--skip-build] [--shots /dir] [--part pairing|asking|control|survive|logins]
 //
-// 1Password is played by scripts/fake-1password.swift: the app itself is never touched.
+// 1Password is played by scripts/fake-1password.c: the app itself is never touched.
 //
-// Five parts, each with a browser and folders of its own, at the same time; --part runs one.
+// Five parts, each with a browser and folders of its own, at the same time (one after another on
+// Windows, for the one registry they share); --part runs one.
 //
 // The browser gets a copy of the extension that already has `nativeMessaging`: nobody is
 // there to answer the browser's own prompt for it.
@@ -25,27 +29,33 @@ let failed = 0;
 const check = (ok, what, detail = '') => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${!ok && detail ? `\n     ${String(detail).slice(0, 1500)}` : ''}`); };
 const shots = opt('shots');
 
-if (!process.argv.includes('--skip-build')) execFileSync('swift', ['build', '--package-path', path.join(ROOT, 'companion')], { stdio: ['ignore', 'ignore', 'inherit'] });
-const built = path.join(ROOT, 'companion/.build/debug/tuffagent');
-
-const vault = path.join(ROOT, 'companion/.build/fake-1password.dylib');
-if (!process.argv.includes('--skip-build')) execFileSync('swiftc', ['-emit-library', '-parse-as-library', '-module-name', 'Fake', '-o', vault, path.join(ROOT, 'scripts/fake-1password.swift')], { stdio: ['ignore', 'ignore', 'inherit'] });
+const WIN = process.platform === 'win32';
+const built = path.join(ROOT, 'companion/build', WIN ? 'tuffagent.exe' : 'tuffagent');
+const vault = path.join(ROOT, 'companion/build', WIN ? 'fake-1password.dll' : 'fake-1password.so');
+if (!process.argv.includes('--skip-build')) {
+  const loud = { stdio: ['ignore', 'ignore', 'inherit'] };
+  // -tags standin: the only build that takes the stand-in for 1Password.
+  execFileSync('go', ['build', '-C', path.join(ROOT, 'companion'), '-tags', 'standin', '-o', built, '.'], loud);
+  execFileSync(process.env.CC || (WIN ? 'gcc' : 'cc'), ['-shared', ...(WIN ? [] : ['-fPIC']), '-o', vault, path.join(ROOT, 'scripts/fake-1password.c')], loud);
+}
 
 const PARTS = ['pairing', 'asking', 'control', 'survive', 'logins'];
 const part = opt('part');
 if (!part) {
-  const codes = await Promise.all(PARTS.map((name) => new Promise((done) => {
+  const run = (name) => new Promise((done) => {
     const p = spawn(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2), '--skip-build', '--part', name], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; });
     p.on('close', (code) => { console.log(`── ${name}\n${out.trimEnd()}\n`); done(code); });
-  })));
+  });
+  const codes = [];
+  if (WIN) for (const name of PARTS) codes.push(await run(name)); else codes.push(...await Promise.all(PARTS.map(run)));
   const bad = PARTS.filter((_, i) => codes[i]);
   console.log(bad.length ? `Failed: ${bad.join(', ')}` : 'All parts passed');
   process.exit(bad.length ? 1 : 0);
 }
 
-const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tuffcomp-')));
+const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'tuffcomp-')));
 const home = path.join(temp, 'home');
 // The browser hands its environment to the host it starts.
 process.env.TUFFAGENT_HOME = home;
@@ -119,7 +129,7 @@ try {
   const cc = agentNamed('Claude Code');
   await cc.start();
   const turn = (on) => panel.evaluate(`const p = chrome.runtime.connect({ name: 'companion' }); p.postMessage({ op: 'set', on: ${on} }); await new Promise((r) => setTimeout(r, 600)); p.disconnect(); return true;`);
-  const install = () => cli('install', '--extension', extId, '--folder', path.join(b.userDataDir, 'NativeMessagingHosts'));
+  const install = () => cli('install', '--extension', extId, ...(WIN ? [] : ['--folder', path.join(b.userDataDir, 'NativeMessagingHosts')]));
   const connected = () => waitFor(async () => (await status()).state === 'connected', { what: 'the companion to connect', timeout: 30000 });
   // The other parts start with it installed, on, and Claude Code allowed.
   if (part !== 'pairing') {
@@ -149,12 +159,12 @@ try {
     await sleep(400);
     await shot(panel, 'settings-missing');
     const put = await install();
-    check(put.code === 0 && put.out.includes(`"${home}/bin/tuffagent" mcp`), 'install puts the program in place and says how to add it', put.err + put.out);
+    check(put.code === 0 && put.out.includes(`"${path.join(home, 'bin', path.basename(built))}" mcp`), 'install puts the program in place and says how to add it', put.err + put.out);
     await waitFor(async () => (await status()).state === 'connected', { what: 'the companion to connect', timeout: 30000 });
     const up = await cli('status');
     check(up.code === 0 && /^Connected: /.test(up.out), 'the browser connects to it', up.out + up.err);
     const mode = (p) => (fs.statSync(p).mode & 0o777).toString(8);
-    check(mode(home) === '700' && mode(path.join(home, 'run')) === '700' && mode(path.join(home, 'run', sock())) === '600', 'only this user can open its folder and socket');
+    if (!WIN) check(mode(home) === '700' && mode(path.join(home, 'run')) === '700' && mode(path.join(home, 'run', sock())) === '600', 'only this user can open its folder and socket');
 
     // ── Pairing ──
     steps = [];
@@ -187,7 +197,7 @@ try {
     check(after.names.some((n) => /Claude Code/.test(n)), 'the run is in History under the agent’s name', JSON.stringify(after.names));
     const conf = await stored();
     check(conf.agents.length === 1 && !JSON.stringify(conf).includes(Object.values(JSON.parse(fs.readFileSync(path.join(home, 'tokens.json'), 'utf8')))[0]), 'the browser keeps only a hash of the agent’s token');
-    check(mode(path.join(home, 'tokens.json')) === '600', 'the token file is the user’s alone');
+    if (!WIN) check(mode(path.join(home, 'tokens.json')) === '600', 'the token file is the user’s alone');
   }
 
   if (part === 'asking') {
@@ -396,5 +406,7 @@ try {
   for (const p of servers) p.kill();
   for (const c of open) { try { c.close?.(); } catch {} }
   b.close(); files.server.close(); mock.server.close();
-  setTimeout(() => { fs.rmSync(temp, { recursive: true, force: true }); console.log(failed ? `\n${failed} failed` : '\nAll passed'); process.exit(failed ? 1 : 0); }, 800);
+  // The registry's entries too. Its own program is still open there for a moment.
+  if (WIN) await cli('uninstall');
+  setTimeout(() => { try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { console.log(`Left behind: ${temp} (${e.code})`); } console.log(failed ? `\n${failed} failed` : '\nAll passed'); process.exit(failed ? 1 : 0); }, 800);
 }

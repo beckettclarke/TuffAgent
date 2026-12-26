@@ -13,7 +13,7 @@
 - [`docs/invariants/targeting-and-views.md`](invariants/targeting-and-views.md) — `ViewRegistry`, stale-view refusal, full-page caps, multi-region geometry revalidation, bounded deltas, debugger viewport settle.
 - [`docs/invariants/site-packs.md`](invariants/site-packs.md) — run-scoped pack activation, Docs readback/multi-edit/page-setup/table depth, Docs `expect`, alphabetical key-order discipline.
 - [`docs/invariants/agent-loop.md`](invariants/agent-loop.md) — `guard.js` loop guard & Docs failure circuit, streaming tool starts, `plan.js` revisions & nudge budgets, `request_help`, turn recovery, slow-host routing (`routing.js`), next-step waits, final-check confirmation, expert time budget.
-- [`docs/invariants/companion.md`](invariants/companion.md) — the optional Mac companion: off means off, pairing, whose approval counts, what other agents may see, and logins from 1Password.
+- [`docs/invariants/companion.md`](invariants/companion.md) — the optional companion: off means off, pairing, whose approval counts, what other agents may see, and logins from 1Password.
 - [`docs/invariants/context-trimming.md`](invariants/context-trimming.md) — byte-stable system prompt, `trimCutoffs`, exact-only image deduplication, upward-only Auto reasoning escalation.
 
 ## `TUFF>CRAZY.md` Port Status
@@ -39,8 +39,8 @@
 
 - `node test/unit.mjs` — unit + contract + reasoning classifier tests.
 - `node scripts/run-browser-checks.mjs [--chrome /path/to/chrome]` — headless Chrome fixture gate (`/test/fixture.html` + `/test/canva.html`).
-- `node scripts/check-companion.mjs` — the optional companion end to end: the real `tuffagent` program, MCP, pairing and signing in against headless Chrome with a stand-in model and a stand-in 1Password, in five parallel parts (Mac; about 40 s; `--part logins` runs one).
-- `swift test --package-path companion` — the companion's own unit tests (Mac).
+- `node scripts/check-companion.mjs` — the optional companion end to end: the real `tuffagent` program, MCP, pairing and signing in against headless Chrome with a stand-in model and a stand-in 1Password, in five parallel parts (macOS, Windows and Linux; needs Go and a C compiler; about 40 s; `--part logins` runs one). The Tests workflow runs it on all three.
+- `go test -C companion .` — the companion's own unit tests.
 - `node scripts/model-eval.mjs --list` — independent scenario evaluation harness.
 - `node scripts/check-two-panels.mjs` — two panels sharing storage, the chats index lock and debugger claims, and that a run in one panel never offers Resume in the other (live, headless).
 - `node scripts/check-takeover.mjs [--shots /dir]` — the pill's Stop and Take over buttons: the agent's own clicks, drags and reads never touch them, a real press pauses and Continue resumes with stale refs refused, across navigation, a second panel and with the overlay off (headless, stand-in model).

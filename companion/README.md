@@ -1,24 +1,30 @@
 # TuffAgent companion
 
-Optional. Lets other agents on your Mac, such as Claude Code, give TuffAgent tasks in your own browser, follow them, and answer its questions. It can also let TuffAgent sign in with your 1Password logins. TuffAgent works the same without it.
+Optional, for macOS, Windows and Linux. Lets other agents on your computer, such as Claude Code, give TuffAgent tasks in your own browser, follow them, and answer its questions. It can also let TuffAgent sign in with your 1Password logins. TuffAgent works the same without it.
 
 ## Set up
 
-Needs a Mac, and Xcode or its command line tools.
-
-1. In TuffAgent, turn on **Settings › Companion** and allow it to talk to the companion.
-2. Run the command shown there in a copy of this repository. It looks like this:
-
-   ```bash
-   cd companion && swift run -c release tuffagent install --extension <your extension's ID>
-   ```
-
-3. Open Settings again. It should say **Connected**.
-4. Add it to your agent. For Claude Code:
+1. Install [Go](https://go.dev/dl/), which builds it. On a Mac you also need Apple's command line tools (`xcode-select --install`).
+2. In TuffAgent, turn on **Settings › Companion** and allow it to talk to the companion.
+3. Run the command shown there. It looks like this:
 
    ```bash
-   claude mcp add --scope user tuffagent -- "$HOME/Library/Application Support/TuffAgent/bin/tuffagent" mcp
+   go run github.com/beckettclarke/TuffAgent/companion@main install --extension <your extension's ID>
    ```
+
+   In a copy of this repository, `go run -C companion . install --extension <ID>` does the same.
+4. Open Settings again. It should say **Connected**.
+5. Add it to your agent. `install` prints the command for Claude Code, with the place it put the program:
+
+   | | |
+   | --- | --- |
+   | macOS | `~/Library/Application Support/TuffAgent/bin/tuffagent` |
+   | Windows | `%LOCALAPPDATA%\TuffAgent\bin\tuffagent.exe` |
+   | Linux | `~/.local/share/tuffagent/bin/tuffagent` |
+
+It sets itself up in the browsers you have: Chrome, Edge, Brave, Vivaldi, Opera, Chromium and Firefox, and on a Mac also Tuff and Arc. If you add a browser later, install it again.
+
+On Linux it isn't made for browsers installed as a Snap or Flatpak, which are kept from starting other programs. Firefox 147 to 163 only finds it if you have a `~/.mozilla` folder.
 
 The first time an agent asks for something, a window in your browser asks whether to allow it.
 
@@ -49,6 +55,8 @@ When a task needs you signed in, TuffAgent asks which login to use, fills it in,
 
 A login is used only on the websites saved in it, and it follows each website's autofill setting in 1Password. It doesn't create accounts, change passwords or use passkeys, and it can't read codes sent by text or email.
 
+The 1Password app has to be installed the usual way. On Linux that means under `/opt/1Password`, from 1Password's package or archive, not as a Snap or Flatpak.
+
 If you installed the companion before version 0.2.1, install it again.
 
 ## In scripts
@@ -61,7 +69,7 @@ The answer goes to standard output. `tuffagent help` lists the rest. If more tha
 
 ## Remove it
 
-Turn the switch off, which also stops running tasks and gives the permission back. Then:
+Turn the switch off, which also stops running tasks and gives the permission back. Then run `uninstall` with the same program your agent starts, for example on a Mac:
 
 ```bash
 "$HOME/Library/Application Support/TuffAgent/bin/tuffagent" uninstall
@@ -76,8 +84,8 @@ The rules it keeps are in [`docs/invariants/companion.md`](../docs/invariants/co
 ## Development
 
 ```bash
-swift test --package-path companion
+go test -C companion .
 node scripts/check-companion.mjs
 ```
 
-The second runs all of it in a throwaway browser profile with a scripted model and a stand-in for 1Password.
+The second runs all of it in a throwaway browser profile with a scripted model and a stand-in for 1Password. The Tests workflow does both on macOS, Windows and Linux.
