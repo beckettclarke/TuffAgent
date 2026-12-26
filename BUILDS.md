@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0s (2026-12-25)
+
+### Agent behaviour
+- Text the model can see that says where a setting is (blocked and read-only site messages, the `run_js` off error, consult and MCP errors, the profile text in the prompt) names the new places. Nothing else in the prompt, tools, defaults or stored settings changed. No benchmark was run.
+
+### Changed
+- Settings is one scrolling list of 13 titled sections with a labelled rail to jump between them, in place of the tabs. Click a setting's name for its explanation. Search still finds settings by their old names.
+- Companion has its own section. 1Password is under Logins and forms, with a link to the companion when it needs it.
+- "Fastest providers" and "Routing" are one setting, "Choose hosts by". "No step limit" and "Max steps" are one, "Steps per run", where empty means no limit. Spending caps also use empty for no limit.
+- Renamed: Trusted input is Real mouse and keyboard, Loader is Working indicator, Everywhere is Instructions for every run, On specific sites is Notes for specific sites.
+
 ## 1.39.0r (2026-12-25)
 
 ### Agent behaviour
