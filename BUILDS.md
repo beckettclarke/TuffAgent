@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0y (2026-12-26)
+
+### Agent behaviour
+- No change to the prompt, tools or defaults. No benchmark was run.
+
+### Fixed
+- A permission picked less than 1.5s before the panel closed went back to the earlier one at the next start, because sync still had it. Permission picks now sync at once. Other settings still sync 1.5s after the last change. Checked in Tuff.
+- The tooltip on the button beside the message box follows a permission changed in another window or by sync.
+
 ## 1.39.0x (2026-12-26)
 
 ### Agent behaviour
