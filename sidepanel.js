@@ -836,6 +836,8 @@ const thoughtFor = (ms) => (ms >= LONG_MS ? `Thought for ${fmtMs(ms)}` : 'Though
 const stepBodies = new WeakMap();
 // Turn.fold: a turn with FOLD_AT steps or more shows only its latest FOLD_KEEP.
 const FOLD_AT = 24, FOLD_KEEP = 8;
+// Steps on show: a checklist step that went well is left to the plan bar.
+const seenStep = (s) => !s.matches('.plan-step:not(.fail)');
 class Turn {
   constructor(host = thread) {
     this.root = host.appendChild(el('div', 'turn'));
@@ -856,7 +858,7 @@ class Turn {
     if (steps.length < FOLD_AT) return;
     const cut = steps[steps.length - FOLD_KEEP];
     let n = 0;
-    for (const s of steps) { if (s === cut) break; if (!s.classList.contains('fold-old')) s.classList.add('fold-old'); n++; }
+    for (const s of steps) { if (s === cut) break; if (!s.classList.contains('fold-old')) s.classList.add('fold-old'); if (seenStep(s)) n++; }
     // Thinking and step groups wholly before the cut fold too; text answers stay.
     for (const c of this.root.children) {
       if (c.contains(cut)) break;
@@ -1032,7 +1034,9 @@ class Turn {
 
   step(name, label, { model } = {}) {
     const isConsult = name === 'consult', boxed = BOXED.has(name);
-    const s = el('div', boxed ? 'step boxed running' : 'step running');
+    // The plan bar shows the checklist: its own steps appear only when one fails (or in Verbose).
+    const planStep = name === 'checklist';
+    const s = el('div', `step${boxed ? ' boxed' : ''}${planStep ? ' plan-step' : ''} running`);
     const tracer = boxed ? '<svg class="step-tracer" aria-hidden="true"><rect class="ct3" pathLength="100"/><rect class="ct2" pathLength="100"/><rect class="ct1" pathLength="100"/></svg>' : '';
     s.innerHTML = `${tracer}<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${icon(name, undefined, model)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"></span></button><div class="step-body"><div></div></div>`;
     const setLabel = (l) => {
@@ -1045,7 +1049,10 @@ class Turn {
     setLabel(label);
     const head = s.querySelector('.step-head');
     head.onclick = () => { stepBodies.get(s)?.(); head.setAttribute('aria-expanded', String(s.classList.toggle('open'))); };
-    this.stepsGroup().appendChild(s);
+    const group = this.stepsGroup();
+    if (!planStep) group.classList.remove('only-plan');
+    else if (!group.children.length) group.classList.add('only-plan');
+    group.appendChild(s);
     this.fold();
     follow();
     // Output streamed by a tool that thinks as it goes (the expert): shown live if the user opens the step.
@@ -1077,6 +1084,7 @@ class Turn {
         if (streamRaf) cancelAnimationFrame(streamRaf), streamRaf = 0;
         s.classList.remove('running');
         s.classList.add(ok ? 'ok' : 'fail');
+        if (!ok) s.parentElement?.classList.remove('only-plan');
         if (label || args) api.label(label || s.querySelector('.slabel').textContent, args);
         const rawLab = plainLabel(label) || '';
         s.querySelector('.slabel').title = [isConsult ? rawLab.replace(/\s·\s≈?\$[\d.]+$/, '') : rawLab, ms != null && fmtMs(ms)].filter(Boolean).join(' · ');

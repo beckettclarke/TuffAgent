@@ -707,6 +707,8 @@ main#scroll {
 
 /* Steps */
 .steps { position: relative; display: flex; flex-direction: column; gap: 1px; }
+/* Checklist steps: the plan bar has them. */
+body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none; }
 .step { position: relative; z-index: 0; animation: stepIn .25s var(--out) backwards; }
 .step-head {
   position: relative;
