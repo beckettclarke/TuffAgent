@@ -411,6 +411,8 @@ function paintElsewhere() {
 }
 
 // ── Pinned rules (/pin, /unpin, /rules) ──
+// The row above the composer: pinned rules and files, and what is queued.
+function paintTray() { $('#tray').hidden = ['#rules', '#files', '#queued'].every((s) => $(s).hidden); }
 function paintRules() {
   const box = $('#rules');
   if (!box) return;
@@ -423,6 +425,7 @@ function paintRules() {
     pill.querySelector('button').onclick = () => setRules(chatRules.filter((_, k) => k !== i), 'Rule unpinned');
     box.appendChild(pill);
   });
+  paintTray();
 }
 function setRules(next, msg) {
   chatRules = next;
@@ -3627,11 +3630,18 @@ async function askLogin(turn, logins, { site, inside }, signal) {
 // ── Steering: messages typed while the agent works ──
 // One row per message; they all go in together at the next step.
 const queueBox = $('#queued');
-const queueList = queueBox.querySelector('.q-list');
+const queueList = $('#queueList');
+let queueOpen = false;
 function paintQueue() {
   const n = steerQueue.length;
   queueBox.hidden = !n;
-  queueBox.querySelector('.q-head small').textContent = n > 1 ? `${n} queued for the next step` : 'Queued for the next step';
+  if (!n) queueOpen = false;
+  queueList.hidden = !queueOpen;
+  const count = queueBox.querySelector('.q-count');
+  count.setAttribute('aria-expanded', String(queueOpen));
+  const said = count.querySelector('span');
+  if (n && said.textContent !== `${n} queued`) said.textContent = `${n} queued`;
+  paintTray();
   const nowBtn = queueBox.querySelector('.q-now');
   nowBtn.disabled = !n || steerUrgent;
   nowBtn.textContent = steerUrgent ? 'Sending…' : 'Send now';
@@ -3694,6 +3704,7 @@ function steerNow() {
   steerWake?.();
 }
 queueBox.querySelector('.q-now').onclick = steerNow;
+queueBox.querySelector('.q-count').onclick = () => { queueOpen = !queueOpen; paintQueue(); };
 
 // ── Slash palette: "/" at the start of the composer (slash.js) ──
 const slashMenu = $('#slashMenu');
@@ -6715,6 +6726,7 @@ function paintUserFiles() {
     box.appendChild(pill);
   }
   box.hidden = !box.children.length;
+  paintTray();
   $('#attachBtn')?.classList.toggle('on', box.children.length > 0);
 }
 

@@ -1481,8 +1481,9 @@ body.running .send .sq { transform: none; opacity: 1; }
 /* Above the composer: pinned rules and queued steering messages */
 .dockbar { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
 .dockbar:has(> :not([hidden])) { margin-bottom: 7px; }
-.rules { display: flex; flex-wrap: wrap; gap: 5px; }
-.rules[hidden] { display: none; }
+.tray { display: flex; align-items: flex-start; gap: 6px; }
+.pins { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 5px; }
+.rules { display: contents; }
 .rule {
   display: inline-flex;
   align-items: center;
@@ -1514,24 +1515,24 @@ body.running .send .sq { transform: none; opacity: 1; }
 .rule button:hover { background: var(--hover); color: var(--fg-strong); }
 
 .queued {
+  list-style: none;
+  margin: 0;
+  padding: 5px 8px 5px 12px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 7px 8px 8px 12px;
-  border-radius: 16px;
-  background: var(--raise);
-  border: 1px dashed var(--line-3);
-  animation: rise .25s var(--out) both;
+  gap: 1px;
+  border-radius: 14px;
+  background: var(--bubble);
+  box-shadow: var(--bubble-shadow);
+  animation: rise .2s var(--out) both;
 }
-.queued[hidden] { display: none; }
-.q-head { display: flex; align-items: center; gap: 9px; }
-.q-head > i { font-size: 11px; color: var(--focus-fg); flex: none; }
-.q-head small { flex: 1; min-width: 0; font: 10px var(--mono); color: var(--fg-3); }
-.q-now { flex: none; }
-.q-now:disabled { opacity: .45; }
-.q-list { list-style: none; margin: 0; padding: 0 0 0 20px; display: flex; flex-direction: column; gap: 1px; counter-reset: q; }
-.q-item { display: flex; align-items: center; gap: 4px; min-height: 24px; counter-increment: q; animation: rise .2s var(--out) both; }
-.q-list:has(> :nth-child(2)) .q-item::before { content: counter(q); font: 9.5px var(--mono); color: var(--fg-3); width: 10px; flex: none; }
+.q-chip { flex: none; gap: 0; padding: 0 3px; }
+.rule.q-chip button { width: auto; height: 20px; padding: 0 8px; display: block; font-size: 11.5px; color: var(--fg); }
+.rule.q-chip .q-now { font-weight: 600; color: var(--fg-strong); }
+.rule.q-chip .q-now:disabled { opacity: .45; }
+.q-count + .q-now { position: relative; }
+.q-count + .q-now::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 1px; background: var(--line-3); }
+.q-item { display: flex; align-items: center; gap: 4px; min-height: 24px; }
 .q-text { flex: 1; min-width: 0; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .q-edit, .q-drop {
   width: 22px;

@@ -70,21 +70,22 @@
       </button>
       <div class="dockbar" id="dockbar">
         <div id="planBar" class="plan-bar" hidden aria-label="Current task plan"></div>
-        <div id="rules" class="rules" hidden aria-label="Pinned rules for this chat"></div>
-        <div id="files" class="rules" hidden aria-label="Files the agent can read in this chat"></div>
+        <ol id="queueList" class="queued q-list" hidden aria-label="Queued messages"></ol>
+        <div id="tray" class="tray" hidden>
+          <div class="pins">
+            <div id="rules" class="rules" hidden aria-label="Pinned rules for this chat"></div>
+            <div id="files" class="rules" hidden aria-label="Files the agent can read in this chat"></div>
+          </div>
+          <div id="queued" class="rule q-chip" hidden>
+            <button type="button" class="q-count" aria-expanded="false" aria-controls="queueList" title="Goes to the agent at its next step. Click to see, edit or remove."><span role="status"></span></button>
+            <button type="button" class="q-now" title="Send it now (⏎ on an empty box)">Send now</button>
+          </div>
+        </div>
         <div id="thumbs" class="thumbs" hidden aria-label="Images to send with your message"></div>
         <div id="editing" class="editing" hidden role="status">
           <i class="ic" aria-hidden="true"><svg><use href="#i-pen"/></svg></i>
           <small title="Sending it starts a new version from that message. The current one is kept: switch back with ‹ › under the message.">Editing a message</small>
           <button type="button" class="btn ghost sm" id="editCancel">Cancel</button>
-        </div>
-        <div id="queued" class="queued" hidden role="status">
-          <div class="q-head">
-            <i class="ic" aria-hidden="true"><svg><use href="#i-message-square-share"/></svg></i>
-            <small>Queued for the next step</small>
-            <button type="button" class="btn ghost sm q-now" title="Send it now (⏎ on an empty box)">Send now</button>
-          </div>
-          <ol class="q-list" aria-label="Queued messages"></ol>
         </div>
       </div>
       <div class="composer" id="composer">
