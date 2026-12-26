@@ -4609,6 +4609,8 @@ function setPermission(v) {
   S.confirm = confirmMode(v);
   if (running) agent.confirm = confirmChoice();
   save();
+  // Synced at once: at the next start sync wins, and closing the panel before the usual wait would undo the pick.
+  if (syncTimer) { clearTimeout(syncTimer); pushSettings(); }
   paintMode();
 }
 
