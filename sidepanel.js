@@ -897,7 +897,7 @@ class Turn {
     this.ms = (this.ms || 0) + ms;
     this.sumBtn?.remove();
     const n = Math.min(steps || seen, seen);
-    const label = `${n} step${n === 1 ? '' : 's'}`, took = this.ms ? (this.ms < 1000 ? fmtMs(this.ms) : fmtDur(this.ms)) : '';
+    const label = `${n} step${n === 1 ? '' : 's'}`, took = this.ms >= LONG_MS ? fmtDur(this.ms) : '';
     const b = this.sumBtn = el('button', `step-fold run-fold${tip ? ' has-tip' : ''}`, `${fa('chevron-right')}<span>${label}${took ? ` · <span class="rf-time">${took}</span>` : ''}</span>${tipBox(tip)}`);
     b.type = 'button';
     b.setAttribute('aria-label', took ? `${label}, ${took}` : label);
