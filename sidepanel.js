@@ -2,6 +2,7 @@ import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
 import { cleanServers, serverSlug } from './mcp.js';
 import { signIn } from './mcpauth.js';
+import { pickLogin } from './signin.js';
 import { tighten, runNote, answersFrom, runLink, askLogins, HELP_MS } from './companion.js';
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
@@ -95,8 +96,11 @@ const asking = (kind, about, fn) => (bridge ? bridge.during(kind, about, fn) : f
 let taskNote = '';
 // How the last run ended: 'done', 'wait', 'fail', or '' when stopped.
 let lastEnding = '';
-// With nobody there to stop it, a scheduled task never pays, sends or deletes unasked.
-const confirmChoice = () => (TASK && confirmMode(S.confirm) === 'off' ? 'risky' : confirmMode(S.confirm));
+// Full Access is the user's yes to their own tasks, scheduled ones too. A run another agent started
+// always asks before paying, sending and deleting (docs/invariants/companion.md).
+const confirmChoice = () => (BRIDGED && confirmMode(S.confirm) === 'off' ? 'risky' : confirmMode(S.confirm));
+// How long 1Password may keep a Full Access run waiting.
+const VAULT_MS = 90e3;
 const siteRulesNow = () => cleanSiteRules(S.siteRules);
 // Settings › Web pages › Search engine.
 const searchChoice = () => searchEngine(S.search);
@@ -2088,14 +2092,15 @@ async function run({ resume = false } = {}) {
   agent.consent = cookieChoice();
   agent.search = searchChoice();
   agent.vision = modelInfo()?.vision !== false;
-  // Ask before acting: the action waits here for Approve or Deny. Always set:
-  // with the setting off, a disk-path upload or a password the user didn't give still asks.
+  // Ask before acting: the action waits here for Approve or Deny. With Full Access (tools.js askUser)
+  // nothing gets here: a disk-path upload, or a password the user didn't give, is only noted in the log.
   agent.confirm = promptConfirm = confirmChoice();
   agent.siteRules = siteRulesNow();
   agent.runJs = S.runJs !== false;
   // The chat being run, left out of history_search source:"chats" (it is saved as it goes).
   agent.chatId = () => chatId;
   agent.userText = () => messages.filter((m) => m.role === 'user' && typeof m._display === 'string').map((m) => m._display).join('\n');
+  agent.unasked = (req) => log('approval', { action: req.action, site: req.site, ok: true, auto: true });
   agent.approve = async (req) => {
     if (TASK && !BRIDGED) { log('approval', { action: req.action, site: req.site, ok: false, auto: true }); return false; }
     watch.hold();
@@ -2137,8 +2142,17 @@ async function run({ resume = false } = {}) {
   const capBase = capLimits(S);
   let caps = capBase;
   const { daySpend, companion } = await chrome.storage.local.get(['daySpend', 'companion']).catch(() => ({}));
-  // Logins from 1Password (signin.js), for a run the user is there to agree to.
-  if (companion?.on && companion.op?.on && companion.op.account && (!TASK || BRIDGED)) {
+  // Logins from 1Password (signin.js), for a run the user is there to agree to, or has with Full Access.
+  const full = () => confirmMode(agent.confirm) === 'off';
+  if (companion?.on && companion.op?.on && companion.op.account && (!TASK || BRIDGED || full())) {
+    const tries = new Map();
+    // 1Password can hold a question of its own (it is locked). With nobody there, that isn't waited on for ever.
+    const vault = async (method, params) => {
+      if (!full()) return askLogins(method, params, signal);
+      const late = AbortSignal.timeout(VAULT_MS);
+      try { return await askLogins(method, params, AbortSignal.any([signal, late])); }
+      catch (e) { if (late.aborted && !signal.aborted) throw new Error('1Password didn\'t answer: it is probably locked, and only the user can unlock it. Go on without the account, or request_help.'); throw e; }
+    };
     const held = async (text, fn) => {
       watch.hold();
       activity.set('wait', text, ONEPASSWORD);
@@ -2146,9 +2160,14 @@ async function run({ resume = false } = {}) {
       try { return await fn(); } finally { heldMs += performance.now() - h0; activity.set('act', 'Signing in', ONEPASSWORD); }
     };
     agent.logins = {
-      find: async (urls) => (await held('Waiting for 1Password', () => askLogins('find', { urls }, signal))).logins || [],
-      get: (login, urls, want) => held('Waiting for 1Password', () => askLogins('get', { login, urls, want }, signal)),
+      find: async (urls) => (await held('Waiting for 1Password', () => vault('find', { urls }))).logins || [],
+      get: (login, urls, want) => held('Waiting for 1Password', () => vault('get', { login, urls, want })),
       choose: async (logins, where) => {
+        if (full()) {
+          const id = pickLogin(logins, where.site, tries);
+          log('approval', { action: 'Sign in with 1Password', site: where.site, ok: !!id, auto: true });
+          return id;
+        }
         const seq0 = holdSeq;
         const id = await held('Waiting for your approval', () => asking('approval', { text: `Sign in with 1Password on ${where.site}` }, () => askLogin(turn, logins, where, signal)));
         // Asked before the user took over: the page it was about may be another now.
@@ -2932,7 +2951,7 @@ async function run({ resume = false } = {}) {
           nudgedFor = openIds;
           plan.consumeCompletionNudge();
           nudge(`The checklist (rev ${plan.revision}) still has ${open.length} open item${open.length === 1 ? '' : 's'}: ${open.map((x) => x.id).join(', ')}. ` +
-            'Keep working on them. If one truly cannot be done, mark it failed or blocked with a reason. If you need the user to act or provide something, call request_help or checklist with user_input_needed:true and stop.');
+            `Keep working on them. If one truly cannot be done, mark it failed or blocked with a reason.${full() ? '' : ' If you need the user to act or provide something, call request_help or checklist with user_input_needed:true and stop.'}`);
           continue;
         }
         // Edits since the last read: read the page once more before accepting the
@@ -3002,7 +3021,7 @@ async function run({ resume = false } = {}) {
     }
     agent.consult = null;
     agent.contextFiles = [];
-    agent.approve = null;
+    agent.approve = agent.unasked = null;
     agent.ask = null;
     agent.logins = null;
     agent.pill = null;
@@ -5865,7 +5884,7 @@ async function runTask() {
     for (let i = 0; i < 60 && (await chrome.tabs.get(work.id)).status !== 'complete'; i++) await new Promise((r) => setTimeout(r, 250));
     await setLockedTab(work.id);
     chatMeta = { name: `${task.prompt.replace(/\s+/g, ' ').slice(0, 70)} (scheduled)`, starred: false };
-    taskNote = scheduleNote(task);
+    taskNote = scheduleNote(task, confirmChoice() === 'off');
     const limit = setTimeout(stop, TASK_LIMIT_MS);
     await send(task.prompt);
     await runEnded;

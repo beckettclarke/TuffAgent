@@ -393,6 +393,23 @@ try {
     const stuck = await signIn(at('off'), { account: 'ada' });
     check(/button stayed off/.test(stuck.said) && stuck.left.fields === 'ada@example.test||', 'a form that can’t be sent is emptied again', JSON.stringify(stuck.left) + stuck.said);
 
+    // ── Full Access: the user's own scheduled task signs in with nobody there ──
+    const alone = async (url, confirm) => {
+      const results = [];
+      const go = (ctx) => { results.push(ctx.last); if (results.length < 5 && !/form is gone|sign_in is off/.test(ctx.last)) { steps.unshift(go); return { calls: [{ name: 'sign_in', args: {} }] }; } return { content: 'Finished alone.' }; };
+      steps = [go];
+      await panel.evaluate(`const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, confirm: ${JSON.stringify(confirm)} }, schedules: [{ id: 'alone', prompt: 'See my orders alone', url: ${JSON.stringify(url)}, every: 'day', time: '08:00', on: true, next: Date.now() + 36e5, chats: [] }] }); chrome.tabs.create({ url: chrome.runtime.getURL('sidepanel.html?task=alone'), active: false }); return true;`);
+      const last = await waitFor(async () => (await panel.evaluate(`return (await chrome.storage.local.get('schedules')).schedules[0].last || null;`)), { what: 'the scheduled task to finish', timeout: 60000 });
+      return { last, said: results.slice(1).join('\n'), tries: results.length - 1, offered: tools().includes('sign_in') };
+    };
+    const sched = await alone(at('one'), 'off');
+    check(/Finished alone/.test(sched.last.text) && /form is gone/.test(sched.said) && sched.tries <= 2 && /one of 2 logins/.test(sched.said), 'a scheduled task with Full Access picks a login and signs in by itself', JSON.stringify(sched));
+    const careful = await alone(at('one'), 'risky');
+    check(!careful.offered && /sign_in is off|not available|unknown/i.test(careful.said), 'without Full Access it isn’t offered 1Password', JSON.stringify(careful));
+    await panel.evaluate(`const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, confirm: 'off' }, schedules: [] }); return true;`);
+    const still = await signIn(at('one'), { account: 'ada', choose: 'Deny' });
+    check(/Sign in with 1Password/.test(still.asked), 'and a run another agent started still asks', still.said);
+
     // ── Nowhere else ──
     const kept = await panel.evaluate(`const s = await chrome.storage.local.get(null), t = await chrome.storage.session.get(null); let db = '';
       for (const { name } of await indexedDB.databases()) { const d = await new Promise((r) => { const q = indexedDB.open(name); q.onsuccess = () => r(q.result); }); for (const o of d.objectStoreNames) db += JSON.stringify(await new Promise((r) => { const q = d.transaction(o).objectStore(o).getAll(); q.onsuccess = () => r(q.result); })); d.close(); }

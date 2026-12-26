@@ -16,6 +16,7 @@
 //    and Dismiss gives the composer back.
 // 4. Ask before acting: Approve / Deny is in the bottom bar too.
 // 5. Permission and tab access share the composer's menu; a change mid-run counts at once.
+// 6. Full Access waits for nobody.
 // --shots writes pictures (open, answered, waiting).
 import path from 'node:path';
 import fs from 'node:fs';
@@ -55,7 +56,7 @@ try {
 
   const setup = async (extra = {}) => {
     const settings = { backend: 'custom', model: 'replay-model', keys: { custom: 'replay' }, bases: { custom: mock.base }, prices: {}, consult: { enabled: false }, reasoning: 'auto', fast: true,
-      capPrice: false, overlay: false, trusted: false, confirm: false, mode: 'tab', unlimited: true, maxSteps: 100, instructions: '', memSuggest: false, syncSettings: false, v: 4, ...extra };
+      capPrice: false, overlay: false, trusted: false, confirm: 'risky', mode: 'tab', unlimited: true, maxSteps: 100, instructions: '', memSuggest: false, syncSettings: false, v: 4, ...extra };
     await panel.evaluate(`await chrome.storage.sync.clear(); await chrome.storage.local.clear(); await chrome.storage.local.set({ settings: ${JSON.stringify(settings)} }); location.reload(); return true;`).catch(() => {});
     await sleep(400);
     await waitFor(() => panel.evaluate('return document.readyState === "complete" && !!document.querySelector("#sendBtn") && document.querySelector("#onboard").hidden;'), { what: 'the panel to reload' });
@@ -234,6 +235,16 @@ try {
   await press('.ap-acts button');
   await ended();
   check(prompts.length === 2 && prompts[0] !== 'null' && prompts[0] === prompts[1], 'and leaves the run\'s prompt as it was', prompts.map((p) => p.length).join());
+
+  // ── 6. Full Access: a question and a delete, without a card ──
+  await setup({ confirm: 'off' });
+  const got = [];
+  const next = (name, args) => (ctx) => { got.push(ctx.last); return { calls: [{ name, args }] }; };
+  await panel.evaluate(`window.cards = 0; new MutationObserver(() => { if (document.querySelector('#dockCard .dock-card, #dockCard .dk-q')) window.cards++; }).observe(document.querySelector('#dockCard'), { childList: true, subtree: true }); return true;`);
+  steps = [next('ask_user', ONE), next('click', { target: 'Delete', near: 'Alice' }), (ctx) => { got.push(ctx.last); return { content: 'Deleted her.' }; }];
+  await send('Delete Alice for good');
+  await ended();
+  check(/Nobody was asked/.test(got[1]) && !/denied/i.test(got[2]) && await panel.evaluate('return window.cards;') === 0, 'Full Access: a question and a delete go on without a card', JSON.stringify(got.slice(1).map((x) => x.slice(0, 200))));
   check(!errors.length, 'no errors in the panel', errors.join('\n'));
 } catch (e) {
   failed++;

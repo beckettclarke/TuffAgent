@@ -3,7 +3,7 @@
 import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { signIn, scrub, forgetSecrets, offered } from '../signin.js';
+import { signIn, scrub, forgetSecrets, offered, pickLogin } from '../signin.js';
 import { mutates } from '../safety.js';
 
 const { toolsFor, agent, exec } = await import('../tools.js');
@@ -112,6 +112,20 @@ test('sign_in: a named account narrows the choice, and never makes it', () => {
   assert.deepEqual(offered([ADA, BOB], 'Bob'), [BOB]);
   assert.deepEqual(offered([ADA, BOB], 'nobody'), [ADA, BOB]);
   assert.deepEqual(offered([ADA, BOB], ''), [ADA, BOB]);
+});
+
+test('Full Access: sign_in picks the login itself, moves on from a refused one, and gives up before a lockout', async () => {
+  const auto = (screens, o) => { const w = site(screens, o), tries = new Map(); w.api.unattended = true; w.api.logins.choose = async (l, where) => pickLogin(l, where.site, tries); return w; };
+  const w = auto(['password'], { logins: [ADA, BOB] });
+  const r = await signIn({}, w.api);
+  assert.ok(r.done);
+  assert.match(r.text, /Used “ada”, one of 2 logins/);
+  const no = auto([{ kind: 'password', stay: true }], { logins: [ADA, BOB] });
+  for (let i = 0; i < 6; i++) await assert.rejects(signIn({}, no.api), i < 4 ? /didn't accept/ : /refused every login/);
+  assert.deepEqual(no.got.map((g) => g.id), ['v/a', 'v/b', 'v/a', 'v/b']);
+  const sent = await signIn({}, auto(['password', { kind: 'code', sent: true }]).api);
+  assert.match(sent.text, /mailbox/);
+  assert.doesNotMatch(sent.text, /ask_user/);
 });
 
 test('sign_in: a password that turns up in a result is taken out, until the next run', async () => {

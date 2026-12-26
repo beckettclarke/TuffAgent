@@ -248,9 +248,9 @@
           <div class="ob-choices" id="obConfirm" role="radiogroup" aria-label="Permission">
             <button type="button" class="ob-choice" role="radio" data-v="risky"><i class="ic" aria-hidden="true"><svg><use href="#i-hand"/></svg></i><span><b>Ask before risky actions</b><small>Asks before paying, sending, posting or deleting. Recommended.</small></span></button>
             <button type="button" class="ob-choice" role="radio" data-v="all"><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i><span><b>Always ask</b><small>Also asks before submitting, saving, booking, downloads and uploads.</small></span></button>
-            <button type="button" class="ob-choice" role="radio" data-v="off"><i class="ic" aria-hidden="true"><svg><use href="#i-zap"/></svg></i><span><b>Full Access</b><small>Goes ahead without asking.</small></span></button>
+            <button type="button" class="ob-choice" role="radio" data-v="off"><i class="ic" aria-hidden="true"><svg><use href="#i-zap"/></svg></i><span><b>Full Access</b><small>Never asks. Pays, sends, deletes and signs in with 1Password by itself.</small></span></button>
           </div>
-          <p class="ob-note">Whatever you pick, it always asks before uploading a file from your disk or typing a password or card number you didn't give it.</p>
+          <p class="ob-note">The first two also ask before uploading a file from your disk or typing a password or card number you didn't give it. Full Access doesn't ask for anything.</p>
           <label class="ob-opt ob-rules">
             <div><b>Stay off banking sites</b><small>Blocks banks and payment sites, and keeps webmail read-only. Edit the list in Settings › Permissions › Site rules.</small></div>
             <input type="checkbox" class="switch" id="obRules">
@@ -456,7 +456,7 @@
               <div class="set-item" data-words="confirm approve approval ask before acting pay send delete">
                 <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Permission</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setConfirm" aria-label="Permission"><option value="off">Full Access</option><option value="risky">Ask before risky actions</option><option value="all">Always ask</option></select></div>
                 <div class="set-more" hidden>
-                  <small class="set-note">Risky actions are paying, sending, posting and deleting. Always ask adds submitting, saving, booking and downloads. Uploads from your disk, and secrets you didn’t give it, ask even with Full Access.</small>
+                  <small class="set-note">Risky actions are paying, sending, posting and deleting. Always ask adds submitting, saving, booking and downloads. Both ask about uploads from your disk and secrets you didn’t give it. Full Access never asks, scheduled tasks included: it picks for you and signs in with 1Password by itself. Your limits and site rules still hold, and tasks from other agents still ask.</small>
                 </div>
               </div>
               <div class="set-item" data-words="mode full access monitored locked confined all tabs follow along one tab">

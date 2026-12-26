@@ -51,7 +51,7 @@ Off until you turn it on.
 2. In TuffAgent, turn on **Settings › Logins and forms › 1Password** and type your account's name, as it appears at the top of 1Password's sidebar.
 3. Press **Test**. 1Password asks whether to let `tuffagent` in.
 
-When a task needs you signed in, TuffAgent asks which login to use, fills it in, submits it and enters the one-time code if the login has one. The model that runs the task never sees the password or code, and neither does an agent that started the task. You are asked for each site, once per task.
+When a task needs you signed in, TuffAgent asks which login to use, fills it in, submits it and enters the one-time code if the login has one. The model that runs the task never sees the password or code, and neither does an agent that started the task. You are asked for each site, once per task. With **Permission** on Full Access, your own tasks don't ask: TuffAgent picks the login and signs in. Tasks from other agents always ask. 1Password still has to be unlocked.
 
 A login is used only on the websites saved in it, and it follows each website's autofill setting in 1Password. It doesn't create accounts, change passwords or use passkeys, and it can't read codes sent by text or email.
 

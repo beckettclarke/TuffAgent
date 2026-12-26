@@ -28,7 +28,7 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
 
 3. **Whose word counts.**
    - Approvals (pay, send, delete, passwords, uploads from disk) are answered by the user in the browser, never by the calling agent. There is no method for it.
-   - Permission is at least "Ask before risky actions" in these runs, even when it is set to Full Access.
+   - Permission is at least "Ask before risky actions" in these runs, even when it is set to Full Access: that is the user's yes to their own tasks, not to another agent's.
    - The calling agent may answer `ask_user` questions and `request_help`. The user can too, and the first answer counts.
    - The calling agent can lower the user's spending and time caps, never raise them. With no time cap set, a run gets `RUN_MINUTES`.
 
@@ -44,10 +44,10 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - Tuff also forgets an optional permission when the extension reloads or the browser restarts. The switch then stays on without `nativeMessaging`, Settings shows an Allow button, and nothing connects until the user presses it.
 
 6. **Logins from 1Password.**
-   - **Off means off here too.** It has a switch of its own (Settings › Logins and forms), works only while the companion is on, and needs an account name. Off, `sign_in` isn't in the tool list and the companion never opens 1Password's library. Scheduled tasks never get it.
+   - **Off means off here too.** It has a switch of its own (Settings › Logins and forms), works only while the companion is on, and needs an account name. Off, `sign_in` isn't in the tool list and the companion never opens 1Password's library. Scheduled tasks get it only with Full Access.
    - **The model never has a password or code.** Values go from 1Password through the companion and the extension into the page. They are never in a tool's arguments or result, a log, a saved chat or storage. `sign_in` returns only what happened.
    - **One call does all of it.** It fills, submits and waits for the form to go. Whatever the outcome, and after a stop, every field a secret went into is emptied before the page can be read again (`signInClear`, which goes out even when halted; a timer in the page does it if the panel is gone). `scrub` then takes a used password out of any tool result, as a second line of defence; plain words are left alone.
-   - **The user says yes** to one login on one site, once per run, whatever Permission is set to. An agent that started the run can't, and isn't told which login. A refused sign-in needs a new yes.
+   - **The user says yes** to one login on one site, once per run. An agent that started the run can't, and isn't told which login. A refused sign-in needs a new yes. Full Access is that yes in advance, for runs the user starts or schedules only: `pickLogin` chooses, tries no login more than twice on a site, and the choice is logged. It changes nothing else here: what fits where is still the companion's to decide, and the model still never has a password or code.
    - **The companion decides what fits where** (`matches` in `onepassword.go`), not the extension: https only (or this machine), only items it offered for that page, only the kinds of value asked for. For a form in a frame, the frame and every page around it must match. It follows the website's own autofill setting in 1Password, and never goes sideways: a login for `accounts.example.com` isn't for `shop.example.com`.
    - The extension's own pages alone can ask. The socket has no method for it.
    - Only 1Password's own library is loaded. macOS and Windows check who signed it. Linux has no such signature, so there it must be a file only root could have put in place. The stand-in used by the checks is taken only by a build made with `-tags standin`.

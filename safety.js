@@ -107,8 +107,8 @@ export function checkoutUrl(url) {
     || /\/(?:checkout|payments?|pay|billing|purchase|place-?order|order\/(?:review|confirm))(?:[/?#.]|$)/i.test(u.pathname);
 }
 
-// Secret fields (content.js secretKind): typing into one asks in every mode,
-// except that with asking off a value the user gave in the chat goes in as given.
+// Secret fields (content.js secretKind): typing into one asks. In 'off' nobody is asked
+// (tools.js askUser): true then means a value the user didn't give, which goes in the log.
 export const SECRET_NAMES = { card: 'card', code: 'one-time code', password: 'password' };
 export function secretAsks(kind, mode, text, userText = '') {
   if (!SECRET_NAMES[kind]) return false;

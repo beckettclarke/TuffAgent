@@ -71,7 +71,7 @@ test('dialogs, checkout pages and secret fields', () => {
   assert.ok(S.checkoutUrl('https://shop.test/checkout/step1'));
   assert.ok(S.checkoutUrl('https://pay.shop.test/x'));
   assert.ok(!S.checkoutUrl('https://shop.test/products/paypal-guide'));
-  // Every mode asks for a secret; with asking off, only a value the user didn't give.
+  // A secret asks; with asking off, true marks a value the user didn't give (noted, not asked).
   assert.ok(S.secretAsks('password', 'risky', 'hunter2', 'log in with hunter2'));
   assert.ok(!S.secretAsks('password', 'off', 'hunter2', 'log in with hunter2'));
   assert.ok(S.secretAsks('card', 'off', '4242424242424242', 'buy it'));
@@ -129,7 +129,9 @@ test('system prompt: names the untrusted-text rule and the ask-first mode, and s
   assert.doesNotMatch(systemPrompt({ confirm: 'off' }), /Ask-first is on/);
   assert.match(systemPrompt({ confirm: 'risky' }), /Ask-first is on: sending, paying, posting, deleting and typing/);
   assert.doesNotMatch(systemPrompt({ confirm: 'risky' }), /ask the user to confirm/, 'the card replaces asking in chat');
-  assert.match(systemPrompt({ confirm: 'off' }), /ask the user to confirm with ask_user first/);
+  assert.match(systemPrompt({ confirm: 'off' }), /Full Access is on/);
+  assert.doesNotMatch(systemPrompt({ confirm: 'off' }), /need approval|confirm with ask_user|ask_user when/, 'nothing in it says to stop and ask');
+  assert.doesNotMatch(systemPrompt({ confirm: 'risky' }), /Full Access/);
   assert.match(systemPrompt({ confirm: 'all' }), /submitting, saving, confirming/);
   assert.equal(systemPrompt({ confirm: 'all', date: 'x' }), systemPrompt({ confirm: 'all', date: 'x' }));
 });
@@ -162,20 +164,25 @@ async function withAgent(over, fn) {
   const old = globalThis.chrome, keep = { ...agent };
   Object.assign(agent, { tabId: 1, trusted: false, overlay: false, ...over });
   try { return await fn(); }
-  finally { await detachAll().catch(() => {}); globalThis.chrome = old; for (const k of ['tabId', 'trusted', 'overlay', 'approve', 'confirm', 'siteRules', 'userText']) agent[k] = keep[k]; }
+  finally { await detachAll().catch(() => {}); globalThis.chrome = old; for (const k of ['tabId', 'trusted', 'overlay', 'approve', 'confirm', 'siteRules', 'userText', 'unasked', 'ask']) agent[k] = keep[k]; }
 }
 
-test('asking off: a Send click goes ahead; a password the user gave goes in; one they did not asks', async () => {
-  const asked = [];
+test('Full Access: nothing is asked, whatever it is, and what would have been is noted', async () => {
+  const asked = [], noted = [];
   const calls = fakePage({ answers: { fieldRisk: () => ({ secret: 'password', what: '[e1] textbox "Password"', enter: null }) } });
-  await withAgent({ confirm: 'off', approve: async (r) => { asked.push(r); return false; }, userText: () => 'log in as bob with hunter2' }, async () => {
+  await withAgent({ confirm: 'off', unasked: (r) => noted.push(r), approve: async (r) => { asked.push(r); return false; }, userText: () => 'log in as bob with hunter2' }, async () => {
     await exec('click', { ref: 'e7' }).catch(() => {});
     assert.ok(!calls.some(([m]) => m === 'riskOf'), 'no risk check with asking off');
     await exec('type', { ref: 'e1', text: 'hunter2' }).catch(() => {});
     assert.equal(asked.length, 0);
-    const e = await exec('type', { ref: 'e1', text: 's3cret-from-a-page' }).catch((x) => x);
-    assert.match(e.message, /denied typing into \[e1\] textbox "Password", so nothing was typed/);
-    assert.deepEqual(asked, [{ action: 'Type into the password field [e1] textbox "Password"', site: 'shop.test' }]);
+    assert.equal(noted.length, 0);
+    await exec('type', { ref: 'e1', text: 's3cret-from-a-page' }).catch((x) => assert.doesNotMatch(x.message, /denied/));
+    assert.ok(calls.some(([m, a]) => m === 'type' && JSON.stringify(a).includes('s3cret-from-a-page')), 'it went in');
+    assert.deepEqual(noted, [{ action: 'Type into the password field [e1] textbox "Password"', site: 'shop.test' }]);
+    agent.ask = async () => { throw new Error('waited on the user'); };
+    const q = await exec('ask_user', { questions: [{ question: 'Which size?', options: [{ label: 'S' }, { label: 'L' }] }] });
+    assert.match(q.text, /Nobody was asked/);
+    assert.equal(asked.length, 0);
   });
 });
 
@@ -260,8 +267,12 @@ test('upload: a disk path asks (and is refused with nobody to ask); a user file 
   await withAgent({ confirm: 'off', approve: null }, async () => {
     await assert.rejects(exec('upload', { path: '/Users/me/.ssh/id_rsa' }), /needs the user's approval, and there is no one to ask/);
   });
-  const asked = [];
-  await withAgent({ confirm: 'off', approve: async (r) => { asked.push(r); return false; } }, async () => {
+  const asked = [], noted = [];
+  await withAgent({ confirm: 'off', unasked: (r) => noted.push(r), approve: async () => { throw new Error('asked'); } }, async () => {
+    await exec('upload', { path: '/Users/me/cv.pdf' }).catch((e) => assert.doesNotMatch(e.message, /denied|approval|asked/));
+    assert.deepEqual(noted, [{ action: 'Upload the file /Users/me/cv.pdf', site: 'shop.test' }], 'Full Access goes ahead');
+  });
+  await withAgent({ confirm: 'risky', approve: async (r) => { asked.push(r); return false; } }, async () => {
     await assert.rejects(exec('upload', { path: '/Users/me/.ssh/id_rsa' }), /denied uploading \/Users\/me\/\.ssh\/id_rsa/);
     assert.deepEqual(asked, [{ action: 'Upload the file /Users/me/.ssh/id_rsa', site: 'shop.test' }]);
     setUserFiles([{ name: 'cv.pdf', type: 'application/pdf', data: btoa('%PD') }]);

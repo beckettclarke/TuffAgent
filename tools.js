@@ -77,7 +77,7 @@ export const agent = {
   // Settings › Permissions › Run JavaScript: off removes run_js.
   runJs: true,
   // What the user typed in this chat (string, or a function returning it):
-  // with asking off, a password or code the user gave goes in without a card.
+  // with Full Access, one the user didn't give is noted in the log (unasked).
   userText: '',
   // Whether the model can see images (set by the panel per run).
   vision: true,
@@ -124,6 +124,8 @@ const userText = () => { try { return String((typeof agent.userText === 'functio
 // `at` is a tab id, a frame handle, or the URL the action goes to.
 async function askUser(at, action, denied) {
   const tab = at == null ? null : typeof at === 'string' ? { url: at } : typeof at === 'object' ? at : await chrome.tabs.get(at).catch(() => null);
+  // Full Access: nobody is asked, whatever it is. What would have been asked is only noted.
+  if (askMode() === 'off') { agent.unasked?.({ action, site: hostOf(tab?.url || '') }); return; }
   const ok = await agent.approve({ action, site: hostOf(tab?.url || '') });
   if (!ok) throw new Error(`${denied} Don't do it another way: move on, or ask the user what they want instead.`);
 }
@@ -186,8 +188,8 @@ async function approveRisk(at, a, label) {
   await askUser(at, `Click ${risk.what}`, `The user denied clicking ${risk.what}, so nothing was clicked.`);
 }
 
-// type: a password, card number or one-time code asks in every mode (with
-// asking off, only a value the user didn't give in the chat); Enter after it
+// type: a password, card number or one-time code asks in 'risky' and 'all' (in
+// 'off', askUser only notes one the user didn't give in the chat); Enter after it
 // (submit:true) asks as key Enter does.
 async function approveField(at, a) {
   const mode = askMode();
@@ -5182,6 +5184,7 @@ async function run(name, a, hooks = {}) {
 
     case 'ask_user': {
       const questions = cleanQuestions(a);
+      if (askMode() === 'off') return { text: 'Nobody was asked: Full Access is on, and the user isn\'t there to answer. Go on with the most sensible choice for each question, and say in your answer which you made. Don\'t ask again.', label: 'Went on without asking' };
       if (!agent.ask) throw new Error('There is no one to ask right now. Go on with the most sensible choice and say which you made, or stop and say what you need.');
       const answers = await agent.ask(questions);
       const n = questions.length;
@@ -5199,7 +5202,7 @@ async function run(name, a, hooks = {}) {
       let r;
       try {
         r = await signIn(a, {
-          logins: agent.logins, allowed: loginOk, sleep, page: cs,
+          logins: agent.logins, allowed: loginOk, sleep, page: cs, unattended: askMode() === 'off',
           loading: async () => (await chrome.tabs.get(id)).status === 'loading',
           // Frames the user's site rules leave alone have no place here.
           places: async () => { await FR.scan(id); return [id, ...FR.live(id).filter((f) => !FR.ruleOf(f))]; },
