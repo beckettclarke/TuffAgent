@@ -46,7 +46,8 @@
     if (!chrome.runtime.connectNative) { chrome.alarms.create(ALARM, { periodInMinutes: 1 }); await setLink({ state: 'blocked' }); return; }
     let port;
     try { port = host = chrome.runtime.connectNative(HOST); } catch (e) { host = null; await setLink({ state: 'lost', error: String(e?.message || e) }); return; }
-    link = { state: 'connecting' };
+    // Looked for again: what was wrong stands until it isn't.
+    if (link.state !== 'missing' && link.state !== 'lost') link = { state: 'connecting' };
     port.onMessage.addListener((m) => { if (host === port) fromHost(m); });
     port.onDisconnect.addListener((p) => {
       const error = String(chrome.runtime.lastError?.message || p?.error?.message || '');
@@ -306,6 +307,7 @@
     });
   }
   async function settingsPage(port, m) {
+    panels.add(port);
     if (m.op === 'set') {
       await edit((c) => { c.on = m.on === true; });
       if (m.on === true) await connect(); else await disconnect();
@@ -315,7 +317,6 @@
       await edit((c) => { c.agents = c.agents.filter((a) => a.id !== m.id); });
       for (const r of runs.values()) if (r.agent === m.id) end(r).catch(() => {});
     } else if (m.op === 'status') {
-      panels.add(port);
       // Installed since, perhaps.
       if (!host) await connect();
     }

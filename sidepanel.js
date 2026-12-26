@@ -5555,7 +5555,7 @@ function paintSettings() {
   paintSiteRules();
   paintSchedules();
   paintMcp();
-  if (MAC) companionLink().postMessage({ op: 'status' });
+  if (MAC) { companionShown = ''; tellCompanion({ op: 'status' }); }
   $('#setTrusted').closest('.set-row').style.display = CAN_DEBUG ? '' : 'none';
   $('#setSteps').value = S.maxSteps;
   $('#setUnlimited').checked = S.unlimited;
@@ -5818,11 +5818,28 @@ async function runTask() {
   }
 }
 // ── Settings › Agent › Companion (companionbg.js holds the connection and what is stored) ──
-let companionPort = null;
+let companionPort = null, companionShown = '', companionLate = 0;
+const companionAsked = [];
+// Says something to it, and says it again on a new connection if nothing comes back: Tuff
+// puts the background script to sleep without closing the port. Each can safely be said twice.
+function tellCompanion(m, again = true) {
+  if (again) companionAsked.push(m);
+  try { companionLink().postMessage(m); } catch { companionPort = null; }
+  clearTimeout(companionLate);
+  companionLate = setTimeout(() => {
+    try { companionPort?.disconnect(); } catch {}
+    companionPort = null;
+    if (again) for (const x of companionAsked.splice(0)) tellCompanion(x, false);
+  }, 2000);
+}
+// While Settings is open and it is on, how it stands is asked again: it may just have been installed.
+setInterval(() => {
+  if (!document.hidden && $('#setCompanion').checked && $('#settings').classList.contains('show') && !companionAsked.length) tellCompanion({ op: 'status' });
+}, 3000);
 function companionLink() {
   if (companionPort) return companionPort;
   companionPort = chrome.runtime.connect({ name: 'companion' });
-  companionPort.onMessage.addListener((m) => { if (m.error) toast(m.error, 4000); else if (m.status) paintCompanion(m.status); });
+  companionPort.onMessage.addListener((m) => { clearTimeout(companionLate); companionAsked.length = 0; if (m.error) toast(m.error, 4000); else if (m.status) paintCompanion(m.status); });
   companionPort.onDisconnect.addListener(() => { companionPort = null; });
   return companionPort;
 }
@@ -5845,9 +5862,12 @@ function paintLogins(s) {
 }
 function saveLogins() {
   $('#loginsState').textContent = '';
-  companionLink().postMessage({ op: '1password', on: $('#setLogins').checked, account: $('#loginsAccount').value });
+  tellCompanion({ op: '1password', on: $('#setLogins').checked, account: $('#loginsAccount').value });
 }
 function paintCompanion(s) {
+  const now = JSON.stringify(s);
+  if (now === companionShown) return;
+  companionShown = now;
   $('#setCompanion').checked = s.on;
   $('#companionMore').hidden = !s.on;
   $('#companionState').textContent = COMPANION_STATES[s.state]?.(s) || '';
@@ -5860,7 +5880,7 @@ function paintCompanion(s) {
     const row = el('div', 'mem', `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div></div><button type="button" class="mem-del" title="Remove agent" aria-label="Remove agent">${fa('trash-can')}</button>`);
     row.querySelector('.mem-sites').textContent = a.name;
     row.querySelector('.mem-text').textContent = `Allowed ${new Date(a.at).toLocaleDateString([], { dateStyle: 'medium' })}`;
-    row.querySelector('.mem-del').onclick = () => companionLink().postMessage({ op: 'forget', id: a.id });
+    row.querySelector('.mem-del').onclick = () => tellCompanion({ op: 'forget', id: a.id });
     box.appendChild(row);
   }
 }
@@ -5871,9 +5891,7 @@ $('#setCompanion').onchange = async (e) => {
   // Asked for from the click itself, before anything is awaited (Firefox).
   const ok = on ? await chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false) : true;
   if (!ok) { e.target.checked = false; toast('Not turned on: the browser wasn’t allowed to talk to the companion', 3200); return; }
-  const port = companionLink();
-  port.postMessage({ op: 'status' });
-  port.postMessage({ op: 'set', on });
+  tellCompanion({ op: 'set', on });
   if (!on) chrome.permissions.remove({ permissions: ['nativeMessaging'] }).catch(() => {});
 };
 $('#setLogins').onchange = saveLogins;
