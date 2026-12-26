@@ -1,0 +1,127 @@
+// The sign_in tool (signin.js): what it asks, where it stops, and that nothing it is given
+// gets out. In a real browser with a stand-in vault: scripts/check-companion.mjs --part logins.
+import './stub-chrome.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { signIn, scrub, forgetSecrets, offered } from '../signin.js';
+import { mutates } from '../safety.js';
+
+const { toolsFor, agent, exec } = await import('../tools.js');
+const PASS = 'hunter2-Hunter2', ADA = { id: 'v/a', title: 'Shop', username: 'ada' }, BOB = { id: 'v/b', title: 'Shop', username: 'bob' };
+
+// A site as a list of what each look at it finds. Submitting goes on to the next; { stay } holds.
+function site(screens, { logins = [ADA], choose = (l) => l[0].id, values = { username: 'ada', password: PASS, code: '123456' }, urls = ['https://a.test/login'], onFill } = {}) {
+  const w = { at: 0, calls: [], asked: [], got: [], cleared: 0, allowed: new Set() };
+  const form = (kind) => ({ kind, user: kind === 'username' || kind === 'password', pass: kind === 'password', code: kind === 'code', sent: false, held: false, alert: '' });
+  w.api = {
+    allowed: w.allowed, sleep: async () => {}, loading: async () => false, places: async () => [1],
+    urls: async () => { const s = screens[w.at]; return s?.urls || urls; },
+    page: async (at, method, ...args) => {
+      if (method === 'signInForm') { const s = screens[w.at]; return !s ? { kind: '' } : typeof s === 'string' ? form(s) : { ...form(s.kind), ...s }; }
+      w.calls.push(method);
+      if (method === 'signInFill') { onFill?.(); w.filled = args; return true; }
+      if (method === 'signInSubmit') { if (screens[w.at]?.off) return 'off'; if (!screens[w.at]?.stay) w.at++; return 'sent'; }
+      if (method === 'signInClear') { w.cleared++; return true; }
+      return null;
+    },
+    logins: {
+      find: async (u) => { w.found = u; return logins; },
+      get: async (id, u, want) => { w.got.push({ id, u, want }); return Object.fromEntries(want.filter((k) => values[k]).map((k) => [k, values[k]])); },
+      choose: async (l, where) => { w.asked.push({ l, where }); return choose(l); },
+    },
+  };
+  return w;
+}
+
+test('sign_in is offered only with 1Password on, and counts as an action', async () => {
+  const names = (o) => toolsFor(true, [], o).map((t) => t.function.name);
+  assert.ok(!names({}).includes('sign_in'));
+  assert.ok(names({ signIn: true }).includes('sign_in'));
+  assert.equal(JSON.stringify(toolsFor(true)), JSON.stringify(toolsFor(true, [], { signIn: false })), 'off, the tools are as they were');
+  assert.ok(mutates('sign_in'), 'so not on a Read-only site');
+  agent.logins = null;
+  await assert.rejects(exec('sign_in', {}), /sign_in is off/);
+});
+
+test('sign_in goes through the steps, asking 1Password for just what each one needs', async () => {
+  const w = site(['username', { kind: 'password', user: false }, 'code']);
+  const r = await signIn({}, w.api);
+  assert.ok(r.done);
+  assert.deepEqual(w.got.map((g) => g.want), [['username'], ['password'], ['code']]);
+  assert.equal(w.asked.length, 1, 'asked once');
+  assert.ok(w.cleared, 'nothing is left behind, even in a form that was only hidden');
+  assert.ok(!JSON.stringify(r).includes(PASS) && !JSON.stringify(r).includes('123456'));
+  // The same login on the same site in the same run: agreed already.
+  w.at = 0;
+  await signIn({}, w.api);
+  assert.equal(w.asked.length, 1);
+});
+
+test('sign_in fills in nothing without the user’s yes, for a new account, or with no login saved', async () => {
+  const cases = [
+    [site(['password'], { choose: () => null }), /didn't allow/], [site(['password'], { choose: () => 'v/made-up' }), /didn't allow/],
+    [site(['new']), /creates an account/], [site(['password'], { logins: [] }), /no login saved for a\.test/], [site([]), /No sign-in form/],
+    [site(['password'], { values: { username: 'ada' } }), /no password/],
+  ];
+  for (const [w, why] of cases) {
+    await assert.rejects(signIn({}, w.api), why);
+    assert.ok(!w.calls.includes('signInFill'), String(why));
+  }
+});
+
+test('sign_in takes the password out when the site refuses it, and asks again before another try', async () => {
+  const w = site([{ kind: 'password', stay: true }]);
+  await assert.rejects(signIn({}, w.api), (e) => /didn't accept/.test(e.message) && !e.message.includes(PASS));
+  assert.equal(w.cleared, 1);
+  assert.equal(w.calls.filter((c) => c === 'signInSubmit').length, 1, 'tried once');
+  await assert.rejects(signIn({}, w.api));
+  assert.equal(w.asked.length, 2);
+  // Back to an earlier step is a refusal too, not a reason to send it all again.
+  const back = site(['code', 'password']);
+  await assert.rejects(signIn({}, back.api), /didn't accept the code/);
+  assert.equal(back.got.length, 1);
+  const off = site([{ kind: 'password', off: true }]);
+  await assert.rejects(signIn({}, off.api), /button stayed off/);
+  assert.equal(off.cleared, 1);
+});
+
+test('sign_in clears up after a stop part-way', async () => {
+  const w = site(['password'], { onFill: () => { w.api.sleep = async () => { throw new DOMException('Stopped', 'AbortError'); }; } });
+  await assert.rejects(signIn({}, w.api), { name: 'AbortError' });
+  assert.deepEqual(w.calls, ['signInFill', 'signInClear']);
+});
+
+test('sign_in stops where the user hasn’t agreed to go, and at codes it doesn’t have', async () => {
+  const moved = site(['username', { kind: 'password', urls: ['https://b.test/'] }]);
+  const r = await signIn({}, moved.api);
+  assert.match(r.text, /moved from a\.test to b\.test/);
+  assert.deepEqual(moved.got.map((g) => g.want), [['username']]);
+  for (const w of [site(['password', { kind: 'code', sent: true }]), site(['password', 'code'], { values: { username: 'ada', password: PASS } })]) {
+    const c = await signIn({}, w.api);
+    assert.match(c.text, /ask_user/);
+    assert.equal(w.calls.filter((x) => x === 'signInFill').length, 1);
+  }
+  // A form in a frame: 1Password is asked about the page and the frame, and so is the user.
+  const framed = site(['password'], { urls: ['https://shop.test/', 'https://a.test/f'] });
+  await signIn({}, framed.api);
+  assert.deepEqual(framed.found, ['https://shop.test/', 'https://a.test/f']);
+  assert.deepEqual(framed.asked[0].where, { site: 'a.test', inside: 'shop.test' });
+});
+
+test('sign_in: a named account narrows the choice, and never makes it', () => {
+  assert.deepEqual(offered([ADA, BOB], 'Bob'), [BOB]);
+  assert.deepEqual(offered([ADA, BOB], 'nobody'), [ADA, BOB]);
+  assert.deepEqual(offered([ADA, BOB], ''), [ADA, BOB]);
+});
+
+test('sign_in: a password that turns up in a result is taken out, until the next run', async () => {
+  forgetSecrets();
+  assert.equal(scrub(`it is ${PASS}`), `it is ${PASS}`);
+  await signIn({}, site(['password']).api);
+  assert.equal(scrub(`it is ${PASS}, ${PASS}`), 'it is •••, •••');
+  assert.equal(scrub(undefined), undefined);
+  forgetSecrets();
+  // A password that is a plain word would take that word out of every page.
+  await signIn({}, site(['password'], { values: { username: 'ada', password: 'password' } }).api);
+  assert.equal(scrub('Forgot password?'), 'Forgot password?');
+});

@@ -112,4 +112,86 @@ final class CompanionTests: XCTestCase {
         let mode = try FileManager.default.attributesOfItem(atPath: Paths.tokens.path)[.posixPermissions] as? Int
         XCTAssertEqual(mode, 0o600)
     }
+
+    // MARK: 1Password
+
+    func testLoginsStayOnTheirSites() {
+        func fits(_ saved: String, _ page: String, _ behavior: String = "AnywhereOnWebsite") -> Bool { OnePassword.matches([(url: saved, behavior: behavior)], page) }
+        for (saved, page) in [("https://github.com/login", "https://github.com/x"), ("github.com", "https://gist.github.com/"), ("https://www.a.com", "https://a.com"), ("https://www.a.com", "https://id.a.com"), ("http://127.0.0.1:80", "http://127.0.0.1:9/")] {
+            XCTAssertTrue(fits(saved, page), "\(saved) \(page)")
+        }
+        for (saved, page) in [
+            ("https://github.com", "https://github.com.evil.test"), ("https://github.com", "https://evilgithub.com"), ("https://github.com", "https://evil.test/github.com"),
+            ("https://github.com", "https://github.com@evil.test/"), ("https://accounts.a.com", "https://shop.a.com"), ("https://accounts.a.com", "https://a.com"),
+            ("https://me.github.io", "https://you.github.io"), ("com", "https://a.com"), ("0.0.1", "http://127.0.0.1/"), ("", "https://a.com"), ("https://a.com", "about:blank"), ("https://a.com", ""),
+        ] { XCTAssertFalse(fits(saved, page), "\(saved) \(page)") }
+        XCTAssertFalse(fits("https://a.com", "https://a.com", "Never"))
+        XCTAssertFalse(fits("https://a.com", "https://id.a.com", "ExactDomain"))
+        XCTAssertFalse(fits("https://a.com", "https://a.com:8443", "ExactDomain"))
+        XCTAssertTrue(fits("https://a.com:8443", "https://a.com:8443/x", "ExactDomain"))
+        XCTAssertTrue(OnePassword.safe(["https://a.com", "http://localhost:3000"]))
+        for bad in [[], ["http://a.com"], ["https://a.com", "http://a.com"], ["file:///x"], ["data:text/html,x"], ["nonsense"]] { XCTAssertFalse(OnePassword.safe(bad), "\(bad)") }
+    }
+
+    /// 1Password as its SDK sees it, with two logins; `sent` is what it was asked.
+    private func fakeApp(numbers: Bool = false, expireOnce: Bool = false) -> (OnePassword, () -> [String]) {
+        var sent: [String] = [], expired = !expireOnce
+        func reply(_ success: Bool, _ value: Any) throws -> Data {
+            let data = try JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed])
+            return try JSON.data(["success": success, "payload": numbers ? Array(data).map { Int($0) } as Any : data.base64EncodedString()])
+        }
+        let site = { (url: String) in [["url": url, "label": "", "autofillBehavior": "AnywhereOnWebsite"]] }
+        let app = OnePassword(account: "Me") { request in
+            let envelope = JSON.object(request)!, body = JSON.object(Data(base64Encoded: envelope["payload"] as! String)!)!
+            XCTAssertEqual(envelope["account_name"] as? String, "Me")
+            if envelope["kind"] as? String == "init_client" { sent.append("init"); return try reply(true, 7) }
+            let invocation = body["invocation"] as! JSONObject, call = invocation["parameters"] as! JSONObject, name = call["name"] as! String
+            XCTAssertEqual(invocation["clientId"] as? Int, 7)
+            sent.append(name)
+            if !expired { expired = true; return try reply(false, ["name": "DesktopSessionExpired", "message": "again"]) }
+            switch name {
+            case "VaultsList": return try reply(true, [["id": "v"]])
+            case "ItemsList": return try reply(true, [
+                ["id": "a", "vaultId": "v", "title": "A", "category": "Login", "state": "active", "websites": site("https://a.test")] as JSONObject,
+                ["id": "b", "vaultId": "v", "title": "B", "category": "Login", "state": "active", "websites": site("https://b.test")] as JSONObject,
+                ["id": "old", "vaultId": "v", "title": "Old", "category": "Login", "state": "archived", "websites": site("https://a.test")] as JSONObject,
+                ["id": "note", "vaultId": "v", "title": "Note", "category": "SecureNote", "state": "active", "websites": site("https://a.test")] as JSONObject,
+            ])
+            default: return try reply(true, ["id": "a", "fields": [
+                ["id": "username", "fieldType": "Text", "value": "me"], ["id": "password", "fieldType": "Concealed", "value": "hunter2!"],
+                ["id": "TOTP_1", "sectionId": "s", "fieldType": "Totp", "value": "otpauth://x", "details": ["type": "Otp", "content": ["code": "123456"]]] as JSONObject,
+            ]] as JSONObject)
+            }
+        }
+        return (app, { sent })
+    }
+
+    func testLoginsAreOfferedWithoutSecretsAndGivenOnlyWhereTheyBelong() throws {
+        for numbers in [false, true] {
+            let (app, _) = fakeApp(numbers: numbers)
+            XCTAssertThrowsError(try app.get("v/a", urls: ["https://a.test"], want: ["password"]), "not before it was offered")
+            let found = try app.find(["https://a.test/login"])
+            XCTAssertEqual(found.count, 1)
+            XCTAssertEqual(found[0] as? [String: String], ["id": "v/a", "title": "A", "username": "me"])
+            XCTAssertEqual(try app.get("v/a", urls: ["https://a.test"], want: ["username"]) as? [String: String], ["username": "me"], "only what was asked for")
+            XCTAssertEqual(try app.get("v/a", urls: ["https://a.test"], want: ["password", "code", "notes"]) as? [String: String], ["password": "hunter2!", "code": "123456"])
+            XCTAssertThrowsError(try app.get("v/a", urls: ["https://b.test"], want: ["password"]))
+            XCTAssertThrowsError(try app.get("v/a", urls: ["https://evil.test", "https://a.test"], want: ["password"]), "a framed form needs both to match")
+            XCTAssertThrowsError(try app.get("v/b", urls: ["https://b.test"], want: ["password"]), "never offered")
+            XCTAssertThrowsError(try app.find(["http://a.test"]))
+        }
+    }
+
+    func testAnExpiredSessionIsAskedForAgainOnce() throws {
+        let (app, sent) = fakeApp(expireOnce: true)
+        XCTAssertEqual(try app.check()["vaults"] as? Int, 1)
+        XCTAssertEqual(sent(), ["init", "VaultsList", "init", "VaultsList"])
+    }
+
+    func testOnlyOnePasswordsOwnLibraryIsLoaded() {
+        XCTAssertFalse(OnePasswordLibrary.isOnePasswords("/bin/ls"))
+        XCTAssertFalse(OnePasswordLibrary.isOnePasswords("/nowhere"))
+        let real = "/Applications/1Password.app/Contents/Frameworks/libop_sdk_ipc_client.dylib"
+        if FileManager.default.fileExists(atPath: real) { XCTAssertTrue(OnePasswordLibrary.isOnePasswords(real)) }
+    }
 }

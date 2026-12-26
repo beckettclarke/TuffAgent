@@ -3,14 +3,16 @@
 // questions. Off unless the user turns it on; off, this file does nothing but read that.
 // The rules it keeps are in docs/invariants/companion.md.
 //
-// storage.local "companion": { on, instance, agents: [{ id, name, hash, at }] }.
+// It can also read logins from 1Password for the sign_in tool (signin.js): a switch of its own.
+//
+// storage.local "companion": { on, instance, agents: [{ id, name, hash, at }], op: { on, account } }.
 // storage.session "companionRuns": what is known of the runs, for a restarted worker.
-// The native host sends { hello }, { c, m } (a message from connection c) and { c, closed };
-// it is sent { c, m }. A run is a page of its own (sidepanel.html?run=<id>), which reports
+// The native host sends { hello }, { c, m } (a message from connection c), { c, closed } and
+// { op } (an answer about logins); it is sent { c, m } and { op }. A run is a page of its own (sidepanel.html?run=<id>), which reports
 // over a port and takes orders on it.
 (() => {
   const HOST = 'ca.beckettclarke.tuffagent', KEY = 'companion', RUNS = 'companionRuns', ALARM = 'companion';
-  const WIRE = 1, MAX_RUNS = 3, KEEP = 20, PROMPT_CHARS = 20000, PAIR_MS = 120000, DENIED_MS = 60000;
+  const WIRE = 1, MAX_RUNS = 3, KEEP = 20, PROMPT_CHARS = 20000, PAIR_MS = 120000, DENIED_MS = 60000, LOGIN_MS = 180000;
   const session = chrome.storage?.session || chrome.storage?.local;
   const LIVE = new Set(['starting', 'running', 'paused', 'approval', 'question', 'help']);
   const isLive = (r) => LIVE.has(r.status);
@@ -18,7 +20,7 @@
 
   // ── What is kept ──
   let turn = Promise.resolve();
-  const read = async () => ({ on: false, instance: '', agents: [], ...((await chrome.storage.local.get(KEY))[KEY] || {}) });
+  const read = async () => ({ on: false, instance: '', agents: [], op: { on: false, account: '' }, ...((await chrome.storage.local.get(KEY))[KEY] || {}) });
   // One change at a time, each made to what is stored then.
   const edit = (fn) => (turn = turn.catch(() => {}).then(async () => { const c = await read(); fn(c); await chrome.storage.local.set({ [KEY]: c }); return c; }));
   const token = () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -29,7 +31,7 @@
   const panels = new Set(); // Settings pages showing how it stands
   async function status() {
     const c = await read();
-    return { ...link, on: c.on, agents: c.agents.map(({ id, name, at }) => ({ id, name, at })) };
+    return { ...link, on: c.on, op: c.op, agents: c.agents.map(({ id, name, at }) => ({ id, name, at })) };
   }
   async function setLink(next) {
     link = next;
@@ -51,6 +53,7 @@
       if (host !== port) return;
       host = null;
       waits.clear();
+      dropLogins();
       if (missing(error)) { chrome.alarms.clear(ALARM); setLink({ state: 'missing', error }); return; }
       // It crashed or was replaced by a newer one: back in a moment, or by the alarm.
       setLink({ state: 'lost', error });
@@ -63,6 +66,7 @@
     const port = host;
     host = null;
     waits.clear();
+    dropLogins();
     await loaded;
     for (const r of runs.values()) end(r).catch(() => {});
     try { port?.disconnect(); } catch {}
@@ -85,9 +89,10 @@
         setLink({ state: 'version', version: m.hello.version, older: m.hello.wire < WIRE });
         return;
       }
-      setLink({ state: 'connected', version: m.hello.version });
+      setLink({ state: 'connected', version: m.hello.version, can: Array.isArray(m.hello.can) ? m.hello.can : [] });
       return;
     }
+    if (m?.op) { const q = questions.get(m.op.id); questions.delete(m.op.id); q?.(m.op); return; }
     if (m?.closed) { hungUp(m.c); return; }
     if (!m?.m || m.c == null) return;
     const { id, method } = m.m;
@@ -111,6 +116,23 @@
     if (!Object.hasOwn(METHODS, method)) throw new Refusal(`The browser doesn’t know “${String(method).slice(0, 40)}”. Update TuffAgent.`);
     await loaded;
     return METHODS[method](agent, params, c);
+  }
+
+  // ── Logins from 1Password (signin.js): asked by the extension's own pages, never by agents ──
+  const questions = new Map(); // id → what to do with the answer
+  function dropLogins() { for (const q of questions.values()) q({ error: { message: 'The companion went away.' } }); questions.clear(); }
+  async function loginsPage(port, m) {
+    const done = (r) => { try { port.postMessage(r.error ? { error: r.error } : { result: r.result }); } catch {} };
+    // After any change to the settings still being written.
+    const { on, op } = await turn.catch(() => {}).then(read);
+    if (!on || !op.on || !op.account) return done({ error: { message: '1Password is off in Settings › Agent › Companion.' } });
+    if (!host || link.state !== 'connected') return done({ error: { message: 'The companion isn’t connected. Settings › Agent › Companion says why.' } });
+    if (!link.can.includes('1password')) return done({ error: { message: 'The companion is too old for 1Password. Install it again.' } });
+    const id = token().slice(0, 12);
+    const timer = setTimeout(() => { questions.delete(id); done({ error: { message: '1Password wasn’t unlocked in time.' } }); }, LOGIN_MS);
+    questions.set(id, (r) => { clearTimeout(timer); done(r); });
+    port.onDisconnect.addListener(() => { clearTimeout(timer); questions.delete(id); });
+    host.postMessage({ op: { id, method: m.method, account: op.account, urls: m.urls, login: m.login, want: m.want } });
   }
 
   // ── Pairing: the user says yes or no in a window of the extension's ──
@@ -287,6 +309,8 @@
     if (m.op === 'set') {
       await edit((c) => { c.on = m.on === true; });
       if (m.on === true) await connect(); else await disconnect();
+    } else if (m.op === '1password') {
+      await edit((c) => { c.op = { on: m.on === true, account: String(m.account ?? '').trim().slice(0, 100) }; });
     } else if (m.op === 'forget') {
       await edit((c) => { c.agents = c.agents.filter((a) => a.id !== m.id); });
       for (const r of runs.values()) if (r.agent === m.id) end(r).catch(() => {});
@@ -309,6 +333,7 @@
       port.onMessage.addListener((m) => { if (asking?.id === id) asking.done(m.ok === true); });
       return;
     }
+    if (port.name === 'companion-logins') { port.onMessage.addListener((m) => { loginsPage(port, m).catch(() => port.disconnect()); }); return; }
     if (port.name !== 'companion') return;
     port.onMessage.addListener((m) => { settingsPage(port, m).catch((e) => { try { port.postMessage({ error: String(e?.message || e) }); } catch {} }); });
     port.onDisconnect.addListener(() => panels.delete(port));

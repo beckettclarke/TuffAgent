@@ -1,5 +1,6 @@
 // The panel's side of the optional companion (companionbg.js, docs/invariants/companion.md):
-// a run started by another agent, as its page (sidepanel.html?run=<id>) reports it.
+// a run started by another agent, as its page (sidepanel.html?run=<id>) reports it, and
+// questions to 1Password for the sign_in tool.
 import { capLimits } from './runlife.js';
 
 // How long a run may work when the user has set no time cap: nobody may be watching it.
@@ -62,4 +63,20 @@ export function runLink(id, order, { connect = () => chrome.runtime.connect({ na
     },
     close() { over = true; },
   };
+}
+
+// One question about logins: check, find { urls } or get { login, urls, want }. The user may
+// have to unlock 1Password first, so it can take a while.
+export function askLogins(method, params = {}, signal, connect = () => chrome.runtime.connect({ name: 'companion-logins' })) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new DOMException('Stopped', 'AbortError')); return; }
+    const port = connect();
+    let over = false;
+    const end = (settle, v) => { if (over) return; over = true; signal?.removeEventListener('abort', stopped); try { port.disconnect(); } catch {} settle(v); };
+    const stopped = () => end(reject, new DOMException('Stopped', 'AbortError'));
+    signal?.addEventListener('abort', stopped);
+    port.onMessage.addListener((m) => (m.error ? end(reject, Object.assign(new Error(String(m.error.message || 'It failed.')), { code: m.error.code })) : end(resolve, m.result)));
+    port.onDisconnect.addListener(() => end(reject, new Error('The companion went away.')));
+    port.postMessage({ ...params, method });
+  });
 }

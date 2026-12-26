@@ -3,9 +3,11 @@
 // `tuffagent` program as native host and as MCP server, and a scripted stand-in model.
 // Mac only. Everything is kept in temporary folders: no real browser is touched.
 //
-//   node scripts/check-companion.mjs [--chrome /path] [--skip-build] [--shots /dir] [--part pairing|asking|control|survive]
+//   node scripts/check-companion.mjs [--chrome /path] [--skip-build] [--shots /dir] [--part pairing|asking|control|survive|logins]
 //
-// Four parts, each with a browser and folders of its own, at the same time; --part runs one.
+// 1Password is played by scripts/fake-1password.swift: the app itself is never touched.
+//
+// Five parts, each with a browser and folders of its own, at the same time; --part runs one.
 //
 // The browser gets a copy of the extension that already has `nativeMessaging`: nobody is
 // there to answer the browser's own prompt for it.
@@ -26,7 +28,10 @@ const shots = opt('shots');
 if (!process.argv.includes('--skip-build')) execFileSync('swift', ['build', '--package-path', path.join(ROOT, 'companion')], { stdio: ['ignore', 'ignore', 'inherit'] });
 const built = path.join(ROOT, 'companion/.build/debug/tuffagent');
 
-const PARTS = ['pairing', 'asking', 'control', 'survive'];
+const vault = path.join(ROOT, 'companion/.build/fake-1password.dylib');
+if (!process.argv.includes('--skip-build')) execFileSync('swiftc', ['-emit-library', '-parse-as-library', '-module-name', 'Fake', '-o', vault, path.join(ROOT, 'scripts/fake-1password.swift')], { stdio: ['ignore', 'ignore', 'inherit'] });
+
+const PARTS = ['pairing', 'asking', 'control', 'survive', 'logins'];
 const part = opt('part');
 if (!part) {
   const codes = await Promise.all(PARTS.map((name) => new Promise((done) => {
@@ -44,6 +49,7 @@ const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tuffcomp-'))
 const home = path.join(temp, 'home');
 // The browser hands its environment to the host it starts.
 process.env.TUFFAGENT_HOME = home;
+process.env.TUFFAGENT_FAKE_1PASSWORD = vault;
 const ext = path.join(temp, 'ext');
 fs.mkdirSync(ext);
 for (const f of [...fs.readdirSync(ROOT).filter((x) => /\.(js|html|css)$/.test(x)), 'icons', 'sites']) fs.cpSync(path.join(ROOT, f), path.join(ext, f), { recursive: true });
@@ -77,7 +83,7 @@ function agentNamed(name) {
 
 const b = await launch(findBrowser(opt('chrome')), ext);
 const files = await startStatic(ROOT);
-const mock = await startMockModel(scenario);
+const mock = await startMockModel(scenario, { keep: true });
 const open = [];
 const list = async () => (await (await fetch(`http://127.0.0.1:${b.port}/json/list`)).json());
 const page = async (part, what) => {
@@ -291,6 +297,97 @@ try {
     steps = [() => ({ content: 'Back.' })];
     const back = await pairAs(cc, () => cc.use('browser_run', { task: 'Hello again', url: shop }));
     check(back.status === 'done', 'a removed agent has to be allowed afresh', back.text);
+  }
+  if (part === 'logins') {
+    const SECRETS = ['Corr3ct!horse&battery', 'wr0ng-Passw0rd', '246810'];
+    const at = (m, host = '127.0.0.1') => files.base.replace('127.0.0.1', host) + `/test/signin.html?m=${m}`;
+    const tools = () => JSON.parse(mock.state.requests.at(-1).raw).tools.map((t) => t.function.name);
+    // One run: sign_in, then an answer made of its result. choose: what the user presses, or null.
+    const signIn = async (url, { account, choose = 'Sign in', times = 1, look, stopAfter } = {}) => {
+      const results = [];
+      steps = [...Array.from({ length: times }, () => (ctx) => { results.push(ctx.last); return { calls: [{ name: 'sign_in', args: account ? { account } : {} }] }; }), (ctx) => { results.push(ctx.last); return { content: 'Finished.' }; }];
+      let r = await cc.use('browser_run', { task: 'See my orders', url, keep_tab: true });
+      const asked = r.status === 'approval' ? r.text : '';
+      let card = '';
+      if (asked) {
+        const run = await page(`run=${r.id}`, 'the run’s page');
+        card = await run.evaluate('return document.querySelector("#dockCard").innerText;');
+        if (look) await shot(run, look);
+        if (choose === 'stop') { await cc.use('browser_control', { run_id: r.id, action: 'stop' }); }
+        else await run.evaluate(`setTimeout(() => { const b = [...document.querySelectorAll('#dockCard button')].find((x) => x.textContent.includes(${JSON.stringify(choose)})); b.click(); document.querySelector('#dockCard .aq-next')?.click(); }, 50); return true;`);
+        if (stopAfter) { await sleep(stopAfter); await cc.use('browser_control', { run_id: r.id, action: 'stop' }); }
+        r = await cc.use('browser_wait', { run_id: r.id });
+      }
+      const t = (await list()).filter((x) => x.type === 'page' && x.url === url).at(-1);
+      const c = t && await connectCdp(t.webSocketDebuggerUrl);
+      const left = c && await c.evaluate('return { tries: window.tries, fields: [...document.querySelectorAll("input")].map((i) => i.value).join("|"), text: document.querySelector("main").innerText };');
+      if (c) { c.close?.(); await fetch(`http://127.0.0.1:${b.port}/json/close/${t.id}`); }
+      return { ...r, asked, card, said: results.slice(1).join('\n'), left };
+    };
+
+    // ── Off ──
+    const off = await signIn(at('one'));
+    check(!tools().includes('sign_in') && !off.asked && !off.left.tries.length, 'with 1Password off, sign_in isn’t offered and doesn’t work', off.said);
+    await panel.evaluate(`document.querySelector('#settingsBtn').click(); document.querySelector('#setTabs .chip[data-cat="agent"]')?.click(); return true;`);
+    await waitFor(() => panel.evaluate('return !document.querySelector("#companionMore").hidden;'), { what: 'Settings to show the companion' });
+    await panel.evaluate(`document.querySelector('#setLogins').click(); const a = document.querySelector('#loginsAccount'); a.value = 'Nobody'; a.dispatchEvent(new Event('change')); return true;`);
+    await waitFor(async () => (await stored()).op?.account === 'Nobody', { what: 'the account to be kept' });
+    const test = async (name) => { await panel.evaluate(`const a = document.querySelector('#loginsAccount'); a.value = ${JSON.stringify(name)}; a.dispatchEvent(new Event('change')); document.querySelector('#loginsTest').click(); return true;`); await sleep(1200); return panel.evaluate('return document.querySelector("#loginsState").textContent;'); };
+    const bad = await test('Nobody'), good = await test('Test account');
+    check(/no account by that name/.test(bad) && good === 'Works: 1 vault.', 'Settings tests the account', `${bad} / ${good}`);
+    await panel.evaluate(`document.querySelector('#loginsMore').scrollIntoView({ block: 'center' }); return true;`);
+    await sleep(300);
+    await shot(panel, 'settings-1password');
+
+    // ── One form ──
+    const one = await signIn(at('one') + '&echo', { account: 'ada', look: 'login-one' });
+    check(tools().includes('sign_in') && /Sign in with 1Password/.test(one.asked) && !/ada@/.test(one.asked), 'on, it asks the user first; the calling agent isn’t told which login', one.asked);
+    check(/ada@example\.test/.test(one.card) && /127\.0\.0\.1/.test(one.card), 'the card names the login and the site', one.card);
+    check(/form is gone/.test(one.said) && /Orders: 3/.test(one.said), 'allowed, it signs in and shows what came', one.said);
+    check(/Your password is •••/.test(one.said), 'a page that prints the password back has it taken out', one.said);
+    const no = await signIn(at('one'), { account: 'ada', choose: 'Deny' });
+    check(/didn't allow/.test(no.said) && !no.left.tries.length && no.left.fields === '||', 'denied, nothing is filled in', JSON.stringify(no.left) + no.said);
+    const halted = await signIn(at('one'), { account: 'ada', choose: 'stop' });
+    check(halted.status === 'stopped' && !halted.left.tries.length && halted.left.fields === '||', 'stopped while asking, nothing is filled in', JSON.stringify(halted.left));
+
+    const midway = await signIn(at('slow'), { account: 'ada', stopAfter: 2500 });
+    check(midway.status === 'stopped' && midway.left.tries.length === 1 && midway.left.fields === 'ada@example.test||', 'stopped while the site is thinking, the password is taken out of the page', JSON.stringify(midway.left));
+
+    // ── Which login; a wrong password ──
+    const wrong = await signIn(at('one'), { choose: 'work@example.test', look: 'login-choose' });
+    check(/work@example/.test(wrong.card) && /ada@example/.test(wrong.card) && !/clinic/i.test(wrong.card), 'with two logins the user picks; others in the vault aren’t shown', wrong.card);
+    check(/didn't accept/.test(wrong.said) && /Wrong email or password/.test(wrong.said), 'a refusal is told, with what the page says', wrong.said);
+    check(wrong.left.tries.length === 1 && wrong.left.fields === 'work@example.test||', 'tried once, and the password is out of the page', JSON.stringify(wrong.left));
+
+    // ── Steps, and a code ──
+    const many = await signIn(at('steps'), { account: 'ada' });
+    check(/form is gone/.test(many.said) && JSON.stringify(many.left.tries) === JSON.stringify(['ada@example.test', ['ada@example.test', SECRETS[0]], '246810']), 'username, password and a code split over boxes, in one call', JSON.stringify(many.left) + many.said);
+    const slowly = await signIn(at('slow'), { account: 'ada' });
+    check(/form is gone/.test(slowly.said) && slowly.left.tries.length === 1, 'a slow site is waited for, not sent it twice', JSON.stringify(slowly.left) + slowly.said);
+
+    // ── Where it doesn’t belong ──
+    const other = await signIn(at('one', 'localhost'), { account: 'ada' });
+    check(!other.asked && /no login saved for localhost/.test(other.said) && !/clinic|Shop/.test(other.said) && other.left.fields === '||', 'another site gets nothing, and no hint of what is saved', other.said);
+    const framed = await signIn(at('frame', 'localhost') + `&in=${files.base}`, { account: 'ada' });
+    check(!framed.asked && /no login saved for 127\.0\.0\.1:\d+ inside localhost/.test(framed.said), 'nor does its form inside another site’s page', framed.said);
+    const second = await startStatic(ROOT);
+    const partner = await signIn(at('frame') + `&in=${second.base}`, { account: 'ada' });
+    second.server.close();
+    check(/, inside 127\.0\.0\.1/.test(partner.card) && /form is gone/.test(partner.said), 'one in a frame, where both belong to the login, works', partner.card + partner.said);
+    const fresh = await signIn(at('new'), { account: 'ada' });
+    check(!fresh.asked && /creates an account/.test(fresh.said) && fresh.left.fields === '||', 'a form for a new account is left alone', fresh.said);
+    const texted = await signIn(at('sent'), { account: 'ada' });
+    check(/doesn't have/.test(texted.said) && texted.left.fields === '|', 'a code the site sent isn’t made up', texted.said);
+    const stuck = await signIn(at('off'), { account: 'ada' });
+    check(/button stayed off/.test(stuck.said) && stuck.left.fields === 'ada@example.test||', 'a form that can’t be sent is emptied again', JSON.stringify(stuck.left) + stuck.said);
+
+    // ── Nowhere else ──
+    const kept = await panel.evaluate(`const s = await chrome.storage.local.get(null), t = await chrome.storage.session.get(null); let db = '';
+      for (const { name } of await indexedDB.databases()) { const d = await new Promise((r) => { const q = indexedDB.open(name); q.onsuccess = () => r(q.result); }); for (const o of d.objectStoreNames) db += JSON.stringify(await new Promise((r) => { const q = d.transaction(o).objectStore(o).getAll(); q.onsuccess = () => r(q.result); })); d.close(); }
+      return JSON.stringify(s) + JSON.stringify(t) + db;`);
+    check(kept.includes('See my orders') && !SECRETS.some((s) => kept.includes(s) || kept.includes(JSON.stringify(s).slice(1, -1))), 'no password or code is in anything the browser keeps', SECRETS.filter((s) => kept.includes(s)).join(' '));
+    const sent = mock.state.requests.map((r) => r.raw).join('');
+    check(!SECRETS.some((s) => sent.includes(s)) && !/clinic/i.test(sent), 'nor in anything a model was sent', SECRETS.filter((s) => sent.includes(s)).join(' '));
   }
   check(!mock.state.error, 'the stand-in model’s script held', mock.state.error);
 } catch (e) {

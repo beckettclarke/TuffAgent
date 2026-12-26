@@ -3636,6 +3636,117 @@
     return { secret: secretKind(el), what: describe(el), enter: enterTarget(el) };
   }
 
+  // ── Signing in with a saved login (signin.js, docs/invariants/companion.md) ──
+  // What signInForm last found, what was put in (to see whether it is still there), and a
+  // timer that takes a password out if whoever put it in is gone.
+  let signInNow = null, signInPut = [], signInTimer = 0;
+  const signInSecret = new Set(); // every field a password or code went into, until it is cleared
+  const SIGN_IN_WORDS = /\b(?:sign|log)(?:ging|ing)?[ -]?(?:in|on)\b/i;
+  const SIGN_UP_WORDS = /\b(?:sign[ -]?up|register|create|join|subscribe|enrol+|get started)\b/i;
+  const GO_ON_WORDS = /^(?:next|continue|submit|verify|confirm|go)\b/i;
+  const OTHER_WAY = /\b(?:with|using|via|show|hide|forgot|reset|passkey|resend|cancel|back)\b/i;
+  const CODE_WORDS = /(?:verification|authenticat\w*|one.?time|two.?(?:factor|step)|2.?fa|mfa|totp|otp|\b\d.?digit|log.?in|sign.?in).{0,24}(?:code|token|pin)|\botp\b|\btotp\b/i;
+  const USER_WORDS = /user|log.?in|e.?mail|account|identifier|member|customer|phone/i;
+  const spaced = (s) => clean(String(s || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' '));
+  const signInHint = (el) => spaced([el.name, el.id, nameOf(el, roleOf(el)), el.placeholder].filter(Boolean).join(' '));
+  const autofills = (el) => (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+  const buttonName = (b) => clean(nameOf(b, roleOf(b)) || b.value || b.innerText || '').slice(0, 60);
+  // The button that goes on. An eye or a "Sign in with…" inside the form is a submit button too.
+  function signInButton(form, last) {
+    const good = (root) => [...root.querySelectorAll('button, input[type=submit], input[type=image], [role=button]')].filter(visible)
+      .find((b) => { const n = buttonName(b); return !OTHER_WAY.test(n) && (SIGN_IN_WORDS.test(n) || GO_ON_WORDS.test(n)); });
+    if (form) return good(form) || defaultButton(form);
+    for (let p = last.parentElement, k = 0; p && k < 8; p = p.parentElement, k++) { const b = good(p); if (b) return b; }
+    return null;
+  }
+  function signInPart(form, fields) {
+    if (fields.some((f) => secretKind(f) === 'card')) return null;
+    let codes = fields.filter((f) => f.maxLength === 1);
+    if (codes.length < 4 || codes.length > 8) codes = fields.filter((f) => secretKind(f) === 'code' || (f.type !== 'password' && f.type !== 'email' && CODE_WORDS.test(signInHint(f)))).slice(0, 1);
+    const rest = fields.filter((f) => !codes.includes(f)), pass = rest.filter((f) => f.type === 'password');
+    const btn = signInButton(form, fields.at(-1)), says = btn ? buttonName(btn) : '';
+    const found = { form, btn, codes, pass: null, user: null };
+    if (pass.length) {
+      found.kind = pass.length > 1 || autofills(pass[0]).includes('new-password') || (SIGN_UP_WORDS.test(says) && !SIGN_IN_WORDS.test(says)) ? 'new' : 'password';
+      found.pass = pass[0];
+      const before = rest.slice(0, rest.indexOf(pass[0])).filter((f) => /^(?:text|email|tel)$/.test(f.type));
+      found.user = before.findLast((f) => autofills(f).some((x) => x === 'username' || x === 'email')) || before.findLast((f) => USER_WORDS.test(signInHint(f))) || before.at(-1) || null;
+      return found;
+    }
+    if (codes.length) return { ...found, kind: 'code' };
+    if (SIGN_UP_WORDS.test(says)) return null;
+    const doc = fields[0].ownerDocument, here = `${spaced(doc.title)} ${clean([...doc.querySelectorAll('h1, h2')].map((h) => h.innerText).join(' ')).slice(0, 300)} ${spaced(location.pathname)}`;
+    const signsIn = SIGN_IN_WORDS.test(says) || (SIGN_IN_WORDS.test(here) && GO_ON_WORDS.test(says));
+    found.user = fields.find((f) => /^(?:text|email|tel)$/.test(f.type) && (autofills(f).includes('username') || (signsIn && USER_WORDS.test(`${f.type} ${signInHint(f)}`))));
+    return found.user ? { ...found, kind: 'username' } : null;
+  }
+  const signInLeft = (p) => p.el.isConnected && !!p.el.value && visible(p.el);
+  function signInForm() {
+    const groups = new Map();
+    for (const el of elements(document.body || document.documentElement)) {
+      if (el.tagName !== 'INPUT' || !takesText(el) || el.matches(':disabled') || el.readOnly || !visible(el)) continue;
+      const at = el.form || el.ownerDocument;
+      if (!groups.has(at)) groups.set(at, []);
+      groups.get(at).push(el);
+    }
+    const order = ['code', 'password', 'username', 'new'];
+    signInNow = [...groups].map(([at, fields]) => signInPart(at.nodeType === 9 ? null : at, fields)).filter(Boolean)
+      .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))[0] || null;
+    if (!signInNow) return { kind: '' };
+    const { kind, user, pass, codes, form } = signInNow;
+    const near = codes[0] ? clean((form || codes[0].ownerDocument.body).innerText || '').slice(0, 2000) : '';
+    return {
+      kind, user: !!user, pass: !!pass, code: !!codes.length,
+      sent: /\b(?:sent|texted|e-?mailed)\b|text message|\bSMS\b|check your (?:e-?mail|phone|inbox)/i.test(near) && !/authenticat(?:or|ion) app/i.test(near),
+      held: signInPut.some(signInLeft),
+      alert: clean(deepAll('[role=alert], [aria-live=assertive]').filter(visible).map((e) => e.innerText).join(' ')).slice(0, 300),
+    };
+  }
+  function signInFill(values, origin) {
+    const f = signInNow, own = (el) => el.isConnected && visible(el) && (/^about:/.test(el.ownerDocument.URL) || el.ownerDocument.location.origin === origin);
+    if (!f || location.origin !== origin) return false;
+    const put = [];
+    if (f.user && values.username) put.push({ el: f.user, value: values.username });
+    if (f.pass && values.password) { put.push({ el: f.pass, value: values.password }); signInSecret.add(f.pass); }
+    if (f.codes.length && values.code) f.codes.forEach((el, i) => { put.push({ el, value: f.codes.length > 1 ? values.code[i] || '' : values.code }); signInSecret.add(el); });
+    if (!put.length || !put.every((p) => own(p.el))) return false;
+    signInPut = put.map(({ el }) => ({ el }));
+    clearTimeout(signInTimer);
+    signInTimer = setTimeout(signInClear, 40000);
+    for (const { el, value } of put) {
+      // A code's boxes may send themselves, and take the rest away, before the last is in.
+      if (!el.isConnected) break;
+      el.focus({ preventScroll: true });
+      setNative(el, value);
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText' }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    return true;
+  }
+  // 'gone' when it sent itself, 'off' while its button can't be pressed yet.
+  function signInSubmit() {
+    const f = signInNow, last = signInPut.at(-1)?.el;
+    if (!last?.isConnected || !last.value) return 'gone';
+    const btn = f.btn?.isConnected ? f.btn : signInButton(f.form, last);
+    if (btn && (btn.matches(':disabled') || btn.getAttribute('aria-disabled') === 'true')) return 'off';
+    if (btn) btn.click(); else press(last, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    return 'sent';
+  }
+  function signInClear() {
+    clearTimeout(signInTimer);
+    for (const el of signInSecret) {
+      if (!el.value) continue;
+      setNative(el, '');
+      if (!el.isConnected) continue;
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'deleteContentBackward' }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    signInSecret.clear();
+    signInPut = [];
+    signInNow = null;
+    return true;
+  }
+
   // type with submit:true, once the value is in. A date or time field submits
   // its form on Enter as a text field does; a drop-down, colour, range or
   // slider does not, so the result says so instead of claiming a submit. With
@@ -6593,6 +6704,7 @@
     fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, dropWatch, dropSeen, dropRelease, dropFiles, tableRead, tableWrite, tableSlice, tableRestore,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock, backgroundHint,
+    signInForm, signInFill, signInSubmit, signInClear,
     comboInfo, optionFind, comboValue, comboDone, comboMiss, lateChanges,
     dragDone: (desc, diff, drew) => { const c = dragCheck(drew); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },
     text, waitFor, arrived, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext, changeReport, headingWait, entersStep, surfaceAppeared,

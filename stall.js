@@ -19,7 +19,7 @@ const isAction = (name, args) => !READS.has(name)
   && !(name === 'table' && args?.action === 'read')
   && !(name === 'clipboard' && args?.action === 'read');
 // Waits, expert calls and questions to the user run long on purpose.
-const LONG_OK = new Set(['wait', 'consult', 'ask_user']);
+const LONG_OK = new Set(['wait', 'consult', 'ask_user', 'sign_in']);
 const isUndo = (name, args) => name === 'key' && /(?:^|\s)(?:Meta|Control)\+z\b/i.test(String(args?.keys || ''));
 const SELECTION_KEY_TOK = /^(?:(?:Meta|Control|Alt)\+)*Shift\+(?:Arrow(?:Left|Right|Up|Down)|Home|End|PageUp|PageDown)(?:\*\d+)?$/i;
 export function isSelectionKeys(name, args) {

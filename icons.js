@@ -164,6 +164,7 @@ export function toolIcon(name, a = {}) {
     case 'table': return 'table';
     case 'request_help': return 'circle-question';
     case 'ask_user': return 'list-checks';
+    case 'sign_in': return 'key';
     case 'surface_inspect': return 'vector-square';
     case 'run_js': return 'code';
     case 'bookmarks': return BOOKMARK[a.action] || 'bookmark';

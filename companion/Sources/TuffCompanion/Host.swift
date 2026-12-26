@@ -2,11 +2,12 @@ import Foundation
 
 /// The native messaging host. The browser starts it when the companion is switched on in
 /// TuffAgent's settings and ends it by closing its input. It passes messages between the
-/// extension and the agents connected to its socket, and decides nothing: who may ask, and
-/// what they get, is the extension's business.
+/// extension and the agents connected to its socket, and decides nothing there: who may ask,
+/// and what they get, is the extension's business. It also asks 1Password for logins, for the
+/// extension alone (OnePassword.swift).
 ///
-/// To the extension: { hello }, { c, m } (a message from connection c), { c, closed }.
-/// From it: { c, m }.
+/// To the extension: { hello }, { c, m } (a message from connection c), { c, closed }, { op }.
+/// From it: { c, m }, { op } (a question about logins, answered with the same id).
 enum Host {
     /// Whether the browser started us, going by what each one passes: Chrome and Tuff the
     /// extension's address, Firefox our manifest's path and the extension's id.
@@ -26,16 +27,20 @@ enum Host {
         var clients: [Int: Client] = [:]
         var next = 1
         var frames = NativeFrames()
+        let writing = NSLock()
         func tell(_ message: JSONObject) -> Bool {
             guard let json = try? JSON.data(message) else { return true }
+            writing.lock(); defer { writing.unlock() }
             return Sock.send(NativeFrames.pack(json), to: output)
         }
+        // Apart from the rest: 1Password answers only once the user has said yes.
+        let logins = Logins(), asking = DispatchQueue(label: "1password")
         func drop(_ id: Int) {
             guard let client = clients.removeValue(forKey: id) else { return }
             close(client.fd)
             _ = tell(["c": id, "closed": true])
         }
-        guard tell(["hello": ["version": Companion.version, "wire": Companion.wire]]) else { return }
+        guard tell(["hello": ["version": Companion.version, "wire": Companion.wire, "can": ["1password"]]]) else { return }
 
         while true {
             let ids = Array(clients.keys)
@@ -47,6 +52,10 @@ enum Host {
                 // The browser closed our input: it quit, or the switch went off.
                 guard let chunk = Sock.read(input) else { return }
                 for frame in try frames.add(chunk) {
+                    if let question = JSON.object(frame)?["op"] as? JSONObject {
+                        asking.async { _ = tell(["op": logins.answer(question).merging(["id": question["id"] ?? NSNull()]) { a, _ in a }]) }
+                        continue
+                    }
                     guard let message = JSON.object(frame), let id = message["c"] as? Int, let client = clients[id],
                           let body = message["m"], let line = try? JSON.data(body) else { continue }
                     if !Sock.send(line + [10], to: client.fd) { drop(id) }

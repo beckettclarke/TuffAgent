@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
-import { tighten, runNote, answersFrom, runLink, RUN_MINUTES } from '../companion.js';
+import { tighten, runNote, answersFrom, runLink, askLogins, RUN_MINUTES } from '../companion.js';
 
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fire: (...a) => fs.forEach((f) => f(...a)) }; };
@@ -186,4 +186,59 @@ test('companion: a run’s page tells what changed, and tells it again after the
   assert.deepEqual(ports[1].sent, [{ state: { status: 'running', seconds: 2 } }]);
   ports[1].onMessage.fire({ op: 'gone' });
   assert.equal(orders.at(-1), 'stop');
+});
+
+test('companion: logins are asked for by the extension’s own pages only, and only while 1Password is on', async () => {
+  const run = async (companion, can = ['1password']) => {
+    const w = browser({ companion });
+    await tick();
+    w.hosts[0]?.onMessage.fire({ hello: { version: '0.2.0', wire: 1, can } });
+    await tick();
+    const p = w.page('companion-logins');
+    p.onMessage.fire({ method: 'find', urls: ['https://a.test'], account: 'someone else' });
+    await tick();
+    return { w, p, asked: (w.hosts[0]?.sent || []).filter((m) => m.op) };
+  };
+  const op = { on: true, account: 'Me' };
+  for (const [conf, can] of [[{ ...on }], [{ ...on, op: { on: false, account: 'Me' } }], [{ ...on, op: { on: true, account: '' } }], [{ ...on, on: false, op }], [{ ...on, op }, []]]) {
+    const { p, asked } = await run(conf, can);
+    assert.equal(asked.length, 0);
+    assert.ok(p.sent[0].error.message);
+  }
+  const { w, p, asked } = await run({ ...on, op });
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].op.account, 'Me', 'the account is the one in Settings');
+  w.hosts[0].onMessage.fire({ op: { id: 'other', result: { logins: ['no'] } } });
+  assert.equal(p.sent.length, 0);
+  w.hosts[0].onMessage.fire({ op: { id: asked[0].op.id, result: { logins: [] } } });
+  assert.deepEqual(p.sent, [{ result: { logins: [] } }]);
+  // A web page's content script has the extension's id too.
+  const spy = w.page('companion-logins', 'https://evil.test/');
+  assert.ok(spy.closed);
+  // An agent has no method for it, allowed or not.
+  const { token } = (await w.allow()).result;
+  for (const m of ['find', 'get', 'check', 'op', 'logins', '1password']) assert.ok((await w.ask(m, { urls: ['https://a.test'] }, { token })).error, m);
+  assert.equal(w.hosts[0].sent.filter((x) => x.op).length, 1);
+  // The program goes: whoever waits is told.
+  const q = w.page('companion-logins');
+  q.onMessage.fire({ method: 'get' });
+  await tick();
+  w.hosts[0].onDisconnect.fire({});
+  assert.ok(q.sent[0].error);
+});
+
+test('companion: a question about logins ends with its answer, a stop or a lost connection', async () => {
+  const p = pipe('x');
+  const got = askLogins('find', { urls: [] }, null, () => p);
+  assert.deepEqual(p.sent, [{ urls: [], method: 'find' }]);
+  p.onMessage.fire({ result: { logins: [] } });
+  assert.deepEqual(await got, { logins: [] });
+  assert.ok(p.closed);
+  const stop = new AbortController(), p2 = pipe('x'), cut = askLogins('get', {}, stop.signal, () => p2);
+  stop.abort();
+  await assert.rejects(cut, { name: 'AbortError' });
+  assert.ok(p2.closed);
+  const p3 = pipe('x'), lost = askLogins('get', {}, null, () => p3);
+  p3.onDisconnect.fire();
+  await assert.rejects(lost, /went away/);
 });

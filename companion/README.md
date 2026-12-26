@@ -1,6 +1,6 @@
 # TuffAgent companion
 
-Optional. Lets other agents on your Mac, such as Claude Code, give TuffAgent tasks in your own browser, follow them, and answer its questions. TuffAgent works the same without it.
+Optional. Lets other agents on your Mac, such as Claude Code, give TuffAgent tasks in your own browser, follow them, and answer its questions. It can also let TuffAgent sign in with your 1Password logins. TuffAgent works the same without it.
 
 ## Set up
 
@@ -37,6 +37,20 @@ Each task runs in a background tab with TuffAgent's own model and is saved in Hi
 
 It can't approve anything for you. Paying, sending, deleting and typing passwords wait for you in the browser, even with **Ask before acting** off. It can lower your spending and time limits, not raise them, and it sees only the tasks it started.
 
+## 1Password
+
+Off until you turn it on.
+
+1. In the 1Password app, turn on **Settings › Developer › Integrate with other apps**.
+2. In TuffAgent, turn on **Settings › Agent › Companion › 1Password** and type your account's name, as it appears at the top of 1Password's sidebar.
+3. Press **Test**. 1Password asks whether to let `tuffagent` in.
+
+When a task needs you signed in, TuffAgent asks which login to use, fills it in, submits it and enters the one-time code if the login has one. The model that runs the task never sees the password or code, and neither does an agent that started the task. You are asked for each site, once per task.
+
+A login is used only on the websites saved in it, and it follows each website's autofill setting in 1Password. It doesn't create accounts, change passwords or use passkeys, and it can't read codes sent by text or email.
+
+If you installed the companion before version 0.2.0, install it again.
+
 ## In scripts
 
 ```bash
@@ -66,4 +80,4 @@ swift test --package-path companion
 node scripts/check-companion.mjs
 ```
 
-The second runs all of it in a throwaway browser profile with a scripted model.
+The second runs all of it in a throwaway browser profile with a scripted model and a stand-in for 1Password.

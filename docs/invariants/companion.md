@@ -1,6 +1,6 @@
 # Invariants: Companion
 
-The companion is a small Mac program (`companion/`, Swift, no dependencies) that lets other agents on the same Mac, such as Claude Code, start and watch TuffAgent runs. It is optional.
+The companion is a small Mac program (`companion/`, Swift, no dependencies) that lets other agents on the same Mac, such as Claude Code, start and watch TuffAgent runs, and lets TuffAgent sign in with logins from 1Password. Both are optional.
 
 ```
 Claude Code ─MCP─ tuffagent mcp ─┐
@@ -9,10 +9,14 @@ scripts ───────── tuffagent run ─┴─ Unix socket ─ tuff
 
 The browser starts the native host itself when the switch is on, and it ends with the browser. There is no daemon, login item or network port.
 
+```
+sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent (OnePassword.swift) ─ 1Password app
+```
+
 1. **Off means off.**
    - The switch (Settings › Agent › Companion) is off by default. Off, there is no native port, no alarm and no `nativeMessaging` permission; ordinary runs take no code path of the companion's.
    - Turning it off stops the runs other agents started, disconnects and gives the permission back.
-   - A missing or broken companion is only ever reported in Settings, never during a run.
+   - A missing or broken companion is only ever reported in Settings, never during a run. The one exception is `sign_in`'s own result, which exists only once the user has turned 1Password on.
 
 2. **Who may ask.**
    - The socket is in a folder only the user can open, and the host refuses a peer with another user id.
@@ -34,3 +38,13 @@ The browser starts the native host itself when the switch is on, and it ends wit
    - A run is a page of its own (`sidepanel.html?run=<id>`) in a background tab, like a scheduled task, with a tab of its own to work in. At most `MAX_RUNS` at a time.
    - The page holds the truth about its run and sends it over a port. If the background script is restarted, the page connects again and sends it afresh.
    - `wait` answers at once for something the agent hasn't been told yet, and otherwise when something changes or its time is up, so a waiting agent never spins.
+
+6. **Logins from 1Password.**
+   - **Off means off here too.** It has a switch of its own under the companion's, and needs an account name. Off, `sign_in` isn't in the tool list and the companion never opens 1Password's library. Scheduled tasks never get it.
+   - **The model never has a password or code.** Values go from 1Password through the companion and the extension into the page. They are never in a tool's arguments or result, a log, a saved chat or storage. `sign_in` returns only what happened.
+   - **One call does all of it.** It fills, submits and waits for the form to go. Whatever the outcome, and after a stop, every field a secret went into is emptied before the page can be read again (`signInClear`, which goes out even when halted; a timer in the page does it if the panel is gone). `scrub` then takes a used password out of any tool result, as a second line of defence; plain words are left alone.
+   - **The user says yes** to one login on one site, once per run, whatever Ask before acting is set to. An agent that started the run can't, and isn't told which login. A refused sign-in needs a new yes.
+   - **The companion decides what fits where** (`OnePassword.matches`), not the extension: https only (or this machine), only items it offered for that page, only the kinds of value asked for. For a form in a frame, the frame and every page around it must match. It follows the website's own autofill setting in 1Password, and never goes sideways: a login for `accounts.example.com` isn't for `shop.example.com`.
+   - The extension's own pages alone can ask. The socket has no method for it.
+   - Only a library signed by 1Password is loaded. The stand-in used by the checks is compiled into debug builds only.
+   - Left alone: forms that create an account or set a new password, codes the site sent by message, passkeys.

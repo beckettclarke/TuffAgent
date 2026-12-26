@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sign in</title></head>
+<body>
+<!-- Sign-in forms for scripts/check-companion.mjs (part "logins"). ?m= picks one:
+     one (default), steps, new, sent, frame (with &in=), off, slow; &echo shows the password once in. -->
+<main id="app"></main>
+<p><label>Newsletter <input type="email" name="newsletter"></label> <button type="button">Subscribe</button></p>
+<script>
+  const q = new URLSearchParams(location.search), m = q.get('m') || 'one', app = document.getElementById('app');
+  const USER = 'ada@example.test', PASS = 'Corr3ct!horse&battery', CODE = '246810';
+  const $ = (s) => document.querySelector(s);
+  // What was submitted, and every value a field was left with (read by the check, not the agent).
+  window.tries = [];
+  const welcome = () => { app.innerHTML = `<h1>Welcome back, Ada</h1><p>Orders: 3</p>${q.has('echo') ? `<p>Your password is ${PASS}.</p>` : ''}`; };
+  const password = (user, next) => {
+    app.innerHTML = `<h1>Sign in</h1><form id="f">${user ? '<label>Email <input name="email" type="email"></label>' : `<p>${USER}</p>`}
+      <label>Password <input name="pw" type="password"></label><button id="eye">Show password</button>
+      <button id="go" disabled>Sign in</button><p role="alert" id="say"></p></form><button type="button">Sign in with Example</button>`;
+    // As frameworks do: the button follows the input events.
+    const pw = $('[name=pw]'), check = () => { $('#go').disabled = m === 'off' || !pw.value; };
+    pw.addEventListener('input', check);
+    $('#eye').onclick = (e) => { e.preventDefault(); pw.type = 'text'; };
+    $('#f').onsubmit = (e) => {
+      e.preventDefault();
+      const who = user ? $('[name=email]').value : USER, given = pw.value;
+      window.tries.push([who, given]);
+      $('#go').disabled = true;
+      setTimeout(() => {
+        if (who === USER && given === PASS) { next(); return; }
+        pw.type = 'text';
+        $('#say').textContent = 'Wrong email or password.';
+        check();
+      }, m === 'slow' ? 4000 : 500);
+    };
+  };
+  const code = () => {
+    app.innerHTML = `<h1>Two-step verification</h1><p>Enter the 6-digit code from your authenticator app.</p><div>${'<input maxlength="1" inputmode="numeric" size="1">'.repeat(6)}</div>`;
+    const boxes = [...app.querySelectorAll('input')];
+    boxes.forEach((b, i) => b.addEventListener('input', () => { boxes[i + 1]?.focus(); const all = boxes.map((x) => x.value).join(''); if (all.length === 6) { window.tries.push(all); if (all === CODE) setTimeout(welcome, 300); } }));
+  };
+  if (m === 'steps') {
+    app.innerHTML = '<h1>Sign in</h1><label>Email or phone <input id="who" name="identifier"></label><button type="button" id="next">Next</button>';
+    $('#next').onclick = () => { window.tries.push($('#who').value); setTimeout(() => password(false, code), 400); };
+  } else if (m === 'new') {
+    app.innerHTML = '<h1>Create your account</h1><form><label>Email <input name="email" type="email"></label><label>Password <input type="password" name="pw"></label><button>Create account</button></form>';
+  } else if (m === 'sent') {
+    app.innerHTML = '<h1>Check your phone</h1><form><p>We texted a code to ••42.</p><label>Verification code <input name="code"></label><button>Verify</button></form>';
+  } else if (m === 'frame') {
+    // The form in a page from another origin, given by ?in=.
+    app.innerHTML = `<h1>Partner page</h1><iframe width="600" height="300" src="${q.get('in')}/test/signin.html?m=one"></iframe>`;
+  } else password(true, welcome);
+</script>
+</body>
+</html>

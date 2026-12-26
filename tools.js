@@ -31,6 +31,7 @@ import { recallChats } from './chats.js';
 import { McpClient, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
 import { NO_CHANGE, PanLog, SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
 import { cleanQuestions, answerText } from './ask.js';
+import { signInTool, signIn, scrub, forgetSecrets } from './signin.js';
 import { confirmMode, labelAsks, enterAsks, keyChunks, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from './safety.js';
 
 export const agent = {
@@ -66,6 +67,9 @@ export const agent = {
   // when the user skipped them. The run waits on the user. null (tests, no
   // panel): ask_user is refused.
   ask: null,
+  // { find, get, choose }: logins from 1Password, through the optional companion
+  // (signin.js; set by the panel per run). null: sign_in isn't offered.
+  logins: null,
   // Settings › Agent › Ask before acting: 'off' | 'risky' | 'all' (safety.js).
   confirm: 'risky',
   // Settings › Agent › Site rules, [{ host, rule: 'blocked' | 'readonly' }].
@@ -133,6 +137,9 @@ async function approveCanvas(at) {
   await askUser(at, 'Click on the drawing surface (asked once per site this run)', 'The user denied clicks on this drawing surface, so nothing was clicked.');
   canvasOk.add(site);
 }
+
+// Logins the user agreed to this run, each for one site (signin.js).
+const loginOk = new Set();
 
 // Text read on one site, put into another (B3): asked once per pair of sites a
 // run, in 'risky' and 'all'. The tracker keeps what each site's pages showed.
@@ -431,6 +438,8 @@ export function bindRun(signal) {
   crossSite.clear();
   crossOk.clear();
   mcpOk.clear();
+  loginOk.clear();
+  forgetSecrets();
   runSites.clear();
   plan.beginTurn();
   signal.addEventListener('abort', () => { killJs(); }, { once: true });
@@ -634,8 +643,9 @@ async function cs(at, method, ...args) {
   try { return await csCall(at, method, args); } finally { traced(`cs ${method}`, t0); }
 }
 async function csCall(at, method, args) {
-  // Putting a scrolled grid back still goes out after a stop (collectTable).
-  if (halted() && method !== 'tableRestore') throw stoppedError();
+  // These two still go out after a stop: putting a scrolled grid back (collectTable) and
+  // taking a password out of the page (signin.js).
+  if (halted() && method !== 'tableRestore' && method !== 'signInClear') throw stoppedError();
   const fr = typeof at === 'object' ? at : null, tabId = fr ? fr.tabId : at;
   wakeTabs.add(tabId);
   const target = fr ? { tabId, frameIds: [fr.frameId] } : { tabId };
@@ -3647,10 +3657,10 @@ export const contextTool = (names) => fn('read_context', 'Read a file the user a
 // Core tools, plus site packs (e.g. Google Docs) only when active.
 // runJs:false (Settings › Agent › Run JavaScript off) leaves run_js out.
 // ask: what the user typed, for packs that offer some tools only on request (packTools).
-export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false, ask = null } = {}) => {
+export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false, ask = null, signIn: canSignIn = false } = {}) => {
   const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name) && (runJs || t.function.name !== 'run_js'));
   const core = vision ? enabled : enabled.filter((t) => t.function.name !== 'screenshot');
-  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => packTools(p, ask)), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(mcp ? mcpDefs : [])];
+  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => packTools(p, ask)), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(canSignIn ? [signInTool(tabId)] : []), ...(mcp ? mcpDefs : [])];
   if (!singleTab) return all;
   return all.filter((t) => !BROWSER_ONLY_TOOLS.has(t.function.name)).map(stripTabId);
 };
@@ -3708,6 +3718,7 @@ export function preLabel(name, a = {}) {
     case 'clipboard': return { copy: `Copying${at}`, read: 'Reading clipboard', write: 'Writing clipboard', paste: `Pasting${at}`, clear: 'Clearing clipboard' }[a.action] || 'Clipboard';
     case 'table': return a.action === 'write' ? `Editing table${a.table ? ` ${a.table}` : ''}` : `Reading table${a.table ? ` ${a.table}` : ''}`;
     case 'request_help': return 'Waiting for user';
+    case 'sign_in': return 'Signing in';
     case 'ask_user': { const n = Array.isArray(a.questions) ? a.questions.length : 1; return n > 1 ? `Asking you ${n} questions` : 'Asking you a question'; }
     case 'surface_inspect': return `Inspecting ${a.operation || 'surface'}`;
     case 'run_js': return 'Running JavaScript';
@@ -3780,11 +3791,13 @@ export async function exec(name, a = {}, hooks = {}) {
     // An explicit view:"none"/"compact" asked for no image.
     if (AUTO_SHOT_TOOLS.has(name) && a.view !== 'none' && a.view !== 'compact') await surfaceShot(r);
     r = clean(r);
+    for (const k of ['text', 'label']) if (r?.[k]) r[k] = scrub(r[k]);
     if (guarded) callGuard.endCall(name, a, true, typeof r?.text === 'string' ? r.text : null);
     if (tr) r.metrics = { ...(r.metrics || {}), trace: traceText(tr, performance.now() - since) };
   } catch (e) {
     if (guarded) callGuard.endCall(name, a, e?.code === 'DIALOG_OPEN');
     if (guarded) await screenAfterMiss(e, a, hooks.view);
+    if (e instanceof Error && scrub(e.message) !== e.message) e = Object.assign(new Error(scrub(e.message)), { code: e.code });
     if (tr && e && typeof e === 'object') e.metrics = { ...(e.metrics || {}), trace: traceText(tr, performance.now() - since) };
     throw clean(e);
   } finally {
@@ -5177,6 +5190,28 @@ async function run(name, a, hooks = {}) {
         label: answers ? `You answered ${n > 1 ? `${n} questions` : 'a question'}` : 'You skipped the question' + (n > 1 ? 's' : ''),
         asked: { questions, answers: answers || null },
       };
+    }
+
+    case 'sign_in': {
+      if (!agent.logins) throw new Error('sign_in is off: the user hasn\'t connected 1Password. request_help if they must sign in.');
+      const id = await resolveTab(a), state = { tabId: id };
+      const urlOf = async () => (await chrome.tabs.get(id)).url || '';
+      let r;
+      try {
+        r = await signIn(a, {
+          logins: agent.logins, allowed: loginOk, sleep, page: cs,
+          loading: async () => (await chrome.tabs.get(id)).status === 'loading',
+          // Frames the user's site rules leave alone have no place here.
+          places: async () => { await FR.scan(id); return [id, ...FR.live(id).filter((f) => !FR.ruleOf(f))]; },
+          urls: async (at) => { const out = []; for (let f = typeof at === 'object' ? at : null; f; f = f.parent) out.unshift(f.url); return [await urlOf(), ...out]; },
+        });
+      } catch (e) {
+        if (e?.name === 'AbortError' || e?.code === 'DIALOG_OPEN') throw e;
+        // What the page says about it, read once the password is out of it.
+        throw Object.assign(new Error(e.message + (/still there/.test(e.message) ? await quickSnapshot(id) : '')), { code: e.code });
+      }
+      const text = await afterAction(id, t0, r.text, state);
+      return { text: text.includes('\nPage now:') ? text : text + await quickSnapshot(state.tabId || id), label: r.label };
     }
 
     case 'request_help': {

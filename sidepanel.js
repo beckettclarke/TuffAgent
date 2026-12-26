@@ -2,7 +2,7 @@ import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
 import { cleanServers, serverSlug } from './mcp.js';
 import { signIn } from './mcpauth.js';
-import { tighten, runNote, answersFrom, runLink, HELP_MS } from './companion.js';
+import { tighten, runNote, answersFrom, runLink, askLogins, HELP_MS } from './companion.js';
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
@@ -1556,6 +1556,7 @@ function waitCard(turn, w, { open = true, quiet = false } = {}) {
 // box for the user's own words. Resolves with one { picked, other } per
 // question, or null when skipped or stopped. The chat keeps what was answered.
 // remote: handed a function that answers in the user's place (a companion run's agent).
+// A question with `fixed` has no Other box.
 function askCard(turn, questions, signal, remote) {
   return new Promise((resolve) => {
     const n = questions.length;
@@ -1588,7 +1589,7 @@ function askCard(turn, questions, signal, remote) {
       const q = questions[at], st = state[at];
       title.textContent = n > 1 ? `Question ${at + 1} of ${n}` : 'Question';
       $c('.aq-q').textContent = q.question;
-      $c('.aq-hint').textContent = !q.options.length ? 'Type your answer.' : q.multi ? 'Pick any that apply, or add your own.' : 'Pick one, or type your own.';
+      $c('.aq-hint').textContent = q.fixed ? 'Pick one, or Skip not to.' : !q.options.length ? 'Type your answer.' : q.multi ? 'Pick any that apply, or add your own.' : 'Pick one, or type your own.';
       opts.innerHTML = '';
       opts.setAttribute('role', q.multi ? 'group' : 'radiogroup');
       opts.setAttribute('aria-label', q.question);
@@ -1601,6 +1602,7 @@ function askCard(turn, questions, signal, remote) {
         b.onclick = () => pick(i);
         opts.appendChild(b);
       });
+      if (q.fixed) { refresh(); return; }
       const row = el('label', `aq-opt aq-other${q.multi ? ' multi' : ''}`, '<span class="aq-mark"></span><textarea rows="1" maxlength="2000" autocomplete="off"></textarea>');
       row.setAttribute('role', q.multi ? 'checkbox' : 'radio');
       const box = row.querySelector('textarea');
@@ -1845,7 +1847,7 @@ function requestBody(effort = S.reasoning) {
   const body = {
     model: applyRoutingSuffix(be.id, curModel(), S.routing),
     messages: buildMessages(),
-    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk }),
+    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: !!agent.logins }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
     max_tokens: outputCap(info, moreOutput),
@@ -2113,7 +2115,28 @@ async function run({ resume = false } = {}) {
   // Spending and time caps (Settings › Agent): Continue raises the one hit for this run.
   const capBase = capLimits(S);
   let caps = capBase;
-  const { daySpend } = await chrome.storage.local.get('daySpend').catch(() => ({}));
+  const { daySpend, companion } = await chrome.storage.local.get(['daySpend', 'companion']).catch(() => ({}));
+  // Logins from 1Password (signin.js), for a run the user is there to agree to.
+  if (companion?.on && companion.op?.on && companion.op.account && (!TASK || BRIDGED)) {
+    const held = async (text, fn) => {
+      watch.hold();
+      activity.set('wait', text);
+      const h0 = performance.now();
+      try { return await fn(); } finally { heldMs += performance.now() - h0; activity.set('act', 'Signing in'); }
+    };
+    agent.logins = {
+      find: async (urls) => (await held('Waiting for 1Password', () => askLogins('find', { urls }, signal))).logins || [],
+      get: (login, urls, want) => held('Waiting for 1Password', () => askLogins('get', { login, urls, want }, signal)),
+      choose: async (logins, where) => {
+        const seq0 = holdSeq;
+        const id = await held('Waiting for your approval', () => asking('approval', { text: `Sign in with 1Password on ${where.site}` }, () => askLogin(turn, logins, where, signal)));
+        // Asked before the user took over: the page it was about may be another now.
+        const ok = !!id && holdSeq === seq0;
+        log('approval', { action: 'Sign in with 1Password', site: where.site, ok });
+        return ok ? id : null;
+      },
+    };
+  }
   const spentBefore = spentToday(daySpend);
   // Recoveries left this run: retried model calls, and nudges back to work
   // (cut-off replies, quitting with checklist items open).
@@ -2962,6 +2985,7 @@ async function run({ resume = false } = {}) {
     agent.contextFiles = [];
     agent.approve = null;
     agent.ask = null;
+    agent.logins = null;
     agent.pill = null;
     dropHold();
     runSpec = null;
@@ -3571,6 +3595,22 @@ async function askApproval(turn, { action, site }, signal) {
     buttons: [{ id: 'deny', label: 'Deny', done: 'Denied' }, { id: 'ok', label: 'Approve', done: 'Approved', primary: true }],
   }, signal);
   return id === 'ok';
+}
+
+// sign_in: which login goes into which site. Resolves the login's id, or null.
+async function askLogin(turn, logins, { site, inside }, signal) {
+  const on = `on ${site}${inside ? `, inside ${inside}` : ''}`, name = (l) => l.username || l.title;
+  if (logins.length > 1) {
+    const labels = logins.map((l, i) => (logins.some((x, j) => j !== i && name(x) === name(l)) ? `${name(l)} (${i + 1})` : name(l)));
+    const got = await askCard(turn, [{ question: `Sign in ${on} with which 1Password login?${bridge ? ` Asked by ${bridge.by}.` : ''}`, multi: false, fixed: true, options: logins.map((l, i) => ({ label: labels[i], description: l.title })) }], signal);
+    return logins[labels.indexOf(got?.[0]?.picked[0])]?.id || null;
+  }
+  const [l] = logins;
+  const id = await turn.ask({
+    icon: 'key', title: 'Sign in with 1Password?', detail: l.username ? `${l.username} (${l.title})` : l.title, sub: [on, bridge && `asked by ${bridge.by}`].filter(Boolean).join(' · '),
+    buttons: [{ id: 'deny', label: 'Deny', done: 'Denied' }, { id: 'ok', label: 'Sign in', done: 'Approved', primary: true }],
+  }, signal);
+  return id === 'ok' ? l.id : null;
 }
 
 // ── Steering: messages typed while the agent works ──
@@ -5794,12 +5834,26 @@ const COMPANION_STATES = {
   blocked: () => 'Allowed. Connecting can take a minute or two the first time.',
   version: (s) => (s.older ? 'The companion is too old for this version of TuffAgent. Install it again.' : 'TuffAgent is too old for this companion. Update TuffAgent.'),
 };
+// 1Password: a switch of its own, for a companion that has it.
+function paintLogins(s) {
+  const has = s.can?.includes('1password');
+  $('#setLogins').checked = s.op.on;
+  $('#loginsMore').hidden = !s.op.on;
+  if (document.activeElement !== $('#loginsAccount')) $('#loginsAccount').value = s.op.account;
+  $('#loginsTest').disabled = !has || !s.op.account;
+  if (s.state === 'connected') $('#loginsOld').hidden = has;
+}
+function saveLogins() {
+  $('#loginsState').textContent = '';
+  companionLink().postMessage({ op: '1password', on: $('#setLogins').checked, account: $('#loginsAccount').value });
+}
 function paintCompanion(s) {
   $('#setCompanion').checked = s.on;
   $('#companionMore').hidden = !s.on;
   $('#companionState').textContent = COMPANION_STATES[s.state]?.(s) || '';
   $('#companionSetup').hidden = s.state === 'connected' || s.state === 'connecting';
   $('#companionCmd').textContent = `cd companion && swift run -c release tuffagent install --extension ${chrome.runtime.id}`;
+  paintLogins(s);
   const box = $('#companionList');
   box.innerHTML = '';
   for (const a of s.agents) {
@@ -5821,6 +5875,18 @@ $('#setCompanion').onchange = async (e) => {
   port.postMessage({ op: 'status' });
   port.postMessage({ op: 'set', on });
   if (!on) chrome.permissions.remove({ permissions: ['nativeMessaging'] }).catch(() => {});
+};
+$('#setLogins').onchange = saveLogins;
+$('#loginsAccount').onchange = saveLogins;
+$('#loginsAccount').oninput = () => { $('#loginsTest').disabled = !$('#loginsAccount').value.trim(); };
+$('#loginsTest').onclick = async () => {
+  const say = $('#loginsState'), btn = $('#loginsTest');
+  saveLogins();
+  btn.disabled = true;
+  say.textContent = 'Waiting for 1Password…';
+  try { const { vaults } = await askLogins('check'); say.textContent = `Works: ${vaults} vault${vaults === 1 ? '' : 's'}.`; }
+  catch (e) { say.textContent = e.message; }
+  btn.disabled = false;
 };
 $('#companionCopy').onclick = async () => {
   try { await navigator.clipboard.writeText($('#companionCmd').textContent); toast('Copied'); } catch { toast('Couldn’t copy'); }

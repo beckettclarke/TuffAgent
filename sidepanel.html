@@ -542,6 +542,18 @@
             <small class="set-note">In a copy of TuffAgent's source, run this in Terminal, then open Settings again:</small>
             <div class="companion-cmd"><code id="companionCmd"></code><button type="button" class="btn ghost sm" id="companionCopy">Copy</button></div>
           </div>
+          <div class="set-sub">
+            <label class="set-row">
+              <i class="set-ic ic" aria-hidden="true"><svg><use href="#i-key-round"/></svg></i><div><b>1Password</b><small>TuffAgent can sign in with your saved logins, after asking you. The model never sees a password</small></div>
+              <input type="checkbox" class="switch" id="setLogins">
+            </label>
+            <div id="loginsMore" class="mem-form" hidden>
+              <small class="set-note">In 1Password, turn on Settings › Developer › Integrate with other apps. Then give the account's name, as at the top of its sidebar:</small>
+              <div class="companion-cmd"><input type="text" id="loginsAccount" aria-label="1Password account" autocomplete="off" spellcheck="false" maxlength="100"><button type="button" class="btn ghost sm" id="loginsTest">Test</button></div>
+              <small class="set-note" id="loginsState" role="status"></small>
+              <small class="set-note" id="loginsOld" hidden>This companion is too old for 1Password. Install it again.</small>
+            </div>
+          </div>
           <small class="set-note">You allow each agent once. It sees only the tasks it started, and only you can approve paying, sending or deleting.</small>
           <div id="companionList" class="mem-list"></div>
         </div>
