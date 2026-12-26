@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0p (2026-12-25)
+
+### Agent behaviour
+- No change.
+
+### Fixed
+- Settings said "Allowed. Connecting can take a minute or two" forever after TuffAgent was reloaded or the browser restarted. Tuff forgets an optional permission then, so nothing could connect. Settings now says so and shows an Allow button. Checked in a Tuff debug build with the real permission prompt: reload, refuse, allow, 1Password test, browser restart. The companion is unchanged (0.2.1).
+
 ## 1.39.0o (2026-12-25)
 
 ### Agent behaviour
