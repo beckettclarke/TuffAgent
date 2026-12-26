@@ -2211,7 +2211,7 @@ async function pickTab(a = {}) {
       throw new Error(`Single-tab mode is active: TuffAgent can only access its locked tab [${id}].`);
     }
     await chrome.tabs.get(id).catch(() => {
-      throw new Error('The locked tab was closed. Pin another tab or switch to Full Access mode.');
+      throw new Error('The locked tab was closed. Pin another tab or switch Tab access to All tabs.');
     });
     agent.tabId = id;
     return id;

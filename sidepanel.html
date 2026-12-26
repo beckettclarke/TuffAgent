@@ -116,9 +116,9 @@
         </div>
         <div class="composer-row">
           <div class="tab-scope" id="tabScope">
-            <button id="modeBtn" class="mode-btn" type="button" title="Tab access" aria-label="Tab access: Full Access" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu">
+            <button id="modeBtn" class="mode-btn" type="button" title="Tab access" aria-label="Tab access: All tabs" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu">
               <i class="mode-ic ic" aria-hidden="true"><svg><use href="#i-app-window"/></svg></i>
-              <span id="modeLabel">Full</span>
+              <span id="modeLabel">All tabs</span>
               <i class="mode-caret ic" aria-hidden="true"><svg><use href="#i-chevron-down"/></svg></i>
             </button>
             <div id="modeMenu" class="mode-menu" role="menu" aria-label="Tab access" hidden></div>
@@ -261,9 +261,9 @@
           <h1>Choose its reach.</h1>
           <p class="sub">How freely it moves between your tabs. Switch any time from the tab-access button beside the message box.</p>
           <div class="ob-choices" id="obMode" role="radiogroup" aria-label="Tab access">
-            <button type="button" class="ob-choice" role="radio" data-v="full"><i class="ic" aria-hidden="true"><svg><use href="#i-app-window"/></svg></i><span><b>Full Access</b><small>Works across all your tabs, opening and switching as it needs.</small></span></button>
-            <button type="button" class="ob-choice" role="radio" data-v="monitor"><i class="ic" aria-hidden="true"><svg><use href="#i-monitor-down"/></svg></i><span><b>Monitored</b><small>Full access, and brings you along to whichever tab it is working in.</small></span></button>
-            <button type="button" class="ob-choice" role="radio" data-v="tab"><i class="ic" aria-hidden="true"><svg><use href="#i-lock"/></svg></i><span><b>Confined</b><small>Locked to one tab. Keeps working there if you switch away.</small></span></button>
+            <button type="button" class="ob-choice" role="radio" data-v="full"><i class="ic" aria-hidden="true"><svg><use href="#i-app-window"/></svg></i><span><b>All tabs</b><small>Works across all your tabs, opening and switching as it needs.</small></span></button>
+            <button type="button" class="ob-choice" role="radio" data-v="monitor"><i class="ic" aria-hidden="true"><svg><use href="#i-monitor-down"/></svg></i><span><b>Follow along</b><small>Works across all your tabs, and brings you along to whichever one it is working in.</small></span></button>
+            <button type="button" class="ob-choice" role="radio" data-v="tab"><i class="ic" aria-hidden="true"><svg><use href="#i-lock"/></svg></i><span><b>One tab</b><small>Locked to one tab. Keeps working there if you switch away.</small></span></button>
           </div>
         </div>
 
@@ -459,10 +459,10 @@
                   <small class="set-note">Uploads, and secrets you didn’t give it, always ask.</small>
                 </div>
               </div>
-              <div class="set-item" data-words="mode">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Tab access</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setMode" aria-label="Tab access"><option value="full">Full Access</option><option value="monitor">Monitored</option><option value="tab">Confined</option></select></div>
+              <div class="set-item" data-words="mode full access monitored confined">
+                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Tab access</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setMode" aria-label="Tab access"><option value="full">All tabs</option><option value="monitor">Follow along</option><option value="tab">One tab</option></select></div>
                 <div class="set-more" hidden>
-                  <small class="set-note">Monitored follows the agent between tabs. Confined keeps it to one.</small>
+                  <small class="set-note">Follow along brings you to each tab it works in. One tab keeps it to a single tab.</small>
                 </div>
               </div>
               <div class="set-item" data-words="code">
