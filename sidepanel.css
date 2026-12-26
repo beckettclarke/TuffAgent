@@ -1256,6 +1256,11 @@ body[data-loader="line"] .act-meter { display: none; }
 .mode-opt:hover, .mode-opt:focus-visible { background: var(--hover); color: var(--fg-strong); outline: none; }
 .mode-opt > i:first-child { font-size: 11px; width: 14px; text-align: center; margin-top: 2px; flex: none; }
 .mode-opt > span { flex: 1; min-width: 0; }
+#modeMenu { width: 220px; }
+#modeMenu .mode-opt { align-items: center; padding: 6px 10px; }
+#modeMenu .mode-opt :is(i:first-child, .ck) { margin-top: 0; }
+.mode-head { padding: 7px 10px 4px; font-size: 11px; font-weight: 600; color: var(--fg-3); }
+#modeMenu [role="group"] + [role="group"] { margin-top: 5px; padding-top: 3px; border-top: 1px solid var(--line); }
 .mode-opt b { display: block; font-size: 12px; font-weight: 550; color: var(--fg-strong); }
 .mode-opt small { display: block; font-size: 11px; line-height: 1.35; color: var(--fg-3); margin-top: 2px; }
 .mode-opt .ck { flex: none; font-size: 10px; margin-top: 3px; color: var(--focus-fg); opacity: 0; }

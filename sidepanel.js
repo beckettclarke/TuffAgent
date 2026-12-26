@@ -82,7 +82,7 @@ const DEFAULTS = {
 };
 // Settings › Web pages › Cookie banners, as the engine and the prompt take it.
 const cookieChoice = () => (['reject', 'accept', 'off'].includes(S.cookies) ? S.cookies : 'reject');
-// Settings › Permissions › Ask before acting, and the Site rules list, as the engine takes them.
+// Settings › Permissions › Permission, and the Site rules list, as the engine takes them.
 // This page runs a scheduled task in a tab of its own and closes (schedules.js): the task's id.
 // Or a run another agent started through the companion (companion.js): the run's id. It is
 // unattended like a task, except that there is someone to ask.
@@ -4519,14 +4519,20 @@ async function newChat({ ask = true } = {}) {
 }
 $('#newBtn').onclick = newChat;
 
-// ── Tab access mode (Everything / Active Tab / This Tab) & current tab chip ──
+// ── Permission, tab access mode (Everything / Active Tab / This Tab) & current tab chip ──
 // S.mode keeps its stored values: 'full', 'monitor', and 'tab' (This Tab).
 let activeTabId = null;
 
+// Permission: S.confirm's stored values, by the names the menu and Settings show.
+const PERMISSIONS = {
+  off: { icon: 'bolt', name: 'Full Access' },
+  risky: { icon: 'hand', name: 'Ask before risky actions' },
+  all: { icon: 'shield-check', name: 'Always ask' },
+};
 const MODES = {
-  full: { icon: 'browsers', name: 'Everything', desc: 'Works across all your tabs, opening and switching as it needs.' },
-  monitor: { icon: 'display-arrow-down', name: 'Active Tab', desc: 'Works across all your tabs, and brings you along to whichever one it is working in.' },
-  tab: { icon: 'lock', name: 'This Tab', desc: 'Locked to one tab. Keeps working there if you switch away.' },
+  full: { icon: 'browsers', name: 'Everything' },
+  monitor: { icon: 'display-arrow-down', name: 'Active Tab' },
+  tab: { icon: 'lock', name: 'This Tab' },
 };
 
 const SUGGESTIONS = {
@@ -4568,9 +4574,11 @@ function paintMode() {
   btn.classList.toggle('locked', locked);
   btn.classList.toggle('monitor', mode === 'monitor');
   btn.querySelector('.mode-ic').outerHTML = fa(m.icon, 'mode-ic');
-  btn.title = `${m.name}: ${m.desc} Click to change.`;
-  btn.setAttribute('aria-label', `Tab access: ${m.name}`);
-  document.querySelectorAll('#modeMenu .mode-opt').forEach((o) => o.setAttribute('aria-checked', String(o.dataset.mode === mode)));
+  const perm = confirmChoice();
+  btn.title = `Permission: ${PERMISSIONS[perm].name}\nTab access: ${m.name}`;
+  btn.setAttribute('aria-label', `Permission: ${PERMISSIONS[perm].name}. Tab access: ${m.name}`);
+  document.querySelectorAll('#modeMenu .mode-opt').forEach((o) => o.setAttribute('aria-checked', String(o.dataset.mode ? o.dataset.mode === mode : o.dataset.perm === perm)));
+  $('#setConfirm').value = perm;
   const chip = $('#tabChip');
   chip.classList.toggle('locked', locked);
   chip.classList.toggle('bg', inBg);
@@ -4592,6 +4600,12 @@ function paintMode() {
     paintSuggestions();
   }
   fitModelName();
+}
+
+function setPermission(v) {
+  S.confirm = confirmMode(v);
+  save();
+  paintMode();
 }
 
 async function setMode(mode, { tabId, silent = false } = {}) {
@@ -4632,12 +4646,14 @@ async function pinActiveTab() {
   toast('Locked to active tab');
 }
 
-// Mode selector: a small menu above the composer.
+// Permission and tab access: a small menu above the composer.
 const modeMenu = $('#modeMenu');
-modeMenu.innerHTML = Object.entries(MODES).map(([id, m]) =>
-  `<button type="button" class="mode-opt" role="menuitemradio" aria-checked="false" data-mode="${id}">${fa(m.icon)}<span><b>${esc(m.name)}</b><small>${esc(m.desc)}</small></span>${fa('check', 'ck')}</button>`).join('');
+modeMenu.innerHTML = [['perm', 'Permission', PERMISSIONS], ['mode', 'Tab Access', MODES]].map(([key, title, of]) =>
+  `<div role="group" aria-labelledby="menuH-${key}"><div class="mode-head" id="menuH-${key}">${title}</div>${Object.entries(of).map(([id, m]) =>
+    `<button type="button" class="mode-opt" role="menuitemradio" aria-checked="false" data-${key}="${id}">${fa(m.icon)}<span><b>${esc(m.name)}</b></span>${fa('check', 'ck')}</button>`).join('')}</div>`).join('');
 const modeOpts = () => [...modeMenu.querySelectorAll('.mode-opt')];
 function openModeMenu(open = modeMenu.hidden) {
+  if (open) paintMode();
   modeMenu.hidden = !open;
   $('#modeBtn').setAttribute('aria-expanded', String(open));
   if (open) (modeOpts().find((o) => o.getAttribute('aria-checked') === 'true') || modeOpts()[0]).focus();
@@ -4648,7 +4664,8 @@ modeMenu.onclick = async (e) => {
   if (!o) return;
   openModeMenu(false);
   $('#modeBtn').focus();
-  if (o.dataset.mode !== S.mode) await setMode(o.dataset.mode);
+  if (o.dataset.perm) { if (o.dataset.perm !== confirmChoice()) setPermission(o.dataset.perm); }
+  else if (o.dataset.mode !== S.mode) await setMode(o.dataset.mode);
 };
 modeMenu.onkeydown = (e) => {
   const opts = modeOpts();
@@ -5738,7 +5755,7 @@ $('#setNotify').onchange = async (e) => {
 $('#setTrusted').onchange = (e) => { S.trusted = e.target.checked; if (!S.trusted) detachAll().catch(() => {}); save(); };
 $('#setCookies').onchange = (e) => { S.cookies = e.target.value; save(); };
 $('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); save(); };
-$('#setConfirm').onchange = (e) => { S.confirm = confirmMode(e.target.value); save(); };
+$('#setConfirm').onchange = (e) => setPermission(e.target.value);
 $('#setRunJs').onchange = (e) => { S.runJs = e.target.checked; save(); };
 // Settings › Permissions › Site rules: one row per host, Blocked or Read-only (safety.js).
 // ── Settings › Prompts and schedules › Scheduled tasks (schedules.js) ──
@@ -7669,7 +7686,7 @@ async function paintKeys() {
     [open, FIREFOX ? 'Show or hide the sidebar' : 'Open the panel'],
     ['⏎', 'Send'], [MAC ? '⇧⏎' : 'Shift+⏎', 'New line'], ['↑ ↓', 'Earlier prompts'],
     ['Esc', 'Clear the draft, then stop the agent; or close a sheet'], [keyCombo('Mod', 'Shift', 'O'), 'New chat'],
-    ['/', 'Commands: new chat, model, tab access, history, export, settings'],
+    ['/', 'Commands: new chat, model, permission and tab access, history, export, settings'],
     ['@', 'Reference an open tab in your message'],
     ['/pin', 'Pin a rule for this chat'], ['/unpin', 'Remove one (number, words, or all)'], ['/rules', 'Show the pinned rules'],
     ['/attach', 'Attach a file (style guide, notes) to this chat'],

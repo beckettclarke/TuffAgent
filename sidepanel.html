@@ -117,11 +117,11 @@
         </div>
         <div class="composer-row">
           <div class="tab-scope" id="tabScope">
-            <button id="modeBtn" class="mode-btn" type="button" title="Tab access" aria-label="Tab access: Everything" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu">
+            <button id="modeBtn" class="mode-btn" type="button" title="Permission and tab access" aria-label="Permission and tab access" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu">
               <i class="mode-ic ic" aria-hidden="true"><svg><use href="#i-app-window"/></svg></i>
               <i class="mode-caret ic" aria-hidden="true"><svg><use href="#i-chevron-down"/></svg></i>
             </button>
-            <div id="modeMenu" class="mode-menu" role="menu" aria-label="Tab access" hidden></div>
+            <div id="modeMenu" class="mode-menu" role="menu" aria-label="Permission and tab access" hidden></div>
             <button id="tabChip" class="tab-chip" type="button" title="Current tab">
               <i class="tab-fallback ic" aria-hidden="true"><svg><use href="#i-globe"/></svg></i>
               <img id="tabIcon" alt="">
@@ -245,10 +245,10 @@
         <div class="ob-screen" data-step="3" hidden>
           <h1>Choose what needs your OK.</h1>
           <p class="sub">TuffAgent works on sites you're signed in to. Pick when it stops and asks before acting.</p>
-          <div class="ob-choices" id="obConfirm" role="radiogroup" aria-label="Ask before acting">
-            <button type="button" class="ob-choice" role="radio" data-v="risky"><i class="ic" aria-hidden="true"><svg><use href="#i-hand"/></svg></i><span><b>Pay, send, delete</b><small>Asks before paying, sending, posting or deleting. Recommended.</small></span></button>
-            <button type="button" class="ob-choice" role="radio" data-v="all"><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i><span><b>Everything</b><small>Also asks before submitting, saving, booking, downloads and uploads.</small></span></button>
-            <button type="button" class="ob-choice" role="radio" data-v="off"><i class="ic" aria-hidden="true"><svg><use href="#i-zap"/></svg></i><span><b>Off</b><small>Goes ahead without asking.</small></span></button>
+          <div class="ob-choices" id="obConfirm" role="radiogroup" aria-label="Permission">
+            <button type="button" class="ob-choice" role="radio" data-v="risky"><i class="ic" aria-hidden="true"><svg><use href="#i-hand"/></svg></i><span><b>Ask before risky actions</b><small>Asks before paying, sending, posting or deleting. Recommended.</small></span></button>
+            <button type="button" class="ob-choice" role="radio" data-v="all"><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i><span><b>Always ask</b><small>Also asks before submitting, saving, booking, downloads and uploads.</small></span></button>
+            <button type="button" class="ob-choice" role="radio" data-v="off"><i class="ic" aria-hidden="true"><svg><use href="#i-zap"/></svg></i><span><b>Full Access</b><small>Goes ahead without asking.</small></span></button>
           </div>
           <p class="ob-note">Whatever you pick, it always asks before uploading a file from your disk or typing a password or card number you didn't give it.</p>
           <label class="ob-opt ob-rules">
@@ -259,7 +259,7 @@
 
         <div class="ob-screen" data-step="4" hidden>
           <h1>Choose its reach.</h1>
-          <p class="sub">How freely it moves between your tabs. Switch any time from the tab-access button beside the message box.</p>
+          <p class="sub">How freely it moves between your tabs. Switch any time from the button beside the message box.</p>
           <div class="ob-choices" id="obMode" role="radiogroup" aria-label="Tab access">
             <button type="button" class="ob-choice" role="radio" data-v="full"><i class="ic" aria-hidden="true"><svg><use href="#i-app-window"/></svg></i><span><b>Everything</b><small>Works across all your tabs, opening and switching as it needs.</small></span></button>
             <button type="button" class="ob-choice" role="radio" data-v="monitor"><i class="ic" aria-hidden="true"><svg><use href="#i-monitor-down"/></svg></i><span><b>Active Tab</b><small>Works across all your tabs, and brings you along to whichever one it is working in.</small></span></button>
@@ -453,10 +453,10 @@
           <section class="set-sec" data-cat="perm" aria-labelledby="setH-perm">
             <h3 class="set-head" id="setH-perm"><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i>Permissions</h3>
             <div class="set-card">
-              <div class="set-item" data-words="confirm approve approval">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Ask before acting</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setConfirm" aria-label="Ask before acting"><option value="off">Off</option><option value="risky">Pay, send, delete</option><option value="all">Everything</option></select></div>
+              <div class="set-item" data-words="confirm approve approval ask before acting pay send delete">
+                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Permission</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setConfirm" aria-label="Permission"><option value="off">Full Access</option><option value="risky">Ask before risky actions</option><option value="all">Always ask</option></select></div>
                 <div class="set-more" hidden>
-                  <small class="set-note">Uploads, and secrets you didn’t give it, always ask.</small>
+                  <small class="set-note">Risky actions are paying, sending, posting and deleting. Always ask adds submitting, saving, booking and downloads. Uploads from your disk, and secrets you didn’t give it, ask even with Full Access.</small>
                 </div>
               </div>
               <div class="set-item" data-words="mode full access monitored locked confined all tabs follow along one tab">

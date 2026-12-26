@@ -41,7 +41,7 @@ The first time an agent asks for something, a window in your browser asks whethe
 
 Each task runs in a background tab with TuffAgent's own model and is saved in History. Up to three run at once.
 
-It can't approve anything for you. Paying, sending, deleting and typing passwords wait for you in the browser, even with **Ask before acting** off. It can lower your spending and time limits, not raise them, and it sees only the tasks it started.
+It can't approve anything for you. Paying, sending, deleting and typing passwords wait for you in the browser, even with **Permission** on Full Access. It can lower your spending and time limits, not raise them, and it sees only the tasks it started.
 
 ## 1Password
 

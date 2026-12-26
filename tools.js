@@ -70,7 +70,7 @@ export const agent = {
   // { find, get, choose }: logins from 1Password, through the optional companion
   // (signin.js; set by the panel per run). null: sign_in isn't offered.
   logins: null,
-  // Settings › Permissions › Ask before acting: 'off' | 'risky' | 'all' (safety.js).
+  // Settings › Permissions › Permission: 'off' | 'risky' | 'all' (safety.js).
   confirm: 'risky',
   // Settings › Permissions › Site rules, [{ host, rule: 'blocked' | 'readonly' }].
   siteRules: [],
