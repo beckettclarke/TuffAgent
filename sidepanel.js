@@ -709,20 +709,6 @@ function setTip(el, html) {
 // history leaves all of this alone.
 const EMPTY_STATS = { tokens: 0, cost: 0, steps: 0, ms: 0, longestMs: 0, runs: 0, ccalls: 0, ctokens: 0, ccost: 0, cms: 0, input: 0, cached: 0, output: 0, reasoning: 0, since: 0, perf: undefined };
 let stats = { ...EMPTY_STATS };
-function paintStats() {
-  const r = stats.runs || 0;
-  // A grid of zeroes tells a new user nothing: it shows from the first run on.
-  $('#lifeStats').hidden = !r;
-  $('#lsRuns').textContent = `${r.toLocaleString()} run${r === 1 ? '' : 's'}`;
-  $('#lsTok').textContent = fmtTok((stats.tokens || 0) + (stats.ctokens || 0));
-  setTip($('#lsPerfTip'), perfTip(stats.perf));
-  $('#lsTokCell').classList.toggle('has-tip', !!stats.perf);
-  $('#lsCost').textContent = fmtCost((stats.cost || 0) + (stats.ccost || 0));
-  $('#lsSteps').textContent = fmtCount(stats.steps || 0);
-  $('#lsTime').textContent = fmtDur(stats.ms || 0);
-  setTip($('#lsTip'), costTip({ cost: stats.cost || 0, tokens: stats.tokens || 0 }, { cost: stats.ccost || 0, tokens: stats.ctokens || 0, calls: stats.ccalls || 0 }));
-  paintUsage();
-}
 // Settings › Usage and data: the lifetime totals in full.
 function paintUsage() {
   const box = $('#usageGrid');
@@ -745,7 +731,7 @@ async function loadStats() {
       stats.since = chats.reduce((m, c) => Math.min(m, c.created || c.updated || Date.now()), Date.now());
       putShared('stats', stats);
     }
-    paintStats();
+    paintUsage();
     return;
   }
   const acc = { ...EMPTY_STATS };
@@ -783,7 +769,7 @@ async function loadStats() {
   acc.since = chats.reduce((m, c) => Math.min(m, c.created || c.updated || Date.now()), Date.now());
   stats = acc;
   putShared('stats', stats);
-  paintStats();
+  paintUsage();
 }
 function recordStats({ steps = 0, ms = 0, cost = 0, tokens = 0, consult, usage, perf }) {
   stats = {
@@ -805,7 +791,7 @@ function recordStats({ steps = 0, ms = 0, cost = 0, tokens = 0, consult, usage, 
     tokens: (stats.tokens || 0) + tokens,
   };
   putShared('stats', stats);
-  paintStats();
+  paintUsage();
 }
 
 // ── Chat totals: agent working time (not time waiting on the user), tokens and
@@ -4417,10 +4403,10 @@ function paintSuggestions(url = paintSuggestions.url) {
   const box = $('#empty .suggestions');
   if (!box) return;
   box.innerHTML = '';
-  list.forEach((s, i) => {
+  list.forEach((s) => {
     const off = blocked && !!s.needsPage;
     const b = el('button', `sugg${off ? ' off' : ''}`,
-      `<span class="n">${String(i + 1).padStart(2, '0')}</span><span class="st">${esc(s.label)}</span><span class="go">${fa(s.icon)}</span>`);
+      `<span class="go">${fa(s.icon)}</span><span class="st">${esc(s.label)}</span>`);
     b.dataset.prompt = s.prompt;
     b.setAttribute('aria-disabled', String(off));
     b.title = off ? 'Open a web page first: TuffAgent can’t work on this one' : '';
@@ -7331,7 +7317,7 @@ chrome.storage.onChanged?.addListener((ch, area) => {
     paintPrompts();
   }
   if (theirs('prompts') && Array.isArray(nv('prompts'))) recall.list = nv('prompts');
-  if (theirs('stats') && typeof nv('stats')?.tokens === 'number') { stats = { ...EMPTY_STATS, ...nv('stats') }; paintStats(); }
+  if (theirs('stats') && typeof nv('stats')?.tokens === 'number') { stats = { ...EMPTY_STATS, ...nv('stats') }; paintUsage(); }
   if (theirs('drafts')) drafts = mergeDrafts(nv('drafts'), drafts, chatId);
 });
 

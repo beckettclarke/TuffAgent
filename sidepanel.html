@@ -43,34 +43,21 @@
         <button type="button" class="icon-btn wn-close" id="wnClose" title="Dismiss" aria-label="Dismiss update note"><i class="ic" aria-hidden="true"><svg><use href="#i-x"/></svg></i></button>
       </div>
       <section id="empty" class="empty">
-        <div class="empty-badge" aria-hidden="true"><svg class="empty-mark"><use href="#i-mark"/></svg></div>
         <h1>What should we<br>get done?</h1>
         <p class="sub">Reads pages, clicks, types, works your tabs and bookmarks, runs JavaScript.</p>
         <div class="suggestions">
           <button class="sugg" data-prompt="Summarize this page in a few bullet points.">
-            <span class="n">01</span><span class="st">Summarize this page</span><span class="go"><i class="ic" aria-hidden="true"><svg><use href="#i-file-text"/></svg></i></span>
+            <span class="go"><i class="ic" aria-hidden="true"><svg><use href="#i-file-text"/></svg></i></span><span class="st">Summarize this page</span>
           </button>
           <button class="sugg" data-prompt="Open the top 3 stories on Hacker News in new background tabs and tell me what each is about.">
-            <span class="n">02</span><span class="st">Open the top 3 Hacker News stories</span><span class="go"><i class="ic" aria-hidden="true"><svg><use href="#i-newspaper"/></svg></i></span>
+            <span class="go"><i class="ic" aria-hidden="true"><svg><use href="#i-newspaper"/></svg></i></span><span class="st">Open the top 3 Hacker News stories</span>
           </button>
           <button class="sugg" data-prompt="Look at all my open tabs and group them by topic with short, clear names.">
-            <span class="n">03</span><span class="st">Group my tabs by topic</span><span class="go"><i class="ic" aria-hidden="true"><svg><use href="#i-group"/></svg></i></span>
+            <span class="go"><i class="ic" aria-hidden="true"><svg><use href="#i-group"/></svg></i></span><span class="st">Group my tabs by topic</span>
           </button>
           <button class="sugg" data-prompt="Find links on this page I haven't visited before and bookmark the most interesting one into a folder called TuffAgent.">
-            <span class="n">04</span><span class="st">Bookmark something interesting here</span><span class="go"><i class="ic" aria-hidden="true"><svg><use href="#i-bookmark"/></svg></i></span>
+            <span class="go"><i class="ic" aria-hidden="true"><svg><use href="#i-bookmark"/></svg></i></span><span class="st">Bookmark something interesting here</span>
           </button>
-        </div>
-        <div id="lifeStats" class="life-stats" aria-label="Lifetime stats" hidden>
-          <div class="life-head">
-            <span>Lifetime</span>
-            <span id="lsRuns">0 runs</span>
-          </div>
-          <div class="life-grid">
-            <div class="life-cell" id="lsTokCell" tabindex="0"><b id="lsTok">0</b><span>Tokens</span><div class="tip" role="tooltip" id="lsPerfTip"></div></div>
-            <div class="life-cell has-tip" tabindex="0"><b id="lsCost">$0</b><span>Cost</span><div class="tip" role="tooltip" id="lsTip"></div></div>
-            <div class="life-cell"><b id="lsSteps">0</b><span>Actions</span></div>
-            <div class="life-cell"><b id="lsTime">0s</b><span>Active</span></div>
-          </div>
         </div>
       </section>
       <div id="thread" class="thread"></div>
