@@ -15,6 +15,7 @@
 // 3. request_help: the reply box is in the bottom bar; Send starts the next run,
 //    and Dismiss gives the composer back.
 // 4. Ask before acting: Approve / Deny is in the bottom bar too.
+// 5. Permission and tab access share the composer's menu; a change mid-run counts at once.
 // --shots writes pictures (open, answered, waiting).
 import path from 'node:path';
 import fs from 'node:fs';
@@ -214,6 +215,25 @@ try {
   await ended();
   const rec = await panel.evaluate(`const r = [...document.querySelectorAll('.approve-card.rec')].at(-1); return { state: r?.querySelector('.ap-state')?.textContent, denied: r?.classList.contains('denied'), input: document.querySelector('#input').getClientRects().length > 0 };`);
   check(/denied/i.test(result) && rec.state === 'Denied' && rec.input, 'Deny is final, the chat keeps it, and the composer is back', JSON.stringify({ rec, result: result.slice(0, 200) }));
+
+  // ── 5. Permission in the composer's menu, changed mid-run ──
+  await setup({ confirm: 'off', mode: 'tab' });
+  const menu = (sel) => panel.evaluate(`document.querySelector('#modeBtn').click(); const m = document.querySelector('#modeMenu'); const on = [...m.querySelectorAll('[aria-checked="true"]')].map((o) => o.innerText.trim());
+    const heads = [...m.querySelectorAll('.mode-head')].map((h) => h.textContent), names = [...m.querySelectorAll('.mode-opt')].map((o) => o.innerText.trim());
+    ${sel ? `m.querySelector(${JSON.stringify(sel)}).click();` : `document.querySelector('#modeBtn').click();`} return { on, heads, names, hidden: m.hidden, confirm: (await new Promise((r) => setTimeout(r, 500)), (await chrome.storage.local.get('settings')).settings.confirm) };`);
+  let m = await menu();
+  check(m.heads.join() === 'Permission,Tab Access' && m.names.join() === 'Full Access,Ask before risky actions,Always ask,Everything,Active Tab,This Tab', 'the menu has both groups', JSON.stringify(m));
+  check(m.on.join() === 'Full Access,This Tab' && m.hidden, 'and checks what is set', JSON.stringify(m));
+  scenario.host = () => ({ delay: 1500 }); // time to use the menu before the first reply
+  const prompts = [];
+  const sysOf = (ctx) => prompts.push(JSON.stringify(ctx.messages.find((x) => x.role === 'system') || null));
+  steps = [(ctx) => { sysOf(ctx); return { calls: [{ name: 'click', args: { target: 'Delete', near: 'Alice' } }] }; }, (ctx) => { sysOf(ctx); result = ctx.last; return { content: 'Left it.' }; }];
+  await send('Delete Alice again');
+  m = await menu('[data-perm="risky"]');
+  check(m.confirm === 'risky' && await waitFor(() => panel.evaluate(`return !!document.querySelector('#dockCard .dock-card[role="alertdialog"]');`), { what: 'the approval card', timeout: 30000 }), 'a stricter permission picked mid-run asks before the next action', JSON.stringify(m));
+  await press('.ap-acts button');
+  await ended();
+  check(prompts.length === 2 && prompts[0] !== 'null' && prompts[0] === prompts[1], 'and leaves the run\'s prompt as it was', prompts.map((p) => p.length).join());
   check(!errors.length, 'no errors in the panel', errors.join('\n'));
 } catch (e) {
   failed++;

@@ -1813,10 +1813,12 @@ const checklistOpen = () => (plan.items || []).filter((x) => x.status !== 'done'
 const activePacks = () => PACKS.filter((p) => chatPacks.has(p.id));
 const isSingleTab = () => agent.lockedTabId != null;
 
+// The permission the running run's prompt was written with (agent.confirm follows the setting).
+let promptConfirm = 'risky';
 function systemPrompt() {
   return buildPrompt({
     single: isSingleTab(), follow: S.mode === 'monitor' && !TASK, firefox: FIREFOX, mac: MAC, vision: modelInfo()?.vision !== false,
-    consult: consultSpec(), packs: activePacks(), instructions: S.instructions, confirm: running ? agent.confirm : confirmChoice(),
+    consult: consultSpec(), packs: activePacks(), instructions: S.instructions, confirm: running ? promptConfirm : confirmChoice(),
     // Fixed for the run (as the engine's agent.consent is): the prompt stays byte-stable if the setting changes mid-run.
     cookies: running ? agent.consent : cookieChoice(),
     search: running ? agent.search : searchChoice(),
@@ -2088,7 +2090,7 @@ async function run({ resume = false } = {}) {
   agent.vision = modelInfo()?.vision !== false;
   // Ask before acting: the action waits here for Approve or Deny. Always set:
   // with the setting off, a disk-path upload or a password the user didn't give still asks.
-  agent.confirm = confirmChoice();
+  agent.confirm = promptConfirm = confirmChoice();
   agent.siteRules = siteRulesNow();
   agent.runJs = S.runJs !== false;
   // The chat being run, left out of history_search source:"chats" (it is saved as it goes).
@@ -4602,8 +4604,10 @@ function paintMode() {
   fitModelName();
 }
 
+// Counts from the agent's next action, also mid-run.
 function setPermission(v) {
   S.confirm = confirmMode(v);
+  if (running) agent.confirm = confirmChoice();
   save();
   paintMode();
 }
