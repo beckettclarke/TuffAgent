@@ -872,13 +872,10 @@ class Turn {
     if (first && this.foldBtn.nextElementSibling !== first) first.before(this.foldBtn);
     this.foldBtn.querySelector('span').textContent = `${n} earlier step${n === 1 ? '' : 's'}`;
   }
+  // Said in the strip on the composer only, like everything that is going on now.
   waiting(label = 'Thinking') {
-    this.clearWait();
     activity.set('wait', /^(Thinking|Working)$/.test(label) ? waitingOn() : label);
-    this.wait = this.root.appendChild(el('div', 'wait', `<span class="orb"></span><span class="shimmer">${label}</span>`));
-    follow();
   }
-  clearWait() { this.wait?.remove(); this.wait = null; }
 
   // Thinking from a saved reply, finished and closed (a reopened chat).
   thought({ text, ms } = {}) {
@@ -933,13 +930,12 @@ class Turn {
     return {
       reasoning(r) {
         if (!r.trim()) return;
-        t.clearWait();
         activity.set('think');
         if (!thinkEl) {
           thinkStart = performance.now();
           thinkStick = true;
           lastThinkTop = 0;
-          thinkEl = t.root.appendChild(el('div', 'think', `<button type="button" class="think-head" aria-expanded="false">${fa('chevron-right')}<span class="shimmer">Thinking</span></button><div class="think-body"><div><div class="tbody"></div></div></div>`));
+          thinkEl = t.root.appendChild(el('div', 'think', `<button type="button" class="think-head" aria-expanded="false">${fa('chevron-right')}<span>Thinking</span></button><div class="think-body"><div><div class="tbody"></div></div></div>`));
           thinkBody = thinkEl.querySelector('.tbody');
           const head = thinkEl.querySelector('.think-head');
           head.onclick = () => setThinkOpen(!thinkEl.classList.contains('open'));
@@ -964,7 +960,6 @@ class Turn {
       },
       text(s) {
         if (!s.trim()) return;
-        t.clearWait();
         activity.set('write');
         this.endThinking();
         if (!textEl) { textEl = t.root.appendChild(el('div', 'md streaming')); textEl.dir = 'auto'; mdStream = new MdStream(); shown = []; }
@@ -985,7 +980,6 @@ class Turn {
         }
       },
       toolStart(i, name) {
-        t.clearWait();
         activity.set('plan', stepLabel(name), icon(name));
         this.endThinking();
         pending.set(i, t.step(name, stepLabel(name)));
@@ -995,7 +989,6 @@ class Turn {
         return pending.get(i);
       },
       finish(msg) {
-        t.clearWait();
         this.endThinking();
         // Kept with the reply (never sent: _ fields stay local) so a reopened chat shows it.
         if (thinkEl && pendingThink.trim()) msg._think = { text: pendingThink, ms: thinkMs };
@@ -1034,11 +1027,10 @@ class Turn {
   }
 
   step(name, label, { model } = {}) {
-    this.clearWait();
     const isConsult = name === 'consult', boxed = BOXED.has(name);
     const s = el('div', boxed ? 'step boxed running' : 'step running');
     const tracer = boxed ? '<svg class="step-tracer" aria-hidden="true"><rect class="ct3" pathLength="100"/><rect class="ct2" pathLength="100"/><rect class="ct1" pathLength="100"/></svg>' : '';
-    s.innerHTML = `${tracer}<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${icon(name, undefined, model)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"><i class="ring"></i></span></button><div class="step-body"><div></div></div>`;
+    s.innerHTML = `${tracer}<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${icon(name, undefined, model)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"></span></button><div class="step-body"><div></div></div>`;
     const setLabel = (l) => {
       const txt = plainLabel(l);
       const elLab = s.querySelector('.slabel');
@@ -1076,13 +1068,6 @@ class Turn {
       label(l, args) {
         setLabel(l);
         if (args) s.querySelector('.sicon').innerHTML = icon(name, args, model);
-      },
-      // Started a wait that can run this long (ms); 0: it is over, the step goes on.
-      timed(span) {
-        const box = s.querySelector('.sstate');
-        if (!span) { if (!box.querySelector('.ring')) box.innerHTML = '<i class="ring"></i>'; return; }
-        box.innerHTML = '<svg class="wait-ring" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5"/><circle cx="6" cy="6" r="5" class="fill" pathLength="100"/></svg>';
-        box.firstChild.style.setProperty('--wait', `${span}ms`);
       },
       done(ok, { label, args, result, ms, image }) {
         if (streamRaf) cancelAnimationFrame(streamRaf), streamRaf = 0;
@@ -2309,7 +2294,6 @@ async function run({ resume = false } = {}) {
     const { title, detail } = capText(hit);
     log('cap', { kind: hit.kind, value: hit.kind === 'time' ? Math.round(hit.value) : +hit.value.toFixed(4), limit: hit.limit });
     if (TASK) { hitLimit = true; return false; }
-    turn.clearWait();
     activity.set('wait', title);
     const h0 = performance.now();
     const id = await turn.ask({
@@ -2488,7 +2472,6 @@ async function run({ resume = false } = {}) {
         // What the step and the strip show: this call, or the wait a batch has got to.
         const showing = (n, a) => {
           const span = waitSpan(n, a);
-          sv.timed(span);
           activity.set('act', stepLabel(n, a), icon(n, a), span);
         };
         showing(name, args || {});
@@ -2937,7 +2920,6 @@ async function run({ resume = false } = {}) {
     }
     if (hitLimit) turn.notice(`Paused after ${S.maxSteps} rounds. Say “continue” to keep going, or clear Steps per run in Settings › Spending and limits.`);
   } catch (e) {
-    turn.clearWait();
     hitLimit = false;
     if (e.name === 'AbortError' || signal.aborted) { stopped = true; turn.notice('Stopped.'); }
     else {
