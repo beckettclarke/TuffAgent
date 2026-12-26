@@ -30,7 +30,7 @@ struct Browser {
     static func pick(_ wanted: String?) throws -> Browser {
         let all = try connected()
         guard !all.isEmpty else {
-            throw Problem("No browser is connected. Open the browser TuffAgent is in, and turn on TuffAgent › Settings › Agent › Companion.", code: "offline")
+            throw Problem("No browser is connected. Open the browser TuffAgent is in, and turn on TuffAgent › Settings › Companion.", code: "offline")
         }
         guard let wanted, !wanted.isEmpty else { return all[0] }
         if let match = all.first(where: { $0.name.lowercased().contains(wanted.lowercased()) }) { return match }

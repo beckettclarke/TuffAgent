@@ -1,4 +1,4 @@
-// Settings › Data › Sync settings (settingsync.js): what goes to chrome.storage.sync,
+// Settings › Usage and data › Sync settings (settingsync.js): what goes to chrome.storage.sync,
 // what comes back, and what never leaves this browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

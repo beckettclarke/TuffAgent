@@ -1,4 +1,4 @@
-// Settings › Data › Backup: settings, site notes, saved prompts and context
+// Settings › Usage and data › Backup: settings, site notes, saved prompts and context
 // files to one JSON file and back, and Reset to defaults. Provider keys and
 // base URLs never go into a backup and are never replaced by one: they stay
 // on this device (as in a chat export). Pure helpers; the panel reads and

@@ -14,7 +14,7 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
 ```
 
 1. **Off means off.**
-   - The switch (Settings › Agent › Companion) is off by default. Off, there is no native port, no alarm and no `nativeMessaging` permission; ordinary runs take no code path of the companion's.
+   - The switch (Settings › Companion) is off by default. Off, there is no native port, no alarm and no `nativeMessaging` permission; ordinary runs take no code path of the companion's.
    - Turning it off stops the runs other agents started, disconnects and gives the permission back.
    - A missing or broken companion is only ever reported in Settings, never during a run. The one exception is `sign_in`'s own result, which exists only once the user has turned 1Password on.
 
@@ -42,7 +42,7 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - Tuff also forgets an optional permission when the extension reloads or the browser restarts. The switch then stays on without `nativeMessaging`, Settings shows an Allow button, and nothing connects until the user presses it.
 
 6. **Logins from 1Password.**
-   - **Off means off here too.** It has a switch of its own under the companion's, and needs an account name. Off, `sign_in` isn't in the tool list and the companion never opens 1Password's library. Scheduled tasks never get it.
+   - **Off means off here too.** It has a switch of its own (Settings › Logins and forms), works only while the companion is on, and needs an account name. Off, `sign_in` isn't in the tool list and the companion never opens 1Password's library. Scheduled tasks never get it.
    - **The model never has a password or code.** Values go from 1Password through the companion and the extension into the page. They are never in a tool's arguments or result, a log, a saved chat or storage. `sign_in` returns only what happened.
    - **One call does all of it.** It fills, submits and waits for the form to go. Whatever the outcome, and after a stop, every field a secret went into is emptied before the page can be read again (`signInClear`, which goes out even when halted; a timer in the page does it if the panel is gone). `scrub` then takes a used password out of any tool result, as a second line of defence; plain words are left alone.
    - **The user says yes** to one login on one site, once per run, whatever Ask before acting is set to. An agent that started the run can't, and isn't told which login. A refused sign-in needs a new yes.

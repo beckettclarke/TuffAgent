@@ -114,7 +114,7 @@ private func command(_ name: String, _ a: Arguments) throws -> Int32 {
         say("""
         Ready in: \(done.joined(separator: ", "))
 
-        1. In TuffAgent, turn on Settings › Agent › Companion.
+        1. In TuffAgent, turn on Settings › Companion.
         2. Add it to an agent. For Claude Code:
 
            claude mcp add --scope user tuffagent -- "\(Paths.program.path)" mcp
@@ -128,7 +128,7 @@ private func command(_ name: String, _ a: Arguments) throws -> Int32 {
         try a.only(["json"])
         let all = try Browser.connected()
         if a.has("json") { say(JSON.pretty(["version": Companion.version, "browsers": all.map { ["name": $0.name, "version": $0.version] }] as JSONObject)); break }
-        if all.isEmpty { throw Problem("No browser is connected. Open the browser TuffAgent is in, and turn on TuffAgent › Settings › Agent › Companion.") }
+        if all.isEmpty { throw Problem("No browser is connected. Open the browser TuffAgent is in, and turn on TuffAgent › Settings › Companion.") }
         for browser in all { say("Connected: \(browser.name), TuffAgent \(browser.version)") }
     case "mcp":
         try a.only(["as"])

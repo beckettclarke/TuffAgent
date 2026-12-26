@@ -1,5 +1,5 @@
 // Form-fill profile (D12): non-sensitive personal/contact details kept in
-// Settings › Memory so the user doesn't have to retype name, email or address
+// Settings › Logins and forms so the user doesn't have to retype name, email or address
 // on forms. Sent in the user's turn only when enabled and non-empty (zero
 // system-prompt cost). Rejects secrets (passwords, keys, cards, SSNs) via
 // memory.js looksSecret / looksInjected.
@@ -66,5 +66,5 @@ export function profileBlock(profile) {
     if (val && !looksSecret(val) && !looksInjected(val)) rows.push(`- ${label}: ${val}`);
   }
   if (!rows.length) return '';
-  return `\n\n<user_profile>The user's saved form-fill details (Settings › Memory › Form-fill profile). Use these only when filling forms or answering questions that ask for the user's own details.\n${rows.join('\n')}\n</user_profile>`;
+  return `\n\n<user_profile>The user's saved form-fill details (Settings › Logins and forms › Form-fill profile). Use these only when filling forms or answering questions that ask for the user's own details.\n${rows.join('\n')}\n</user_profile>`;
 }

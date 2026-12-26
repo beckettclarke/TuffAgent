@@ -1,4 +1,4 @@
-// The optional companion (companion/, Settings › Agent › Companion): lets other agents on
+// The optional companion (companion/, Settings › Companion): lets other agents on
 // this Mac, such as Claude Code, start TuffAgent runs, follow them and answer their
 // questions. Off unless the user turns it on; off, this file does nothing but read that.
 // The rules it keeps are in docs/invariants/companion.md.
@@ -142,11 +142,11 @@
     const done = (r) => { try { port.postMessage(r.error ? { error: r.error } : { result: r.result }); } catch {} };
     // After any change to the settings still being written.
     const { on, op } = await turn.catch(() => {}).then(read);
-    if (!on || !op.on || !op.account) return done({ error: { message: '1Password is off in Settings › Agent › Companion.' } });
+    if (!on || !op.on || !op.account) return done({ error: { message: '1Password is off in Settings › Logins and forms.' } });
     // Just woken: the connection may be on its way back.
     await connect();
     for (let i = 0; i < 50 && !['connected', 'missing', 'ungranted'].includes(link.state); i++) await new Promise((r) => setTimeout(r, 100));
-    if (!host || link.state !== 'connected') return done({ error: { message: 'The companion isn’t connected. Settings › Agent › Companion says why.' } });
+    if (!host || link.state !== 'connected') return done({ error: { message: 'The companion isn’t connected. Settings › Companion says why.' } });
     if (!link.can.includes('1password')) return done({ error: { message: 'The companion is too old for 1Password. Install it again.' } });
     const id = token().slice(0, 12);
     const timer = setTimeout(() => { questions.delete(id); done({ error: { message: '1Password wasn’t unlocked in time.' } }); }, LOGIN_MS);

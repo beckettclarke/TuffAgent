@@ -77,12 +77,12 @@ const DEFAULTS = {
   fallback: '',
   // Form-fill profile (profile.js): non-sensitive contact details shared when enabled.
   profile: { ...EMPTY_PROFILE },
-  // Settings › Data › Sync settings (settingsync.js): mirror preferences to chrome.storage.sync. Per device.
+  // Settings › Usage and data › Sync settings (settingsync.js): mirror preferences to chrome.storage.sync. Per device.
   syncSettings: true,
 };
-// Settings › Agent › Cookie banners, as the engine and the prompt take it.
+// Settings › Web pages › Cookie banners, as the engine and the prompt take it.
 const cookieChoice = () => (['reject', 'accept', 'off'].includes(S.cookies) ? S.cookies : 'reject');
-// Settings › Agent › Ask before acting, and the Site rules list, as the engine takes them.
+// Settings › Permissions › Ask before acting, and the Site rules list, as the engine takes them.
 // This page runs a scheduled task in a tab of its own and closes (schedules.js): the task's id.
 // Or a run another agent started through the companion (companion.js): the run's id. It is
 // unattended like a task, except that there is someone to ask.
@@ -98,7 +98,7 @@ let lastEnding = '';
 // With nobody there to stop it, a scheduled task never pays, sends or deletes unasked.
 const confirmChoice = () => (TASK && confirmMode(S.confirm) === 'off' ? 'risky' : confirmMode(S.confirm));
 const siteRulesNow = () => cleanSiteRules(S.siteRules);
-// Settings › Agent › Search engine.
+// Settings › Web pages › Search engine.
 const searchChoice = () => searchEngine(S.search);
 // What the pill on the page says during a step. Typed text stays off the page,
 // and steps that aren't about this page (lookups, opening tabs) just say Working.
@@ -723,12 +723,13 @@ function paintStats() {
   setTip($('#lsTip'), costTip({ cost: stats.cost || 0, tokens: stats.tokens || 0 }, { cost: stats.ccost || 0, tokens: stats.ctokens || 0, calls: stats.ccalls || 0 }));
   paintUsage();
 }
-// Settings › Data: the lifetime totals in full.
+// Settings › Usage and data: the lifetime totals in full.
 function paintUsage() {
   const box = $('#usageGrid');
   if (!box) return;
   const since = stats.since ? new Date(stats.since).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : 'today';
   const cell = (v, k) => `<div class="life-cell"><b>${v}</b><span>${k}</span></div>`;
+  setCount('#setUsageN', fmtCost((stats.cost || 0) + (stats.ccost || 0)));
   $('#usageSince').textContent = `Since ${since} · ${(stats.runs || 0).toLocaleString()} run${stats.runs === 1 ? '' : 's'}`;
   box.innerHTML = cell(fmtTok(stats.input || 0), 'Input') + cell(fmtTok(stats.cached || 0), 'Cached') + cell(fmtTok(stats.output || 0), 'Output') +
     cell(fmtTok(stats.reasoning || 0), 'Reasoning') + cell(fmtCost(stats.cost || 0), 'Cost') + cell(fmtTok(stats.tokens || 0), 'Total') +
@@ -2114,7 +2115,7 @@ async function run({ resume = false } = {}) {
   const be = mainBackend();
   // The fallback model, if the run switches to it, comes with its own price.
   let price = priceOf(S.backend, S.model);
-  // Spending and time caps (Settings › Agent): Continue raises the one hit for this run.
+  // Spending and time caps (Settings › Spending and limits): Continue raises the one hit for this run.
   const capBase = capLimits(S);
   let caps = capBase;
   const { daySpend, companion } = await chrome.storage.local.get(['daySpend', 'companion']).catch(() => ({}));
@@ -2324,7 +2325,7 @@ async function run({ resume = false } = {}) {
     activity.set('wait', title);
     const h0 = performance.now();
     const id = await turn.ask({
-      icon: 'hourglass', title, detail, sub: 'Continue raises it for this run. Caps are in Settings › Agent.',
+      icon: 'hourglass', title, detail, sub: 'Continue raises it for this run. Caps are in Settings › Spending and limits.',
       buttons: [{ id: 'stop', label: 'Stop', done: 'Stopped' }, { id: 'go', label: 'Continue', done: 'Continued', primary: true }],
     }, signal);
     heldMs += performance.now() - h0;
@@ -2333,7 +2334,7 @@ async function run({ resume = false } = {}) {
     log('cap', { kind: hit.kind, continued: true });
     return true;
   };
-  // Settings › Model › Fallback: the rest of this run goes to that model, and the chat says so.
+  // Settings › Model › Fallback model: the rest of this run goes to that model, and the chat says so.
   const switchModel = async (why, err) => {
     const from = curModel();
     runModel = S.fallback;
@@ -2946,7 +2947,7 @@ async function run({ resume = false } = {}) {
       refreshTab();
       if (signal.aborted) { hitLimit = false; stopped = true; turn.notice('Stopped.'); break; }
     }
-    if (hitLimit) turn.notice(`Paused after ${S.maxSteps} rounds. Say “continue” to keep going, or turn off the step limit in settings.`);
+    if (hitLimit) turn.notice(`Paused after ${S.maxSteps} rounds. Say “continue” to keep going, or clear Steps per run in Settings › Spending and limits.`);
   } catch (e) {
     turn.clearWait();
     hitLimit = false;
@@ -3586,7 +3587,7 @@ function updateSend() {
   sendBtn.title = steer ? 'Add to the run (⏎)' : running ? 'Stop (Esc)' : sendBtn.getAttribute('aria-label') === 'Apply edit' ? 'Apply edit (⏎)' : 'Send (⏎)';
   input.placeholder = hold ? 'Paused: type to tell the agent, then Continue' : running ? 'Steer: type to redirect the agent' : elsewhere ? 'This chat is running in another window' : 'Tell it what to do';
 }
-// ── Approve / Deny for an irreversible action (Settings › Agent) ──
+// ── Approve / Deny for an irreversible action (Settings › Permissions) ──
 // Focus stays in the composer if the user is typing there (a Space or Enter meant
 // for a steer message must not approve a payment); otherwise it goes to Deny.
 async function askApproval(turn, { action, site }, signal) {
@@ -5050,6 +5051,7 @@ function paintModel() {
   fitModelName();
   const where = S.backend === OPENROUTER ? '' : `${BACKENDS[S.backend].name} · `;
   $('#modelBtn').title = `${where}${S.model} · Reasoning: ${S.reasoning}`;
+  setValue('#setModelBtn', '#setModelName', modelLabelFull, 'Main model', 'Change');
   $('#setModel').textContent = `${where}${S.model}`;
   $('#setModelIcon').innerHTML = providerIcon(S.model);
   paintEffort();
@@ -5520,11 +5522,10 @@ $('#exportAll').onclick = async () => {
 
 // Settings
 // Fills every field from S. Also run while the sheet is open, when settings change
-// underneath it (another window, sync), so it leaves the tab, search and scroll alone.
+// underneath it (another window, sync), so it leaves what is open, the search and the scroll alone.
 function paintSettings() {
-  $('#setFast').checked = S.fast;
+  $('#setHosts').value = hostChoice();
   $('#setCapPrice').checked = S.capPrice;
-  $('#setRouting').value = ['default', 'nitro', 'floor'].includes(S.routing) ? S.routing : 'default';
   $('#setMode').value = MODES[S.mode] ? S.mode : 'full';
   $('#setOverlay').checked = S.overlay;
   $('#setTechnical').checked = S.technical;
@@ -5542,13 +5543,11 @@ function paintSettings() {
   paintSchedules();
   paintMcp();
   if (MAC) { companionShown = ''; tellCompanion({ op: 'status' }); }
-  $('#setTrusted').closest('.set-row').style.display = CAN_DEBUG ? '' : 'none';
-  $('#setSteps').value = S.maxSteps;
-  $('#setUnlimited').checked = S.unlimited;
-  $('#stepsRow').classList.toggle('off', S.unlimited);
+  $('#trustedRow').hidden = !CAN_DEBUG;
   paintCaps();
   paintFallback();
   $('#setInstr').value = S.instructions;
+  paintInstr();
   paintMemory();
   paintFiles();
   paintPrompts();
@@ -5559,111 +5558,144 @@ function paintSettings() {
   paintProviderSummary();
   paintModel();
 }
+// ── The Settings sheet: every section on one scroll, a rail that jumps between them ──
+// A setting is one line (.set-item): its name opens the explanation or editor under it.
+const setBody = $('#settings .set-body');
+const setSecs = [...document.querySelectorAll('#settings .set-sec')];
+const setSec = (cat) => setSecs.find((s) => s.dataset.cat === cat && !s.hidden);
+let setCatNow = 'model';
+try { if (setSec(sessionStorage.getItem('setCat'))) setCatNow = sessionStorage.getItem('setCat'); } catch {}
 function openSettings() {
+  companionNudged = false;
+  document.querySelectorAll('#settings .set-item').forEach((it) => openItem(it, false));
   paintSettings();
-  if ($('#chatImportMsg')) $('#chatImportMsg').hidden = true;
-  let cat = 'model';
-  try { cat = sessionStorage.getItem('setCat') || cat; } catch {}
-  if ($('#setQ')) $('#setQ').value = '';
+  $('#chatImportMsg').hidden = true;
+  closeBackupAsk();
+  $('#setQ').value = '';
   filterSettings('');
-  setCat(cat);
   openSheet('#settings');
 }
 $('#settingsBtn').onclick = openSettings;
+$('#setClose').onclick = () => closeSheets();
 
-// Settings search across all tabs (G10): hides non-matching rows/cols via
-// data-search-hide="1" so existing [hidden] logic on conditional rows stays intact.
+function openItem(item, on = true) {
+  item.classList.toggle('open', on);
+  item.querySelector('.set-name').setAttribute('aria-expanded', String(on));
+  item.querySelector('.set-more').hidden = !on;
+  if (!on) item.querySelectorAll('[data-add]').forEach((b) => showAdd(b.dataset.add, false));
+}
+// The form that adds to a list stays behind its button until it is wanted.
+function showAdd(form, on) {
+  const f = document.getElementById(form);
+  f.hidden = !on;
+  document.querySelector(`#settings [data-add="${form}"]`).hidden = on;
+  if (on) f.querySelector('input, textarea')?.focus();
+}
+setBody.addEventListener('click', (e) => {
+  const name = e.target.closest('.set-name'), add = e.target.closest('[data-add]'), close = e.target.closest('[data-add-close]');
+  if (name) { const it = name.closest('.set-item'); openItem(it, !it.classList.contains('open')); }
+  else if (add) showAdd(add.dataset.add, true);
+  else if (close) { const f = close.closest('form'); showAdd(f.id, false); document.querySelector(`#settings [data-add="${f.id}"]`).focus(); }
+});
+// What a line shows at its right for a setting that is a list or a text.
+const setCount = (id, v) => { $(id).textContent = v || 'None'; };
+// A line whose button is its value: the button says what is chosen, and reads out as both.
+function setValue(btn, text, value, name, act) {
+  $(text).textContent = value;
+  $(btn).setAttribute('aria-label', `${name}: ${value}. ${act}`);
+}
+// Opens Settings' section for one setting, with it open and lit up for a moment.
+function showSetting(item) {
+  if ($('#setQ').value) { $('#setQ').value = ''; filterSettings(''); }
+  openItem(item);
+  setBody.scrollTop += item.getBoundingClientRect().top - setBody.getBoundingClientRect().top - 60;
+  item.classList.remove('lit');
+  void item.offsetWidth;
+  item.classList.add('lit');
+  item.querySelector('.set-name').focus({ preventScroll: true });
+}
+
+// The rail marks the section at the top of the scroll. The last ones can't reach
+// the top, so the one jumped to stays marked until the next scroll.
+let setJumped = false;
+function markSec(cat) {
+  if (cat) { setCatNow = cat; try { sessionStorage.setItem('setCat', cat); } catch {} }
+  for (const b of $('#setRail').children) {
+    const on = b.dataset.cat === cat;
+    b.classList.toggle('on', on);
+    if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+    // Not scrollIntoView: it would also scroll the app shell while the sheet is still off-screen.
+    if (on) {
+      const r = $('#setRail'), top = b.offsetTop;
+      if (top < r.scrollTop) r.scrollTop = top; else if (top + b.offsetHeight > r.scrollTop + r.clientHeight) r.scrollTop = top + b.offsetHeight - r.clientHeight;
+    }
+  }
+}
+const setSearching = () => $('#settings').classList.contains('searching');
+function jumpSec(cat) {
+  setBody.scrollTop = setSec(cat).offsetTop;
+  setJumped = true;
+  markSec(cat);
+  requestAnimationFrame(() => requestAnimationFrame(() => { setJumped = false; }));
+}
+setBody.addEventListener('scroll', () => {
+  if (setJumped || setSearching()) return;
+  const end = setBody.scrollTop > 0 && setBody.scrollTop + setBody.clientHeight >= setBody.scrollHeight - 2;
+  const at = end ? setSecs.at(-1) : setSecs.findLast((s) => !s.hidden && s.offsetTop <= setBody.scrollTop + 24) || setSecs[0];
+  markSec(at.dataset.cat);
+}, { passive: true });
+$('#setRail').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (setSearching()) { $('#setQ').value = ''; setCatNow = b.dataset.cat; filterSettings(''); } else jumpSec(b.dataset.cat);
+};
+
+// Settings search (G10): hides what doesn't match via data-search-hide="1", so the
+// [hidden] logic on conditional rows stays intact. data-words holds other names a
+// setting goes by, including the ones it had before.
 function filterSettings(raw) {
   const sheet = $('#settings');
   const q = String(raw || '').trim().toLowerCase();
-  const clearBtn = $('#setQClear');
-  if (clearBtn) clearBtn.hidden = !q;
-  const tabs = $('#setTabs');
-  const empty = $('#setEmpty');
-  const panes = [...document.querySelectorAll('#settings .set-pane')];
-  const labelFor = (cat) => document.querySelector(`#setTabs .chip[data-cat="${cat}"]`)?.textContent?.trim() || cat;
+  $('#setQClear').hidden = !q;
   sheet.querySelectorAll('[data-search-hide]').forEach((n) => n.removeAttribute('data-search-hide'));
+  sheet.classList.toggle('searching', !!q);
   if (!q) {
-    sheet.classList.remove('searching');
-    if (tabs) tabs.hidden = false;
-    if (empty) empty.hidden = true;
-    panes.forEach((p) => p.removeAttribute('data-pane-label'));
-    let cat = 'model';
-    try { cat = sessionStorage.getItem('setCat') || cat; } catch {}
-    setCat(cat);
+    $('#setEmpty').hidden = true;
+    jumpSec(setCatNow);
     return;
   }
-  const tokens = q.split(/\s+/).filter(Boolean);
-  const matches = (txt) => {
-    const lo = txt.toLowerCase();
-    return tokens.every((t) => lo.includes(t));
-  };
-  sheet.classList.add('searching');
-  if (tabs) tabs.hidden = true;
-  let totalHits = 0;
-  for (const p of panes) {
-    const lbl = labelFor(p.dataset.cat);
-    p.setAttribute('data-pane-label', lbl);
-    let paneHits = 0;
-    if (p.dataset.cat === 'keys') {
-      const dts = [...p.querySelectorAll('#keyList dt')];
-      for (const dt of dts) {
-        const dd = dt.nextElementSibling;
-        const ok = matches(`${lbl} ${dt.textContent} ${dd?.textContent || ''}`);
-        if (!ok) { dt.setAttribute('data-search-hide', '1'); dd?.setAttribute('data-search-hide', '1'); }
-        else paneHits++;
-      }
-    } else {
-      const items = [...p.children].flatMap((c) => (c.id === 'consultRows' ? [...c.children] : [c]));
-      for (const item of items) {
-        if (!item.matches('.set-row, .set-col')) continue;
-        const ok = matches(`${lbl} ${item.textContent || ''}`);
-        if (!ok) item.setAttribute('data-search-hide', '1');
-        else paneHits++;
-      }
+  markSec(null);
+  const tokens = q.split(/\s+/);
+  const matches = (txt) => { const lo = txt.toLowerCase(); return tokens.every((t) => lo.includes(t)); };
+  const hide = (n) => n?.setAttribute('data-search-hide', '1');
+  let any = false;
+  for (const sec of setSecs) {
+    const title = sec.querySelector('.set-head').textContent;
+    let hits = 0;
+    for (const dt of sec.querySelectorAll('#keyList dt')) {
+      const dd = dt.nextElementSibling;
+      if (matches(`${title} ${dt.textContent} ${dd.textContent}`)) hits++; else { hide(dt); hide(dd); }
     }
-    p.hidden = paneHits === 0;
-    totalHits += paneHits;
+    for (const it of sec.querySelectorAll('.set-item')) {
+      if (!it.hidden && matches(`${title} ${it.textContent} ${it.dataset.words || ''}`)) hits++; else hide(it);
+    }
+    if (hits) any = true; else hide(sec);
   }
-  if (empty) empty.hidden = totalHits > 0;
-  $('#settings .set-body').scrollTop = 0;
+  $('#setEmpty').hidden = any;
+  setBody.scrollTop = 0;
 }
-$('#setQ')?.addEventListener('input', (e) => filterSettings(e.target.value));
-$('#setQClear')?.addEventListener('click', () => { $('#setQ').value = ''; filterSettings(''); $('#setQ').focus(); });
-function setCat(cat) {
-  try { sessionStorage.setItem('setCat', cat); } catch {}
-  document.querySelectorAll('#setTabs .chip').forEach((b) => {
-    const on = b.dataset.cat === cat;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-selected', on);
-    // Scroll the tab row itself; scrollIntoView would also scroll the (overflow:hidden) app shell
-    // while the sheet is still translated off-screen, leaving the whole window shifted up.
-    if (on) { const t = $('#setTabs'); t.scrollLeft = Math.max(0, b.offsetLeft - (t.clientWidth - b.offsetWidth) / 2); }
-  });
-  document.querySelectorAll('#settings .set-pane').forEach((p) => { p.hidden = p.dataset.cat !== cat; });
-  $('#settings .set-body').scrollTop = 0;
-  requestAnimationFrame(paintTabFade);
-}
-$('#setTabs').onclick = (e) => { const b = e.target.closest('.chip'); if (b) setCat(b.dataset.cat); };
-// Fades the tab row's edges where tabs are scrolled out of view (narrow panels).
-function paintTabFade() {
-  const t = $('#setTabs');
-  t.classList.toggle('more-l', t.scrollLeft > 2);
-  t.classList.toggle('more-r', t.scrollLeft + t.clientWidth < t.scrollWidth - 2);
-}
-$('#setTabs').addEventListener('scroll', paintTabFade, { passive: true });
-addEventListener('resize', paintTabFade);
-// A mouse wheel scrolls the row sideways.
-$('#setTabs').addEventListener('wheel', (e) => {
-  const t = e.currentTarget;
-  if (t.scrollWidth <= t.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-  t.scrollLeft += e.deltaY;
-  e.preventDefault();
-}, { passive: false });
+$('#setQ').addEventListener('input', (e) => filterSettings(e.target.value));
+$('#setQClear').addEventListener('click', () => { $('#setQ').value = ''; filterSettings(''); $('#setQ').focus(); });
 $('#setReasoning').onchange = (e) => { S.reasoning = e.target.value; paintEffort(); save(); };
-$('#setFast').onchange = (e) => { S.fast = e.target.checked; save(); };
 $('#setCapPrice').onchange = (e) => { S.capPrice = e.target.checked; save(); };
-$('#setRouting').onchange = (e) => { S.routing = e.target.value; save(); };
+// Two settings in one menu: a Nitro or Floor suffix is a sort of its own, so it always won over fast.
+const hostChoice = () => (['nitro', 'floor'].includes(S.routing) ? S.routing : S.fast ? 'fastest' : 'default');
+$('#setHosts').onchange = (e) => {
+  const v = e.target.value;
+  S.routing = ['nitro', 'floor'].includes(v) ? v : 'default';
+  if (S.routing === 'default') S.fast = v === 'fastest';
+  save();
+};
 $('#setMode').onchange = (e) => { setMode(e.target.value); };
 $('#setOverlay').onchange = (e) => { S.overlay = e.target.checked; save(); };
 $('#setTechnical').onchange = (e) => { S.technical = e.target.checked; save(); };
@@ -5686,8 +5718,8 @@ $('#setCookies').onchange = (e) => { S.cookies = e.target.value; save(); };
 $('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); save(); };
 $('#setConfirm').onchange = (e) => { S.confirm = confirmMode(e.target.value); save(); };
 $('#setRunJs').onchange = (e) => { S.runJs = e.target.checked; save(); };
-// Settings › Agent › Site rules: one row per host, Blocked or Read-only (safety.js).
-// ── Settings › Agent › Scheduled tasks (schedules.js) ──
+// Settings › Permissions › Site rules: one row per host, Blocked or Read-only (safety.js).
+// ── Settings › Prompts and schedules › Scheduled tasks (schedules.js) ──
 let schedules = [];
 // Every change to the list, one page at a time; fn edits it in place. Sets the alarm to match.
 const editSchedules = (fn) => withLock('tuff-schedules', async () => {
@@ -5720,6 +5752,7 @@ const openTask = (id) => chrome.tabs.create({ url: chrome.runtime.getURL(`sidepa
 function paintSchedules() {
   const box = $('#schedList');
   if (!box) return;
+  setCount('#setSchedN', schedules.length);
   box.innerHTML = '';
   for (const s of schedules) {
     const row = el('div', 'mem' + (s.on ? '' : ' off'), `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div><div class="sched-last"></div><div class="sched-acts"><button type="button" class="btn ghost sm">Run now</button></div></div>
@@ -5753,6 +5786,7 @@ $('#schedForm').onsubmit = async (e) => {
   if (r.error) return;
   await editSchedules((list) => { list.push({ id: newId(), ...r.entry, on: true, next: nextRun(r.entry), chats: [] }); });
   $('#schedPrompt').value = ''; $('#schedUrl').value = '';
+  showAdd('schedForm', false);
   paintSchedules();
   toast(`Scheduled: ${describeSchedule(r.entry).toLowerCase()}`);
 };
@@ -5803,8 +5837,10 @@ async function runTask() {
     if (me) chrome.tabs.remove(me.id).catch(() => {}); else window.close();
   }
 }
-// ── Settings › Agent › Companion (companionbg.js holds the connection and what is stored) ──
+// ── Settings › Companion (companionbg.js holds the connection and what is stored) ──
 let companionPort = null, companionShown = '', companionLate = 0;
+// Whether its line was opened by itself, once each time Settings opens, because it needs something.
+let companionNudged = false;
 const companionAsked = [];
 // Says something to it, and says it again on a new connection if nothing comes back: Tuff
 // puts the background script to sleep without closing the port. Each can safely be said twice.
@@ -5838,16 +5874,22 @@ const COMPANION_STATES = {
   blocked: () => 'Allowed. Connecting can take a minute or two the first time.',
   version: (s) => (s.older ? 'The companion is too old for this version of TuffAgent. Install it again.' : 'TuffAgent is too old for this companion. Update TuffAgent.'),
 };
+// The same in a word or two, at the right of its line.
+const COMPANION_WORDS = { connecting: 'Connecting…', connected: 'Connected', missing: 'Not installed', lost: 'Reconnecting…', ungranted: 'Needs permission', blocked: 'Connecting…', version: 'Out of date' };
 // 1Password: a switch of its own, for a companion that has it.
 function paintLogins(s) {
   const has = s.can?.includes('1password');
   $('#setLogins').checked = s.op.on;
   $('#loginsMore').hidden = !s.op.on;
+  $('#loginsNeed').hidden = s.state === 'connected';
+  $('#loginsNeed').classList.toggle('warn', s.op.on);
+  $('#loginsNeed span').textContent = s.on ? 'The companion this goes through isn’t connected.' : 'This goes through the companion, which is off.';
   if (document.activeElement !== $('#loginsAccount')) $('#loginsAccount').value = s.op.account;
   $('#loginsTest').disabled = !has || !s.op.account;
   if (s.state === 'connected') $('#loginsOld').hidden = has;
 }
 function saveLogins() {
+  if ($('#setLogins').checked) openItem($('#loginsRow'));
   $('#loginsState').textContent = '';
   tellCompanion({ op: '1password', on: $('#setLogins').checked, account: $('#loginsAccount').value });
 }
@@ -5858,10 +5900,13 @@ function paintCompanion(s) {
   $('#setCompanion').checked = s.on;
   $('#companionMore').hidden = !s.on;
   $('#companionState').textContent = COMPANION_STATES[s.state]?.(s) || '';
+  $('#companionStateN').textContent = COMPANION_WORDS[s.state] || '';
+  setCount('#setAgentsN', s.agents.length);
   $('#companionSetup').hidden = ['connected', 'connecting', 'ungranted'].includes(s.state);
   $('#companionAllow').hidden = s.state !== 'ungranted';
   $('#companionCmd').textContent = `cd companion && swift run -c release tuffagent install --extension ${chrome.runtime.id}`;
   paintLogins(s);
+  if (s.on && !companionNudged && !['connected', 'connecting'].includes(s.state)) { companionNudged = true; openItem($('#companionLink')); }
   const box = $('#companionList');
   box.innerHTML = '';
   for (const a of s.agents) {
@@ -5873,7 +5918,9 @@ function paintCompanion(s) {
   }
 }
 // A Mac program: elsewhere there is nothing to switch on.
-$('#companionRow').hidden = !MAC;
+$('#companionSec').hidden = $('#setRail [data-cat="comp"]').hidden = !MAC;
+$('#loginsRow').hidden = !MAC;
+$('#loginsGo').onclick = () => showSetting($('#setCompanion').checked ? $('#companionLink') : $('#companionRow'));
 const askNative = () => chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false);
 $('#companionAllow').onclick = async () => {
   if (await askNative()) tellCompanion({ op: 'status' });
@@ -5884,6 +5931,7 @@ $('#setCompanion').onchange = async (e) => {
   // Asked for from the click itself, before anything is awaited (Firefox).
   const ok = on ? await askNative() : true;
   if (!ok) { e.target.checked = false; toast('Not turned on: the browser wasn’t allowed to talk to the companion', 3200); return; }
+  companionNudged = false;
   tellCompanion({ op: 'set', on });
   if (!on) chrome.permissions.remove({ permissions: ['nativeMessaging'] }).catch(() => {});
 };
@@ -6008,7 +6056,7 @@ async function runBridged() {
     if (me) chrome.tabs.remove(me.id).catch(() => {}); else window.close();
   }
 }
-// ── Settings › Agent › MCP servers (E5) ──
+// ── Settings › Connections › MCP servers (E5) ──
 const mcpNow = () => cleanServers(S.mcp);
 function keepMcpAuth(srv, oauth) {
   S.mcp = mcpNow().map((x) => (x.name === srv.name && x.url === srv.url ? { ...x, oauth } : x));
@@ -6053,6 +6101,7 @@ function paintMcp(status = paintMcp.status || {}) {
   paintMcp.status = status;
   const box = $('#mcpList');
   if (!box) return;
+  setCount('#setMcpN', mcpNow().length);
   box.innerHTML = '';
   for (const srv of mcpNow()) {
     const row = el('div', 'mem' + (srv.enabled ? '' : ' off'), `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div></div>
@@ -6101,12 +6150,14 @@ $('#mcpForm').onsubmit = async (e) => {
     save();
     paintMcp({ ...paintMcp.status, [serverSlug(added.name)]: st });
     for (const id of ['#mcpName', '#mcpUrl', '#mcpToken']) $(id).value = '';
+    showAdd('mcpForm', false);
     toast(`Connected ${added.name}: ${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}`);
   } catch (e) { fail(`Couldn’t sign in: ${e.message}`); } finally { btn.disabled = false; $('#mcpNote').textContent = ''; }
 };
 function paintSiteRules() {
   const box = $('#ruleList');
   if (!box) return;
+  setCount('#setRulesN', siteRulesNow().length);
   box.innerHTML = '';
   for (const r of siteRulesNow()) {
     const row = el('div', 'mem', `<div class="mem-body"><div class="mem-sites"></div></div>
@@ -6130,6 +6181,7 @@ $('#ruleForm').onsubmit = (e) => {
   S.siteRules = cleanSiteRules([...added, ...siteRulesNow()]);
   save(); paintSiteRules();
   $('#ruleHost').value = '';
+  showAdd('ruleForm', false);
 };
 $('#ruleSuggest').onclick = () => {
   const before = siteRulesNow();
@@ -6137,14 +6189,18 @@ $('#ruleSuggest').onclick = () => {
   save(); paintSiteRules();
   toast(`Added ${S.siteRules.length - before.length} site rules`);
 };
-$('#setSteps').onchange = (e) => { S.maxSteps = Math.max(1, Math.min(500, +e.target.value || DEFAULTS.maxSteps)); e.target.value = S.maxSteps; save(); };
-$('#setUnlimited').onchange = (e) => { S.unlimited = e.target.checked; $('#stepsRow').classList.toggle('off', S.unlimited); paintCaps(); save(); };
-// Spending and time caps (runlife.js). An empty or 0 field turns that cap off.
+// The limits on a run (runlife.js for spending and time). An empty or 0 field is no limit.
+$('#setSteps').onchange = (e) => {
+  const n = Math.min(500, Math.round(+e.target.value) || 0);
+  S.unlimited = n < 1;
+  if (n >= 1) S.maxSteps = n;
+  paintCaps();
+  save();
+};
 const capField = (id, key, max) => {
   $(id).onchange = (e) => {
     const v = Math.max(0, Math.min(max, +e.target.value || 0));
     S[key] = Math.round(v * 100) / 100;
-    e.target.value = S[key];
     paintCaps();
     save();
   };
@@ -6153,31 +6209,32 @@ capField('#setCapRun', 'capRunCost', 100);
 capField('#setCapDay', 'capDayCost', 1000);
 capField('#setCapTime', 'capRunMinutes', 600);
 function paintCaps() {
-  $('#setCapRun').value = +S.capRunCost || 0;
-  $('#setCapDay').value = +S.capDayCost || 0;
-  $('#setCapTime').value = +S.capRunMinutes || 0;
+  const money = (v) => (+v > 0 ? (+v).toFixed(2) : '');
+  $('#setCapRun').value = money(S.capRunCost);
+  $('#setCapDay').value = money(S.capDayCost);
+  $('#setCapTime').value = +S.capRunMinutes || '';
+  $('#setSteps').value = S.unlimited ? '' : S.maxSteps;
   // No step limit and nothing else to stop a runaway: say so plainly.
   const warn = $('#capWarn');
   const spend = +S.capRunCost > 0 || +S.capDayCost > 0;
   warn.hidden = !S.unlimited || (spend && +S.capRunMinutes > 0);
   warn.textContent = !spend
-    ? 'No step limit and no spending cap: a run that loops keeps paying for every round until you stop it. Set a spending cap above.'
-    : 'No step limit and no time cap: a run can keep working (and paying) for hours. A time cap pauses it.';
+    ? 'No limit on steps or money: a run that loops keeps paying for every round until you stop it. Set a money limit above.'
+    : 'No limit on steps or time: a run can keep working (and paying) for hours. A time limit pauses it.';
 }
 // The fallback model: a model id on the main provider, used when the main model
 // can't go on (no tool support, unavailable, its provider failing after every retry).
 function paintFallback() {
   const id = S.fallback || '';
-  $('#setFallback').textContent = id || 'None';
-  $('#setFallbackIcon').innerHTML = id ? providerIcon(id) : fa('refresh-cw');
-  $('#setFallbackBtn').textContent = id ? 'Change' : 'Choose';
-  $('#setFallbackBtn').closest('.set-row').title = `If the main model can't go on, the run switches to this one on ${BACKENDS[S.backend]?.name || 'the same provider'} and says so.`;
+  setValue('#setFallbackBtn', '#setFallbackName', id ? modelName(id) : 'None', 'Fallback model', id ? 'Change' : 'Choose');
+  $('#setFallback').textContent = `${id ? `${id}. ` : ''}If the main model can’t go on, the run switches to this one on ${BACKENDS[S.backend]?.name || 'the same provider'} and says so.`;
 }
 $('#setFallbackBtn').onclick = () => {
   if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); return; }
   openPicker('fallback');
 };
-$('#setInstr').oninput = (e) => { S.instructions = e.target.value; save(); };
+const paintInstr = () => setCount('#setInstrN', S.instructions.trim() ? 'Set' : '');
+$('#setInstr').oninput = (e) => { S.instructions = e.target.value; paintInstr(); save(); };
 $('#setLoader').onchange = (e) => { S.loader = e.target.value; paintLoader(); save(); };
 $('#setTheme').onchange = (e) => { S.theme = e.target.value; paintTheme(); save(); };
 function paintTheme() {
@@ -6264,6 +6321,7 @@ async function loadMemory() {
 function paintMemory() {
   const box = $('#memList');
   if (!box) return;
+  setCount('#setNotesN', memory.length);
   box.innerHTML = '';
   for (const m of memory) {
     const row = el('div', 'mem' + (m.enabled === false ? ' off' : ''), `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div></div>
@@ -6287,6 +6345,7 @@ $('#memForm').onsubmit = (e) => {
   saveMemory();
   paintMemory();
   $('#memText').value = ''; $('#memCount').textContent = `0/${MEMORY_MAX_CHARS}`;
+  showAdd('memForm', false);
   toast('Note saved');
 };
 // Site notes for a URL not yet given to this run, within the run's budget.
@@ -6302,7 +6361,7 @@ function memoryNow(url) {
 // ── Context files ──
 // { id, name, content, chars, always, created } in chrome.storage.local
 // "contextFiles". context.js has the rules; this draws the paperclip menu, the
-// pills above the composer and the list in Settings › Memory.
+// pills above the composer and the list in Settings › Instructions and notes.
 let contextFiles = [];
 const saveContextFiles = () => putShared('contextFiles', contextFiles);
 async function loadContextFiles() {
@@ -6327,7 +6386,7 @@ function paintFiles() {
     for (const f of on) {
       const pill = el('div', 'rule file', `${fa(f.always ? 'file-check' : 'file-lines')}<span></span>${f.always ? '' : `<button type="button" aria-label="Detach this file" title="Detach">${fa('xmark')}</button>`}`);
       pill.querySelector('span').textContent = f.name;
-      pill.title = f.always ? `${f.name}: on for every chat (Settings › Memory)` : `${f.name}: attached to this chat`;
+      pill.title = f.always ? `${f.name}: on for every chat (Settings › Instructions and notes)` : `${f.name}: attached to this chat`;
       pill.querySelector('button')?.addEventListener('click', () => { setChatFiles(chatFiles.filter((id) => id !== f.id)); toast(`Detached ${f.name}`); });
       box.appendChild(pill);
     }
@@ -6337,6 +6396,7 @@ function paintFiles() {
   }
   const list = $('#ctxList');
   if (!list) return;
+  setCount('#setFilesN', contextFiles.length);
   list.innerHTML = '';
   for (const f of contextFiles) {
     const row = el('div', 'mem ctx', `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"><b></b><span></span></div></div>
@@ -6364,7 +6424,7 @@ async function addContextFiles(list, { everyChat = false } = {}) {
     const content = file.size > CONTEXT_MAX_BYTES ? '' : await file.text().catch(() => '');
     // A same-named file replaces one this chat lists, never another chat's own file.
     const r = validateFile({ name: file.name, content, size: file.size }, everyChat ? contextFiles : contextFiles.filter(listedHere));
-    if (!r.error && !r.replaces && contextFiles.length >= CONTEXT_MAX_FILES) r.error = `At most ${CONTEXT_MAX_FILES} files. Delete one in Settings › Memory first.`;
+    if (!r.error && !r.replaces && contextFiles.length >= CONTEXT_MAX_FILES) r.error = `At most ${CONTEXT_MAX_FILES} files. Delete one in Settings › Instructions and notes first.`;
     if (r.error) { errs.push(r.error); continue; }
     let f = r.replaces && contextFiles.find((x) => x.id === r.replaces);
     if (f) Object.assign(f, r.entry, { updated: Date.now() }, everyChat ? { always: true, pinned: true } : {});
@@ -6384,7 +6444,7 @@ async function addContextFiles(list, { everyChat = false } = {}) {
 const ctxInput = $('#ctxFile');
 ctxInput.accept = CONTEXT_ACCEPT;
 let ctxEveryChat = false;
-// From the composer any file goes (addFiles sorts them); Settings › Memory takes text only.
+// From the composer any file goes (addFiles sorts them); Settings › Instructions and notes takes text only.
 function pickFiles(everyChat) { ctxEveryChat = everyChat; ctxInput.accept = everyChat ? CONTEXT_ACCEPT : ''; ctxInput.value = ''; ctxInput.click(); }
 ctxInput.onchange = () => {
   if (!ctxInput.files?.length) return;
@@ -6420,7 +6480,7 @@ function openAttach(open = attachMenu.hidden, focusId = null) {
     pin.dataset.pin = f.id;
     pin.setAttribute('aria-pressed', String(pinned));
     pin.setAttribute('aria-label', `${pinned ? 'Unpin' : 'Pin'} ${f.name}`);
-    pin.title = f.always ? 'On for every chat (Settings › Memory)' : pinned ? 'Pinned: listed in every chat. Unpin to keep it in the chat it came from' : 'Pin: list it in every chat';
+    pin.title = f.always ? 'On for every chat (Settings › Instructions and notes)' : pinned ? 'Pinned: listed in every chat. Unpin to keep it in the chat it came from' : 'Pin: list it in every chat';
     if (f.always) pin.disabled = true;
     row.append(o, pin);
     attachMenu.appendChild(row);
@@ -6926,6 +6986,7 @@ $('#setProfileOn')?.addEventListener('change', (e) => {
   S.profile = { ...EMPTY_PROFILE, ...(S.profile || {}), enabled: e.target.checked };
   save();
   paintProfile();
+  if (e.target.checked) openItem($('#profileRow'));
 });
 $('#profileForm')?.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -6954,6 +7015,7 @@ let promptEditId = null;
 function paintPrompts() {
   const box = $('#promptList');
   if (!box) return;
+  setCount('#setPromptsN', savedPrompts.length);
   box.innerHTML = '';
   for (const p of savedPrompts) {
     const row = el('div', 'mem prompt-row', `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div></div>
@@ -6965,7 +7027,8 @@ function paintPrompts() {
     edit.onclick = () => {
       promptEditId = p.id;
       $('#promptName').value = p.name; $('#promptText').value = p.text;
-      $('#promptSave').textContent = 'Save changes'; $('#promptCancel').hidden = false;
+      $('#promptSave').textContent = 'Save changes';
+      showAdd('promptForm', true);
       $('#promptText').focus();
     };
     del.onclick = () => {
@@ -6981,8 +7044,9 @@ function paintPrompts() {
 function resetPromptForm() {
   promptEditId = null;
   $('#promptName').value = ''; $('#promptText').value = '';
-  $('#promptSave').textContent = 'Save prompt'; $('#promptCancel').hidden = true;
+  $('#promptSave').textContent = 'Save prompt';
   $('#promptErr').hidden = true;
+  showAdd('promptForm', false);
 }
 $('#promptCancel').onclick = resetPromptForm;
 $('#promptForm').onsubmit = (e) => {
@@ -7013,7 +7077,7 @@ jsonFile.onchange = async () => {
   onJson(data, f);
 };
 
-// ── Import chats (Settings › Data, History): chatimport.js checks the file ──
+// ── Import chats (Settings › Usage and data, History): chatimport.js checks the file ──
 // Imported chats are written like any saved chat (chatstore.js), with new ids, and
 // their rows go into the index in the same lock as every other index change.
 async function importChats(data) {
@@ -7097,7 +7161,7 @@ chrome.storage.onChanged?.addListener((ch, area) => { if (area === 'session' && 
 chrome.storage.onChanged?.addListener((ch) => { if (chatId && runs.key(chatId) in ch && ch[runs.key(chatId)].newValue?.by !== runs.me) checkElsewhere(); });
 const checkHandoff = () => chrome.storage.session?.get('handoff').then(({ handoff }) => takeHandoff(handoff)).catch(() => {});
 
-// ── Settings › Data › Backup (D10): backup.js. Keys never go in or out. ──
+// ── Settings › Usage and data › Backup (D10): backup.js. Keys never go in or out. ──
 let backupPending = null;
 function askBackup(text, { yes = 'Replace', keys = false } = {}, fn) {
   backupPending = fn;
@@ -7156,7 +7220,7 @@ $('#settingsReset').onclick = () => askBackup('Put every setting back to its def
   if (!anyConnected()) showOnboard();
 });
 
-// ── Settings › Data › Sync settings (D10): settingsync.js. ──
+// ── Settings › Usage and data › Sync settings (D10): settingsync.js. ──
 // Preferences follow the user to their other browsers through chrome.storage.sync.
 // Keys, the provider and model, and the form-fill profile stay on this device.
 const SYNC = chrome.storage?.sync;
@@ -7214,7 +7278,7 @@ async function pullSettings({ first = false, paint = true } = {}) {
 function paintSync() {
   const box = $('#setSync');
   if (!box) return;
-  box.closest('.set-row').style.display = SYNC ? '' : 'none';
+  $('#syncRow').hidden = !SYNC;
   box.checked = !!S.syncSettings;
   const note = $('#syncNote');
   const names = { instructions: 'Custom instructions', siteRules: 'Site rules', prices: 'Model prices' };
@@ -7280,6 +7344,7 @@ function paintConsult() {
   $('#consultRows').classList.toggle('off', !c.enabled);
   $('#setConsultIcon').innerHTML = providerIcon(c.model || c.backend);
   const where = c.backend === OPENROUTER ? '' : `${BACKENDS[c.backend]?.name || c.backend} · `;
+  setValue('#setConsultModelBtn', '#setConsultName', c.model ? modelName(c.model, c.backend) : 'Not chosen', 'Expert model', 'Change');
   $('#setConsultModel').textContent = c.model ? `${where}${c.model}` : 'Not chosen';
   $('#setConsultEffort').value = c.effort;
   $('#setConsultStrict').checked = !!c.strict;
@@ -7324,6 +7389,7 @@ function paintPrices() {
   if (S.consult.enabled && S.consult.model) rows.push(['Expert', S.consult.backend, S.consult.model]);
   const direct = rows.filter(([, b]) => b !== OPENROUTER);
   $('#priceBox').hidden = !direct.length;
+  $('#setPricesN').textContent = direct.length || '';
   for (const [role, backend, model] of direct) {
     const p = priceOf(backend, model);
     const key = priceKey(backend, model);
@@ -7354,7 +7420,8 @@ function paintPrices() {
 let expandedProv = null;
 function paintProviderSummary() {
   const on = BACKEND_IDS.filter(isConnected);
-  $('#setProviders').textContent = on.length ? on.map(shortName).join(', ') : 'None connected';
+  setValue('#setProvBtn', '#setProvName', on.length ? shortName(on[0]) + (on.length > 1 ? ` +${on.length - 1}` : '') : 'None', 'Providers and keys', 'Manage');
+  $('#setProviders').textContent = on.length ? `Connected: ${on.map(shortName).join(', ')}` : 'None connected';
 }
 function openProviders() {
   $('#onboard').hidden = true;
@@ -7539,6 +7606,7 @@ async function paintStorage() {
     size = bytes >= 1048576 ? ` · ${(bytes / 1048576).toFixed(1)} MB` : ` · ${Math.max(1, Math.round(bytes / 1024))} KB`;
   } catch {}
   $('#setChats').textContent = chats.length ? `${chats.length} chat${chats.length === 1 ? '' : 's'} saved on this device${size}` : 'Nothing saved yet';
+  setCount('#setChatsN', chats.length ? `${chats.length} chat${chats.length === 1 ? '' : 's'}` : '');
   $('#clearChats').disabled = !chats.length;
 }
 const clearBtn = $('#clearChats');

@@ -49,7 +49,7 @@ export function validateFile({ name, content, size } = {}, files = []) {
   if (!text) return { error: `“${n}” is empty.` };
   if (text.length > CONTEXT_MAX_CHARS) return { error: `“${n}” has ${text.length.toLocaleString('en-US')} characters; files are at most ${CONTEXT_MAX_CHARS.toLocaleString('en-US')}.` };
   const same = files.find((f) => f.name.toLowerCase() === n.toLowerCase());
-  if (!same && files.length >= CONTEXT_MAX_FILES) return { error: `At most ${CONTEXT_MAX_FILES} files. Delete one in Settings › Memory first.` };
+  if (!same && files.length >= CONTEXT_MAX_FILES) return { error: `At most ${CONTEXT_MAX_FILES} files. Delete one in Settings › Instructions and notes first.` };
   return { entry: { name: n, content: text, chars: text.length }, replaces: same?.id || null };
 }
 

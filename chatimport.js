@@ -1,4 +1,4 @@
-// Import chats (Settings › Data, History): the app's own chat exports ("Export
+// Import chats (Settings › Usage and data, History): the app's own chat exports ("Export
 // log (JSON)", /export) read back into History. The file is untrusted: only chats
 // are taken from it (never its settings, system prompt, rules or tools), every
 // field is checked for type and size and anything unknown is dropped, and what

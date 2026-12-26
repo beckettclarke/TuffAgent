@@ -1,5 +1,5 @@
 // MCP client (E5): tools from remote MCP servers the user adds in Settings ›
-// Agent › MCP servers, over the Streamable HTTP transport (JSON-RPC 2.0 by POST;
+// Connections › MCP servers, over the Streamable HTTP transport (JSON-RPC 2.0 by POST;
 // the answer comes back as JSON or as a server-sent event stream). It runs in
 // the panel: no companion app, no local process. A server takes a bearer token
 // the user gives, or a sign-in with OAuth (mcpauth.js), renewed here when it runs out.
@@ -83,7 +83,7 @@ export class McpClient {
       const body = await res.text();
       if (res.status === 401 && this.oauth && !again && (this.oauth.access !== bearer || await this.renew())) return await this.post(msg, signal, true);
       if (res.status === 401 || res.status === 403) {
-        const why = this.oauth ? 'sign in again in Settings › Agent › MCP servers' : `it needs a token${this.token ? ', and the one given was not accepted' : ' or a sign-in'}`;
+        const why = this.oauth ? 'sign in again in Settings › Connections › MCP servers' : `it needs a token${this.token ? ', and the one given was not accepted' : ' or a sign-in'}`;
         const header = res.headers?.get?.('www-authenticate') || '';
         throw Object.assign(new Error(`The server refused the request (${res.status}): ${why}.`), res.status === 401 || header ? { auth: { header } } : {});
       }

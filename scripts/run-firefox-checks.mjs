@@ -318,12 +318,12 @@ async function bootChecks(browser, ext) {
     const at = (path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), chrome);
     const bg = await chrome.runtime.getBackgroundPage().then((w) => !!w, (e) => 'ERR ' + e.message);
     return { FIREFOX: compat.FIREFOX, CAN_DEBUG: compat.CAN_DEBUG, packs: sites.PACKS.length, promise: globalThis.chrome === globalThis.browser,
-      input: !!document.querySelector('#input'), trustedRow: document.querySelector('#setTrusted')?.closest('.set-row')?.style.display, version: document.querySelector('#ver')?.textContent,
+      input: !!document.querySelector('#input'), trustedRow: document.querySelector('#trustedRow')?.hidden, version: document.querySelector('#ver')?.textContent,
       missing: ${JSON.stringify(NEEDS)}.filter((k) => at(k) == null), present: ${JSON.stringify(GUARDED)}.filter((k) => chrome[k] != null),
       captureTab: typeof chrome.tabs.captureTab, group: typeof chrome.tabs.group, tabGroups: typeof chrome.tabGroups, uad: typeof navigator.userAgentData,
       host: await chrome.permissions.contains({ origins: ['<all_urls>'] }), clip: await chrome.permissions.contains({ permissions: ['clipboardRead', 'clipboardWrite'] }), bg };`);
   row('compat: FIREFOX is set, there is no DevTools protocol, and the Chrome-only site packs are off', p.FIREFOX === true && p.CAN_DEBUG === false && p.packs === 0 && p.promise === true, p);
-  row('panel: boots, shows its version, and hides the trusted-input setting Firefox cannot honour', p.input && /^v\d/.test(p.version || '') && p.trustedRow === 'none', p);
+  row('panel: boots, shows its version, and hides the trusted-input setting Firefox cannot honour', p.input && /^v\d/.test(p.version || '') && p.trustedRow === true, p);
   row('permissions: access to all sites is granted at install (content scripts and captures need it)', p.host === true, p);
   row('APIs: everything the engine calls without checking exists', p.missing.length === 0, `missing: ${p.missing.join(', ')}`);
   row('APIs: what Firefox lacks is what the code checks for (sidePanel, debugger, userAgentData)', p.present.length === 0 && p.uad === 'undefined', p);

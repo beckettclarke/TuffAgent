@@ -3,7 +3,7 @@
 // caching): per-turn things (pinned rules, memory, time) go in user messages.
 // test/unit.mjs holds it to a size budget.
 
-// Settings › Agent › Search engine: the results URL the prompt gives the model
+// Settings › Web pages › Search engine: the results URL the prompt gives the model
 // and a plain-text navigate goes to. Google stays the default, and the prompt
 // with it is byte-identical to before the setting existed.
 export const SEARCH_ENGINES = Object.freeze({

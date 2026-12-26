@@ -70,21 +70,21 @@ export const agent = {
   // { find, get, choose }: logins from 1Password, through the optional companion
   // (signin.js; set by the panel per run). null: sign_in isn't offered.
   logins: null,
-  // Settings › Agent › Ask before acting: 'off' | 'risky' | 'all' (safety.js).
+  // Settings › Permissions › Ask before acting: 'off' | 'risky' | 'all' (safety.js).
   confirm: 'risky',
-  // Settings › Agent › Site rules, [{ host, rule: 'blocked' | 'readonly' }].
+  // Settings › Permissions › Site rules, [{ host, rule: 'blocked' | 'readonly' }].
   siteRules: [],
-  // Settings › Agent › Run JavaScript: off removes run_js.
+  // Settings › Permissions › Run JavaScript: off removes run_js.
   runJs: true,
   // What the user typed in this chat (string, or a function returning it):
   // with asking off, a password or code the user gave goes in without a card.
   userText: '',
   // Whether the model can see images (set by the panel per run).
   vision: true,
-  // Cookie banners (Settings › Agent): 'reject' declines where a banner offers
+  // Cookie banners (Settings › Web pages): 'reject' declines where a banner offers
   // it and never accepts, 'accept' accepts, 'off' leaves them to the model.
   consent: 'reject',
-  // Search engine for a plain-text navigate (Settings › Agent; prompt.js SEARCH_ENGINES).
+  // Search engine for a plain-text navigate (Settings › Web pages; prompt.js SEARCH_ENGINES).
   search: 'google',
   // Files the user attached for this run, [{ id, name, content }], and the
   // names read_context has already returned in full this run.
@@ -238,7 +238,7 @@ async function submitKey(id, at, f) {
   return { tail: ' and pressed Enter', pressed: true };
 }
 
-// ── Site rules (Settings › Agent) ──
+// ── Site rules (Settings › Permissions) ──
 // Tool calls carry their name here (run sets it), so resolveTab can tell a
 // read from an action. A symbol: it never reaches logs or JSON.
 const TOOL = Symbol('tool');
@@ -3655,7 +3655,7 @@ export const contextTool = (names) => fn('read_context', 'Read a file the user a
 }, ['name']);
 
 // Core tools, plus site packs (e.g. Google Docs) only when active.
-// runJs:false (Settings › Agent › Run JavaScript off) leaves run_js out.
+// runJs:false (Settings › Permissions › Run JavaScript off) leaves run_js out.
 // ask: what the user typed, for packs that offer some tools only on request (packTools).
 export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false, ask = null, signIn: canSignIn = false } = {}) => {
   const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name) && (runJs || t.function.name !== 'run_js'));
@@ -4115,7 +4115,7 @@ async function run(name, a, hooks = {}) {
     throw new Error(`"${name}" is unavailable in single-tab mode. Work only within the locked tab.`);
   }
   if (name === 'run_js' && agent.runJs === false) {
-    throw new Error('run_js is turned off in Settings › Agent. Use the other tools (get_text, find, table, click, type).');
+    throw new Error('run_js is turned off in Settings › Permissions. Use the other tools (get_text, find, table, click, type).');
   }
   // resolveTab reads it to apply the user's Site rules (a read or an action?).
   if (a && typeof a === 'object') a[TOOL] = name;

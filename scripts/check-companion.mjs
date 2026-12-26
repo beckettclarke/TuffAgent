@@ -138,10 +138,10 @@ try {
     const off = await claude.use('browser_run', { task: 'x' });
     check(off.bad && /turn on/.test(off.text), 'switched off, an agent is told how to turn it on', off.text);
     check(!(await stored()) && !fs.existsSync(path.join(home, 'run')), 'switched off, nothing is stored and no host was started');
-    check((await panel.evaluate('return !document.querySelector("#companionRow").hidden && document.querySelector("#companionMore").hidden;')), 'Settings has the switch, off, and nothing else of it');
+    check((await panel.evaluate('return !document.querySelector("#companionSec").hidden && document.querySelector("#companionMore").hidden;')), 'Settings has the switch, off, and nothing else of it');
 
     // ── On, not installed; then installed ──
-    await panel.evaluate(`document.querySelector('#settingsBtn').click(); document.querySelector('#setTabs .chip[data-cat="agent"]')?.click(); return true;`);
+    await panel.evaluate(`document.querySelector('#settingsBtn').click(); document.querySelector('#setRail [data-cat="comp"]').click(); return true;`);
     await panel.evaluate(`const p = chrome.runtime.connect({ name: 'companion' }); p.postMessage({ op: 'set', on: true }); await new Promise((r) => setTimeout(r, 600)); p.disconnect(); return true;`);
     await waitFor(async () => (await status()).state === 'missing', { what: 'the missing companion to be noticed' });
     check(await waitFor(() => panel.evaluate('return /Not installed/.test(document.querySelector("#companionState").textContent) && /--extension [a-p]{32}/.test(document.querySelector("#companionCmd").textContent);'), { what: 'Settings to say so' }), 'on but not installed, Settings says so and shows the command');
@@ -328,7 +328,7 @@ try {
     // ── Off ──
     const off = await signIn(at('one'));
     check(!tools().includes('sign_in') && !off.asked && !off.left.tries.length, 'with 1Password off, sign_in isn’t offered and doesn’t work', off.said);
-    await panel.evaluate(`document.querySelector('#settingsBtn').click(); document.querySelector('#setTabs .chip[data-cat="agent"]')?.click(); return true;`);
+    await panel.evaluate(`document.querySelector('#settingsBtn').click(); document.querySelector('#setRail [data-cat="login"]').click(); return true;`);
     await waitFor(() => panel.evaluate('return !document.querySelector("#companionMore").hidden;'), { what: 'Settings to show the companion' });
     await panel.evaluate(`document.querySelector('#setLogins').click(); const a = document.querySelector('#loginsAccount'); a.value = 'Nobody'; a.dispatchEvent(new Event('change')); return true;`);
     await waitFor(async () => (await stored()).op?.account === 'Nobody', { what: 'the account to be kept' });

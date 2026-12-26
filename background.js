@@ -64,7 +64,7 @@ if (menus) {
   });
 }
 
-// Scheduled tasks (schedules.js, Settings › Agent). One alarm, for the soonest: when it
+// Scheduled tasks (schedules.js, Settings › Prompts and schedules). One alarm, for the soonest: when it
 // goes off, the panel's page opens in a background tab and runs the task there. The
 // panel sets the alarm when the list changes; this never watches storage, so it stays
 // asleep during ordinary runs.

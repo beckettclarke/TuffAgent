@@ -23,12 +23,12 @@ All of this lives in the extension's local storage (`chrome.storage.local` / `br
 | Your last 50 prompts, saved prompts and unsent drafts | So ↑ in the composer, the / menu and a half-typed message bring them back |
 | Memory notes you add for specific sites, rules you pin to a chat, and files you attach | To give them to the agent when they apply |
 | Your form-fill profile, if you fill it in | So the agent can fill forms with your details when you ask |
-| Lifetime usage totals (tokens by kind, cost, number of runs) | To show them under **Settings › Data**; deleting chat history keeps them |
+| Lifetime usage totals (tokens by kind, cost, number of runs) | To show them under **Settings › Usage and data**; deleting chat history keeps them |
 | Cached model lists (OpenRouter's, and each connected provider's) | So the model picker opens instantly |
 
-**Settings › Data › Sync settings** is on by default. While it is on, your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser's sync storage (`chrome.storage.sync` / `browser.storage.sync`), which your browser copies, through its own sync service (Google's for Chrome, Mozilla's for Firefox), to your other browsers signed in to the same account and syncing. API keys, base URLs, MCP servers and their tokens, the chosen provider and models (main, fallback and expert), the form-fill profile, your recent prompts and chats are never synced. Turning sync off stops new changes from going up. One exception to the default: version 1.36.0 had sync off, so if your settings were saved while you had that version, your switch stays as it was until you change it.
+**Settings › Usage and data › Sync settings** is on by default. While it is on, your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser's sync storage (`chrome.storage.sync` / `browser.storage.sync`), which your browser copies, through its own sync service (Google's for Chrome, Mozilla's for Firefox), to your other browsers signed in to the same account and syncing. API keys, base URLs, MCP servers and their tokens, the chosen provider and models (main, fallback and expert), the form-fill profile, your recent prompts and chats are never synced. Turning sync off stops new changes from going up. One exception to the default: version 1.36.0 had sync off, so if your settings were saved while you had that version, your switch stays as it was until you change it.
 
-You can delete chats one at a time from **History**, or all at once from **Settings › Data › Chat history › Delete all**. Disconnecting a provider under **Settings › Providers** removes its key. Removing the extension deletes everything it stored in that browser.
+You can delete chats one at a time from **History**, or all at once from **Settings › Usage and data › Chat history › Delete all**. Disconnecting a provider under **Settings › Model › Providers and keys** removes its key. Removing the extension deletes everything it stored in that browser.
 
 ## What is sent, and to whom
 
@@ -45,7 +45,7 @@ You can delete chats one at a time from **History**, or all at once from **Setti
 
 OpenRouter forwards the request to the provider of the model you selected (for example Anthropic, OpenAI or Google). Their handling of that data is covered by [OpenRouter's privacy policy](https://openrouter.ai/privacy) and the provider's own terms. You can control which providers are used, and whether they may store or train on prompts, in your OpenRouter account settings.
 
-TuffAgent only sends this while it is working on a task you started. It does not read or send anything in the background. If you turn on **Settings › Memory › Suggest site notes after runs** (off by default), it makes one more short call when a run ends, with your request, the agent's answer and the sites it visited, to suggest notes for you to save or dismiss.
+TuffAgent only sends this while it is working on a task you started. It does not read or send anything in the background. If you turn on **Settings › Instructions and notes › Suggest notes after runs** (off by default), it makes one more short call when a run ends, with your request, the agent's answer and the sites it visited, to suggest notes for you to save or dismiss.
 
 TuffAgent also asks OpenRouter for the list of available models and checks your key when you connect it.
 
@@ -53,11 +53,11 @@ TuffAgent also asks OpenRouter for the list of available models and checks your 
 
 **Expert consult (off by default).** If you turn it on, the main model can ask a second, stronger model a question. That model's provider receives only what the main model attaches to the question: the question text, any extra context, and optionally cropped or full screenshots, the latest screenshot it already received, and page text. It is sent to the provider you chose for the expert, which can differ from the main model's. Page text is passed as data and the expert has no tools, so it cannot act on your browser.
 
-**Tasks you schedule (none by default).** A task you add under **Settings › Agent › Scheduled tasks** runs by itself at the times you picked, and sends what any run sends: your prompt, the pages it reads, and what it reported last time. The list stays on this device and is never synced or put in a backup.
+**Tasks you schedule (none by default).** A task you add under **Settings › Prompts and schedules › Scheduled tasks** runs by itself at the times you picked, and sends what any run sends: your prompt, the pages it reads, and what it reported last time. The list stays on this device and is never synced or put in a backup.
 
-**MCP servers you add (none by default).** If you add a remote MCP server under **Settings › Agent › MCP servers**, TuffAgent asks it for its list of tools when a run starts, and sends it the arguments of each of its tools the agent calls, which can include text from pages the agent read. A token you give for a server is stored only on this device, sent only to that server, and never synced or put in a backup. If a server asks you to sign in, TuffAgent opens its sign-in page in a tab, registers itself there by name (no details about you), and keeps the tokens it gets back the same way; they are sent only to that server and its sign-in server. That server's own privacy policy applies.
+**MCP servers you add (none by default).** If you add a remote MCP server under **Settings › Connections › MCP servers**, TuffAgent asks it for its list of tools when a run starts, and sends it the arguments of each of its tools the agent calls, which can include text from pages the agent read. A token you give for a server is stored only on this device, sent only to that server, and never synced or put in a backup. If a server asks you to sign in, TuffAgent opens its sign-in page in a tab, registers itself there by name (no details about you), and keeps the tokens it gets back the same way; they are sent only to that server and its sign-in server. That server's own privacy policy applies.
 
-**The companion (off by default, Mac only).** If you install the companion and turn on **Settings › Agent › Companion**, other agents on your Mac that you allow, such as Claude Code, can start TuffAgent tasks. A task sends your model's provider what any run sends. The agent that started it gets that task's progress, questions, final answer, and the address and title of the page it ended on, which can include text from pages you are signed in to; what the agent does with that is covered by its own terms. It gets nothing from your other chats, and never your keys or settings. The connection stays on your Mac. The browser keeps each allowed agent's name and a hash of its token, on this device only; the token itself is in a file only your user account can read.
+**The companion (off by default, Mac only).** If you install the companion and turn on **Settings › Companion**, other agents on your Mac that you allow, such as Claude Code, can start TuffAgent tasks. A task sends your model's provider what any run sends. The agent that started it gets that task's progress, questions, final answer, and the address and title of the page it ended on, which can include text from pages you are signed in to; what the agent does with that is covered by its own terms. It gets nothing from your other chats, and never your keys or settings. The connection stays on your Mac. The browser keeps each allowed agent's name and a hash of its token, on this device only; the token itself is in a file only your user account can read.
 
 **1Password (off by default, needs the companion).** If you also turn on **1Password** under the companion and give your account's name, TuffAgent can sign in to sites with your saved logins. 1Password itself asks you before it lets the companion in. The companion looks through the names and websites of your logins to find the ones for the open page, and passes only those to the browser. TuffAgent then asks you, and the password or one-time code goes from 1Password to that page and nowhere else: it isn't stored, logged or sent to a model. The username you chose is shown to you and stays in that chat on this device; a model may see it if the page shows it.
 
@@ -66,13 +66,13 @@ TuffAgent also asks OpenRouter for the list of available models and checks your 
 **Websites you ask it to use.** When the agent clicks, types or navigates on a site, that site sees those actions the same way it would see yours, signed in as you.
 ## Cookie banners
 
-By default TuffAgent declines optional cookies on banners that offer it, and never accepts on your behalf. **Settings › Agent › Cookie banners** changes this (Reject where possible, Accept, or Leave them alone). Nothing about this leaves your browser.
+By default TuffAgent declines optional cookies on banners that offer it, and never accepts on your behalf. **Settings › Web pages › Cookie banners** changes this (Reject where possible, Accept, or Leave them alone). Nothing about this leaves your browser.
 
 ## Exports
 
 **Export log** in History saves a JSON file to your computer with a chat's messages, tool calls, results and timings, and your settings. API keys, base URLs, MCP servers (their addresses and tokens) and your form-fill profile are left out, wherever they would appear in it. **Export as Markdown** saves just what was said and each step.
 
-**Settings › Data › Backup › Export** saves your settings, site memory notes, saved prompts and context files to a JSON file, including your custom instructions and form-fill profile. API keys, base URLs and MCP servers are left out.
+**Settings › Usage and data › Backup › Export** saves your settings, site memory notes, saved prompts and context files to a JSON file, including your custom instructions and form-fill profile. API keys, base URLs and MCP servers are left out.
 
 What you do with these files is up to you.
 

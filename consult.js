@@ -215,7 +215,7 @@ async function ask(cfg, messages, effort, signal, onProgress, how = { attempts: 
 
 function explain(e, cfg) {
   const s = e?.status;
-  const hint = s === 401 || s === 403 ? ' Check the key under Settings → Providers.'
+  const hint = s === 401 || s === 403 ? ' Check the key under Settings › Model › Providers and keys.'
     : s === 402 ? ' The account is out of credit.'
     : s === 404 ? ' That model is not available on this provider.'
     : e?.overflow ? ' The request was too large: attach fewer or smaller images.' : '';

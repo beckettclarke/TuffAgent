@@ -6,7 +6,7 @@ Optional. Lets other agents on your Mac, such as Claude Code, give TuffAgent tas
 
 Needs a Mac, and Xcode or its command line tools.
 
-1. In TuffAgent, turn on **Settings › Agent › Companion** and allow it to talk to the companion.
+1. In TuffAgent, turn on **Settings › Companion** and allow it to talk to the companion.
 2. Run the command shown there in a copy of this repository. It looks like this:
 
    ```bash
@@ -42,7 +42,7 @@ It can't approve anything for you. Paying, sending, deleting and typing password
 Off until you turn it on.
 
 1. In the 1Password app, turn on **Settings › Developer › Integrate with 1Password SDKs**.
-2. In TuffAgent, turn on **Settings › Agent › Companion › 1Password** and type your account's name, as it appears at the top of 1Password's sidebar.
+2. In TuffAgent, turn on **Settings › Logins and forms › 1Password** and type your account's name, as it appears at the top of 1Password's sidebar.
 3. Press **Test**. 1Password asks whether to let `tuffagent` in.
 
 When a task needs you signed in, TuffAgent asks which login to use, fills it in, submits it and enters the one-time code if the login has one. The model that runs the task never sees the password or code, and neither does an agent that started the task. You are asked for each site, once per task.

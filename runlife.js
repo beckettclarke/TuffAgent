@@ -3,7 +3,7 @@
 // fallback model and the diagnostics a bug report needs. Pure helpers only:
 // sidepanel.js does the waiting and the drawing.
 
-// ── Caps (Settings › Agent) ──
+// ── Caps (Settings › Spending and limits) ──
 // A run that reaches one pauses with Continue / Stop. Defaults: every finished
 // run in the exports cost $0.015–$0.147 and took 1–19 minutes; the runaway
 // Docs run on 1.25.0 cost $0.455 over 105 minutes (the time cap stops that one).

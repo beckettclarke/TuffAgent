@@ -1,4 +1,4 @@
-// Settings › Data › Sync settings (D10): preferences mirrored to
+// Settings › Usage and data › Sync settings (D10): preferences mirrored to
 // chrome.storage.sync, so the same choices follow the user to their other
 // browsers signed in to the same account. Opt-in, and off by default.
 //

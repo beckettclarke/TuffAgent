@@ -1,6 +1,6 @@
 // Saved prompts: named prompts the user reuses, with {param} slots, listed in
 // the "/" palette after the built-in commands (slash.js) and managed in
-// Settings › Memory, with JSON import and export. Stored in chrome.storage.local
+// Settings › Prompts and schedules, with JSON import and export. Stored in chrome.storage.local
 // "savedPrompts" as [{ id, name, text, created }]. Pure helpers.
 export const PROMPT_MAX = 50;
 export const PROMPT_MAX_CHARS = 4000;

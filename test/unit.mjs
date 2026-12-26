@@ -2446,7 +2446,7 @@ await test('consult: no effort is sent to an expert that cannot take it, and fai
   await runConsult({ question: 'q', effort: 'high' }, { cfg });
   assert.equal(body.reasoning, undefined);
   const bad = consultCfg({ complete: async () => { throw apiError('401 · invalid x-api-key', { status: 401 }); } });
-  await assert.rejects(runConsult({ question: 'q' }, { cfg: bad }), /Consult failed \(Sonnet 5\.5\).*Settings → Providers/);
+  await assert.rejects(runConsult({ question: 'q' }, { cfg: bad }), /Consult failed \(Sonnet 5\.5\).*Settings › Model › Providers and keys/);
   assert.equal(bad.stats.calls, 0, 'a failed call does not use up the budget');
   const empty = consultCfg({ complete: async () => ({ msg: { role: 'assistant', content: '  ' }, usage: { prompt_tokens: 5, completion_tokens: 900, total_tokens: 905 }, finish: 'length' }) });
   await assert.rejects(runConsult({ question: 'q' }, { cfg: empty }), /ran out of output tokens/);

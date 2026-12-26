@@ -3547,7 +3547,7 @@
     return false;
   }
   // Controls that commit something hard to undo: paying, sending, deleting.
-  // Settings › Agent › Ask before acting: 'risky' asks before clicking one;
+  // Settings › Permissions › Ask before acting: 'risky' asks before clicking one;
   // 'all' also before ASK_COMMITS (submit, save, confirm…) and canvas clicks.
   // Mirror RISKY and COMMITS in safety.js (test/unit.mjs checks they match).
   // ASK_RISKY is defined alongside RISKY above.
