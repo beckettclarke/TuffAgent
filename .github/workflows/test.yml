@@ -4,6 +4,11 @@ name: Tests
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      onepassword:
+        description: 'Also install the real 1Password app and load its library (no account needed)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,3 +43,49 @@ jobs:
         env:
           CHROME_BIN: /usr/bin/google-chrome
         run: node scripts/run-browser-checks.mjs
+
+  companion:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: companion/go.mod
+          cache-dependency-path: companion/go.sum
+      - name: Unit tests
+        run: go vet -C companion . && go test -C companion -v .
+      - name: Get Chrome for Testing
+        # Ordinary Chrome no longer loads an extension from the command line.
+        run: |
+          npx -y @puppeteer/browsers install chrome@stable --path "$RUNNER_TEMP/chrome" | tee out.txt
+          echo "CHROME_BIN=$(tail -1 out.txt | cut -d' ' -f2-)" >> "$GITHUB_ENV"
+          rm out.txt
+      - name: Let Chrome make its sandbox
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: End to end
+        run: node scripts/check-companion.mjs
+      - name: Install 1Password
+        if: inputs.onepassword
+        run: |
+          case "$RUNNER_OS" in
+            macOS) brew install --cask 1password ;;
+            Linux) curl -fsSLo op.deb https://downloads.1password.com/linux/debian/amd64/stable/1password-latest.deb && sudo apt-get install -y ./op.deb && rm op.deb ;;
+            Windows) curl -fsSLo op.msi https://downloads.1password.com/win/1PasswordSetup-latest.msi && MSYS_NO_PATHCONV=1 msiexec /i op.msi /qn && rm op.msi ;;
+          esac
+      - name: Its own library is trusted, loads and answers
+        if: inputs.onepassword
+        env:
+          TUFFAGENT_EXPECT_1PASSWORD: 1
+        run: go test -C companion -v -count=1 -run OnePasswords .
