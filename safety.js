@@ -262,3 +262,10 @@ export function outgoingText(name, a = {}) {
 export function plainAction(action) {
   return String(action ?? '').replace(/\[(?:f\d+)?e\d+\] ([\w-]+)(?: "(.*)"(?= \(|$))?/s, (_, role, name) => (name ? `“${name}”` : `an unnamed ${role}`));
 }
+
+// The card's question, and what goes in the small print under it.
+export function approvalQuestion(action) {
+  const [, what, note = ''] = /^(.*?)(?: \((asked once [^()]*)\))?$/s.exec(plainAction(action));
+  // A web address keeps its own ending: "/pay?" would be another address.
+  return { question: /https?:\/\/\S*$/.test(what) ? what : `${what}?`, note };
+}

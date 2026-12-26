@@ -24,7 +24,7 @@ import { callKind, closingStretch, verifyRound, verifyStart } from './converge.j
 import { BatchHint } from './batch.js';
 import { validateFile, activeFiles, filesBlock, fileSummary, normalizeFile, fileListed, filesOfChats, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from './context.js';
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from './outputs.js';
-import { confirmMode, plainAction, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from './safety.js';
+import { confirmMode, plainAction, approvalQuestion, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from './safety.js';
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
 import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, imageInView, buildHistory, deltaFloor, trimBlock, MAX_SQUEEZE, isContinuation } from './visual.js';
 import { wantedUrls } from './reader.js';
@@ -1207,12 +1207,14 @@ class Turn {
   // A card asking the user something, with buttons, in the bottom bar in place
   // of the composer; resolves with the id of the one pressed, or null when the
   // run is stopped. The chat keeps a record of what was decided.
-  ask({ icon = 'hand', title, detail = '', sub = '', buttons }, signal) {
+  // question: said large in place of the title, when the strip above already
+  // says why it is asking (the title is still read out).
+  ask({ icon = 'hand', title, detail = '', question = '', sub = '', buttons }, signal) {
     return new Promise((resolve) => {
-      const card = dockCard({ icon, title });
+      const card = dockCard({ icon, title, cls: question ? 'dk-question' : '' });
       card.setAttribute('role', 'alertdialog');
       const body = el('div', 'dk-body', '<span></span><small></small>');
-      body.querySelector('span').textContent = detail;
+      body.querySelector('span').textContent = question || detail;
       body.querySelector('small').textContent = sub;
       const acts = el('div', 'ap-acts');
       card.append(body, acts);
@@ -2067,9 +2069,9 @@ async function run({ resume = false } = {}) {
   agent.approve = async (req) => {
     if (TASK && !BRIDGED) { log('approval', { action: req.action, site: req.site, ok: false, auto: true }); return false; }
     watch.hold();
-    activity.set('wait', 'Waiting for your approval');
+    activity.set('wait', 'Waiting for your approval', fa('hand'));
     const h0 = performance.now(), seq0 = holdSeq;
-    const ok0 = await asking('approval', { text: `${req.action}${req.site ? ` on ${req.site}` : ''}` }, () => askApproval(turn, req, signal));
+    const ok0 = await asking('approval', { text: `${plainAction(req.action)}${req.site ? ` on ${req.site}` : ''}` }, () => askApproval(turn, req, signal));
     heldMs += performance.now() - h0;
     // Asked before the user took over: the page it was about may be another now.
     const ok = ok0 && holdSeq === seq0;
@@ -3578,9 +3580,10 @@ function updateSend() {
 // for a steer message must not approve a payment); otherwise it goes to Deny.
 async function askApproval(turn, { action, site }, signal) {
   // A run another agent started says so: its prompt isn't something the user typed.
-  const sub = [site && `on ${site}`, bridge && `asked by ${bridge.by}`].filter(Boolean).join(' · ');
+  const { question, note } = approvalQuestion(action);
+  const sub = [site && `on ${site}`, bridge && `asked by ${bridge.by}`, note].filter(Boolean).join(' · ');
   const id = await turn.ask({
-    icon: 'hand', title: 'Approve this action?', detail: plainAction(action), sub,
+    icon: 'hand', title: 'Approve this action?', detail: plainAction(action), question, sub,
     buttons: [{ id: 'deny', label: 'Deny', done: 'Denied' }, { id: 'ok', label: 'Approve', done: 'Approved', primary: true }],
   }, signal);
   return id === 'ok';

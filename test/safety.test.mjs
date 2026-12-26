@@ -403,3 +403,10 @@ test('approval card: a control is named for the user, without its ref or role', 
   assert.equal(S.plainAction('Click [e9] button "Delete "old" [e4] file"'), 'Click “Delete "old" [e4] file”');
   assert.equal(S.plainAction('Go to the checkout page https://shop.test/pay'), 'Go to the checkout page https://shop.test/pay');
 });
+
+test('approval card: the action is the question; "asked once" goes in the small print', () => {
+  assert.deepEqual(S.approvalQuestion('Click [e3] button "Place order"'), { question: 'Click “Place order”?', note: '' });
+  assert.deepEqual(S.approvalQuestion('Click on the drawing surface (asked once per site this run)'), { question: 'Click on the drawing surface?', note: 'asked once per site this run' });
+  assert.deepEqual(S.approvalQuestion('Press Enter in [e2] textbox "Card" (Enter submits “Pay”)'), { question: 'Press Enter in “Card” (Enter submits “Pay”)?', note: '' });
+  assert.deepEqual(S.approvalQuestion('Go to the checkout page https://shop.test/pay'), { question: 'Go to the checkout page https://shop.test/pay', note: '' });
+});
