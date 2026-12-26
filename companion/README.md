@@ -6,7 +6,7 @@ Optional, for macOS, Windows and Linux. Lets other agents on your computer, such
 
 1. Install [Go](https://go.dev/dl/), which builds it. On a Mac you also need Apple's command line tools (`xcode-select --install`).
 2. In TuffAgent, turn on **Settings › Companion** and allow it to talk to the companion.
-3. Run the command shown there. It looks like this:
+3. Run the command shown there, which can take a few minutes the first time. It looks like this:
 
    ```bash
    go run github.com/beckettclarke/TuffAgent/companion@main install --extension <your extension's ID>
