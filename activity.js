@@ -61,8 +61,10 @@ document.body.classList.add('tracer-off', 'bouncer-off');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 let kind = '', key = '', timed = false, t0 = 0, frame = 0, tick = 0;
 
+// The ASCII meter is out of sight with the line loader: only the time is kept up then.
+const metered = () => document.body.dataset.loader !== 'line';
 function paint() {
-  $('#actMeter').textContent = METERS[kind](reduce.matches ? 0 : frame++);
+  if (metered()) $('#actMeter').textContent = METERS[kind](reduce.matches ? 0 : frame++);
   const s = (performance.now() - t0) / 1000;
   $('#actTime').textContent = s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}m ${String(Math.floor(s % 60)).padStart(2, '0')}s`;
 }
@@ -94,9 +96,12 @@ export const activity = {
     $('#actLabel').textContent = label || NAMES[kind];
     $('#actIcon').innerHTML = iconHtml || fa(ICONS[kind]);
     waitBar($('#activity .act-in'), span);
+    this.tick();
+  },
+  tick() {
     clearInterval(tick);
     paint();
-    if (!reduce.matches) tick = setInterval(paint, 1000 / FPS[kind]);
+    if (!reduce.matches) tick = setInterval(paint, metered() ? 1000 / FPS[kind] : 100);
   },
   stop() {
     clearInterval(tick);
@@ -107,5 +112,5 @@ export const activity = {
     loaders('');
   },
   // The loader setting changed: the one now in use must not be left resting.
-  sync() { loaders(kind); },
+  sync() { loaders(kind); if (kind) this.tick(); },
 };
