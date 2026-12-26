@@ -468,25 +468,30 @@ main#scroll {
 }
 .bubble::selection { background: var(--selection); }
 
-/* Copy button under a message, on hover */
+/* Copy button under a message, on hover. It floats over what follows, so it takes no room
+   (its height, margins and the turn's 9px gap cancel out) and no clicks while unseen. */
 .copy {
-  align-self: flex-start;
+  align-self: flex-end;
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 24px;
   padding: 0 7px;
-  margin: -2px 0 -4px -7px;
+  margin: -7px 0 -26px;
   border-radius: 7px;
+  background: var(--raise-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  pointer-events: none;
   font: 500 10.5px var(--font);
   color: var(--fg-3);
   opacity: 0;
   transition: opacity .15s, color .15s, background .15s;
 }
 .copy i { font-size: 10.5px; }
-.msg-user .copy { align-self: flex-end; margin: 4px -4px -10px 0; }
-.msg-user:hover .copy, .md:hover + .copy, .copy:hover, .copy:focus-visible, .copy.done { opacity: 1; }
-.copy:hover { color: var(--fg-strong); background: var(--hover); }
+.msg-user:hover .copy, .md:hover + .copy, .copy:hover, .copy:focus-visible, .copy.done { opacity: 1; pointer-events: auto; }
+.copy:hover { color: var(--fg-strong); background: var(--selected); }
 .copy.done { color: var(--focus-fg); }
 
 /* The entrance animations of what a run adds over and over (text, thinking,
@@ -2860,7 +2865,11 @@ body.running .composer.asking .activity { margin-right: -12px; }
 @media (prefers-reduced-motion: reduce) { .changes, .stop-ask, .sa-card { animation: none; } }
 
 /* ── Composer inputs: images, files to upload, edit and resend (inputs.js) ── */
-.msg-acts { display: flex; justify-content: flex-end; align-items: center; gap: 2px; margin: 4px -4px -10px 0; }
+/* They float under the bubble; a message with versions keeps the row, as its ‹ 2/3 › always shows. */
+.msg-user { position: relative; }
+.msg-user:hover, .msg-user:focus-within { z-index: 2; }
+.msg-acts { position: absolute; top: 100%; right: 0; z-index: 2; display: flex; justify-content: flex-end; align-items: center; gap: 3px; padding-top: 2px; white-space: nowrap; }
+.msg-acts:has(.msg-ver) { position: static; margin-bottom: -10px; }
 .msg-user .msg-acts .copy { margin: 0; align-self: auto; }
 .msg-again { display: none; }
 .msg-user.last .msg-again { display: inline-flex; }
