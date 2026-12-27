@@ -478,6 +478,25 @@ async function setAlign(api, id, align) {
   throw new Error(`Could not set the alignment to ${align}.`);
 }
 
+// Replaces the text of a text box: opens it for editing on the canvas, and types only once
+// that very box is the one being edited.
+async function setText(api, id, el, text) {
+  const d = await design(api, id, { fresh: true });
+  const now = d.elements.find((e) => e.id === el.id) || el;
+  await api.click(id, d.origin.x + (now.x + now.w / 2) * d.scale, d.origin.y + (now.y + now.h / 2) * d.scale, 2);
+  if (!(await until(api, id, pageDesign, (v) => v?.selection?.editing === el.id, 1500))) throw new Error(`${el.id} did not open for editing (another element may lie over it: move that one behind with canva_arrange).`);
+  await api.keys(id, `${M}+a`);
+  await api.insertText(id, text);
+  await api.keys(id, 'Escape');
+  const want = norm(text);
+  // An edited box can come back as a new node, so with a new id.
+  const near = (e) => e.id === el.id || (Math.abs(e.x - now.x) < 3 && Math.abs(e.y - now.y) < Math.max(3, now.h));
+  const after = await until(api, id, pageDesign, (v) => v?.elements?.some((e) => near(e) && norm(e.text) === want), 2000);
+  if (!after) throw new Error(`Typed the text, but ${el.id} reads "${clip((await design(api, id, { fresh: true })).elements.find(near)?.text || '', 80)}".`);
+  el.text = after.elements.find((e) => near(e) && norm(e.text) === want).text;
+  return `text "${clip(text.replace(/\n/g, ' ⏎ '), 60)}"`;
+}
+
 // Downloads made by canva_download this session, by design id.
 const downloaded = new Map();
 
@@ -574,13 +593,21 @@ async function run(name, a, api) {
       if (target == null) throw new Error('canva_set needs id (from canva_read), a layer name, or "background".');
       const { el } = await selectEl(api, id, target);
       const isText = el?.text != null;
-      if (!el && ['w', 'h', 'x', 'y', 'opacity', 'font', 'size', 'bold', 'color', 'align'].some((k) => a[k] != null)) throw new Error('The page background only takes fill.');
-      if (!isText && ['font', 'size', 'bold', 'color', 'align'].some((k) => a[k] != null)) throw new Error(`${el.id} is not a text box: font, size, bold, color and align are for text.`);
+      if (!el && ['w', 'h', 'x', 'y', 'opacity', 'font', 'size', 'bold', 'color', 'align', 'text'].some((k) => a[k] != null)) throw new Error('The page background only takes fill.');
+      if (!isText && ['font', 'size', 'bold', 'color', 'align', 'text'].some((k) => a[k] != null)) throw new Error(`${el.id} is not a text box: text, font, size, bold, color and align are for text.`);
+      if (a.text != null && !String(a.text).trim()) throw new Error('text can\'t be empty.');
       const done = [];
       const step = async (f) => {
         try { done.push(await f()); }
         catch (e) { throw new Error(`${e.message}${done.length ? ` Already done: ${done.join(', ')}.` : ''}`); }
       };
+      if (a.text != null) {
+        await step(() => setText(api, id, el, String(a.text)));
+        // Typing leaves the box selected or not, and the Position panel shut: pick it again for the rest.
+        if (Object.keys(a).some((k) => !['id', 'target', 'text', 'tab_id'].includes(k) && a[k] != null)) await step(async () => { Object.assign(el, (await selectEl(api, id, el.text)).el); return 'selected again'; });
+        const i = done.indexOf('selected again');
+        if (i >= 0) done.splice(i, 1);
+      }
       if (['w', 'h', 'x', 'y'].some((k) => a[k] != null)) await step(() => setGeometry(api, id, a));
       if (a.fill) await step(() => setColor(api, id, 'fill', a.fill));
       if (a.opacity != null) await step(() => setOpacity(api, id, a.opacity));
@@ -704,7 +731,7 @@ export default {
 - Read with canva_read: every element with its id, kind, text, size and position, fill, opacity, text size/weight/color, stacking order, plus the title and background. Font names are omitted by default; use fonts:true only when enumeration is required. Never measure with run_js or screenshots.
 - Pick elements with canva_select (id, layer name or text): it goes through Position › Layers. Don't click shapes on the canvas: a click there often selects the page background or starts editing text.
 - Size and place with canva_set w/h/x/y (Position › Arrange number fields). Never drag handles or tap arrow keys to move or size anything.
-- canva_set also sets fill and opacity, and for text: font, size, bold, color and align, each read back. Put independent canva_set calls in ONE response.
+- canva_set also sets fill and opacity, and for text: text (replaces what it says), font, size, bold, color and align, each read back. Put independent canva_set calls in ONE response.
 - The Layers list runs front to back. When the task says what must be on top or behind, set it with canva_arrange; don't infer it.
 - Colors go in as hex through Canva's color search. Never click "Change all" (it recolors every element of that color on the page).
 - Canva keeps a hidden copy of every text for screen readers. TuffAgent's tools skip it; ignore duplicate text if you meet it elsewhere.
@@ -740,10 +767,11 @@ export default {
     fn('canva_add', 'Add a text box (with its text) or a shape from the Elements panel. Returns the new element\'s id; it stays selected.', {
       kind: { type: 'string', enum: ['text', 'shape:rect', 'shape:circle'] }, text: { type: 'string', description: 'For text: what it says' },
     }, ['kind']),
-    fn('canva_set', 'Set an element\'s properties in one call through Canva\'s own fields, each read back: w, h, x, y (design px), fill (hex), opacity (0–1); text: font, size, bold, color (hex), align. id "background" takes fill only.', {
+    fn('canva_set', 'Set an element\'s properties in one call through Canva\'s own fields, each read back: w, h, x, y (design px), fill (hex), opacity (0–1); text boxes: text (replaces what it says), font, size, bold, color (hex), align. id "background" takes fill only.', {
       id: where, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' },
       fill: { type: 'string' }, opacity: { type: 'number' }, font: { type: 'string' }, size: { type: 'number' }, bold: { type: 'boolean' },
       color: { type: 'string', description: 'Text color, hex' }, align: { type: 'string', enum: ['left', 'center', 'right', 'justify'] },
+      text: { type: 'string', description: 'New text for a text box' },
     }, ['id']),
     fn('canva_arrange', 'Change stacking order: front, back, forward or backward. Reports the new Layers order.', {
       id: where, where: { type: 'string', enum: ['front', 'back', 'forward', 'backward'] },

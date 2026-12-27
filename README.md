@@ -182,7 +182,7 @@ Some sites get extra tools (in Firefox, those for Google Docs, Sheets, Slides an
 | --- | --- |
 | `canva_read` | Returns the design: title, size, background, and every element front to back (in Position › Layers order) with id, kind, text, size and position in design px, fill, opacity, text size, weight, color and alignment, plus the current selection. Font names are off by default; `fonts:true` selects each text box to enumerate them. Requested font edits are still verified by `canva_set`. |
 | `canva_select` | Picks an element by id, layer name or text through Position › Layers, never by clicking the canvas, and checks the selection box. |
-| `canva_set` | Sets w/h/x/y through Position › Arrange, fill and text color through the color search (hex), opacity, font, size, bold and alignment, reading each one back. |
+| `canva_set` | Rewrites a text box, sets w/h/x/y through Position › Arrange, fill and text color through the color search (hex), opacity, font, size, bold and alignment, reading each one back. |
 | `canva_arrange` | Moves an element to the front or back, or one step forward or backward, and reports the new order. |
 | `canva_add` | Adds a text box (with its text), a square or a circle from Elements, and returns the new id. |
 | `canva_create` · `canva_rename` · `canva_download` | Cover the rest. `canva_download` won't download the same design twice unless asked, and it confirms the file in Chrome's downloads. |

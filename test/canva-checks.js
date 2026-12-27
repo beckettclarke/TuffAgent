@@ -18,7 +18,7 @@ const api = {
     return T[method](...args);
   },
   mouseEv: async () => { mouseMoves++; },
-  click: async (id, x, y) => {
+  click: async (id, x, y, n = 1) => {
     const el = document.elementFromPoint(x, y);
     const layer = el?.closest('#pp-Layers button');
     if (layer?.getAttribute('aria-label') === 'Harbor Lights Festival') fontSelections++;
@@ -27,6 +27,7 @@ const api = {
     ev('mousedown');
     (el.closest('input,button,[tabindex],[contenteditable]') || el).focus?.();
     ev('mouseup'); ev('click');
+    if (n === 2) document.elementFromPoint(x, y)?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
   },
   keys: async (id, keys) => {
     for (const k of TuffKeys.parse(keys)) {
@@ -100,5 +101,7 @@ window.runCanvaChecks = async () => {
   await check('add: a circle from Elements gets a new id', async () => has(await run('canva_add', { kind: 'shape:circle' }), 'circle', '324×324', 'fill #c8d1d9'));
   await check('add: a text box with its text', async () => has(await run('canva_add', { kind: 'text', text: 'Hello there' }), 'text "Hello there"'));
   await check('read: five elements after adding', async () => { const r = await run('canva_read', { fonts: false }); return count(r) === 5 || { detail: r }; });
+  await check('set: a text box is rewritten, then styled in the same call', async () =>
+    has(await run('canva_set', { id: 'Hello there', text: 'See you soon', color: '#c8d1d9' }), 'text "See you soon"', 'color #c8d1d9'));
   return out.sort((a, b) => a.pass - b.pass);
 };

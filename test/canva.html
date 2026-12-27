@@ -91,6 +91,17 @@ function stopEditing() {
   S.editing = null;
 }
 
+// A text box open for editing, as after a double-click on it.
+function edit(id) {
+  S.selected = id;
+  render();
+  const p = document.querySelector(`[data-id="${id}"] p`);
+  p.setAttribute('contenteditable', 'true'); p.setAttribute('role', 'textbox'); p.setAttribute('aria-label', 'Text editor in Text');
+  S.editing = id;
+  p.focus();
+  renderHandles();
+}
+
 function renderPage() {
   $('#bg').style.background = S.bg;
   const box = $('#els');
@@ -115,6 +126,7 @@ function renderPage() {
       w.appendChild(inner);
     }
     w.onclick = () => select(e.id);
+    w.ondblclick = () => { if (e.kind === 'text') edit(e.id); };
     box.appendChild(w); // DOM order = stacking order, back to front
   }
   for (const w of [...box.children]) if (!S.els.some((e) => e.id === w.dataset.id)) w.remove();
