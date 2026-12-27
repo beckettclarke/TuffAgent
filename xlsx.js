@@ -357,7 +357,9 @@ export async function unzip(bytes, want = () => true, cap = 64 * 1024 * 1024) {
     pos += 46 + nameLen + extraLen + commentLen;
     if (!want(name)) continue;
     if (size > cap || comp === 0xffffffff) throw new Error(`${name} is too large to read`);
+    if (local + 30 > bytes.length || view.getUint32(local, true) !== 0x04034b50) throw new Error(`damaged ZIP: ${name} is not where the directory says`);
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    if (start + comp > bytes.length) throw new Error(`damaged ZIP: ${name} is cut short`);
     const data = bytes.subarray(start, start + comp);
     if (method === 0) out.set(name, data);
     else if (method === 8) out.set(name, await inflateZip(data, cap));

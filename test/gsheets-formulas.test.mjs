@@ -105,3 +105,10 @@ test('gsheets_read range can be a named range, read from the xlsx workbook', asy
   await assert.rejects(gsheets.exec('gsheets_read', { range: 'Budget' }, env.api), /No named range "Budget"\. Named ranges: Prices, Local\./);
   await assert.rejects(gsheets.exec('gsheets_write', { clear_range: 'Prices' }, env.api), /"Prices" looks like a named range\. Edits need its A1 range/);
 });
+
+test('a damaged ZIP is said to be damaged', async () => {
+  const at = Buffer.from(WB).lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2]));
+  const wrong = (offset, value) => { const b = Uint8Array.from(WB); new DataView(b.buffer).setUint32(at + offset, value, true); return b; };
+  await assert.rejects(unzip(wrong(42, 0x7ffffff0)), /damaged ZIP: .* is not where/);
+  await assert.rejects(unzip(wrong(20, 0x00ffffff)), /damaged ZIP: .* is cut short/);
+});
