@@ -146,6 +146,35 @@ test('notion_read, notion_write and notion_navigate work end-to-end with readbac
   assert.match(nav.text, /# Q2 Roadmap/);
 });
 
+test('notion_write inserts beside a block and deletes one, only with the caret in it', async () => {
+  const env = makeNotionEnv(), { keys, page } = env.api, st = env.state;
+  let picked = [];
+  env.api.askMode = () => 'risky';
+  env.api.askUser = async (_id, what) => { env.log.push({ op: 'askUser', what }); };
+  env.api.page = async (id, fn, args) => (fn.name === 'pageNotionSelected' ? picked : page(id, fn, args));
+  env.api.keys = async (id, k) => {
+    await keys(id, k);
+    if (k === 'Escape') picked = ['b3'];
+    if (k === 'Backspace' && picked[0] === 'b3') st.blocks = st.blocks.filter((b) => b.blockId !== 'b3');
+  };
+  const ins = await notion.exec('notion_write', { action: 'insert_after', block: 3, markdown: '- [ ] Call Sam' }, env.api);
+  assert.match(ins.text, /Inserted after block \[3\].*new text is block \[4\]/);
+  assert.deepEqual(env.log.filter((l) => l.op === 'keys').map((l) => l.keys), ['Meta+a', 'ArrowRight', 'Enter']);
+  const del = await notion.exec('notion_write', { action: 'delete_block', match: 'Initial notes' }, env.api);
+  assert.match(del.text, /Deleted block \[3\]/);
+  assert.ok(env.log.some((l) => l.op === 'askUser' && /Initial notes/.test(l.what)));
+
+  // Anything but that one block selected: Backspace is never pressed.
+  const other = makeNotionEnv(), op = other.api.page;
+  other.api.page = async (id, fn, args) => (fn.name === 'pageNotionSelected' ? ['b2', 'b3'] : op(id, fn, args));
+  await assert.rejects(notion.exec('notion_write', { action: 'delete_block', block: 3 }, other.api), /did not select just block \[3\], so nothing was deleted/);
+  assert.ok(!other.log.some((l) => l.keys === 'Backspace'));
+
+  st.blocks.push({ index: 9, blockId: 'p', kind: 'page_link', text: 'Sub page' }, { index: 10, blockId: 'c', kind: 'code', text: 'x' });
+  await assert.rejects(notion.exec('notion_write', { action: 'delete_block', block: 9 }, env.api), /page link.*Nothing was changed/);
+  await assert.rejects(notion.exec('notion_write', { action: 'insert_after', block: 10, text: 'y' }, env.api), /a code/);
+});
+
 test('notion pack contracts: read-only guards, matching, and alphabetical tool schemas', () => {
   assert.equal(notion.match('https://www.notion.so/workspace/Page-0123456789abcdef0123456789abcdef'), true);
   assert.equal(notion.match('https://docs.notion.site/Guide-0123456789abcdef0123456789abcdef'), true);

@@ -235,7 +235,7 @@ After a click in a Canva design, the result says what got selected, for example 
 | Tool | What it does |
 | --- | --- |
 | `notion_read` | Reads breadcrumbs, page properties, numbered Markdown blocks (headings, to-dos, lists, toggles, code) and inline databases. |
-| `notion_write` | Appends Markdown/text, replaces a block, checks/unchecks to-dos or sets the page title with readback. |
+| `notion_write` | Appends Markdown/text, inserts it before or after a block, replaces or deletes a block (asks first unless Permission is on Full Access), checks/unchecks to-dos or sets the page title with readback. |
 | `notion_navigate` | Jumps directly to another workspace page via Quick Find and returns its structured content. |
 
 </details>

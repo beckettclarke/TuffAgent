@@ -233,6 +233,11 @@ function pageNotionCaretIn(blockId) {
   return mine(el) || mine(document.activeElement);
 }
 
+// The blocks Notion shows as selected (Escape in a block selects that block).
+function pageNotionSelected() {
+  return [...new Set([...document.querySelectorAll('.notion-selectable-halo')].filter((h) => h.getBoundingClientRect().width > 1).map((h) => h.closest('[data-block-id]')?.getAttribute('data-block-id')).filter(Boolean))];
+}
+
 function pageNotionQuickFindState() {
   const input = document.querySelector('.notion-quick-find-menu input, [role="dialog"] input[placeholder*="Search" i], input[aria-label*="Search" i]');
   if (!input || input.getBoundingClientRect().width < 2) return null;
@@ -267,6 +272,65 @@ async function press(api, id, blockId, part, what) {
   await api.click(id, p.x, p.y);
 }
 
+// Text or Markdown put where the caret is.
+async function putText(api, id, a) {
+  if (a.markdown != null && api.paste && api.mdToHtml) await api.paste(id, { html: api.mdToHtml(String(a.markdown)), text: String(a.markdown) });
+  else await api.insertText(id, String(a.markdown ?? a.text));
+}
+
+// A new block beside `hit`: the caret goes to that end of it, Enter makes the block.
+async function insertBeside(api, id, a, hit, mod) {
+  const after = a.action === 'insert_after';
+  if (!String(a.markdown ?? a.text ?? '').trim()) throw new Error(`notion_write action:"${a.action}" needs markdown or text.`);
+  // Enter types a line in a code block, opens a page link, and goes inside an open toggle.
+  if (['code', 'divider', 'page_link', 'table'].includes(hit.kind) || (after && hit.kind === 'toggle' && hit.expanded)) {
+    throw new Error(`Block [${hit.index}] is ${hit.kind === 'toggle' ? 'an open toggle' : `a ${hit.kind.replace('_', ' ')}`}, which text cannot be put ${after ? 'after' : 'before'} from the keyboard. Use the block ${after ? 'below it with action:"insert_before"' : 'above it with action:"insert_after"'}. Nothing was changed.`);
+  }
+  await press(api, id, hit.blockId, 'text', `block [${hit.index}]`);
+  await api.sleep(80);
+  if (!await api.page(id, pageNotionCaretIn, [hit.blockId])) throw new Error(`Block [${hit.index}] did not take the caret, so nothing was inserted.`);
+  if (hit.text) {
+    await api.keys(id, `${mod}+a`);
+    await api.keys(id, after ? 'ArrowRight' : 'ArrowLeft');
+  }
+  await api.keys(id, 'Enter');
+  await api.sleep(100);
+  // Enter at the start pushes the block down and leaves the caret in it.
+  if (!after) await api.keys(id, 'ArrowUp');
+  await api.sleep(60);
+  await putText(api, id, a);
+  await api.sleep(300);
+  const blocks = (await api.page(id, pageNotionRead))?.blocks || [];
+  const at = blocks.findIndex((b) => b.blockId === hit.blockId);
+  const probe = String(a.markdown ?? a.text).replace(/^[\s#>*+-]+(?:\[[ x]\]\s*)?/i, '').split('\n')[0].replace(/[*_`~[\]]+/g, '').trim().slice(0, 40);
+  const seen = blocks.findIndex((b, i) => (after ? i > at : i < at || at < 0) && (b.text || '').includes(probe));
+  const kept = !hit.text || blocks.some((b) => b.text === hit.text);
+  return {
+    text: seen >= 0 && kept
+      ? `Inserted ${after ? 'after' : 'before'} block [${hit.index}] "${clip(hit.text, 50)}"; the new text is block [${blocks[seen].index}]. Read back.`
+      : `Typed the new text ${after ? 'after' : 'before'} block [${hit.index}], but ${kept ? 'it was not read back there' : `that block no longer reads "${clip(hit.text, 50)}"`}: call notion_read before going on (${mod}+z undoes it).`,
+    label: 'Inserted in Notion',
+  };
+}
+
+async function deleteBlock(api, id, hit, mod) {
+  // A page link's block is the page itself, and a table's is its whole database.
+  if (['page_link', 'table', 'divider'].includes(hit.kind)) throw new Error(`Block [${hit.index}] is a ${hit.kind.replace('_', ' ')}: delete it on the page itself${hit.kind === 'divider' ? '' : ' (that would delete everything in it)'}. Nothing was changed.`);
+  if (api.askMode?.() && api.askMode() !== 'off' && api.askUser) await api.askUser(id, `Delete the Notion block “${clip(hit.text || hit.kind, 60)}” and anything nested in it`, 'The user denied deleting the block, so nothing was changed.');
+  await press(api, id, hit.blockId, 'text', `block [${hit.index}]`);
+  await api.sleep(80);
+  if (!await api.page(id, pageNotionCaretIn, [hit.blockId])) throw new Error(`Block [${hit.index}] did not take the caret, so nothing was deleted.`);
+  await api.keys(id, 'Escape');
+  await api.sleep(120);
+  const picked = await api.page(id, pageNotionSelected) || [];
+  if (picked.length !== 1 || picked[0] !== hit.blockId) throw new Error(`Notion did not select just block [${hit.index}], so nothing was deleted.`);
+  await api.keys(id, 'Backspace');
+  await api.sleep(300);
+  const blocks = (await api.page(id, pageNotionRead))?.blocks || [];
+  if (blocks.some((b) => b.blockId === hit.blockId)) throw new Error(`Pressed Backspace on block [${hit.index}], but it is still on the page. Call notion_read before trying again.`);
+  return { text: `Deleted block [${hit.index}] "${clip(hit.text, 60)}" (${blocks.length} blocks now; the ones after it moved up). ${mod}+z undoes it.`, label: `Deleted block #${hit.index}` };
+}
+
 async function run(name, a, api) {
   const id = await api.resolveTab(a);
   const tab = await chrome.tabs.get(id);
@@ -294,8 +358,8 @@ async function run(name, a, api) {
 
     case 'notion_write': {
       const action = String(a.action || '').toLowerCase();
-      if (!['append', 'replace_block', 'toggle_todo', 'set_title'].includes(action)) {
-        throw new Error('notion_write action must be "append", "replace_block", "toggle_todo", or "set_title".');
+      if (!['append', 'delete_block', 'insert_after', 'insert_before', 'replace_block', 'toggle_todo', 'set_title'].includes(action)) {
+        throw new Error('notion_write action must be "append", "delete_block", "insert_after", "insert_before", "replace_block", "toggle_todo", or "set_title".');
       }
       const data = await api.page(id, pageNotionRead);
       if (action === 'set_title') {
@@ -345,7 +409,7 @@ async function run(name, a, api) {
         };
       }
 
-      // Locate block for replace_block or toggle_todo
+      // Locate the block to work on
       const blocks = data?.blocks || [];
       let hit = null;
       if (a.block != null) {
@@ -363,6 +427,8 @@ async function run(name, a, api) {
         throw new Error(`notion_write action:"${action}" needs block (1-based index) or match (unique text in the block).`);
       }
 
+      if (action === 'delete_block') return deleteBlock(api, id, hit, mod);
+      if (action.startsWith('insert_')) return insertBeside(api, id, { ...a, action }, hit, mod);
       if (action === 'toggle_todo') {
         if (hit.kind !== 'todo' || !hit.checkBox) throw new Error(`Block [${hit.index}] is not a to-do checkbox.`);
         if (a.checked != null && hit.checked === !!a.checked) {
@@ -451,12 +517,12 @@ export default {
   finalCheck: 'notion_read',
   prompt: `Notion tools are loaded:
 - Read the open Notion page cleanly as numbered Markdown blocks, properties and inline databases with notion_read (pass expand_toggles:true to expand collapsed toggles).
-- Append formatted content, replace a block, toggle a to-do or rename the page with notion_write(action:"append", markdown:"- [ ] Task") or notion_write(action:"toggle_todo", checked:true, match:"Task").
+- Append formatted content, insert it before or after a block, replace or delete a block, toggle a to-do or rename the page with notion_write(action:"append", markdown:"- [ ] Task") or notion_write(action:"toggle_todo", checked:true, match:"Task").
 - Jump directly to another workspace page with notion_navigate(query:"Q2 Roadmap").`,
   icon(name, a = {}) {
     switch (name) {
       case 'notion_read': return 'file-text';
-      case 'notion_write': return a.action === 'toggle_todo' ? 'list-todo' : a.action === 'set_title' ? 'type' : 'square-pen';
+      case 'notion_write': return a.action === 'toggle_todo' ? 'list-todo' : a.action === 'set_title' ? 'type' : a.action === 'delete_block' ? 'trash-2' : 'square-pen';
       case 'notion_navigate': return 'compass';
       default: return 'file-text';
     }
@@ -477,14 +543,14 @@ export default {
       query: { type: 'string', description: 'Optional space-separated terms to filter output lines' },
       ...tabProp,
     }),
-    fn('notion_write', 'Append Markdown/text to the Notion page, replace a specific block, check/uncheck a to-do item, or set the page title, with readback.', {
-      action: { type: 'string', enum: ['append', 'replace_block', 'toggle_todo', 'set_title'], description: 'Edit action to perform' },
-      block: { type: 'integer', minimum: 1, description: '1-based block index from notion_read (for replace_block or toggle_todo)' },
+    fn('notion_write', 'Append Markdown/text to the Notion page, insert it before or after a block, replace or delete a block, check/uncheck a to-do item, or set the page title, with readback.', {
+      action: { type: 'string', enum: ['append', 'delete_block', 'insert_after', 'insert_before', 'replace_block', 'toggle_todo', 'set_title'], description: 'Edit action to perform' },
+      block: { type: 'integer', minimum: 1, description: '1-based block index from notion_read (every action but append and set_title)' },
       checked: { type: 'boolean', description: 'Desired state for action:"toggle_todo" (omit to toggle)' },
-      markdown: { type: 'string', description: 'Formatted Markdown for append or replace_block' },
-      match: { type: 'string', description: 'Unique text inside the target block (for replace_block or toggle_todo)' },
+      markdown: { type: 'string', description: 'Formatted Markdown for append, insert_* or replace_block' },
+      match: { type: 'string', description: 'Unique text inside the target block, in place of block' },
       ...tabProp,
-      text: { type: 'string', description: 'Plain text for append, replace_block, or set_title' },
+      text: { type: 'string', description: 'Plain text for append, insert_*, replace_block, or set_title' },
     }, ['action']),
     fn('notion_navigate', 'Jump directly to another Notion page using Quick Find (Cmd/Ctrl+P) and return its structured content.', {
       query: { type: 'string', description: 'Page title or search text' },
