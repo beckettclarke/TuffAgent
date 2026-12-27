@@ -650,7 +650,7 @@
               <div class="set-item" id="schedRow" data-words="automation repeat recurring daily morning">
                 <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Scheduled tasks</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setSchedN"></span></div>
                 <div class="set-more" hidden>
-                  <small class="set-note">Run by themselves in a background tab while the browser is open; a missed one runs when it opens again. They can’t ask you anything, and anything that would need your approval is refused. Each run uses your model and is saved in History.</small>
+                  <small class="set-note">Run by themselves in a background tab while the browser is open; a missed one runs when it opens again. They can’t ask you anything, and anything that would need your approval is refused. Each run is saved in History, the last 10 per task.</small>
                   <div id="schedList" class="mem-list"></div>
                   <button class="btn ghost sm set-add" type="button" data-add="schedForm">New task</button>
                   <form id="schedForm" class="mem-form" hidden>
@@ -658,12 +658,17 @@
                     <input id="schedUrl" type="text" spellcheck="false" autocomplete="off" placeholder="Page to start on (optional)" aria-label="Page to start on (optional)">
                     <div class="mem-acts sched-when">
                       <span>
-                        <select id="schedEvery" aria-label="How often"><option value="day">Every day</option><option value="weekday">Weekdays</option><option value="week">Every week</option><option value="hour">Every hour</option></select>
+                        <select id="schedEvery" aria-label="How often"><option value="day">Every day</option><option value="weekday">Weekdays</option><option value="week">Every week</option><option value="hour">Every hour</option><option value="gap">Every…</option><option value="cron">Cron line</option></select>
                         <select id="schedDay" aria-label="Day" hidden><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select>
                         <input id="schedTime" type="time" value="08:00" aria-label="Time">
+                        <input id="schedAmount" type="number" min="1" step="any" value="2" aria-label="How many" hidden>
+                        <select id="schedUnit" aria-label="Unit" hidden><option value="minutes">minutes</option><option value="hours" selected>hours</option><option value="days">days</option></select>
+                        <input id="schedCron" type="text" spellcheck="false" autocomplete="off" placeholder="0 8 1 * *" aria-label="Cron line: minute, hour, day of month, month, day of week" title="Minute, hour, day of month, month, day of week" hidden>
                       </span>
-                      <span><button class="btn ghost sm" type="button" data-add-close>Cancel</button> <button class="btn ghost sm" type="submit">Add</button></span>
                     </div>
+                    <label class="sched-own"><span>Model</span><select id="schedModel"></select></label>
+                    <label class="sched-own"><span>Permission</span><select id="schedConfirm"><option value="">Same as Settings</option><option value="off">Full Access</option><option value="risky">Ask before risky actions</option><option value="all">Always ask</option></select></label>
+                    <div class="mem-acts"><span></span><span><button class="btn ghost sm" type="button" data-add-close>Cancel</button> <button class="btn ghost sm" type="submit" id="schedSave">Add</button></span></div>
                     <p class="set-warn" id="schedErr" hidden></p>
                   </form>
                 </div>

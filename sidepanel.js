@@ -4,7 +4,7 @@ import { cleanServers, serverSlug, parseHeaders, MAX_TOOLS as MCP_MAX } from './
 import { signIn } from './mcpauth.js';
 import { pickLogin } from './signin.js';
 import { tighten, runNote, answersFrom, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS } from './companion.js';
-import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
+import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, gapParts, sameTimes, pastRuns, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
 import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, fallbackRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, withEfforts, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
@@ -5853,13 +5853,15 @@ function paintSchedules() {
   setCount('#setSchedN', schedules.length);
   box.innerHTML = '';
   for (const s of schedules) {
-    const row = el('div', 'mem' + (s.on ? '' : ' off'), `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div><div class="sched-last"></div><div class="sched-acts"><button type="button" class="btn ghost sm">Run now</button></div></div>
+    const row = el('div', 'mem' + (s.on ? '' : ' off'), `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div><div class="sched-last"></div><div class="sched-acts"><button type="button" class="btn ghost sm">Run now</button><button type="button" class="btn ghost sm" data-edit>Edit</button></div></div>
       <input type="checkbox" class="switch" aria-label="Run this on its schedule"><button type="button" class="mem-del" title="Remove task" aria-label="Remove task">${fa('trash-can')}</button>`);
-    row.querySelector('.mem-sites').textContent = describeSchedule(s) + (s.url ? ` · ${hostOfUrl(s.url)}` : '');
+    row.querySelector('.mem-sites').textContent = [describeSchedule(s), s.url && hostOfUrl(s.url), s.model && modelName(parseRef(s.model).model, parseRef(s.model).backend),
+      s.confirm && $(`#schedConfirm option[value="${s.confirm}"]`)?.textContent, s.on && s.next && `next ${schedWhen(s.next)}`].filter(Boolean).join(' · ');
     row.querySelector('.mem-text').textContent = s.prompt;
     const { last } = s;
     const how = { done: '', wait: 'Needs you: ', fail: 'Failed: ' };
-    row.querySelector('.sched-last').textContent = last ? `${new Date(last.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}: ${how[last.ending] ?? 'Stopped: '}${last.text || 'no answer'}` : 'Not run yet';
+    const told = (r) => (r.at ? `${schedWhen(r.at)}: ${how[r.ending] ?? 'Stopped: '}${r.text || 'no answer'}` : 'An earlier run');
+    row.querySelector('.sched-last').textContent = last ? told(last) : 'Not run yet';
     const acts = row.querySelector('.sched-acts');
     acts.querySelector('button').onclick = () => { openTask(s.id).then(() => toast('Running in a background tab')).catch((e) => toast(`Couldn’t start it: ${e.message}`)); };
     if (last?.chat) {
@@ -5868,6 +5870,20 @@ function paintSchedules() {
       see.onclick = () => openChat(last.chat);
       acts.appendChild(see);
     }
+    acts.querySelector('[data-edit]').onclick = () => editSchedule(s);
+    const past = pastRuns(s);
+    if (past.length > 1) {
+      const box = el('details', 'sched-runs', `<summary>Past runs (${past.length})</summary>`);
+      box.open = schedOpen.has(s.id);
+      box.ontoggle = () => { if (box.open) schedOpen.add(s.id); else schedOpen.delete(s.id); };
+      for (const r of past) {
+        const line = el(r.chat ? 'button' : 'div', 'sched-run');
+        line.textContent = told(r).replace(/\s+/g, ' ');
+        if (r.chat) { line.type = 'button'; line.title = 'Open this run’s chat'; line.onclick = () => openChat(r.chat); }
+        box.appendChild(line);
+      }
+      row.querySelector('.mem-body').appendChild(box);
+    }
     const sw = row.querySelector('.switch');
     sw.checked = s.on;
     sw.onchange = () => editSchedules((list) => { const x = list.find((y) => y.id === s.id); if (x) { x.on = sw.checked; x.next = nextRun(x); } }).then(paintSchedules);
@@ -5875,18 +5891,64 @@ function paintSchedules() {
     box.appendChild(row);
   }
 }
-$('#schedEvery').onchange = (e) => { $('#schedDay').hidden = e.target.value !== 'week'; $('#schedTime').hidden = e.target.value === 'hour'; };
+const schedWhen = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+const schedOpen = new Set(); // tasks whose past runs are unfolded
+let schedEdit = ''; // the task the form is changing, '' for a new one
+function paintSchedTimes() {
+  const v = $('#schedEvery').value;
+  $('#schedDay').hidden = v !== 'week';
+  $('#schedTime').hidden = !['day', 'weekday', 'week'].includes(v);
+  $('#schedAmount').hidden = $('#schedUnit').hidden = v !== 'gap';
+  $('#schedCron').hidden = v !== 'cron';
+}
+$('#schedEvery').onchange = paintSchedTimes;
+// The models to pick from: the ones used or starred, on providers that are connected.
+function paintSchedModels(cur = '') {
+  const refs = [...new Set([...pickPrefs.starred, ...S.recent])].filter((r) => { const { backend, model } = parseRef(r); return model && isConnected(backend); });
+  if (cur && !refs.includes(cur)) refs.unshift(cur);
+  const sel = $('#schedModel');
+  sel.innerHTML = '<option value="">Your main model</option>';
+  for (const r of refs) {
+    const { backend, model } = parseRef(r), o = document.createElement('option');
+    o.value = r; o.textContent = modelName(model, backend) + (backend === OPENROUTER ? '' : ` (${BACKENDS[backend]?.name || backend})`);
+    sel.appendChild(o);
+  }
+  sel.value = cur;
+}
+// The form, empty for a new task or filled in to change one.
+function fillSched(s = null) {
+  schedEdit = s?.id || '';
+  $('#schedPrompt').value = s?.prompt || ''; $('#schedUrl').value = s?.url || '';
+  $('#schedEvery').value = s?.every || 'day'; $('#schedDay').value = String(s?.day ?? 1); $('#schedTime').value = s?.time || '08:00';
+  const gap = gapParts(s?.minutes || 120);
+  $('#schedAmount').value = gap.amount; $('#schedUnit').value = gap.unit; $('#schedCron').value = s?.cron || '';
+  $('#schedConfirm').value = s?.confirm || '';
+  paintSchedModels(s?.model);
+  $('#schedSave').textContent = s ? 'Save' : 'Add';
+  $('#schedErr').hidden = true;
+  paintSchedTimes();
+}
+function editSchedule(s) { fillSched(s); showAdd('schedForm', true); }
+document.querySelector('#settings [data-add="schedForm"]').addEventListener('click', () => fillSched());
 $('#schedForm').onsubmit = async (e) => {
   e.preventDefault();
-  const r = validateSchedule({ prompt: $('#schedPrompt').value, url: $('#schedUrl').value, every: $('#schedEvery').value, time: $('#schedTime').value, day: $('#schedDay').value }, schedules.length);
+  const r = validateSchedule({ prompt: $('#schedPrompt').value, url: $('#schedUrl').value, every: $('#schedEvery').value, time: $('#schedTime').value, day: $('#schedDay').value,
+    amount: $('#schedAmount').value, unit: $('#schedUnit').value, cron: $('#schedCron').value, model: $('#schedModel').value, confirm: $('#schedConfirm').value }, schedEdit ? 0 : schedules.length);
   const err = $('#schedErr');
   err.textContent = r.error || ''; err.hidden = !r.error;
   if (r.error) return;
-  await editSchedules((list) => { list.push({ id: newId(), ...r.entry, on: true, next: nextRun(r.entry), chats: [] }); });
-  $('#schedPrompt').value = ''; $('#schedUrl').value = '';
+  const id = schedEdit;
+  await editSchedules((list) => {
+    const i = id ? list.findIndex((x) => x.id === id) : -1;
+    if (i < 0) { list.push({ id: newId(), ...r.entry, on: true, next: nextRun(r.entry), chats: [], runs: [] }); return; }
+    // What it has done stays; what the form left out (a time, a model) goes.
+    const { on, next, last, chats = [], runs } = list[i];
+    list[i] = { id, ...r.entry, on, next: next && sameTimes(list[i], r.entry) ? next : nextRun(r.entry), chats, ...(last ? { last } : {}), ...(runs ? { runs } : {}) };
+  });
+  fillSched();
   showAdd('schedForm', false);
   paintSchedules();
-  toast(`Scheduled: ${describeSchedule(r.entry).toLowerCase()}`);
+  toast(`${id ? 'Saved' : 'Scheduled'}: ${describeSchedule(r.entry).toLowerCase()}`);
 };
 // What this page does when it was opened for a task: run it in a background tab of
 // its own, note how it went, and close.
@@ -5897,8 +5959,10 @@ async function runTask() {
     const old = await editSchedules((list) => {
       const s = list.find((x) => x.id === TASK);
       if (!s) return [];
+      const before = pastRuns(s);
       s.last = { at: Date.now(), ending, text: String(text || '').trim().slice(0, 1500), ...(chatId ? { chat: chatId } : {}) };
       s.chats = [...new Set([...(chatId ? [chatId] : []), ...(s.chats || [])])];
+      s.runs = [{ ...s.last, text: s.last.text.slice(0, 200) }, ...before].slice(0, KEEP_CHATS);
       return s.chats.splice(KEEP_CHATS);
     });
     const { chats = [] } = await chrome.storage.local.get('chats');
@@ -5911,6 +5975,13 @@ async function runTask() {
     document.title = `TuffAgent: ${task.prompt.slice(0, 60)}`;
     S.memSuggest = false;
     agent.follow = false;
+    // The task's own model and permission, for this page only: it never writes the settings.
+    if (task.model) {
+      const own = parseRef(task.model);
+      if (!isConnected(own.backend)) { await finish('fail', `Its model is on ${BACKENDS[own.backend]?.name || own.backend}, which isn’t connected.`); return; }
+      S.backend = own.backend; S.model = own.model;
+    }
+    if (task.confirm) S.confirm = task.confirm;
     if (!isConnected(S.backend) || !S.model) { await finish('fail', 'No model is connected.'); return; }
     await Promise.all([loadMemory(), loadContextFiles(), Promise.race([loadModels().catch(() => {}), new Promise((r) => setTimeout(r, 8000))])]);
     paintModel();

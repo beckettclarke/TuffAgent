@@ -1863,7 +1863,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
   border: 1px solid var(--line-2);
 }
 .set-prov .prov-wrap { width: 14px; height: 14px; }
-.set-more textarea, .set-line select, .mem-acts select, .mem > select, #loginsPick, .num {
+.set-more textarea, .set-line select, .mem-acts select, .sched-own select, .mem > select, #loginsPick, .num {
   border: 1px solid var(--line-2);
   background: var(--surface);
   border-radius: 10px;
@@ -1874,7 +1874,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 }
 .set-more textarea { width: 100%; padding: 9px 11px; resize: vertical; min-height: 68px; }
 .set-more textarea::placeholder { color: var(--fg-3); }
-.set-line select, .mem-acts select, .mem > select, #loginsPick { height: 30px; padding: 0 9px; font: 11.5px var(--font); }
+.set-line select, .mem-acts select, .sched-own select, .mem > select, #loginsPick { height: 30px; padding: 0 9px; font: 11.5px var(--font); }
 .set-line select { flex: 0 1 auto; min-width: 0; max-width: 156px; text-overflow: ellipsis; }
 #setConfirm { max-width: 180px; }
 .num { width: 66px; height: 30px; padding: 0 9px; text-align: right; font-size: 11.5px; font-family: var(--mono); }
@@ -1882,7 +1882,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .set-num .num { flex: 1; width: 0; height: 100%; padding: 0; border: 0; background: none; appearance: textfield; -moz-appearance: textfield; }
 .set-num .num::-webkit-inner-spin-button, .set-num .num::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .set-num .num::placeholder { color: var(--fg-3); font-family: var(--font); }
-.set-more textarea:focus, .set-line select:focus, .mem-acts select:focus, #loginsPick:focus, .num:focus, .set-num:focus-within { border-color: var(--focus); }
+.set-more textarea:focus, .set-line select:focus, .mem-acts select:focus, .sched-own select:focus, #loginsPick:focus, .num:focus, .set-num:focus-within { border-color: var(--focus); }
 @media (max-width: 380px) {
   .set-rail { width: 68px; padding: 2px 3px 12px; }
   .set-rail button { font-size: 10.5px; }
@@ -2465,6 +2465,14 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .mem-acts { display: flex; align-items: center; justify-content: space-between; }
 .mem-acts small { font: 10px var(--mono); color: var(--fg-3); }
 .mem-form input[type="time"] { width: auto; }
+.mem-form input[type="number"] { width: 70px; }
+.sched-when #schedCron { width: 150px; }
+.sched-own { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--fg-2); }
+.sched-own select { min-width: 0; max-width: 70%; }
+.sched-runs { margin-top: 6px; font-size: 11.5px; }
+.sched-runs summary { cursor: pointer; color: var(--fg-2); }
+.sched-run { display: block; width: 100%; padding: 4px 6px; border-radius: 7px; text-align: left; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.sched-run:hover { background: var(--hover); color: var(--fg); }
 .sched-when > span { display: flex; flex-wrap: wrap; gap: 6px; }
 .sched-last { margin-top: 3px; font-size: 11px; color: var(--fg-3); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .companion-cmd { display: flex; align-items: center; gap: 8px; }

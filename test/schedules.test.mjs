@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, SCHEDULE_MAX } from '../schedules.js';
+import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, parseCron, gapParts, sameTimes, pastRuns, SCHEDULE_MAX } from '../schedules.js';
 
 const at = (...a) => +new Date(...a);
 
@@ -29,6 +29,45 @@ test('schedules: the form is checked', () => {
   for (const bad of [{ ...ok, prompt: ' ' }, { ...ok, prompt: 'x'.repeat(2001) }, { ...ok, url: 'javascript:alert(1)' }, { ...ok, url: 'file:///etc' }, { ...ok, every: 'toString' }, { ...ok, time: '25:00' }]) assert.ok(validateSchedule(bad).error);
   assert.ok(validateSchedule(ok, SCHEDULE_MAX).error);
   assert.match(describeSchedule({ every: 'week', day: 2, time: '08:05' }), /^Every Tuesday at 0?8:05/);
+});
+
+test('schedules: every so many minutes, hours or days', () => {
+  const ok = { prompt: 'x', every: 'gap', amount: '1.5', unit: 'hours' };
+  assert.deepEqual(validateSchedule(ok).entry, { prompt: 'x', url: '', every: 'gap', minutes: 90 });
+  assert.equal(nextRun({ every: 'gap', minutes: 90 }, 0), 90 * 60000);
+  assert.deepEqual([90, 120, 2880].map((minutes) => describeSchedule({ every: 'gap', minutes })), ['Every 90 minutes', 'Every 2 hours', 'Every 2 days']);
+  assert.equal(describeSchedule({ every: 'gap', minutes: 60 }), 'Every hour');
+  assert.deepEqual(gapParts(90), { amount: 90, unit: 'minutes' });
+  for (const bad of [{ amount: 5, unit: 'minutes' }, { amount: '', unit: 'hours' }, { amount: 90, unit: 'days' }, { amount: 2, unit: 'toString' }]) assert.match(validateSchedule({ ...ok, ...bad }).error, /10 minutes to 60 days/);
+});
+
+test('schedules: cron lines', () => {
+  const thu = at(2026, 11, 24, 9, 0), next = (cron, from = thu) => nextRun({ every: 'cron', cron }, from);
+  assert.equal(next('0 8 1 * *'), at(2027, 0, 1, 8, 0));
+  assert.equal(next('*/15 9-17 * * mon-fri'), at(2026, 11, 24, 9, 15));
+  assert.equal(next('30 7 * * 7'), at(2026, 11, 27, 7, 30), '7 is Sunday too');
+  assert.equal(next('0 9 * * *'), at(2026, 11, 25, 9, 0), 'never the same moment again');
+  assert.equal(next('0 0 31 * fri'), at(2026, 11, 25, 0, 0), 'either day will do');
+  assert.equal(next('0 0 */2 * fri'), at(2026, 11, 25, 0, 0), 'a starred day field narrows instead');
+  assert.equal(next('0 12 29 feb *'), at(2028, 1, 29, 12, 0));
+  assert.equal(next('@monthly'), at(2027, 0, 1, 0, 0));
+  for (const bad of ['', '* * * *', '60 * * * *', '5-1 * * * *', '*/0 * * * *', '* * 0 * *', 'a b c d e', '*-5 * * * *']) assert.equal(parseCron(bad), null, bad);
+  const ok = { prompt: 'x', every: 'cron', cron: ' 0  8 * * 1 ' };
+  assert.deepEqual(validateSchedule(ok).entry, { prompt: 'x', url: '', every: 'cron', cron: '0 8 * * 1' });
+  assert.match(validateSchedule({ ...ok, cron: 'nope' }).error, /five parts/);
+  assert.match(validateSchedule({ ...ok, cron: '* * * * *' }).error, /10 minutes between/);
+  assert.match(validateSchedule({ ...ok, cron: '0,5 8 * * *' }).error, /10 minutes between/);
+  assert.match(validateSchedule({ ...ok, cron: '0 0 31 feb *' }).error, /never comes/);
+});
+
+test('schedules: a model and a permission of its own; an edit to the words keeps the next run; runs from before', () => {
+  const ok = { prompt: 'x', every: 'day', time: '08:00' };
+  assert.deepEqual(validateSchedule({ ...ok, model: 'openai::m', confirm: 'all' }).entry, { ...ok, url: '', model: 'openai::m', confirm: 'all' });
+  assert.equal('confirm' in validateSchedule({ ...ok, confirm: 'sure' }).entry, false);
+  assert.equal(sameTimes(ok, { ...ok, prompt: 'y', model: 'z' }), true);
+  assert.equal(sameTimes(ok, { ...ok, time: '09:00' }), false);
+  assert.deepEqual(pastRuns({ chats: ['b', 'a'], last: { at: 5, ending: 'done', text: 'hi', chat: 'b' } }), [{ at: 5, ending: 'done', text: 'hi', chat: 'b' }, { chat: 'a' }]);
+  assert.deepEqual(pastRuns({}), []);
 });
 
 test('schedules: the alarm is the soonest one that is on; the note carries the last result as data', () => {
