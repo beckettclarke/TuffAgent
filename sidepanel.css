@@ -395,9 +395,8 @@ main#scroll {
 .ca-go b { white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--fg-strong); }
 .ca-go > .ic { margin-left: -4px; font-size: 10px; color: var(--fg-3); transition: transform .15s var(--ease), color .15s; }
 .ca-go:hover > .ic { transform: translateX(2px); color: var(--fg-strong); }
-.ca-apps { flex: none; display: flex; }
-.ca-apps img { width: 24px; height: 24px; border-radius: 23%; box-shadow: 0 0 0 2px color-mix(in srgb, rgb(217 119 87) 14%, var(--bubble)); }
-.ca-apps img + img { margin-left: -6px; }
+.ca-apps { flex: none; display: flex; padding-right: 6px; }
+.ca-apps img { width: 24px; height: 24px; margin-right: -6px; border-radius: 23%; box-shadow: 0 0 0 2px color-mix(in srgb, rgb(217 119 87) 14%, var(--bubble)); }
 .ca-close { position: absolute; top: 11px; right: 9px; width: 26px; height: 26px; }
 .eyebrow { display: flex; align-items: center; gap: 9px; font-size: 9.5px; color: var(--fg-3); }
 .eyebrow .mark { width: 15px; height: 13px; }
