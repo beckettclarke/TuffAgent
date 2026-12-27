@@ -2397,12 +2397,32 @@ export function commentAnchor(html, thread) {
 // posted for a reply only when it is that one, never one the user is writing.
 const typedDrafts = new Map();
 // Click the open draft's Post button, or post from the keyboard. True once it has closed.
+// Mentioning someone who can't open the document brings up "Someone needs access" (a frame from
+// Drive) before the comment posts. Sharing the file with them is for the user to decide, so the
+// comment goes in without it.
+async function commentWithoutAccess(api, id) {
+  const view = async () => (await api.exec('read_page', { mode: 'interactive', viewport_only: true, max_chars: 20000, tab_id: id }).catch(() => null))?.text || '';
+  const ref = (text, what) => new RegExp(`^\\s*\\[((?:f\\d+)?e\\d+)\\] ${what}`, 'm').exec(text)?.[1];
+  const seen = await view(), without = ref(seen, 'radio "Comment without updating access"');
+  if (!without) return false;
+  await api.exec('click', { ref: without, tab_id: id });
+  await sleep(200);
+  const go = ref(await view(), 'button "Comment"(?! disabled)');
+  if (!go) return false;
+  await api.exec('click', { ref: go, tab_id: id });
+  noAccess = true;
+  return !!(await until(api, id, pageCommentDraft, (d) => !d?.open, 5000));
+}
+let noAccess = false; // the last comment mentioned someone who can't open the document
 async function postDraft(api, id) {
+  noAccess = false;
   const gone = (ms) => until(api, id, pageCommentDraft, (d) => !d?.open, ms);
   const draft = await api.page(id, pageCommentDraft);
   if (draft?.post && !draft.postDisabled) await clickFound(api, id, draft.post);
   else await api.keys(id, `${M}+Enter`);
-  if (await gone(2500)) return true;
+  if (await gone(1200)) return true;
+  if (await commentWithoutAccess(api, id)) return true;
+  if (await gone(1300)) return true;
   // Something may cover the button (a picker, a tooltip): post from the keyboard instead.
   if ((await api.page(id, pageFocus)) === 'field') await api.keys(id, `${M}+Enter`);
   if (await gone(1200)) return true;
@@ -4119,6 +4139,7 @@ async function run(name, a, api) {
         const mentionNote = [
           mentions.length ? `${mentions.join(', ')} picked from the people list (mention chip)` : '',
           plainMentions.length ? `${plainMentions.join(', ')} stayed plain text (no matching contact in people list)` : '',
+          noAccess ? 'the person mentioned can’t open this document, and was not given access' : '',
         ].filter(Boolean).join('; ');
         out.push(`Commented on “${clip(a.text, 40)}” (${m}): "${clip(a.comment, 80)}"${mentionNote ? ` — ${mentionNote}` : ''}.${dlg ? ` A dialog opened after posting: "${dlg}" — answer it.` : ''}`);
       }

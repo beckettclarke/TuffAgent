@@ -397,6 +397,30 @@ test('comment: reports unmatched @mentions as plain text instead of silently omi
   assert.match(r.text, /@nobody@example\.com stayed plain text \(no matching contact in people list\)/);
 });
 
+test('comment: mentioning someone without access posts the comment and does not share the file', async () => {
+  let open = false, asked = false, picked = '';
+  const h = harness({
+    handlers: {
+      pageCommentDraft: () => (open ? { open: true, post: { x: 10, y: 10 }, postDisabled: false, boxText: 'hi' } : { open: false }),
+      pageMentionOption: () => null,
+    },
+  });
+  const click = h.api.click;
+  h.api.click = async (id, x, y) => { await click(id, x, y); if (x === 10) asked = true; };
+  const keys = h.api.keys;
+  h.api.keys = async (id, k) => { await keys(id, k); if (/Alt\+m$/.test(k)) { open = true; h.setFocus('field'); } };
+  h.api.exec = async (name, a) => {
+    if (name === 'read_page') return { text: asked ? `[f3e1] heading "Someone needs access"\n[f3e2] radio "Share with this person" checked\n[f3e5] radio "Comment without updating access"${picked ? ' checked' : ''}\n[f3e9] button "Comment"${picked ? '' : ' disabled'}` : '' };
+    if (name === 'click' && a.ref === 'f3e5') picked = a.ref;
+    else if (name === 'click' && a.ref === 'f3e9' && picked) { asked = false; open = false; }
+    else if (name === 'click') assert.fail(`clicked ${a.ref}`);
+    return { text: '' };
+  };
+  const r = await gdocs.exec('gdocs_comment', { text: 'Alpha', comment: 'Please check @sam@example.com' }, h.api);
+  assert.equal(open, false, 'the comment posted');
+  assert.match(r.text, /was not given access/);
+});
+
 test('custom color: OK only once the dialog has taken what was typed', async () => {
   // Inserted text makes no key press: the dialog kept white, and OK set that (1.39.0bc, Sheets).
   const taken = async (after) => {
