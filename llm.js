@@ -587,7 +587,7 @@ export function openaiParser(h = {}, be = BACKENDS.openrouter, fail = (m, o) => 
  */
 export async function complete({ backend, apiKey, body, signal, onText, onReasoning, onToolStart, onToolReady, firstTokenMs = 0, idleMs = 0 }) {
   const be = backend || orBackend(apiKey);
-  const started = performance.now();
+  let started = performance.now();
   // Our own controller, so a stalled stream can be cut without the caller's signal.
   const ac = new AbortController();
   const stop = () => ac.abort();
@@ -595,7 +595,12 @@ export async function complete({ backend, apiKey, body, signal, onText, onReason
   if (signal?.aborted) ac.abort();
   let idle = 0, stalled = false, ttft = 0, genFirst = 0, genLast = 0, reasoned = false;
   let slow = false;
-  const slowTimer = firstTokenMs > 0 ? setTimeout(() => { if (!ttft) { slow = true; ac.abort(); } }, firstTokenMs) : 0;
+  let slowTimer = 0;
+  const awaitFirst = () => {
+    clearTimeout(slowTimer);
+    if (firstTokenMs > 0) slowTimer = setTimeout(() => { if (!ttft) { slow = true; ac.abort(); } }, firstTokenMs);
+  };
+  awaitFirst();
   const idleLimit = idleMs > 0 ? idleMs : IDLE_MS;
   const poke = () => { clearTimeout(idle); idle = setTimeout(() => { stalled = true; ac.abort(); }, idleLimit); };
   const first = () => { if (!ttft) { ttft = performance.now() - started; clearTimeout(slowTimer); } };
@@ -639,6 +644,9 @@ export async function complete({ backend, apiKey, body, signal, onText, onReason
       if (!fix) throw err;
       adjusted.push(rememberRefusal(be, body?.model, fix));
       applyRefusal(payload, refusals.get(refusalKey(be, body?.model)));
+      // A request of its own: the time the refused one took is not its first token's.
+      started = performance.now();
+      awaitFirst();
       poke();
     }
   } catch (e) {
