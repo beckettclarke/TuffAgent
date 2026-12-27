@@ -170,7 +170,7 @@ Some sites get extra tools (in Firefox, those for Google Docs, Sheets, Slides an
 | --- | --- |
 | `gsheets_read` | Reads the sheet from its export with A1 coordinates, any sheet tab without switching to it. `range` takes `B5`, `A1:F30`, `Sheet2!A1:D10`, whole columns or rows (`B:D`, `2:5`), open ranges (`A2:C`) and named ranges; `formulas:true` lists the formulas in it too. |
 | `gsheets_write` | Pastes a table of rows at a cell, sets up to 50 cells (values or formulas such as `=SUM(B3:B10)`), or clears a range, then checks the values against the export. |
-| `gsheets_format` · `gsheets_sheet` | Bold, italic, alignment, wrapping and number formats on a range; switch, add or rename sheet tabs, rename the spreadsheet, freeze rows and columns, insert or delete whole rows and columns (deleting asks first unless Permission is on Full Access). |
+| `gsheets_format` · `gsheets_sheet` | Bold, italic, alignment, wrapping, number formats, text and fill colours and merged cells on a range (a merge that would drop values is refused); switch, add or rename sheet tabs, rename the spreadsheet, freeze rows and columns, insert or delete whole rows and columns (deleting asks first unless Permission is on Full Access). |
 
 </details>
 

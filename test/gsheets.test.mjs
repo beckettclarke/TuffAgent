@@ -61,6 +61,19 @@ test('gsheets_sheet inserts and deletes whole lines, and checks the rest moved',
   assert.equal(linesMoved(start, start, { at: 2, count: 1, insert: true }), false);
 });
 
+test('gsheets_format merges cells only when no value is lost', async () => {
+  const { mergeDrops } = await import('../sites/gsheets.js');
+  assert.deepEqual(mergeDrops([['a', ''], ['b', 'c']], 'all'), ['b', 'c']);
+  assert.deepEqual(mergeDrops([['a', ''], ['b', 'c']], 'horizontally'), ['c']);
+  assert.deepEqual(mergeDrops([['a', ''], ['b', 'c']], 'vertically'), ['b']);
+  assert.deepEqual(mergeDrops([['a', 'b']], 'unmerge'), []);
+  const env = sheetsEnv({ exportsByGid: { 0: 'Title\t\nItem\tQty' } });
+  assert.match((await gsheets.exec('gsheets_format', { merge: 'all', range: 'A1:B1' }, env.api)).text, /merged all/);
+  assert.deepEqual(env.log.filter((l) => l.op === 'exec').map((l) => l.args.path), [['Format', 'Merge cells', 'Merge all']]);
+  await assert.rejects(gsheets.exec('gsheets_format', { bold: true, merge: 'all', range: 'A2:B2' }, env.api), /would delete 1 value \("Qty"\).*Nothing was changed/);
+  assert.ok(!env.log.some((l) => l.keys === 'Meta+b'), 'checked before anything is formatted');
+});
+
 test('sliceGrid, rowsToTsv and formatGrid handle ranges, escaping and queries', () => {
   const rows = [
     ['Item', 'Qty', 'Note'],

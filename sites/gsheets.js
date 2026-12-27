@@ -4,6 +4,8 @@
 // TSV/CSV export endpoints, navigates exact A1 ranges through the DOM Name Box,
 // pastes multi-row tables in one call, and verifies edits against the export.
 import { parseDelimited, readXlsxFormulas } from '../xlsx.js';
+import { control } from './controls.js';
+import { SWATCH, pageCustomColorBtn, pageHexBox, pageSwatch, toHex } from './gdocs.js';
 
 const SHEET_RE = /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/;
 const NEW_RE = /^https:\/\/(?:sheets\.new|docs\.google\.com\/spreadsheets\/create)\b/i;
@@ -414,6 +416,50 @@ async function editTarget(api, tabId, sheetId, url, raw, what) {
   return { a1: b.a1, note: ` (${p.a1} as far as the sheet has data)` };
 }
 
+// The text or fill colour of the selection, from the toolbar's own palette: a swatch when it
+// has the colour, else its custom colour box. The palette is the one Google Docs draws.
+async function setCellColor(api, id, button, value, mod) {
+  const none = /^(?:none|clear|reset|transparent)$/i.test(String(value).trim());
+  const hex = none ? null : toHex(value);
+  const stop = async (msg) => { await api.keys(id, 'Escape*2').catch(() => {}); throw new Error(msg); };
+  const btn = await control(api, id, { name: `^${button}\\b`, roles: ['button', 'listbox', 'combobox', 'menuitem'] });
+  if (!btn) throw new Error(`Could not find "${button}" in the Sheets toolbar (a narrow window hides it), so the colour was not changed.`);
+  await api.click(id, btn.x, btn.y);
+  await api.sleep(250);
+  if (none) {
+    const reset = await control(api, id, { name: '^(?:reset|none)$', roles: ['button', 'menuitem', 'option'] });
+    if (!reset) await stop(`The ${button} palette has no Reset, so the colour was not changed.`);
+    await api.click(id, reset.x, reset.y);
+    return `${button.toLowerCase()} reset`;
+  }
+  const swatch = await api.page(id, pageSwatch, [SWATCH[hex] || '', hex]);
+  if (swatch) await api.click(id, Math.round(swatch.x), Math.round(swatch.y));
+  else {
+    const custom = await api.page(id, pageCustomColorBtn);
+    if (!custom) await stop(`The ${button} palette has neither ${hex} nor a custom colour button, so the colour was not changed.`);
+    await api.click(id, Math.round(custom.x), Math.round(custom.y));
+    await api.sleep(400);
+    const box = await api.page(id, pageHexBox);
+    if (!box) await stop('The custom colour box did not open, so the colour was not changed.');
+    await api.click(id, Math.round(box.x), Math.round(box.y));
+    await api.keys(id, `${mod}+a`);
+    await api.insertText(id, box.maxLength === 6 || (box.value && !box.value.startsWith('#')) ? hex.slice(1) : hex);
+    const ok = await control(api, id, { name: '^(?:ok|save)$' });
+    if (!ok || ok.disabled) await stop('The custom colour could not be confirmed, so the colour was not changed.');
+    await api.click(id, ok.x, ok.y);
+  }
+  await api.sleep(150);
+  return `${button.toLowerCase()} ${hex}`;
+}
+
+const MERGES = { all: 'Merge all', horizontally: 'Merge horizontally', vertically: 'Merge vertically', unmerge: 'Unmerge' };
+// A merge keeps only the first value of each merged group. The values it would drop.
+export function mergeDrops(rows, how) {
+  if (how === 'unmerge') return [];
+  const groups = how === 'horizontally' ? rows : how === 'vertically' ? (rows[0] || []).map((_, c) => rows.map((r) => r[c])) : [rows.flat()];
+  return groups.flatMap((g) => g.map((v) => String(v ?? '').trim()).filter(Boolean).slice(1));
+}
+
 // Whether the sheet's values moved the way inserting or deleting lines moves them: null when
 // there is nothing at or past the line to tell by. Formulas may work out differently, so
 // half of the lines agreeing is enough.
@@ -696,6 +742,13 @@ async function run(name, a, api) {
       if (a.sheet) await switchToSheet(api, id, a.sheet);
       const t = await editTarget(api, id, sid, tab.url, a.range, 'format');
       const { parsed } = await goToRange(api, id, t.a1);
+      const merge = a.merge == null ? '' : String(a.merge).toLowerCase();
+      if (merge) {
+        if (!MERGES[merge]) throw new Error('merge must be all, horizontally, vertically, or unmerge. Nothing was changed.');
+        const gid = ((await api.page(id, pageSheetState))?.tabs || []).find((x) => x.active)?.gid ?? gidOf(tab.url) ?? '0';
+        const drops = mergeDrops(sliceGrid((await readSheetRows(api, id, sid, gid)).rows, parsed).rows, merge);
+        if (drops.length) throw new Error(`Merging ${parsed.a1} would delete ${drops.length} value${drops.length === 1 ? '' : 's'} (${drops.slice(0, 4).map((v) => `"${clip(v, 24)}"`).join(', ')}): a merge keeps only the first. Move or clear them first. Nothing was changed.`);
+      }
       const done = [];
       if (a.clear_formatting) {
         await api.keys(id, `${mod}+\\`);
@@ -722,7 +775,13 @@ async function run(name, a, api) {
         await api.exec('menu', { path: ['Format', 'Number', String(a.number_format)], tab_id: id });
         done.push(`format ${a.number_format}`);
       }
-      if (!done.length) throw new Error('gsheets_format needs at least one formatting option (bold, italic, align, wrap, number_format, clear_formatting).');
+      if (a.text_color) done.push(await setCellColor(api, id, 'Text color', a.text_color, mod));
+      if (a.fill_color) done.push(await setCellColor(api, id, 'Fill color', a.fill_color, mod));
+      if (merge) {
+        await api.exec('menu', { path: ['Format', 'Merge cells', MERGES[merge]], tab_id: id });
+        done.push(merge === 'unmerge' ? 'unmerged' : MERGES[merge].toLowerCase().replace('merge', 'merged'));
+      }
+      if (!done.length) throw new Error('gsheets_format needs at least one formatting option (bold, italic, align, wrap, number_format, text_color, fill_color, merge, clear_formatting).');
       await waitSaved(api, id, 2500);
       return { text: `Formatted ${parsed.a1}${t.note}: ${done.join(', ')}.`, label: `Formatted ${parsed.a1}` };
     }
@@ -815,7 +874,7 @@ export default {
   prompt: `Google Sheets tools are loaded (the grid is a canvas, so DOM snapshots cannot read or click cells):
 - Read data with gsheets_read (reads the whole sheet or a range via export, lists all tabs, and shows the active cell/formula; formulas:true lists the range's formulas). Never take screenshots or run_js to read cell values.
 - Write tables in ONE call with gsheets_write(rows:[["A","B"],["1","2"]], start:"A1") (pastes TSV cleanly and verifies against export). Use gsheets_write(cells:[{cell:"B2",value:"=SUM(B3:B10)"}]) for scattered cells or formulas, and clear_range to clear a range.
-- Format ranges with gsheets_format(align:"center", bold:true, number_format:"Currency", range:"A1:D1").
+- Format ranges with gsheets_format(align:"center", bold:true, fill_color:"#fff2cc", number_format:"Currency", range:"A1:D1"); it also merges and unmerges cells.
 - Switch/add sheet tabs, rename the spreadsheet, freeze header rows/columns, or insert/delete whole rows and columns with gsheets_sheet(action:"insert_rows", at:"5", count:2).`,
   icon(name, a = {}) {
     switch (name) {
@@ -868,16 +927,19 @@ export default {
       start: { type: 'string', description: 'Top-left A1 anchor for `rows` (default "A1")' },
       ...tabProp,
     }),
-    fn('gsheets_format', 'Format an A1 cell range in Google Sheets (bold, italic, strikethrough, alignment, text wrapping, number format, or clear formatting).', {
+    fn('gsheets_format', 'Format an A1 cell range in Google Sheets (bold, italic, strikethrough, alignment, text wrapping, number format, text and fill colour, merged cells, or clear formatting).', {
       align: { type: 'string', enum: ['left', 'center', 'right'], description: 'Horizontal alignment' },
       bold: { type: 'boolean', description: 'Toggle bold' },
       clear_formatting: { type: 'boolean', description: 'Clear formatting on the range' },
+      fill_color: { type: 'string', description: 'Cell background: hex or CSS name, or "none"' },
       italic: { type: 'boolean', description: 'Toggle italic' },
+      merge: { type: 'string', enum: ['all', 'horizontally', 'vertically', 'unmerge'], description: 'Merge or unmerge the cells; refused when it would drop values' },
       number_format: { type: 'string', description: 'Format › Number menu item, e.g. "Currency", "Percent", "Date", "Number", "Plain text"' },
       range: { type: 'string', description: 'A1 cell or range to format, e.g. "A1:E1"' },
       sheet: { type: 'string', description: 'Optional sheet tab name to switch to first' },
       strikethrough: { type: 'boolean', description: 'Toggle strikethrough' },
       ...tabProp,
+      text_color: { type: 'string', description: 'Text colour: hex or CSS name, or "none"' },
       wrap: { type: 'string', enum: ['overflow', 'wrap', 'clip'], description: 'Text wrapping mode' },
     }, ['range']),
     fn('gsheets_sheet', 'Manage Google Sheets tabs and sheet-level layout: switch tabs, add (and optionally rename) a sheet tab, rename the spreadsheet, freeze header rows/columns, or insert/delete whole rows or columns.', {

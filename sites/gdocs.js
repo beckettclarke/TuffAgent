@@ -123,7 +123,7 @@ function pageFontSize(focus) {
 }
 // A color palette swatch by its name ("yellow", "dark cornflower blue 2"), by the hex
 // newer palettes end their names with ("Whitish azure #cfe2f3"), or by its rendered RGB color.
-function pageSwatch(name, hex) {
+export function pageSwatch(name, hex) {
   const rgb = hex && /^#[0-9a-f]{6}$/i.test(hex)
     ? `rgb(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)})`
     : '';
@@ -146,7 +146,7 @@ function pageSwatch(name, hex) {
   return null;
 }
 // The "+" / "Add a custom color" / "Custom" button inside an open Docs color palette.
-function pageCustomColorBtn() {
+export function pageCustomColorBtn() {
   const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   const at = (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
   const els = [...document.querySelectorAll('button, [role=button], [role=menuitem], [role=option], [role=gridcell], [data-tooltip], [aria-label], .docs-material-colorpalette-custom-button, .goog-menuitem')]
@@ -158,7 +158,7 @@ function pageCustomColorBtn() {
   return hit ? { ...at(hit), desc: labelOf(hit).slice(0, 60) } : null;
 }
 // The Hex color input inside Docs' Custom color dialog.
-function pageHexBox() {
+export function pageHexBox() {
   const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none'; };
   const at = (e) => {
     const r = e.getBoundingClientRect();
@@ -2980,7 +2980,7 @@ export function toHex(c) {
   return ctx.fillStyle;
 }
 // Docs palette names for common colors: clicking a swatch is faster and surer than the hex box.
-const SWATCH = {
+export const SWATCH = {
   '#000000': 'black', '#434343': 'dark gray 4', '#666666': 'dark gray 3', '#999999': 'dark gray 2', '#cccccc': 'gray', '#ffffff': 'white',
   '#980000': 'red berry', '#ff0000': 'red', '#ff9900': 'orange', '#ffff00': 'yellow', '#00ff00': 'green', '#00ffff': 'cyan',
   '#4a86e8': 'cornflower blue', '#0000ff': 'blue', '#9900ff': 'purple', '#ff00ff': 'magenta', '#1155cc': 'dark cornflower blue 2',
