@@ -183,6 +183,25 @@ export function formatSlides(slides, {
 
 // ── Page-side DOM helpers (run inside the Slides tab via api.page) ──
 
+// Runs in the page. Where typing goes: 'box' (a dialog's text box), 'notes' (the cursor is in the
+// speaker notes), or '' for the slide and the list of slides, where Delete removes what is selected.
+function pageTypingIn() {
+  const a = document.activeElement;
+  if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return 'box';
+  return [...document.querySelectorAll('#speakernotes .docs-text-ui-cursor-blink')].some((c) => c.getBoundingClientRect().height > 4) ? 'notes' : '';
+}
+// Click `at` until typing goes to `where`; never go on without that.
+async function clickInto(api, id, at, where, what) {
+  for (let t = 0; t < 3; t++) {
+    await api.click(id, at.x, at.y);
+    for (let k = 0; k < 8; k++) {
+      await api.sleep(60);
+      if ((await api.page(id, pageTypingIn)) === where) return;
+    }
+  }
+  throw new Error(`${what} did not take the keyboard, so nothing was typed or deleted. Press Escape to close anything open, then retry.`);
+}
+
 function pageSlidesState() {
   const titleEl = document.querySelector('input.docs-title-input');
   const title = (titleEl?.value || document.title.replace(/\s*-\s*Google Slides$/i, '') || '').trim();
@@ -583,8 +602,7 @@ async function run(name, a, api) {
         if (!title) throw new Error('gslides_slide action:"rename" needs title.');
         const st = await api.page(id, pageSlidesState);
         if (!st?.titleBox) throw new Error('Could not find the presentation title box.');
-        await api.click(id, st.titleBox.x, st.titleBox.y);
-        await api.sleep(80);
+        await clickInto(api, id, st.titleBox, 'box', 'The title box');
         await api.keys(id, `${mod}+a`);
         await api.insertText(id, title);
         await api.keys(id, 'Enter');
@@ -617,8 +635,7 @@ async function run(name, a, api) {
           st = await api.page(id, pageSlidesState);
         }
         if (!st?.notesBox) throw new Error('Speaker notes area is not visible on screen.');
-        await api.click(id, st.notesBox.x, st.notesBox.y);
-        await api.sleep(80);
+        await clickInto(api, id, st.notesBox, 'notes', 'The speaker notes');
         if (a.append_notes) {
           await api.keys(id, api.MAC ? 'Meta+ArrowDown' : 'Control+End');
           if (st.notes) await api.keys(id, 'Enter');
@@ -649,10 +666,10 @@ async function run(name, a, api) {
         dlg = await api.page(id, pageFindReplaceState);
       }
       if (!dlg) throw new Error('Could not open the Google Slides Find and replace dialog. Nothing was changed.');
-      await api.click(id, dlg.findBox.x, dlg.findBox.y);
+      await clickInto(api, id, dlg.findBox, 'box', 'The Find box');
       await api.keys(id, `${mod}+a`);
       await api.insertText(id, findStr);
-      await api.click(id, dlg.replBox.x, dlg.replBox.y);
+      await clickInto(api, id, dlg.replBox, 'box', 'The Replace with box');
       await api.keys(id, `${mod}+a`);
       if (replStr) await api.insertText(id, replStr);
       else await api.keys(id, 'Backspace');

@@ -140,6 +140,7 @@ function makeSlidesEnv({ title = 'Launch Deck', exportTxt = 'Intro\nHello world\
     },
     page: async (_id, fn, args = []) => {
       if (fn.name === 'pageSlidesState') return snapshotState();
+      if (fn.name === 'pageTypingIn') return { notes: 'notes', title: 'box', find: 'box', repl: 'box' }[focus] || '';
       if (fn.name === 'pageExportDeck') return fromText(deckTxt);
       if (fn.name === 'pageOpenSlide') { const hit = state.thumbs.find((t) => t.id === args[0]); if (hit) state.thumbs.forEach((t) => { t.active = t === hit; }); return true; }
       if (fn.name === 'pageFindReplaceState') {
@@ -195,6 +196,15 @@ test('gslides_edit updates speaker notes and runs verified find-and-replace', as
   const rep = await gslides.exec('gslides_edit', { replace: 'Ship Q2', text: 'Ship Q3' }, env.api);
   assert.match(rep.text, /Replaced "Ship Q2" with "Ship Q3".*Verified against export\./);
   assert.match(env.getDeck(), /Ship Q3/);
+});
+
+test('gslides_edit: a click that misses the notes deletes nothing', async () => {
+  const env = makeSlidesEnv();
+  env.state.notes = 'Keep me';
+  env.api.click = async () => {}; // the slide list still has the keyboard: Delete would remove slides
+  await assert.rejects(gslides.exec('gslides_edit', { notes: 'New' }, env.api), /speaker notes did not take the keyboard, so nothing was typed or deleted/);
+  assert.ok(!env.log.some((l) => l.op === 'keys' && /\+a|Backspace/.test(l.keys)));
+  assert.ok(!env.log.some((l) => l.op === 'insertText'));
 });
 
 test('gslides pack contracts: read-only guards, matching, and alphabetical tool schemas', () => {
