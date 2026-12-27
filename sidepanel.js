@@ -3,7 +3,7 @@ import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel
 import { cleanServers, serverSlug } from './mcp.js';
 import { signIn } from './mcpauth.js';
 import { pickLogin } from './signin.js';
-import { tighten, runNote, answersFrom, runLink, askLogins, HELP_MS } from './companion.js';
+import { tighten, runNote, answersFrom, runLink, askLogins, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS } from './companion.js';
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
@@ -5630,7 +5630,6 @@ const setSec = (cat) => setSecs.find((s) => s.dataset.cat === cat && !s.hidden);
 let setCatNow = 'model';
 try { if (setSec(sessionStorage.getItem('setCat'))) setCatNow = sessionStorage.getItem('setCat'); } catch {}
 function openSettings() {
-  companionNudged = false;
   document.querySelectorAll('#settings .set-item').forEach((it) => openItem(it, false));
   paintSettings();
   $('#chatImportMsg').hidden = true;
@@ -5655,9 +5654,10 @@ function showAdd(form, on) {
   document.querySelector(`#settings [data-add="${form}"]`).hidden = on;
   if (on) f.querySelector('input, textarea')?.focus();
 }
+const flipItem = (name) => { const it = name.closest('.set-item'); openItem(it, !it.classList.contains('open')); };
 setBody.addEventListener('click', (e) => {
   const name = e.target.closest('.set-name'), add = e.target.closest('[data-add]'), close = e.target.closest('[data-add-close]');
-  if (name) { const it = name.closest('.set-item'); openItem(it, !it.classList.contains('open')); }
+  if (name) flipItem(name);
   else if (add) showAdd(add.dataset.add, true);
   else if (close) { const f = close.closest('form'); showAdd(f.id, false); document.querySelector(`#settings [data-add="${f.id}"]`).focus(); }
 });
@@ -5901,10 +5901,10 @@ async function runTask() {
     if (me) chrome.tabs.remove(me.id).catch(() => {}); else window.close();
   }
 }
-// ── Settings › Companion (companionbg.js holds the connection and what is stored) ──
-let companionPort = null, companionShown = '', companionLate = 0;
-// Whether its line was opened by itself, once each time Settings opens, because it needs something.
-let companionNudged = false;
+// ── Companion: a sheet of its own (companionbg.js holds the connection and what is stored) ──
+let companionPort = null, companionShown = '', companionLate = 0, companionNow = null;
+// Until when what the copied command installs is waited for.
+let companionDue = 0;
 const companionAsked = [];
 // Says something to it, and says it again on a new connection if nothing comes back: Tuff
 // puts the background script to sleep without closing the port. Each can safely be said twice.
@@ -5918,9 +5918,13 @@ function tellCompanion(m, again = true) {
     if (again) for (const x of companionAsked.splice(0)) tellCompanion(x, false);
   }, 2000);
 }
-// While Settings is open and it is on, how it stands is asked again: it may just have been installed.
+// How it stands is asked again while its sheet is open, or it is waited for: it may just have been installed.
+let companionTick = 0;
 setInterval(() => {
-  if (!document.hidden && $('#setCompanion').checked && $('#settings').classList.contains('show') && !companionAsked.length) tellCompanion({ op: 'status' });
+  const due = companionDue > Date.now();
+  if (document.hidden || !companionNow?.on || companionAsked.length || !(due || $('#companion').classList.contains('show'))) return;
+  // An older one still runs after its file was replaced, until it is started again.
+  tellCompanion({ op: due && companionNow.state === 'connected' && ++companionTick % 2 ? 'again' : 'status' });
 }, 3000);
 function companionLink() {
   if (companionPort) return companionPort;
@@ -5931,46 +5935,50 @@ function companionLink() {
 }
 const COMPANION_STATES = {
   connecting: () => 'Connecting…',
-  connected: (s) => `Connected (companion ${s.version})`,
-  missing: () => 'Not installed yet, or not for this browser. See the steps below.',
+  connected: () => 'Connected.',
+  missing: () => 'Not installed yet, or not for this browser.',
   lost: (s) => `Lost the connection${s.error ? `: ${s.error}` : ''}. Trying again.`,
   ungranted: () => 'The browser no longer lets TuffAgent talk to the companion. Some browsers forget this when they or the extension restart.',
   blocked: () => 'Allowed. Connecting can take a minute or two the first time.',
-  version: (s) => (s.older ? 'The companion is too old for this version of TuffAgent. Install it again.' : 'TuffAgent is too old for this companion. Update TuffAgent.'),
+  version: (s) => (s.older ? 'The companion is too old for this version of TuffAgent.' : 'TuffAgent is too old for this companion. Update TuffAgent.'),
 };
-// The same in a word or two, at the right of its line.
+// The same in a word or two, at the right of a line.
 const COMPANION_WORDS = { connecting: 'Connecting…', connected: 'Connected', missing: 'Not installed', lost: 'Reconnecting…', ungranted: 'Needs permission', blocked: 'Connecting…', version: 'Out of date' };
-// 1Password: a switch of its own, for a companion that has it.
-function paintLogins(s) {
-  const has = s.can?.includes('1password');
-  $('#setLogins').checked = s.op.on;
-  $('#loginsMore').hidden = !s.op.on;
-  $('#loginsNeed').hidden = s.state === 'connected';
-  $('#loginsNeed').classList.toggle('warn', s.op.on);
-  $('#loginsNeed span').textContent = s.on ? 'The companion this goes through isn’t connected.' : 'This goes through the companion, which is off.';
-  if (document.activeElement !== $('#loginsAccount')) $('#loginsAccount').value = s.op.account;
-  $('#loginsTest').disabled = !has || !s.op.account;
-  if (s.state === 'connected') $('#loginsOld').hidden = has;
-}
-function saveLogins() {
-  if ($('#setLogins').checked) openItem($('#loginsRow'));
-  $('#loginsState').textContent = '';
-  tellCompanion({ op: '1password', on: $('#setLogins').checked, account: $('#loginsAccount').value });
-}
+const SYSTEM = systemOf(navigator.userAgent);
+const TERMINALS = {
+  mac: ['Terminal', 'To open Terminal, press ⌘ Space, type Terminal and press Return. Then paste the command and press Return.'],
+  windows: ['PowerShell', 'To open PowerShell, press the Windows key, type PowerShell and press Enter. Then paste the command and press Enter.'],
+  linux: ['a terminal', 'On most systems Ctrl Alt T opens a terminal. Paste the command there and press Enter.'],
+};
 function paintCompanion(s) {
-  const now = JSON.stringify(s);
+  const was = companionNow;
+  companionNow = s;
+  const here = s.on && s.state === 'connected';
+  const old = (here && isOlder(s.version, COMPANION_VERSION)) || (s.on && s.state === 'version' && s.older);
+  if (here && !old && companionDue) { companionDue = 0; toast('The companion is connected'); welcomeCompanion(s); }
+  const due = companionDue > Date.now();
+  const now = JSON.stringify([s, due]);
   if (now === companionShown) return;
   companionShown = now;
   $('#setCompanion').checked = s.on;
-  $('#companionMore').hidden = !s.on;
-  $('#companionState').textContent = COMPANION_STATES[s.state]?.(s) || '';
-  $('#companionStateN').textContent = COMPANION_WORDS[s.state] || '';
+  $('#companionStateN').textContent = s.on ? (old && here ? 'Update ready' : COMPANION_WORDS[s.state] || '') : '';
+  setValue('#setCompanionBtn', '#setCompanionName', s.on ? COMPANION_WORDS[s.state] || 'On' : 'Off', 'Companion', 'Open the companion');
+  setValue('#setLoginsBtn', '#setLoginsName', s.op.on ? s.op.name || s.op.account || 'On' : 'Off', '1Password', 'Open the companion');
+  // The command: to install it, or for a newer one than is here.
+  $('#companionSetup').hidden = s.on && !due && !old && !['missing', 'blocked'].includes(s.state);
+  $('#companionHead').textContent = `To ${old ? 'update' : 'install'} it, paste this into ${TERMINALS[SYSTEM][0]}`;
+  const line = $('#companionState');
+  line.hidden = !s.on || (here && !due);
+  line.classList.toggle('busy', due);
+  line.lastElementChild.textContent = due ? 'Waiting for the command to finish. The rest happens by itself.' : COMPANION_STATES[s.state]?.(s) || '';
+  $('#companionAllow').hidden = !(s.on && s.state === 'ungranted');
+  $('#companionMore').hidden = !s.on || ['missing', 'blocked', 'version'].includes(s.state);
   setCount('#setAgentsN', s.agents.length);
-  $('#companionSetup').hidden = ['connected', 'connecting', 'ungranted'].includes(s.state);
-  $('#companionAllow').hidden = s.state !== 'ungranted';
-  $('#companionCmd').textContent = `go run github.com/beckettclarke/TuffAgent/companion@main install --extension ${chrome.runtime.id}`;
-  paintLogins(s);
-  if (s.on && !companionNudged && !['connected', 'connecting'].includes(s.state)) { companionNudged = true; openItem($('#companionLink')); }
+  // 1Password
+  $('#setLogins').checked = s.op.on;
+  $('#loginsMore').hidden = !s.op.on;
+  if (document.activeElement !== $('#loginsAccount') && (!was || was.op.name !== s.op.name || !$('#loginsAccount').value)) $('#loginsAccount').value = s.op.name || s.op.account;
+  paintLoginsTest();
   const box = $('#companionList');
   box.innerHTML = '';
   for (const a of s.agents) {
@@ -5981,38 +5989,125 @@ function paintCompanion(s) {
     box.appendChild(row);
   }
 }
-// macOS, Windows and Linux: elsewhere there is nothing to switch on.
-$('#companionSec').hidden = $('#setRail [data-cat="comp"]').hidden = !COMPANION;
-$('#loginsRow').hidden = !COMPANION;
-$('#loginsGo').onclick = () => showSetting($('#setCompanion').checked ? $('#companionLink') : $('#companionRow'));
+function openCompanion() {
+  document.querySelectorAll('#companion .set-item').forEach((it) => openItem(it, false));
+  $('#loginsState').textContent = '';
+  companionShown = '';
+  tellCompanion({ op: 'status' });
+  openSheet('#companion');
+}
+$('#companionBtn').onclick = $('#setCompanionBtn').onclick = $('#setLoginsBtn').onclick = openCompanion;
+$('#companionClose').onclick = () => closeSheets();
+$('#companion .set-body').addEventListener('click', (e) => { const name = e.target.closest('.set-name'); if (name) flipItem(name); });
+// macOS, Windows and Linux: elsewhere there is nothing to install.
+$('#companionBtn').hidden = $('#companionSec').hidden = $('#setRail [data-cat="comp"]').hidden = $('#setLoginsRow').hidden = !COMPANION;
+$('#companionCmd').textContent = installCommand(SYSTEM, chrome.runtime.id);
+$('#companionHow').textContent = TERMINALS[SYSTEM][1];
 const askNative = () => chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false);
+const NOT_ALLOWED = 'The browser wasn’t allowed to talk to the companion';
 $('#companionAllow').onclick = async () => {
   if (await askNative()) tellCompanion({ op: 'status' });
-  else toast('The browser wasn’t allowed to talk to the companion', 3200);
+  else toast(NOT_ALLOWED, 3200);
+};
+// Copies the command and turns the companion on, so that running it is all that is left to do.
+$('#companionCopy').onclick = async () => {
+  // Both asked for from the click itself, before anything is awaited.
+  const copied = navigator.clipboard.writeText($('#companionCmd').textContent).then(() => true, () => false), allowed = askNative();
+  toast(await copied ? 'Copied. Now paste it into ' + TERMINALS[SYSTEM][0] : 'Couldn’t copy. Select the command to copy it yourself', 3200);
+  if (!(await allowed)) { toast(NOT_ALLOWED, 3200); return; }
+  companionDue = Date.now() + 15 * 60e3;
+  tellCompanion({ op: 'set', on: true });
 };
 $('#setCompanion').onchange = async (e) => {
   const on = e.target.checked;
   // Asked for from the click itself, before anything is awaited (Firefox).
   const ok = on ? await askNative() : true;
-  if (!ok) { e.target.checked = false; toast('Not turned on: the browser wasn’t allowed to talk to the companion', 3200); return; }
-  companionNudged = false;
+  if (!ok) { e.target.checked = false; toast(`Not turned on: ${NOT_ALLOWED[0].toLowerCase()}${NOT_ALLOWED.slice(1)}`, 3200); return; }
+  companionDue = 0;
   tellCompanion({ op: 'set', on });
   if (!on) chrome.permissions.remove({ permissions: ['nativeMessaging'] }).catch(() => {});
 };
-$('#setLogins').onchange = saveLogins;
-$('#loginsAccount').onchange = saveLogins;
-$('#loginsAccount').oninput = () => { $('#loginsTest').disabled = !$('#loginsAccount').value.trim(); };
-$('#loginsTest').onclick = async () => {
+
+// ── 1Password, in the same sheet ──
+let loginsFound = [], loginsAgain = 0;
+const canFind = () => !!companionNow?.can?.includes('accounts');
+// With no account given, the button looks for one.
+function paintLoginsTest() {
+  const typed = $('#loginsAccount').value.trim();
+  $('#loginsTest').textContent = typed || !canFind() ? 'Test' : 'Find it';
+  $('#loginsTest').disabled = !companionNow?.can?.includes('1password') || !(typed || canFind());
+}
+function saveLogins(on, { id = '', name = '' } = {}) {
+  clearTimeout(loginsAgain);
+  $('#loginsState').textContent = '';
+  tellCompanion({ op: '1password', on, account: id, name });
+}
+// What is in the field: an account that was found, or a name the user typed.
+function typedLogin() {
+  const name = $('#loginsAccount').value.trim(), op = companionNow?.op;
+  return loginsFound.find((a) => a.label === name) || (op?.name === name ? { id: op.account, name } : { id: name, name });
+}
+function useLogin(a) {
+  $('#loginsNamed').hidden = false;
+  $('#loginsAccount').value = a.label;
+  saveLogins(true, { id: a.id, name: a.label });
+  testLogins();
+}
+// Reads the account's name from the 1Password app, so that nobody has to type it.
+async function findLogins() {
+  const say = $('#loginsState'), pick = $('#loginsPick');
+  saveLogins(true);
+  openItem($('#loginsRow'));
+  $('#loginsMore').hidden = false;
+  pick.hidden = true;
+  $('#loginsNamed').hidden = false;
+  say.textContent = `Looking for your account…${SYSTEM === 'mac' ? ' If your Mac asks about data from other apps, press Allow.' : ''}`;
+  try {
+    const { accounts } = await askLogins('accounts');
+    // Two of the same name are told apart by their address.
+    loginsFound = accounts.map((a) => ({ ...a, label: accounts.some((b) => b !== a && b.name === a.name) ? `${a.name} (${a.address || a.id})` : a.name }));
+  } catch (e) {
+    loginsFound = [];
+    say.textContent = `${e.message} You can also type the account’s name, as at the top of 1Password’s sidebar.`;
+    return;
+  }
+  if (loginsFound.length === 1) { useLogin(loginsFound[0]); return; }
+  pick.replaceChildren(new Option('Choose an account', ''), ...loginsFound.map((a, i) => new Option(a.label, i)));
+  pick.hidden = false;
+  $('#loginsNamed').hidden = true;
+  say.textContent = 'You have more than one account. Which should TuffAgent use?';
+}
+async function testLogins() {
   const say = $('#loginsState'), btn = $('#loginsTest');
-  saveLogins();
+  clearTimeout(loginsAgain);
   btn.disabled = true;
-  say.textContent = 'Waiting for 1Password…';
+  if (!/^In 1Password/.test(say.textContent)) say.textContent = 'Waiting for 1Password…';
   try { const { vaults } = await askLogins('check'); say.textContent = `Works: ${vaults} vault${vaults === 1 ? '' : 's'}.`; }
-  catch (e) { say.textContent = e.message; }
-  btn.disabled = false;
+  catch (e) {
+    // Turned on over there, it goes on by itself.
+    const off = e.code === 'off' && $('#setLogins').checked && $('#companion').classList.contains('show');
+    say.textContent = off ? 'In 1Password, open Settings › Developer and turn on “Integrate with 1Password SDKs”. This goes on by itself once you have.' : e.message;
+    if (off) loginsAgain = setTimeout(testLogins, 3000);
+  }
+  paintLoginsTest();
+}
+// Just installed: 1Password is set up too, where it is on this computer and hasn't been already.
+function welcomeCompanion(s) {
+  if (s.onepassword && !s.op.on && !s.op.account && $('#companion').classList.contains('show')) findLogins();
+}
+$('#setLogins').onchange = (e) => {
+  const on = e.target.checked, a = typedLogin();
+  if (on) openItem($('#loginsRow'));
+  if (on && !a.id && canFind()) findLogins(); else saveLogins(on, a);
 };
-$('#companionCopy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('#companionCmd').textContent); toast('Copied'); } catch { toast('Couldn’t copy'); }
+$('#loginsAccount').onchange = () => saveLogins($('#setLogins').checked, typedLogin());
+$('#loginsAccount').oninput = paintLoginsTest;
+$('#loginsPick').onchange = (e) => { const a = loginsFound[e.target.value]; if (a) useLogin(a); };
+$('#loginsTest').onclick = () => {
+  const a = typedLogin();
+  if (!a.id) { findLogins(); return; }
+  saveLogins(true, a);
+  testLogins();
 };
 
 // What this page does when an agent started it: works in a background tab of its own,

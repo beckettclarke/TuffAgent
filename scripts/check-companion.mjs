@@ -19,7 +19,9 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { installCommand } from '../companion.js';
 import { findBrowser, launch, waitFor, extensionId, connectCdp, startStatic, startMockModel, openPanelWindow } from './bench-replay.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -60,6 +62,15 @@ const home = path.join(temp, 'home');
 // The browser hands its environment to the host it starts.
 process.env.TUFFAGENT_HOME = home;
 process.env.TUFFAGENT_FAKE_1PASSWORD = vault;
+// The list of accounts the 1Password app keeps; the key in it must never leave it.
+process.env.TUFFAGENT_FAKE_ACCOUNTS = path.join(temp, '1password.sqlite');
+const accountsAre = (...all) => {
+  const db = new DatabaseSync(process.env.TUFFAGENT_FAKE_ACCOUNTS);
+  db.exec('DROP TABLE IF EXISTS accounts; CREATE TABLE accounts (account_uuid TEXT PRIMARY KEY NOT NULL, data BLOB NOT NULL)');
+  for (const [id, name] of all) db.prepare('INSERT INTO accounts VALUES (?, ?)').run(id, Buffer.from(JSON.stringify({ team_name: name, sign_in_url: 'https://my.1password.com', secret_key: 'A3-KEEP-THIS-IN' })));
+  db.close();
+};
+accountsAre(['TESTACCOUNT', 'Ada Lovelace']);
 const ext = path.join(temp, 'ext');
 fs.mkdirSync(ext);
 for (const f of [...fs.readdirSync(ROOT).filter((x) => /\.(js|html|css)$/.test(x)), 'icons', 'sites']) fs.cpSync(path.join(ROOT, f), path.join(ext, f), { recursive: true });
@@ -148,19 +159,29 @@ try {
     const off = await claude.use('browser_run', { task: 'x' });
     check(off.bad && /turn on/.test(off.text), 'switched off, an agent is told how to turn it on', off.text);
     check(!(await stored()) && !fs.existsSync(path.join(home, 'run')), 'switched off, nothing is stored and no host was started');
-    check((await panel.evaluate('return !document.querySelector("#companionSec").hidden && document.querySelector("#companionMore").hidden;')), 'Settings has the switch, off, and nothing else of it');
+    check((await panel.evaluate('return !document.querySelector("#companionSec").hidden && document.querySelector("#companionMore").hidden && !document.querySelector("#setCompanion").checked && document.querySelector("#setCompanionName").textContent;')) !== 'On', 'it is off, and nothing of it shows but its button and its place in Settings');
 
     // ── On, not installed; then installed ──
-    await panel.evaluate(`document.querySelector('#settingsBtn').click(); document.querySelector('#setRail [data-cat="comp"]').click(); return true;`);
-    await panel.evaluate(`const p = chrome.runtime.connect({ name: 'companion' }); p.postMessage({ op: 'set', on: true }); await new Promise((r) => setTimeout(r, 600)); p.disconnect(); return true;`);
+    await panel.evaluate(`document.querySelector('#companionBtn').click(); return true;`);
+    await sleep(500);
+    await shot(panel, 'companion-off');
+    const command = await panel.evaluate('return document.querySelector("#companionCmd").textContent;');
+    check(command === installCommand(WIN ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux', extId), 'its button opens a page with the command for this system', command);
+    await panel.send('Runtime.evaluate', { expression: 'document.querySelector("#companionCopy").click()', userGesture: true });
     await waitFor(async () => (await status()).state === 'missing', { what: 'the missing companion to be noticed' });
-    check(await waitFor(() => panel.evaluate('return /Not installed/.test(document.querySelector("#companionState").textContent) && /--extension [a-p]{32}/.test(document.querySelector("#companionCmd").textContent);'), { what: 'Settings to say so' }), 'on but not installed, Settings says so and shows the command');
-    await panel.evaluate(`document.querySelector('#companionRow').scrollIntoView({ block: 'start' }); return true;`);
+    check(await waitFor(() => panel.evaluate('return /Waiting for the command/.test(document.querySelector("#companionState").textContent) && !document.querySelector("#companionSetup").hidden;'), { what: 'the page to wait' }), 'copying the command turns it on and waits for it to be installed');
     await sleep(400);
-    await shot(panel, 'settings-missing');
+    await shot(panel, 'companion-waiting');
     const put = await install();
     check(put.code === 0 && put.out.includes(`"${path.join(home, 'bin', path.basename(built))}" mcp`), 'install puts the program in place and says how to add it', put.err + put.out);
     await waitFor(async () => (await status()).state === 'connected', { what: 'the companion to connect', timeout: 30000 });
+    // ── 1Password sets itself up ──
+    await waitFor(() => panel.evaluate('return document.querySelector("#loginsState").textContent === "Works: 1 vault.";'), { what: '1Password to be set up', timeout: 15000 });
+    const op = (await stored()).op;
+    check(op.on && op.account === 'TESTACCOUNT' && op.name === 'Ada Lovelace' && await panel.evaluate('return document.querySelector("#companionSetup").hidden && document.querySelector("#loginsAccount").value === "Ada Lovelace";'), 'installed, it connects by itself, finds the 1Password account and fills in its name', JSON.stringify(op));
+    check(!JSON.stringify(await panel.evaluate('return await chrome.storage.local.get(null);')).includes('KEEP-THIS-IN'), 'and takes nothing else from 1Password’s list');
+    await sleep(3000);
+    await shot(panel, 'companion-connected');
     const up = await cli('status');
     check(up.code === 0 && /^Connected: /.test(up.out), 'the browser connects to it', up.out + up.err);
     const mode = (p) => (fs.statSync(p).mode & 0o777).toString(8);
@@ -303,10 +324,7 @@ try {
     const agents = (await stored()).agents;
     await panel.evaluate(`const p = chrome.runtime.connect({ name: 'companion' }); p.postMessage({ op: 'set', on: true }); p.postMessage({ op: 'forget', id: ${JSON.stringify(agents[0].id)} }); await new Promise((r) => setTimeout(r, 900)); p.disconnect(); return true;`);
     await waitFor(async () => (await status()).state === 'connected', { what: 'the companion to connect again' });
-    await panel.evaluate(`document.querySelector('#companionRow').scrollIntoView({ block: 'start' }); return true;`);
-    await sleep(500);
-    await shot(panel, 'settings-connected');
-    steps = [() => ({ content: 'Back.' })];
+        steps = [() => ({ content: 'Back.' })];
     const back = await pairAs(cc, () => cc.use('browser_run', { task: 'Hello again', url: shop }));
     check(back.status === 'done', 'a removed agent has to be allowed afresh', back.text);
   }
@@ -340,16 +358,23 @@ try {
     // ── Off ──
     const off = await signIn(at('one'));
     check(!tools().includes('sign_in') && !off.asked && !off.left.tries.length, 'with 1Password off, sign_in isn’t offered and doesn’t work', off.said);
-    await panel.evaluate(`document.querySelector('#settingsBtn').click(); document.querySelector('#setRail [data-cat="login"]').click(); return true;`);
-    await waitFor(() => panel.evaluate('return !document.querySelector("#companionMore").hidden;'), { what: 'Settings to show the companion' });
-    await panel.evaluate(`document.querySelector('#setLogins').click(); const a = document.querySelector('#loginsAccount'); a.value = 'Nobody'; a.dispatchEvent(new Event('change')); return true;`);
+    await panel.evaluate(`document.querySelector('#settingsBtn').click(); document.querySelector('#setLoginsBtn').click(); return true;`);
+    await waitFor(() => panel.evaluate('return document.querySelector("#companion").classList.contains("show") && !document.querySelector("#companionMore").hidden;'), { what: 'Settings to open the companion' });
+    // Two accounts: the user picks.
+    accountsAre(['TESTACCOUNT', 'Ada Lovelace'], ['OTHERACCOUNT', 'Engines Ltd'], ['THIRDACCOUNT', 'Engines Ltd']);
+    await panel.evaluate('document.querySelector("#setLogins").click(); return true;');
+    const offered = await waitFor(() => panel.evaluate('const p = document.querySelector("#loginsPick"); return !p.hidden && [...p.options].map((o) => o.label);'), { what: 'the accounts to choose from' });
+    check(offered.length === 4 && offered.includes('Ada Lovelace') && offered.includes('Engines Ltd (my.1password.com)') && !(await stored()).op.account, 'with several accounts the user is asked which', JSON.stringify(offered));
+    await shot(panel, 'companion-accounts');
+    await panel.evaluate(`const p = document.querySelector('#loginsPick'); p.value = [...p.options].find((o) => o.label === 'Ada Lovelace').value; p.dispatchEvent(new Event('change')); return true;`);
+    await waitFor(() => panel.evaluate('return document.querySelector("#loginsState").textContent === "Works: 1 vault.";'), { what: 'the chosen account to work' });
+    check((await stored()).op.account === 'TESTACCOUNT', 'and the one picked is used');
+    // A name typed by hand.
+    await panel.evaluate(`const a = document.querySelector('#loginsAccount'); a.value = 'Nobody'; a.dispatchEvent(new Event('change')); return true;`);
     await waitFor(async () => (await stored()).op?.account === 'Nobody', { what: 'the account to be kept' });
     const test = async (name) => { await panel.evaluate(`const a = document.querySelector('#loginsAccount'); a.value = ${JSON.stringify(name)}; a.dispatchEvent(new Event('change')); document.querySelector('#loginsTest').click(); return true;`); await sleep(1200); return panel.evaluate('return document.querySelector("#loginsState").textContent;'); };
     const bad = await test('Nobody'), good = await test('Test account');
-    check(/no account by that name/.test(bad) && good === 'Works: 1 vault.', 'Settings tests the account', `${bad} / ${good}`);
-    await panel.evaluate(`document.querySelector('#loginsMore').scrollIntoView({ block: 'center' }); return true;`);
-    await sleep(300);
-    await shot(panel, 'settings-1password');
+    check(/no account by that name/.test(bad) && good === 'Works: 1 vault.', 'a typed name is tried too', `${bad} / ${good}`);
 
     // ── One form ──
     const one = await signIn(at('one') + '&echo', { account: 'ada', look: 'login-one' });

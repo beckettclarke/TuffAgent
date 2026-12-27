@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
-import { tighten, runNote, answersFrom, runLink, askLogins, RUN_MINUTES } from '../companion.js';
+import { tighten, runNote, answersFrom, runLink, askLogins, installCommand, systemOf, isOlder, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
 
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fire: (...a) => fs.forEach((f) => f(...a)) }; };
@@ -285,4 +285,58 @@ test('companion: a beat from the program is answered, and looking for a missing 
   assert.equal(p.sent.at(-1).status.state, 'connected');
   w.hosts[1].onMessage.fire({ beat: 1 });
   assert.deepEqual(w.hosts[1].sent, [{ beat: 1 }]);
+});
+
+test('companion: the command is one line for each system, and asks for the version this was made for', () => {
+  const id = 'abcdefghijklmnopabcdefghijklmnop';
+  for (const system of ['mac', 'windows', 'linux']) {
+    const c = installCommand(system, id);
+    assert.ok(!c.includes('\n') && c.includes(`/releases/download/companion-v${COMPANION_VERSION}/install.`) && c.includes(id), c);
+  }
+  // Pasted into PowerShell it is read by that one first, which would fill in anything with a $.
+  assert.doesNotMatch(installCommand('windows', id), /\$/);
+  assert.match(installCommand('mac', '{a-1}'), / '\{a-1\}'$/);
+  assert.match(fs.readFileSync(new URL('../companion/support.go', import.meta.url), 'utf8'), new RegExp(`version += "${COMPANION_VERSION.replaceAll('.', '\\.')}"`), 'companion/support.go has another version');
+  // Windows PowerShell 5 misreads anything else.
+  assert.match(fs.readFileSync(new URL('../companion/install/install.ps1', import.meta.url), 'latin1'), /^[\x00-\x7f]*$/);
+  assert.equal(systemOf('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15'), 'mac');
+  assert.equal(systemOf('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'windows');
+  assert.equal(systemOf('Mozilla/5.0 (X11; Linux x86_64)'), 'linux');
+  assert.deepEqual([['0.2.1', '0.4.0'], ['0.4.0', '0.4.0'], ['0.10.0', '0.4.0'], ['0.4', '0.4.1'], ['1.0.0', '0.9.9']].map(([a, b]) => isOlder(a, b)), [true, false, false, true, false]);
+});
+
+test('companion: 1Password’s accounts can be asked for before one is chosen, logins can’t', async () => {
+  const w = browser({ companion: { ...on, op: { on: true, account: '' } } });
+  await tick();
+  w.hosts[0].onMessage.fire({ hello: { version: '0.4.0', wire: 1, can: ['1password', 'accounts'], onepassword: true } });
+  const p = w.page('companion-logins');
+  p.onMessage.fire({ method: 'find', urls: ['https://a.test'] });
+  await tick();
+  assert.match(p.sent[0].error.message, /1Password is off/);
+  p.onMessage.fire({ method: 'accounts' });
+  await tick();
+  const { op } = w.hosts[0].sent.at(-1);
+  assert.equal(op.method, 'accounts');
+  w.hosts[0].onMessage.fire({ op: { id: op.id, result: { accounts: [{ id: 'A', name: 'Ada' }] } } });
+  assert.deepEqual(p.sent.at(-1).result.accounts, [{ id: 'A', name: 'Ada' }]);
+  const s = w.page('companion');
+  s.onMessage.fire({ op: '1password', on: true, account: 'A', name: 'Ada' });
+  await tick();
+  assert.deepEqual(w.local.companion.op, { on: true, account: 'A', name: 'Ada' });
+  assert.equal(s.sent.at(-1).status.onepassword, true);
+});
+
+test('companion: started again to change to a newer one, but not while a run is going', async () => {
+  const w = browser({ companion: on });
+  await tick();
+  w.hosts[0].onMessage.fire({ hello: { version: '0.2.1', wire: 1, can: [] } });
+  const { token } = (await w.allow()).result, p = w.page('companion');
+  const { result: r } = await w.ask('run', { prompt: 'Look' }, { token });
+  p.onMessage.fire({ op: 'again' });
+  await tick();
+  assert.ok(w.hosts.length === 1 && !w.hosts[0].closed);
+  await w.ask('stop', { id: r.id }, { token });
+  p.onMessage.fire({ op: 'again' });
+  await tick();
+  assert.ok(w.hosts.length === 2 && w.hosts[0].closed);
 });

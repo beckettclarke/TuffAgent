@@ -46,7 +46,7 @@ static char *payload(const char *request) {
 
 static const char *answer(const char *request, const char *body, int *ok) {
     *ok = 1;
-    if (!strstr(request, "\"account_name\":\"Test account\"")) { *ok = 0; return "{\"name\":\"Other\",\"message\":\"no account by that name\"}"; }
+    if (!strstr(request, "\"account_name\":\"Test account\"") && !strstr(request, "\"account_name\":\"TESTACCOUNT\"")) { *ok = 0; return "{\"name\":\"Other\",\"message\":\"no account by that name\"}"; }
     if (strstr(request, "\"kind\":\"init_client\"")) return "1";
     if (strstr(body, "\"name\":\"VaultsList\"")) return VAULTS;
     if (strstr(body, "\"name\":\"ItemsList\"")) return ITEMS;

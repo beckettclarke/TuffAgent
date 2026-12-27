@@ -16,9 +16,9 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
 ```
 
 1. **Off means off.**
-   - The switch (Settings › Companion) is off by default. Off, there is no native port, no alarm and no `nativeMessaging` permission; ordinary runs take no code path of the companion's.
+   - The switch (in the sheet behind the Companion button at the top of the panel) is off by default; **Copy command** in the same sheet turns it on. Off, there is no native port, no alarm and no `nativeMessaging` permission; ordinary runs take no code path of the companion's.
    - Turning it off stops the runs other agents started, disconnects and gives the permission back.
-   - A missing or broken companion is only ever reported in Settings, never during a run. The one exception is `sign_in`'s own result, which exists only once the user has turned 1Password on.
+   - A missing or broken companion is only ever reported in that sheet, never during a run. The one exception is `sign_in`'s own result, which exists only once the user has turned 1Password on.
 
 2. **Who may ask.**
    - The socket is a file, not a network port, in a folder only the user can open, and the host refuses a peer that belongs to another user. All three systems have such sockets and can say whose the peer is.
@@ -40,13 +40,14 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - A run is a page of its own (`sidepanel.html?run=<id>`) in a background tab, like a scheduled task, with a tab of its own to work in. At most `MAX_RUNS` at a time.
    - The page holds the truth about its run and sends it over a port. If the background script is restarted, the page connects again and sends it afresh.
    - `wait` answers at once for something the agent hasn't been told yet, and otherwise when something changes or its time is up, so a waiting agent never spins.
-   - Tuff puts the background script to sleep after half a minute without a browser event, without closing its ports. The program sends `{ beat }` every 10 seconds; the script answers and makes a storage change, which counts as an event. A program whose beats go unanswered ends. Settings says a message again on a new port when nothing comes back.
-   - Tuff also forgets an optional permission when the extension reloads or the browser restarts. The switch then stays on without `nativeMessaging`, Settings shows an Allow button, and nothing connects until the user presses it.
+   - Tuff puts the background script to sleep after half a minute without a browser event, without closing its ports. The program sends `{ beat }` every 10 seconds; the script answers and makes a storage change, which counts as an event. A program whose beats go unanswered ends. The sheet says a message again on a new port when nothing comes back.
+   - Tuff also forgets an optional permission when the extension reloads or the browser restarts. The switch then stays on without `nativeMessaging`, the sheet shows an Allow button, and nothing connects until the user presses it.
 
 6. **Logins from 1Password.**
-   - **Off means off here too.** It has a switch of its own (Settings › Logins and forms), works only while the companion is on, and needs an account name. Off, `sign_in` isn't in the tool list and the companion never opens 1Password's library. Scheduled tasks get it only with Full Access.
+   - **Off means off here too.** It has a switch of its own in the same sheet, works only while the companion is on, and needs an account. The one time it turns on by itself is when the command in the open sheet has just installed the companion, the 1Password app is here and no account was ever set; 1Password still asks the user before it lets the companion in. Off, `sign_in` isn't in the tool list and the companion never opens 1Password's library. Scheduled tasks get it only with Full Access.
    - **The model never has a password or code.** Values go from 1Password through the companion and the extension into the page. They are never in a tool's arguments or result, a log, a saved chat or storage. `sign_in` returns only what happened and, with Full Access, the names of the logins to choose from.
    - **One call does all of it.** It fills, submits and waits for the form to go. Whatever the outcome, and after a stop, every field a secret went into is emptied before the page can be read again (`signInClear`, which goes out even when halted; a timer in the page does it if the panel is gone). `scrub` then takes a used password out of any tool result, as a second line of defence; plain words are left alone.
+   - **The account's name is found, not typed** (`accounts.go`). 1Password can't be asked for it, so it is read from the app's own database, read-only, only when the user turns 1Password on or presses Find it. Those rows also hold account keys: the query takes out the ID, names and address and nothing else. macOS asks the user first, and a no is told and not worked around: the name can be typed.
    - **The user says yes** to one login on one site, once per run. An agent that started the run can't, and isn't told which login. A refused sign-in needs a new yes. Full Access is that yes in advance, for runs the user starts or schedules only: when `account` doesn't settle on one login (`settled`), `sign_in` fills in nothing and gives the model the usernames and titles of the logins that fit the page, never others in the vault, to name one. `pickLogin` tries no login more than twice on a site, and that it signed in is logged. Without Full Access the model is never given the list; the user is. It changes nothing else here: what fits where is still the companion's to decide, and the model still never has a password or code.
    - **The companion decides what fits where** (`matches` in `onepassword.go`), not the extension: https only (or this machine), only items it offered for that page, only the kinds of value asked for. For a form in a frame, the frame and every page around it must match. It follows the website's own autofill setting in 1Password, and never goes sideways: a login for `accounts.example.com` isn't for `shop.example.com`.
    - The extension's own pages alone can ask. The socket has no method for it.
@@ -54,5 +55,9 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - Left alone: forms that create an account or set a new password, codes the site sent by message, passkeys.
 
 7. **Installing.**
+   - One pasted line, with nothing to install first: no Go, compiler or command line tools. `installCommand` (`companion.js`) makes it, for the shells each system comes with. It has to stay one that works in all of them (`scripts/check-companion-install.mjs`).
+   - The line names one version, `COMPANION_VERSION`, the same as in `support.go`. Its programs and scripts are a GitHub release of their own, tagged `companion-v<version>`, that never changes once published: an extension already in use goes on asking for it. A changed companion gets a new version, and that release has to be out before an extension that asks for it is.
+   - The script carries the checksums of its version's programs and installs nothing that doesn't match.
+   - An older companion that still works is offered the same command as an update. The program in use is replaced on disk, and the extension then starts it again, never during a run.
    - Everything is in the user's own account: a folder of its own, and one entry for each browser (a file, or a registry key on Windows). `uninstall` takes all of it away.
    - Never create `~/.mozilla` on Linux. Since version 147 Firefox keeps profiles in `~/.config/mozilla` unless that old folder exists, so making it would seem to lose the user's profile.

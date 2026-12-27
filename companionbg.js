@@ -1,11 +1,12 @@
-// The optional companion (companion/, Settings › Companion): lets other agents on
+// The optional companion (companion/, the Companion button in the panel): lets other agents on
 // this computer, such as Claude Code, start TuffAgent runs, follow them and answer their
 // questions. Off unless the user turns it on; off, this file does nothing but read that.
 // The rules it keeps are in docs/invariants/companion.md.
 //
 // It can also read logins from 1Password for the sign_in tool (signin.js): a switch of its own.
 //
-// storage.local "companion": { on, instance, agents: [{ id, name, hash, at }], op: { on, account } }.
+// storage.local "companion": { on, instance, agents: [{ id, name, hash, at }], op: { on, account, name } }
+// (account is what 1Password is given: an account's ID, or the name the user typed; name is shown).
 // storage.session "companionRuns": what is known of the runs, for a restarted worker.
 // The native host sends { hello }, { c, m } (a message from connection c), { c, closed } and
 // { op } (an answer about logins); it is sent { c, m } and { op }. It also sends { beat },
@@ -22,7 +23,7 @@
 
   // ── What is kept ──
   let turn = Promise.resolve();
-  const read = async () => ({ on: false, instance: '', agents: [], op: { on: false, account: '' }, ...((await chrome.storage.local.get(KEY))[KEY] || {}) });
+  const read = async () => ({ on: false, instance: '', agents: [], op: { on: false, account: '', name: '' }, ...((await chrome.storage.local.get(KEY))[KEY] || {}) });
   // One change at a time, each made to what is stored then.
   const edit = (fn) => (turn = turn.catch(() => {}).then(async () => { const c = await read(); fn(c); await chrome.storage.local.set({ [KEY]: c }); return c; }));
   const token = () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -100,7 +101,7 @@
         setLink({ state: 'version', version: m.hello.version, older: m.hello.wire < WIRE });
         return;
       }
-      setLink({ state: 'connected', version: m.hello.version, can: Array.isArray(m.hello.can) ? m.hello.can : [] });
+      setLink({ state: 'connected', version: m.hello.version, can: Array.isArray(m.hello.can) ? m.hello.can : [], onepassword: m.hello.onepassword === true });
       return;
     }
     if (m?.beat) {
@@ -142,12 +143,13 @@
     const done = (r) => { try { port.postMessage(r.error ? { error: r.error } : { result: r.result }); } catch {} };
     // After any change to the settings still being written.
     const { on, op } = await turn.catch(() => {}).then(read);
-    if (!on || !op.on || !op.account) return done({ error: { message: '1Password is off in Settings › Logins and forms.' } });
+    // The accounts can be asked for before one is chosen: that is how it is.
+    if (!on || !op.on || !(op.account || m.method === 'accounts')) return done({ error: { message: '1Password is off. The Companion button at the top of TuffAgent turns it on.' } });
     // Just woken: the connection may be on its way back.
     await connect();
     for (let i = 0; i < 50 && !['connected', 'missing', 'ungranted'].includes(link.state); i++) await new Promise((r) => setTimeout(r, 100));
-    if (!host || link.state !== 'connected') return done({ error: { message: 'The companion isn’t connected. Settings › Companion says why.' } });
-    if (!link.can.includes('1password')) return done({ error: { message: 'The companion is too old for 1Password. Install it again.' } });
+    if (!host || link.state !== 'connected') return done({ error: { message: 'The companion isn’t connected. The Companion button at the top of TuffAgent says why.' } });
+    if (!link.can.includes(m.method === 'accounts' ? 'accounts' : '1password')) return done({ error: { message: 'The companion is too old for that. Update it with the Companion button at the top of TuffAgent.' } });
     const id = token().slice(0, 12);
     const timer = setTimeout(() => { questions.delete(id); done({ error: { message: '1Password wasn’t unlocked in time.' } }); }, LOGIN_MS);
     questions.set(id, (r) => { clearTimeout(timer); done(r); });
@@ -331,10 +333,19 @@
       await edit((c) => { c.on = m.on === true; });
       if (m.on === true) await connect(); else await disconnect();
     } else if (m.op === '1password') {
-      await edit((c) => { c.op = { on: m.on === true, account: String(m.account ?? '').trim().slice(0, 100) }; });
+      await edit((c) => {
+        const account = String(m.account ?? '').trim().slice(0, 100);
+        c.op = { on: m.on === true, account, name: String(m.name ?? '').trim().slice(0, 100) || account };
+      });
     } else if (m.op === 'forget') {
       await edit((c) => { c.agents = c.agents.filter((a) => a.id !== m.id); });
       for (const r of runs.values()) if (r.agent === m.id) end(r).catch(() => {});
+    } else if (m.op === 'again') {
+      // An older companion is connected and is being replaced: started again, it is the new one.
+      // Not in the middle of anything.
+      const port = host;
+      if (port && !asking && !questions.size && ![...runs.values()].some(isLive)) { host = null; try { port.disconnect(); } catch {} }
+      if (!host) await connect();
     } else if (m.op === 'status') {
       // Installed since, perhaps.
       if (!host) await connect();
