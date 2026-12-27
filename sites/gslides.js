@@ -140,14 +140,15 @@ function pageSlidesState() {
   const saveText = (saveEl?.getAttribute?.('aria-label') || saveEl?.textContent || '').trim();
   const saving = /saving/i.test(saveText);
 
-  const thumbEls = [...document.querySelectorAll('.punch-filmstrip-thumbnail, g.punch-filmstrip-thumbnail, [role=option][aria-label*="Slide" i]')];
+  const thumbEls = [...document.querySelectorAll('.punch-filmstrip-thumbnail, [role=option][aria-label*="Slide" i]')]
+    .filter((el, _, all) => !all.some((o) => o !== el && o.contains(el))); // one slide can match twice, one inside the other
   const seen = new Set();
   const thumbs = [];
   for (const el of thumbEls) {
     if (seen.has(el)) continue;
     seen.add(el);
     const r = el.getBoundingClientRect();
-    const label = (el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim();
+    const label = (el.getAttribute('aria-label') || el.querySelector?.('[role=option][aria-label]')?.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim();
     const active = el.getAttribute('aria-selected') === 'true'
       || el.classList.contains('punch-filmstrip-selected-thumbnail')
       || !!el.querySelector?.('.punch-filmstrip-selected-thumbnail, [aria-selected="true"]');
@@ -183,7 +184,8 @@ function pageSlidesState() {
 }
 
 function pageScrollThumb(index) {
-  const thumbEls = [...document.querySelectorAll('.punch-filmstrip-thumbnail, g.punch-filmstrip-thumbnail, [role=option][aria-label*="Slide" i]')];
+  const thumbEls = [...document.querySelectorAll('.punch-filmstrip-thumbnail, [role=option][aria-label*="Slide" i]')]
+    .filter((el, _, all) => !all.some((o) => o !== el && o.contains(el)));
   const el = thumbEls[index - 1];
   if (!el) return null;
   el.scrollIntoView?.({ block: 'center', inline: 'nearest' });
