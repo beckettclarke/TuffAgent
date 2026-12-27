@@ -403,20 +403,25 @@
       <div class="set-body">
         <nav class="set-home" id="setHome" aria-label="Settings pages">
           <div class="set-card">
-            <button type="button" class="set-nav" data-cat="model"><i class="ic" aria-hidden="true"><svg><use href="#i-cpu"/></svg></i><b>Model</b><span class="set-prov" id="setNavModelIcon"></span><span class="set-n" data-sum="model"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav" data-cat="perm"><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i><b>Permissions and limits</b><span class="set-n" data-sum="perm"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav" data-cat="web"><i class="ic" aria-hidden="true"><svg><use href="#i-globe"/></svg></i><b>Browsing</b><span class="set-n" data-sum="web"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav set-hero" data-cat="model"><span class="set-tile" id="setNavModelIcon"></span><span class="set-two"><b id="setNavModel"></b><small data-sum="model"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <label class="set-quick"><span class="set-two"><b>Reasoning</b></span><select data-mirror="#setReasoning"></select></label>
+            <label class="set-quick"><span class="set-two"><b>Ask an expert</b><small data-sum="consult"></small></span><input type="checkbox" class="switch" data-mirror="#setConsult"></label>
           </div>
           <div class="set-card">
-            <button type="button" class="set-nav" data-cat="know"><i class="ic" aria-hidden="true"><svg><use href="#i-scroll-text"/></svg></i><b>Instructions and library</b><span class="set-n" data-sum="know"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav" data-cat="conn"><i class="ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i><b>Connections</b><span class="set-n" data-sum="conn"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <label class="set-quick"><span class="set-two"><b>Tab access</b></span><select data-mirror="#setMode"></select></label>
+            <label class="set-quick"><span class="set-two"><b>Permission</b></span><select data-mirror="#setConfirm"></select></label>
+          </div>
+          <p class="set-foot" data-sum="confirm"></p>
+          <div class="set-card">
+            <button type="button" class="set-nav" data-cat="perm"><span class="set-tile t-perm"><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i></span><span class="set-two"><b>Limits and site rules</b><small data-sum="perm"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav" data-cat="web"><span class="set-tile t-web"><i class="ic" aria-hidden="true"><svg><use href="#i-globe"/></svg></i></span><span class="set-two"><b>Browsing</b><small data-sum="web"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav" data-cat="know"><span class="set-tile t-know"><i class="ic" aria-hidden="true"><svg><use href="#i-scroll-text"/></svg></i></span><span class="set-two"><b>Instructions and library</b><small data-sum="know"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav" data-cat="conn"><span class="set-tile t-conn"><i class="ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i></span><span class="set-two"><b>Connections</b><small data-sum="conn"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
           </div>
           <div class="set-card">
-            <button type="button" class="set-nav" data-cat="look"><i class="ic" aria-hidden="true"><svg><use href="#i-palette"/></svg></i><b>Look and alerts</b><span class="set-n" data-sum="look"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav" data-cat="data"><i class="ic" aria-hidden="true"><svg><use href="#i-chart-column"/></svg></i><b>Usage and data</b><span class="set-n" data-sum="data"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-          </div>
-          <div class="set-card">
-            <button type="button" class="set-nav" data-cat="keys"><i class="ic" aria-hidden="true"><svg><use href="#i-keyboard"/></svg></i><b>Shortcuts</b><span class="set-n" data-sum="keys"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav" data-cat="look"><span class="set-tile t-look"><i class="ic" aria-hidden="true"><svg><use href="#i-palette"/></svg></i></span><span class="set-two"><b>Look and alerts</b><small data-sum="look"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav" data-cat="data"><span class="set-tile t-data"><i class="ic" aria-hidden="true"><svg><use href="#i-chart-column"/></svg></i></span><span class="set-two"><b>Usage and data</b><small data-sum="data"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav" data-cat="keys"><span class="set-tile t-keys"><i class="ic" aria-hidden="true"><svg><use href="#i-keyboard"/></svg></i></span><span class="set-two"><b>Shortcuts</b><small data-sum="keys"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
           </div>
         </nav>
         <section class="set-sec" data-cat="model" aria-labelledby="setH-model">
@@ -441,16 +446,16 @@
                 <small class="set-note"><span id="setProviders"></span></small>
               </div>
             </div>
+            <div class="set-item" data-words="backup">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Fallback model</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setFallbackBtn" type="button"><span id="setFallbackName"></span></button></div>
+              <div class="set-more" hidden>
+                <small class="set-note"><span id="setFallback"></span></small>
+              </div>
+            </div>
           </div>
           <div class="set-card set-adv">
             <button type="button" class="set-nav" data-adv aria-expanded="false" aria-controls="setAdv-model"><b>Advanced</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
             <div class="set-adv-body" id="setAdv-model">
-              <div class="set-item" data-words="backup">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Fallback model</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setFallbackBtn" type="button"><span id="setFallbackName"></span></button></div>
-                <div class="set-more" hidden>
-                  <small class="set-note"><span id="setFallback"></span></small>
-                </div>
-              </div>
               <div class="set-item" data-words="fastest providers routing speed cheap">
                 <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Choose hosts by</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setHosts" aria-label="Choose hosts by"><option value="fastest">Fastest</option><option value="nitro">Fastest writing (Nitro)</option><option value="floor">Lowest price (Floor)</option><option value="default">OpenRouter’s pick</option></select></div>
                 <div class="set-more" hidden>
@@ -542,6 +547,15 @@
                 </form>
               </div>
             </div>
+            <div class="set-item" data-words="code">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Run JavaScript</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setRunJs" aria-label="Run JavaScript"></div>
+              <div class="set-more" hidden>
+                <small class="set-note">Lets the agent run scripts in pages.</small>
+              </div>
+            </div>
+          </div>
+          <h4 class="set-cap">Limits</h4>
+          <div class="set-card">
             <div class="set-item" data-words="spending cap cost budget dollars">
               <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Money per run</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><label class="set-num">$<input type="number" class="num" id="setCapRun" min="0" max="100" step="0.05" placeholder="No limit" inputmode="decimal" aria-label="Money per run in US dollars"></label></div>
               <div class="set-more" hidden>
@@ -554,30 +568,19 @@
                 <small class="set-note">US$ across today’s runs. Leave it empty for no limit.</small>
               </div>
             </div>
-            <p class="set-warn" id="capWarn" hidden></p>
-          </div>
-          <div class="set-card set-adv">
-            <button type="button" class="set-nav" data-adv aria-expanded="false" aria-controls="setAdv-perm"><b>Advanced</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <div class="set-adv-body" id="setAdv-perm">
-              <div class="set-item" data-words="time cap">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Time per run</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><label class="set-num"><input type="number" class="num" id="setCapTime" min="0" max="600" step="5" placeholder="No limit" inputmode="decimal" aria-label="Time per run in minutes">min</label></div>
-                <div class="set-more" hidden>
-                  <small class="set-note">Minutes of active work, not counting time spent waiting for you. Leave it empty for no limit.</small>
-                </div>
-              </div>
-              <div class="set-item" data-words="no step limit max steps unlimited rounds">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Steps per run</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><label class="set-num"><input type="number" class="num" id="setSteps" min="1" max="500" step="1" placeholder="No limit" inputmode="decimal" aria-label="Steps per run"></label></div>
-                <div class="set-more" hidden>
-                  <small class="set-note">One step is one round with the model. Leave it empty to let the agent keep going until it’s done or you stop it.</small>
-                </div>
-              </div>
-              <div class="set-item" data-words="code">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Run JavaScript</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setRunJs" aria-label="Run JavaScript"></div>
-                <div class="set-more" hidden>
-                  <small class="set-note">Lets the agent run scripts in pages.</small>
-                </div>
+            <div class="set-item" data-words="time cap">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Time per run</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><label class="set-num"><input type="number" class="num" id="setCapTime" min="0" max="600" step="5" placeholder="No limit" inputmode="decimal" aria-label="Time per run in minutes">min</label></div>
+              <div class="set-more" hidden>
+                <small class="set-note">Minutes of active work, not counting time spent waiting for you. Leave it empty for no limit.</small>
               </div>
             </div>
+            <div class="set-item" data-words="no step limit max steps unlimited rounds">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Steps per run</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><label class="set-num"><input type="number" class="num" id="setSteps" min="1" max="500" step="1" placeholder="No limit" inputmode="decimal" aria-label="Steps per run"></label></div>
+              <div class="set-more" hidden>
+                <small class="set-note">One step is one round with the model. Leave it empty to let the agent keep going until it’s done or you stop it.</small>
+              </div>
+            </div>
+            <p class="set-warn" id="capWarn" hidden></p>
           </div>
         </section>
         <section class="set-sec" data-cat="web" aria-labelledby="setH-web">
@@ -762,21 +765,16 @@
                 <small class="set-note">A collapsed list of what a run changed, under its answer.</small>
               </div>
             </div>
-          </div>
-          <div class="set-card set-adv">
-            <button type="button" class="set-nav" data-adv aria-expanded="false" aria-controls="setAdv-look"><b>Advanced</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <div class="set-adv-body" id="setAdv-look">
-              <div class="set-item" data-words="activity rows technical details density debug appearance">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Step detail</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setDensity" aria-label="Step detail"><option value="compact">Compact</option><option value="verbose">Verbose</option><option value="technical">Technical</option></select></div>
-                <div class="set-more" hidden>
-                  <small class="set-note">Verbose expands each step’s details. Technical also shows element refs and roles.</small>
-                </div>
+            <div class="set-item" data-words="activity rows technical details density debug appearance">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Step detail</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setDensity" aria-label="Step detail"><option value="compact">Compact</option><option value="verbose">Verbose</option><option value="technical">Technical</option></select></div>
+              <div class="set-more" hidden>
+                <small class="set-note">Verbose expands each step’s details. Technical also shows element refs and roles.</small>
               </div>
-              <div class="set-item" data-words="loader appearance">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Working indicator</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setLoader" aria-label="Working indicator"><option value="line">Line</option><option value="text">Text</option></select></div>
-                <div class="set-more" hidden>
-                  <small class="set-note">How the prompt bar shows the agent working.</small>
-                </div>
+            </div>
+            <div class="set-item" data-words="loader appearance">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Working indicator</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setLoader" aria-label="Working indicator"><option value="line">Line</option><option value="text">Text</option></select></div>
+              <div class="set-more" hidden>
+                <small class="set-note">How the prompt bar shows the agent working.</small>
               </div>
             </div>
           </div>

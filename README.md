@@ -372,7 +372,7 @@ The clock button opens your chat history. Search chats and their messages, click
 
 The microphone button in the composer (Chrome) turns speech into text with the browser's own speech recognition; the first time, a tab opens to allow the microphone. Word, Excel, PowerPoint and EPUB files can be attached, or read from a link, like PDFs: the agent gets their text, tables, notes and comments, not pictures or charts. Old .doc, .xls and .ppt files and ones with a password can't be read. An attached PDF that is a scan comes to the model as page pictures (up to 6) when it reads the file. That covers pages stored as JPEG, fax (CCITT), JBIG2 or plain samples; JPEG 2000 pages can't be read this way.
 
-Settings opens on a short menu; each row shows what is set now and opens its page. Settings you rarely need are under **Advanced** on their page. The search covers every page, and also knows the settings’ older names. Click a setting’s name for what it does. It also lists the keyboard shortcuts and links to the source, the privacy policy and the issue tracker.
+Settings opens on a short menu; the model, reasoning, expert and permissions can be changed right there, and each row below says what is set and opens its page. The search covers every page, and also knows the settings’ older names. Click a setting’s name for what it does. It also lists the keyboard shortcuts and links to the source, the privacy policy and the issue tracker.
 
 When a run fails for a reason you can fix, the error says what to do: a rejected key offers **Update key**, an empty balance offers **Add credits** and **Change model**, and a model that can't take the request offers **Change model**.
 

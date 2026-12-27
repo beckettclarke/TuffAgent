@@ -125,7 +125,7 @@ test('settings: every page has a row that opens it, every setting a line that op
   const cats = (re) => [...sheet.matchAll(re)].map((m) => m[1]);
   const pages = [...sheet.matchAll(/<section class="set-sec" data-cat="(\w+)"(?: data-parent="(\w+)")?/g)].map((m) => [m[1], m[2] || '']);
   // One row per page: on the menu, or on the page Back goes to.
-  const rows = (html) => [...html.matchAll(/class="set-nav" data-cat="(\w+)"/g)].map((m) => m[1]);
+  const rows = (html) => [...html.matchAll(/class="set-nav(?: set-hero)?" data-cat="(\w+)"/g)].map((m) => m[1]);
   assert.deepEqual(rows(sheet).sort(), pages.map(([c]) => c).sort());
   assert.deepEqual(rows(sheet.slice(0, sheet.indexOf('<section class="set-sec"'))), pages.filter(([, p]) => !p).map(([c]) => c));
   for (const [c, p] of pages) if (p) assert.ok(rows(sheet.split(`<section class="set-sec" data-cat="${p}"`)[1].split('</section>')[0]).includes(c), c);

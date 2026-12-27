@@ -5692,7 +5692,8 @@ function paintSettings() {
 const setBody = $('#settings .set-body');
 const setSecs = [...document.querySelectorAll('#settings .set-sec')];
 let setPage = '';
-function showSetPage(cat = '') {
+function showSetPage(cat = '', move = '') {
+  setBody.classList.remove('push', 'pop');
   setPage = cat;
   const on = setSecs.find((s) => s.dataset.cat === cat);
   for (const s of setSecs) s.classList.toggle('on', s === on);
@@ -5701,33 +5702,54 @@ function showSetPage(cat = '') {
   $('#setTitle').textContent = on ? on.querySelector('.set-head').textContent : 'Settings';
   setBody.scrollTop = 0;
   paintSetNav();
+  if (move) { void setBody.offsetWidth; setBody.classList.add(move); }
 }
 function setPageBack() {
   const from = setPage;
-  showSetPage(setSecs.find((s) => s.dataset.cat === from)?.dataset.parent || '');
+  showSetPage(setSecs.find((s) => s.dataset.cat === from)?.dataset.parent || '', 'pop');
   // Back on the row it was opened from.
   setBody.querySelector(`${setPage ? '.set-sec.on' : '#setHome'} [data-cat="${from}"]`)?.focus();
 }
 $('#setBack').onclick = setPageBack;
-// What the rows that open a page say at their right, read from the controls on those pages.
+// What the rows that open a page say about it, read from the controls on those pages, and
+// the menu's own controls: each stands in for one on a page (data-mirror).
 function paintSetNav() {
   const text = (id) => $(id).textContent.trim();
   const picked = (id) => $(id).selectedOptions[0]?.textContent || '';
   const count = (id, one) => { const n = parseInt(text(id), 10); return n ? `${n} ${one}${n === 1 ? '' : 's'}` : ''; };
   const linked = (id) => !!text(id) && text(id) !== 'Off';
+  const money = (id, per) => (+$(id).value ? `$${(+$(id).value).toFixed(2).replace('.00', '')} a ${per}` : '');
+  const list = (...parts) => parts.filter(Boolean).join(' · ');
   const says = {
-    model: [text('#setModelName'), picked('#setReasoning')],
-    expert: [$('#setConsult').checked ? 'On' : 'Off'],
-    perm: [{ off: 'Full Access', risky: 'Ask if risky', all: 'Always ask' }[$('#setConfirm').value]],
-    web: [picked('#setSearch')],
-    know: [count('#setNotesN', 'note'), count('#setPromptsN', 'prompt')],
-    conn: [COMPANION && (linked('#setLoginsName') ? '1Password' : linked('#setCompanionName') && 'Companion'), count('#setMcpN', 'server')],
-    look: [picked('#setTheme')],
-    sync: [!$('#syncNote').hidden || !$('#syncListsNote').hidden ? 'Needs a look' : !$('#setSync').checked && !$('#setSyncLists').checked ? 'Off' : 'On'],
+    model: BACKENDS[S.backend]?.name || '',
+    consult: $('#setConsult').checked ? text('#setConsultName') : 'For hard questions',
+    expert: $('#setConsult').checked ? 'On' : 'Off',
+    confirm: { off: 'Never asks, even before paying, sending or deleting.', risky: 'Asks before paying, sending, posting or deleting.', all: 'Also asks before submitting, saving, booking and downloads.' }[$('#setConfirm').value],
+    perm: list(money('#setCapRun', 'run') || 'No limit a run', money('#setCapDay', 'day'), count('#setRulesN', 'site rule')),
+    web: list(picked('#setSearch'), { reject: 'Rejects cookies', accept: 'Accepts cookies', off: 'Leaves cookie banners' }[$('#setCookies').value]),
+    know: list(count('#setNotesN', 'note'), count('#setFilesN', 'file'), count('#setPromptsN', 'prompt'), count('#setSchedN', 'task')) || 'Notes, files, prompts and tasks',
+    conn: list(COMPANION && linked('#setLoginsName') && '1Password', COMPANION && linked('#setCompanionName') && 'Companion', count('#setMcpN', 'MCP server')) || (COMPANION ? '1Password, companion, MCP servers' : 'MCP servers'),
+    look: list(`${picked('#setTheme')} theme`, `Notifications ${$('#setNotify').checked ? 'on' : 'off'}`),
+    data: list(`${text('#setUsageN')} spent`, count('#setChatsN', 'chat')),
+    sync: !$('#syncNote').hidden || !$('#syncListsNote').hidden ? 'Needs a look' : !$('#setSync').checked && !$('#setSyncLists').checked ? 'Off' : 'On',
+    keys: 'What each key does',
   };
-  for (const n of document.querySelectorAll('#settings [data-sum]')) n.textContent = (says[n.dataset.sum] || []).filter(Boolean).join(' · ');
+  for (const n of document.querySelectorAll('#settings [data-sum]')) n.textContent = says[n.dataset.sum];
+  $('#setNavModel').textContent = text('#setModelName');
   $('#setNavModelIcon').innerHTML = $('#setModelIcon').innerHTML;
+  for (const m of document.querySelectorAll('#setHome [data-mirror]')) {
+    const real = $(m.dataset.mirror);
+    if (m.type === 'checkbox') { m.checked = real.checked; continue; }
+    if (m.innerHTML !== real.innerHTML) m.innerHTML = real.innerHTML;
+    m.value = real.value;
+  }
 }
+$('#setHome').addEventListener('change', (e) => {
+  const real = $(e.target.dataset.mirror);
+  if (e.target.type === 'checkbox') real.checked = e.target.checked; else real.value = e.target.value;
+  real.dispatchEvent(new Event('change'));
+  paintSetNav();
+});
 function openAdvanced(btn, on) {
   btn.parentElement.classList.toggle('open', on);
   btn.setAttribute('aria-expanded', String(on));
@@ -5761,7 +5783,7 @@ function showAdd(form, on) {
 const flipItem = (name) => { const it = name.closest('.set-item'); openItem(it, !it.classList.contains('open')); };
 setBody.addEventListener('click', (e) => {
   const nav = e.target.closest('.set-nav');
-  if (nav?.dataset.cat) { showSetPage(nav.dataset.cat); $('#setBack').focus(); return; }
+  if (nav?.dataset.cat) { showSetPage(nav.dataset.cat, 'push'); $('#setBack').focus(); return; }
   if (nav) { openAdvanced(nav, nav.getAttribute('aria-expanded') !== 'true'); return; }
   const name = e.target.closest('.set-name'), add = e.target.closest('[data-add]'), close = e.target.closest('[data-add-close]');
   if (name) flipItem(name);
@@ -8088,6 +8110,7 @@ async function paintStorage() {
   $('#setChats').textContent = chats.length ? `${chats.length} chat${chats.length === 1 ? '' : 's'} saved on this device${size}` : 'Nothing saved yet';
   setCount('#setChatsN', chats.length ? `${chats.length} chat${chats.length === 1 ? '' : 's'}` : '');
   $('#clearChats').disabled = !chats.length;
+  paintSetNav();
 }
 const clearBtn = $('#clearChats');
 clearBtn.onclick = async () => {
