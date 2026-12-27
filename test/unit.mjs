@@ -1763,7 +1763,7 @@ await test('gdocs: tools the request does not point at are reached through gdocs
   // The list is part of the cached prefix: the same request gives the same bytes.
   assert.equal(JSON.stringify(toolsFor(true, ['gdocs'], { ask: 'Write an essay' })), JSON.stringify(toolsFor(true, ['gdocs'], { ask: 'Write an essay' })));
   // Other packs have no parts.
-  assert.ok(!toolsFor(true, ['canva', 'gsheets'], { ask: 'Write an essay' }).some((t) => /_more$/.test(t.function.name)));
+  assert.ok(!toolsFor(true, ['gsheets', 'notion'], { ask: 'Write an essay' }).some((t) => /_more$/.test(t.function.name)));
 
   // A call through it is the tool's own call, for every check that goes by name.
   const table = { action: 'delete_table', table: 2 };
