@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ap (2026-12-27)
+
+No benchmark was run. Unit tests and `check-ask.mjs` pass. The page was checked in Chrome (dark and light, 300 and 360 px wide) and Tuff (dark, 360 px). `check-two-panels.mjs` was not run: Playwright isn't installed on this computer.
+
+### Changed
+- Settings › Appearance shows each setting's explanation under its name, as the Expert and Routing pages do, instead of behind an arrow. Step detail's says what the chosen level does.
+- Removed: Working indicator. It is always the line; the text meter is gone, also for those who had chosen it.
+- Removed: Show what changed, with the "What changed" list it put under answers (off by default). Chats that saved a list no longer show it.
+
 ## 1.39.0ao (2026-12-27)
 
 No benchmark was run. Unit tests and `check-ask.mjs` pass; it now clicks the two Access buttons with a real mouse, and fails on 1.39.0an. Also checked in Tuff, with scripted clicks on the label and icons.
