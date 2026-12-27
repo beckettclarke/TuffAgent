@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ai (2026-12-27)
+
+The Settings menu again, after the user found 1.39.0ag bland and too much tucked away. Not pushed yet. No benchmark was run. Unit tests and `check-companion.mjs` (with the companion built earlier) pass, and Settings was clicked through in Chrome with demo data. Not tried in Tuff or Firefox.
+
+### Changed
+- The Settings menu has controls of its own: the model with its maker's icon, reasoning, the expert switch, tab access and permission, with a line saying what the permission means. Each is a stand-in for the one on its page (`data-mirror`).
+- The other rows have coloured icons and a second line saying what is set.
+- Only Choose hosts by, Block pricey hosts and Prices are still under Advanced.
+- Pages slide in and back out, or fade when reduced motion is on.
+
 ## 1.39.0ah (2026-12-27)
 
 Looks only; nothing that affects a run. Unit tests pass, and the panel was checked in Chrome with demo data, dark and light. Not tried in Tuff or Firefox.
