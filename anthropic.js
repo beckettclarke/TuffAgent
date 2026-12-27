@@ -80,6 +80,13 @@ export function toAnthropic(body, { effort } = {}) {
   return req;
 }
 
+// An error inside a stream names its class but carries no status: the one it has
+// as a response. Without it a refused request looked like a dropped connection and
+// was sent again.
+const ERROR_STATUS = {
+  invalid_request_error: 400, authentication_error: 401, billing_error: 402, permission_error: 403, not_found_error: 404,
+  request_too_large: 413, rate_limit_error: 429, api_error: 500, timeout_error: 504, overloaded_error: 529,
+};
 // Builds the stream consumer. h = { onText(full), onReasoning(full), onToolStart(i, name), onToolReady(i, call) }.
 // event(j) takes one parsed SSE event; result() returns what complete() resolves with
 // (minus timing). Throws through `fail(message, status)` on stream errors.
@@ -145,7 +152,7 @@ export function anthropicParser(h = {}, fail = (m) => new Error(m)) {
           take(j.usage);
           break;
         case 'error':
-          throw fail(`Provider error: ${j.error?.message || 'unknown'}`.slice(0, 400), j.error?.type === 'overloaded_error' ? 529 : j.error?.type === 'rate_limit_error' ? 429 : 0);
+          throw fail(`Provider error: ${j.error?.message || 'unknown'}`.slice(0, 400), ERROR_STATUS[j.error?.type] || 0);
         default: break;
       }
     },
