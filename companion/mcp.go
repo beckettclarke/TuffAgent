@@ -59,6 +59,7 @@ var mcpTools = func() []object {
 			object{"run_id": id, "message": object{"type": "string"}}, "run_id", "message"),
 		tool("browser_answer", "Answer the browser agent", "Answers a run that is in the state \"question\" or \"help\".", false,
 			object{"run_id": id, "answers": object{"type": "array", "items": object{"type": "string"}, "description": "One per question, in order: an option's label, or your own words."}}, "run_id", "answers"),
+		tool("browser_look", "See where a browser task is", "A picture of the page a working run is on, and the tabs it has open. Not needed to get the answer.", true, object{"run_id": id}, "run_id"),
 		tool("browser_file", "Read a file a browser task made", "Returns a file from the run's report: text, a picture, or the bytes.", true,
 			object{"run_id": id, "name": object{"type": "string", "description": "As the report lists it."}, "offset": object{"type": "integer", "minimum": 0, "description": "For the next part of a long text."}}, "run_id", "name"),
 		tool("browser_control", "Pause, resume or stop a browser task", "Pauses, resumes or stops a run.", false,
@@ -270,6 +271,17 @@ func waitFor(ctx context.Context, a *agent, id string, seconds float64, tell tel
 }
 
 func useTool(ctx context.Context, tool string, a object, by *agent, tell teller) ([]object, error) {
+	if tool == "browser_look" {
+		id, err := needed(a, "run_id")
+		if err != nil {
+			return nil, err
+		}
+		seen, err := by.call(ctx, "look", object{"id": id}, usualTimeout)
+		if err != nil {
+			return nil, err
+		}
+		return lookContent(seen), nil
+	}
 	if tool == "browser_file" {
 		id, err := needed(a, "run_id")
 		if err != nil {

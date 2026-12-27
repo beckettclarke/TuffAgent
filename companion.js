@@ -76,7 +76,7 @@ export async function filesFor(outputs, room = FILES_CHARS) {
 const toBase64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
 
 // The connection from a run's page to the background script. order(o) carries out an
-// order, and throws when it can't. Reconnects if the background script is restarted.
+// order, and throws when it can't; what it returns goes back. Reconnects if the background script is restarted.
 export function runLink(id, order, { connect = () => chrome.runtime.connect({ name: `companion-run:${id}` }), later = setTimeout } = {}) {
   let port = null, last = null, sent = '', over = false, got;
   const spec = new Promise((r) => { got = r; });
@@ -88,7 +88,7 @@ export function runLink(id, order, { connect = () => chrome.runtime.connect({ na
       if (m.spec) { got(m.spec); if (last) post({ state: last }); return; }
       // The browser doesn't know this run (any more).
       if (m.op === 'gone') { got(null); if (last) order({ op: 'stop' }); return; }
-      Promise.resolve().then(() => order(m)).then(() => post({ n: m.n }), (e) => post({ n: m.n, error: String(e?.message || e) }));
+      Promise.resolve().then(() => order(m)).then((value) => post({ n: m.n, ...(value === undefined ? {} : { value }) }), (e) => post({ n: m.n, error: String(e?.message || e) }));
     });
     port.onDisconnect.addListener(() => { port = null; later(open, 300); });
   };

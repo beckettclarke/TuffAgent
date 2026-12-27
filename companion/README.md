@@ -34,6 +34,7 @@ The first time an agent asks for something, a window in your browser asks whethe
 | `browser_runs` | List the tasks it started |
 | `browser_steer` | Add a message to a task that is working |
 | `browser_answer` | Answer the browser agent's questions |
+| `browser_look` | See the page a working task is on, and the tabs it has open |
 | `browser_file` | Read a file the task made, such as a table or a saved screenshot |
 | `browser_control` | Pause, resume or stop a task |
 
@@ -41,7 +42,7 @@ Stopping an agent while it waits in `browser_run` stops the task too. Stopping i
 
 Each task runs in a background tab with TuffAgent's own model and is saved in History. Up to three run at once.
 
-It can't approve anything for you. Paying, sending, deleting and typing passwords wait for you in the browser, even with **Permission** on Full Access. It can lower your spending and time limits, not raise them, and it sees only the tasks it started.
+It can't approve anything for you. Paying, sending, deleting and typing passwords wait for you in the browser, even with **Permission** on Full Access. It can lower your spending and time limits, not raise them, and it sees only the tasks it started: a picture shows the task's own page, not your other tabs, and never while you have the page or it is signing in.
 
 ## 1Password
 

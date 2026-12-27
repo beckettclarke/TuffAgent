@@ -5248,25 +5248,8 @@ async function run(name, a, hooks = {}) {
     }
 
     case 'sign_in': {
-      if (!agent.logins) throw new Error('sign_in is off: the user hasn\'t connected 1Password. request_help if they must sign in.');
-      const id = await resolveTab(a), state = { tabId: id };
-      const urlOf = async () => (await chrome.tabs.get(id)).url || '';
-      let r;
-      try {
-        r = await signIn(a, {
-          logins: agent.logins, allowed: loginOk, sleep, page: cs, unattended: askMode() === 'off',
-          loading: async () => (await chrome.tabs.get(id)).status === 'loading',
-          // Frames the user's site rules leave alone have no place here.
-          places: async () => { await FR.scan(id); return [id, ...FR.live(id).filter((f) => !FR.ruleOf(f))]; },
-          urls: async (at) => { const out = []; for (let f = typeof at === 'object' ? at : null; f; f = f.parent) out.unshift(f.url); return [await urlOf(), ...out]; },
-        });
-      } catch (e) {
-        if (e?.name === 'AbortError' || e?.code === 'DIALOG_OPEN') throw e;
-        // What the page says about it, read once the password is out of it.
-        throw Object.assign(new Error(e.message + (/still there/.test(e.message) ? await quickSnapshot(id) : '')), { code: e.code });
-      }
-      const text = await afterAction(id, t0, r.text, state);
-      return { text: text.includes('\nPage now:') ? text : text + await quickSnapshot(state.tabId || id), label: r.label };
+      signingIn = true;
+      try { return await signInStep(a, t0); } finally { signingIn = false; }
     }
 
     case 'request_help': {
@@ -5710,6 +5693,47 @@ async function run(name, a, hooks = {}) {
   const pack = packOf(name);
   if (pack) return pack.exec(name, a, API);
   throw new Error(`Unknown tool ${name}`);
+}
+
+// ── sign_in (signin.js) ──
+let signingIn = false;
+async function signInStep(a, t0) {
+  if (!agent.logins) throw new Error('sign_in is off: the user hasn\'t connected 1Password. request_help if they must sign in.');
+  const id = await resolveTab(a), state = { tabId: id };
+  const urlOf = async () => (await chrome.tabs.get(id)).url || '';
+  let r;
+  try {
+    r = await signIn(a, {
+      logins: agent.logins, allowed: loginOk, sleep, page: cs, unattended: askMode() === 'off',
+      loading: async () => (await chrome.tabs.get(id)).status === 'loading',
+      // Frames the user's site rules leave alone have no place here.
+      places: async () => { await FR.scan(id); return [id, ...FR.live(id).filter((f) => !FR.ruleOf(f))]; },
+      urls: async (at) => { const out = []; for (let f = typeof at === 'object' ? at : null; f; f = f.parent) out.unshift(f.url); return [await urlOf(), ...out]; },
+    });
+  } catch (e) {
+    if (e?.name === 'AbortError' || e?.code === 'DIALOG_OPEN') throw e;
+    // What the page says about it, read once the password is out of it.
+    throw Object.assign(new Error(e.message + (/still there/.test(e.message) ? await quickSnapshot(id) : '')), { code: e.code });
+  }
+  const text = await afterAction(id, t0, r.text, state);
+  return { text: text.includes('\nPage now:') ? text : text + await quickSnapshot(state.tabId || id), label: r.label };
+}
+// What a run shows of itself to the agent that started it: its page now, and the tabs it has worked in.
+// Not while signing in: a code stands in its field as plain text.
+export async function runView() {
+  const no = () => { if (signingIn) throw new Error('It is signing in, so the page can’t be shown. Try again in a moment.'); };
+  no();
+  const id = agent.tabId, tabs = [];
+  for (const tabId of new Set([id, ...agent.touched])) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (t && /^https?:/.test(t.url || '')) tabs.push({ title: t.title || '', url: t.url, ...(tabId === id ? { now: true } : {}) });
+  }
+  if (!tabs.some((t) => t.now)) throw new Error('No web page is open in its tab.');
+  let { image } = await captureView(id, { labels: false, register: false });
+  // More than goes to the agent in one message.
+  if (image?.length > 800000) ({ image } = await captureView(id, { labels: false, register: false, detail: 'fast' }));
+  no();
+  return { image, tabs };
 }
 
 // ── MCP servers (E5, mcp.js) ──

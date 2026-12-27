@@ -321,6 +321,11 @@
       }
       return tell(r);
     },
+    // What the run's page shows now. The run's page refuses while the page is the user's.
+    async look(agent, p) {
+      const { image, tabs } = (await order(mine(agent, p.id), { op: 'look' })) || {};
+      return { image: String(image || ''), tabs: Array.isArray(tabs) ? tabs : [] };
+    },
     // A file the run made, a part at a time.
     async file(agent, p) {
       const r = mine(agent, p.id), name = String(p.name ?? ''), at = Math.max(0, Math.trunc(+p.at) || 0);
@@ -364,7 +369,7 @@
     port.onMessage.addListener((m) => {
       if (m.state) update(r, Object.fromEntries(FIELDS.filter((k) => k in m.state).map((k) => [k, m.state[k]])));
       const o = m.n && orders.get(m.n);
-      if (o) { orders.delete(m.n); if (m.error) o.no(new Refusal(String(m.error))); else o.ok(); }
+      if (o) { orders.delete(m.n); if (m.error) o.no(new Refusal(String(m.error))); else o.ok(m.value); }
     });
     port.onDisconnect.addListener(() => {
       if (pages.get(id) !== port) return;

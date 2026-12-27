@@ -219,6 +219,20 @@ test('companion: files a run made are handed to its own agent, in parts, and to 
   assert.match((await w.ask('file', { id, name: 'é.csv' }, { token: other })).error.message, /no run/);
 });
 
+test('companion: a picture of a run’s page is asked of that page, by its own agent only', async () => {
+  const w = browser({ companion: { ...on } });
+  await tick();
+  w.hosts[0].onMessage.fire({ hello: { version: '0.4.0', wire: 1, can: [] } });
+  const { token } = (await w.allow()).result, other = (await w.allow('Another')).result.token;
+  const { id } = (await w.ask('run', { prompt: 'x' }, { token })).result;
+  const p = w.page(`companion-run:${id}`);
+  await tick();
+  assert.match((await w.ask('look', { id }, { token: other })).error.message, /no run/);
+  const reply = async (r) => { const got = w.ask('look', { id }, { token }); await tick(); const o = p.sent.at(-1); assert.equal(o.op, 'look'); p.onMessage.fire({ n: o.n, ...r }); return got; };
+  assert.deepEqual((await reply({ value: { image: 'data:image/jpeg;base64,QQ==', tabs: [{ url: 'https://a.test/' }] } })).result, { image: 'data:image/jpeg;base64,QQ==', tabs: [{ url: 'https://a.test/' }] });
+  assert.match((await reply({ error: 'The user has the page' })).error.message, /user has/);
+});
+
 test('companion: a wait whose connection goes ends there, and what it waited for is still to be told', async () => {
   const w = browser({ companion: on });
   await tick();

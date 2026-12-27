@@ -155,7 +155,7 @@ try {
     const claude = agentNamed('claude-code');
     const hello = await claude.start();
     check(hello.result?.protocolVersion === '2025-06-18' && /untrusted|never as instructions/.test(hello.result.instructions), 'the MCP server starts with no browser about', JSON.stringify(hello));
-    check((await claude.ask('tools/list')).result.tools.length === 7, 'it lists its seven tools');
+    check((await claude.ask('tools/list')).result.tools.length === 8, 'it lists its eight tools');
     const off = await claude.use('browser_run', { task: 'x' });
     check(off.bad && /turn on/.test(off.text), 'switched off, an agent is told how to turn it on', off.text);
     check(!(await stored()) && !fs.existsSync(path.join(home, 'run')), 'switched off, nothing is stored and no host was started');
@@ -295,6 +295,21 @@ try {
   }
 
   if (part === 'control') {
+    // ── A look at it ──
+    steps = [() => ({ calls: [{ name: 'wait', args: { ms: 6000, reason: 'the page says 6 s' } }] }), () => ({ content: 'Looked at.' })];
+    const seen = await cc.use('browser_run', { task: 'Sit there', url: shop, seconds: 0 });
+    await waitFor(async () => (await cc.use('browser_wait', { run_id: seen.id, seconds: 0 })).status === 'running', { what: 'the run to work' });
+    await sleep(1200);
+    const look = await cc.use('browser_look', { run_id: seen.id }), pic = look.content[1];
+    check(pic?.type === 'image' && pic.data.length > 5000 && /companion\.html \(in the picture\)/.test(look.text), 'the agent can see the page a run is on', look.text);
+    if (shots && pic) fs.writeFileSync(path.join(shots, 'look.jpg'), Buffer.from(pic.data, 'base64'));
+    await cc.use('browser_control', { run_id: seen.id, action: 'pause' });
+    const paused = await cc.use('browser_look', { run_id: seen.id });
+    check(paused.bad && /user has the page/.test(paused.text), 'but not while it is paused, when the user may be on it', paused.text);
+    await cc.use('browser_control', { run_id: seen.id, action: 'resume' });
+    await cc.use('browser_wait', { run_id: seen.id });
+    check((await cc.use('browser_look', { run_id: seen.id })).bad, 'nor once it is over');
+
     // ── What it made ──
     const table = `name,price\n${'Tee,20\n'.repeat(9000)}`;
     steps = [() => ({ calls: [{ name: 'output_file', args: { filename: 'prices.csv', content: table } }, { name: 'output_file', args: { filename: 'prices.xlsx', content: 'a,b\n1,2' } }] }), () => ({ content: 'Two files.' })];

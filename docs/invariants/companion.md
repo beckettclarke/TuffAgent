@@ -34,6 +34,7 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
 
 4. **What goes back.**
    - An answer can hold text from web pages, so the MCP server and the CLI's JSON label it as untrusted.
+   - A picture (`look`) is of the run's own tab, with the addresses of the tabs that run has worked in; the user's other tabs are never listed. It is refused while the user has the page (Take over, paused), while the run waits for help, and during `sign_in`.
    - Files a run made go to the agent that started it, on request, while the browser keeps the run. They wait in `storage.session`, never on disk.
    - Progress says how many steps, seconds and dollars, never what a step was: clients show it unlabelled, and a step's name can come from the page.
    - Keys, settings, other chats and other agents' runs are never sent.
