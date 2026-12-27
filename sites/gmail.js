@@ -273,7 +273,8 @@ function pageGmailComposeControls(reveal = 'body') {
   // With the caret elsewhere Gmail folds the address fields into one line, which opens when pressed.
   const area = [...dlg.querySelectorAll('.aoD.hl, .aoD')].find(visible);
   const aim = { to: toEl, cc: ccEl, bcc: bccEl, ccToggle, bccToggle, subject: subjEl, send: sendBtn, body: bodyEl }[reveal];
-  show(aim && visible(aim) ? aim : bodyEl);
+  if (aim === bodyEl && bodyEl.getBoundingClientRect().height > innerHeight * 0.8) bodyEl.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
+  else show(aim && visible(aim) ? aim : bodyEl);
   const toChips = [...dlg.querySelectorAll('[data-hovercard-id], span[email]')].map((x) => x.getAttribute('email') || x.getAttribute('data-hovercard-id') || '').filter(Boolean);
   return {
     to: toEl && visible(toEl) ? { ...center(toEl), value: toEl.value || '' } : null,
