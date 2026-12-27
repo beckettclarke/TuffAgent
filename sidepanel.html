@@ -532,15 +532,33 @@
         </section>
         <section class="set-sec" data-cat="look" aria-labelledby="setH-look">
           <h3 class="set-head" id="setH-look"><i class="ic" aria-hidden="true"><svg><use href="#i-palette"/></svg></i>Appearance</h3>
+          <div class="set-item plain look" data-words="theme system dark mode light appearance">
+            <div class="set-line"><span class="set-two sr-only"><b>Mode</b><small>Match the system, or pick one</small></span><span class="seg" id="setTheme" role="radiogroup" aria-label="Mode"><label><input type="radio" name="setTheme" value="system"><span>System</span></label><label><input type="radio" name="setTheme" value="light"><span>Light</span></label><label><input type="radio" name="setTheme" value="dark"><span>Dark</span></label></span></div>
+          </div>
+          <div class="set-item plain look" data-words="colour color background palette appearance">
+            <div class="set-line"><span class="set-two"><b>Theme</b><small data-sum="tone"></small></span><span class="tiles" id="setTone" role="radiogroup" aria-label="Theme"></span></div>
+          </div>
+          <div class="set-item plain look" data-words="colour color highlight appearance">
+            <div class="set-line"><span class="set-two"><b>Accent</b><small data-sum="accent"></small></span><span class="dots" id="setAccent" role="radiogroup" aria-label="Accent"></span></div>
+          </div>
+          <div class="set-item plain look" data-words="wallpaper photo picture image own upload link unsplash appearance">
+            <div class="set-line"><span class="set-two"><b>Background</b><small data-sum="wall"></small></span><span class="tiles" id="setWall" role="radiogroup" aria-label="Background"></span><button type="button" class="btn ghost sm" id="wallRemove" hidden>Remove this one</button></div>
+            <form class="wall-form" id="wallForm" hidden><input type="url" id="wallLink" placeholder="https://… link to a picture" aria-label="Link to a picture" autocomplete="off" spellcheck="false"><button type="submit" class="btn ghost sm" id="wallSave">Add</button><small class="set-need warn" id="wallErr" role="alert" hidden></small><span class="wall-or"><button type="button" class="btn ghost sm" id="wallUpload"><i class="ic" aria-hidden="true"><svg><use href="#i-upload"/></svg></i>Upload a picture</button><button type="button" class="btn ghost sm" id="wallCancel">Cancel</button></span><small class="set-need">An uploaded picture stays on this device. A link is loaded from its site.</small></form>
+            <input type="file" id="wallFile" accept="image/*" hidden>
+          </div>
+          <p class="set-cap">Chat</p>
           <div class="set-card">
-            <div class="set-item plain" data-words="dark mode appearance color">
-              <label class="set-line"><span class="set-two"><b>Theme</b><small>Match the system, or pick one</small></span><select id="setTheme" aria-label="Theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+            <div class="set-item plain" data-words="font bigger smaller zoom appearance">
+              <div class="set-line"><span class="set-two"><b>Text size</b><small>In the chat</small></span><span class="seg" id="setSize" role="radiogroup" aria-label="Text size"><label><input type="radio" name="setSize" value="s" aria-label="Small"><span>S</span></label><label><input type="radio" name="setSize" value="m" aria-label="Medium"><span>M</span></label><label><input type="radio" name="setSize" value="l" aria-label="Large"><span>L</span></label></span></div>
             </div>
-            <div class="set-item plain" data-words="activity rows technical details density debug appearance">
-              <label class="set-line"><span class="set-two"><b>Step detail</b><small data-sum="steps"></small></span><select id="setDensity" aria-label="Step detail"><option value="compact">Compact</option><option value="verbose">Verbose</option><option value="technical">Technical</option></select></label>
+            <div class="set-item plain wraps" data-words="activity rows technical details density debug appearance">
+              <div class="set-line"><span class="set-two"><b>Step detail</b><small data-sum="steps"></small></span><span class="seg" id="setDensity" role="radiogroup" aria-label="Step detail"><label><input type="radio" name="setDensity" value="compact"><span>Compact</span></label><label><input type="radio" name="setDensity" value="verbose"><span>Verbose</span></label><label><input type="radio" name="setDensity" value="technical"><span>Technical</span></label></span></div>
             </div>
-            <div class="set-item plain" data-words="overlay appearance">
-              <label class="set-line"><span class="set-two"><b>Page highlight</b><small>Glow, cursor and the Stop and Take over buttons on pages the agent controls</small></span><input type="checkbox" class="switch" id="setOverlay" aria-label="Page highlight"></label>
+          </div>
+          <p class="set-cap">While it works</p>
+          <div class="set-card">
+            <div class="set-item plain" data-words="overlay glow appearance">
+              <label class="set-line"><span class="set-two"><b>Page highlight</b><small>Glow, cursor and the Stop and Take over buttons on pages the agent controls, in your accent colour</small></span><input type="checkbox" class="switch" id="setOverlay" aria-label="Page highlight"></label>
             </div>
             <div class="set-item plain" data-words="notifications alert done finished misc">
               <label class="set-line"><span class="set-two"><b>Notify when a run ends</b><small>Also if it fails or needs you, while the panel is out of view</small></span><input type="checkbox" class="switch" id="setNotify" aria-label="Notify when a run ends"></label>

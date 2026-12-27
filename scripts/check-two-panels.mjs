@@ -32,16 +32,16 @@ try {
   await A.waitForTimeout(1500);
   const get = (p, k) => p.evaluate((k) => chrome.storage.local.get(k).then((r) => r[k]), k);
   // A: change the theme through the panel's own code path (select change event).
-  await A.evaluate(() => { const s = document.querySelector('#setTheme'); s.value = 'dark'; s.dispatchEvent(new Event('change')); });
+  await A.evaluate(() => document.querySelector('#setTheme [value=dark]').click());
   await waitFor(async () => (await B.evaluate(() => document.documentElement.dataset.theme)) === 'dark', { what: 'B to take in A’s theme', timeout: 5000 });
   // B: change density; storage must keep A's theme.
-  await B.evaluate(() => { const s = document.querySelector('#setDensity'); s.value = 'verbose'; s.dispatchEvent(new Event('change')); });
+  await B.evaluate(() => document.querySelector('#setDensity [value=verbose]').click());
   await waitFor(async () => (await get(A, 'settings'))?.density === 'verbose', { what: 'density stored' });
   const st = await get(A, 'settings');
   console.log('stored theme', st.theme, 'density', st.density);
   await waitFor(async () => A.evaluate(() => document.body.classList.contains('verbose')), { what: 'A to take in B’s density', timeout: 5000 });
   // A changes theme again; B's density must survive.
-  await A.evaluate(() => { const s = document.querySelector('#setTheme'); s.value = 'light'; s.dispatchEvent(new Event('change')); });
+  await A.evaluate(() => document.querySelector('#setTheme [value=light]').click());
   await A.waitForTimeout(500);
   const st2 = await get(B, 'settings');
   console.log('after A again: theme', st2.theme, 'density', st2.density);

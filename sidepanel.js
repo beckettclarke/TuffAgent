@@ -31,6 +31,7 @@ import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort,
 import { wantedUrls } from './reader.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, startsTogether, PARALLEL, mergeSteers, steerExtras } from './runlife.js';
 import { explainLog } from './explain.js';
+import { TONES, ACCENTS, WALLS, WALLS_MAX, UPLOAD, wallUrl, wallAt, pickOf, greyRange, wallDim } from './looks.js';
 import { setUserFiles } from './tools.js';
 import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
 import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, fillPageVars, parseRun, applyRun, promptsForUrl, PROMPT_MAX } from './prompts.js';
@@ -70,7 +71,9 @@ const DEFAULTS = {
   notify: false,
   // Remote MCP servers (E5): [{ name, url, token, headers, enabled, oauth, off }]. Per device, never backed up.
   mcp: [],
-  trusted: true, mode: 'full', maxSteps: 300, unlimited: true, instructions: '', theme: 'system', recent: [], v: 5,
+  trusted: true, mode: 'full', maxSteps: 300, unlimited: true, instructions: '', theme: 'system', tone: 'obsidian', accent: 'mono', textSize: 'm', recent: [], v: 5,
+  // The background (looks.js): its link (or UPLOAD) and how dark and bright it gets. walls: links the user added.
+  wall: { url: '', lo: 0, hi: 255 }, walls: [],
   // Spending and time caps (runlife.js): a run that reaches one pauses with Continue / Stop. 0 is off.
   ...CAP_DEFAULTS,
   // The model, on any connected provider (a modelRef), the run switches to when its own can't go on ('' for none).
@@ -2104,7 +2107,7 @@ async function run({ resume = false } = {}) {
   agent.trusted = S.trusted && CAN_DEBUG;
   agent.overlay = S.overlay;
   // The pill's Stop and Take over answer to this run alone: its key, checked on every press.
-  agent.pill = S.overlay ? { key: crypto.randomUUID(), paused: false } : null;
+  agent.pill = S.overlay ? { key: crypto.randomUUID(), paused: false, glow: ACCENTS[pickOf(ACCENTS, S.accent, 'mono')].glow } : null;
   agent.consent = cookieChoice();
   agent.search = searchChoice();
   agent.vision = modelInfo()?.vision !== false;
@@ -5721,7 +5724,6 @@ function paintSettings() {
   $('#setCapPrice').checked = S.capPrice;
   $('#setMode').value = MODES[S.mode] ? S.mode : 'full';
   $('#setOverlay').checked = S.overlay;
-  $('#setDensity').value = S.technical ? 'technical' : S.density === 'verbose' ? 'verbose' : 'compact';
   $('#setMemSuggest').checked = !!S.memSuggest;
   $('#setNotify').checked = !!S.notify;
   paintSync();
@@ -5743,7 +5745,7 @@ function paintSettings() {
   paintFiles();
   paintPrompts();
   paintProfile();
-  $('#setTheme').value = S.theme;
+  paintLook();
   paintStorage();
   paintProviderSummary();
   paintModel();
@@ -5791,8 +5793,11 @@ function paintSetNav() {
     expert: !expert.enabled ? 'Expert, off' : $('#consultWarn').hidden ? 'Expert' : expert.model ? 'Expert, not connected' : 'Expert, not chosen',
     route: hosted ? { fastest: 'Fastest', nitro: 'Nitro', floor: 'Lowest price', default: 'OpenRouter’s pick' }[hostChoice()] : fallback ? modelName(fallback.model, fallback.backend) : 'No fallback',
     hosts: { fastest: 'Soonest done with a whole step', nitro: `Quickest at writing${S.capPrice ? '. Its fastest hosts need Block pricey hosts off' : ', whatever it costs'}`, floor: 'Cheapest first', default: 'OpenRouter decides' }[hostChoice()],
-    look: picked('#setTheme'),
-    steps: { compact: 'One line a step', verbose: 'Each step’s details are open', technical: 'Open details, with element refs and roles' }[$('#setDensity').value],
+    look: list(S.tone !== 'obsidian' && TONES[S.tone], { light: 'Light', dark: 'Dark' }[S.theme] || 'System'),
+    tone: TONES[pickOf(TONES, S.tone, 'obsidian')],
+    accent: ACCENTS[pickOf(ACCENTS, S.accent, 'mono')].name,
+    wall: !wallNow() ? 'None' : S.wall.url === UPLOAD ? 'Yours' : WALLS.find((w) => w.url === S.wall.url)?.name || linkName(S.wall.url),
+    steps: { compact: 'One line a step', verbose: 'Each step’s details are open', technical: 'Open details, with element refs and roles' }[stepDetail()],
     spend: money('#setCapRun', 'run') || money('#setCapDay', 'day') || 'No limit',
     web: list(picked('#setSearch'), $('#setProfileOn').checked && 'Autofill'),
     conn: list(COMPANION && linked('#setLoginsName') && '1Password', COMPANION && linked('#setBitwardenName') && 'Bitwarden', COMPANION && linked('#setCompanionName') && 'Companion', count('#setMcpN', 'MCP server')) || 'No MCP servers',
@@ -6804,10 +6809,137 @@ $('#setFallbackBtn').onclick = () => {
 };
 const paintInstr = () => setCount('#setInstrN', S.instructions.trim() ? 'Set' : '');
 $('#setInstr').oninput = (e) => { S.instructions = e.target.value; paintInstr(); save(); };
-$('#setTheme').onchange = (e) => { S.theme = e.target.value; paintTheme(); save(); };
-function paintTheme() {
-  document.documentElement.dataset.theme = S.theme;
+// ── Settings › Appearance: looks.js ──
+const prefersLight = matchMedia('(prefers-color-scheme: light)');
+// The picture uploaded here: { url (a data: URL), lo, hi }, null for none, undefined until it is read. Never synced or backed up.
+let upload;
+async function loadUpload() {
+  if (upload !== undefined) return;
+  upload = (await chrome.storage.local.get('wallUpload').catch(() => ({}))).wallUpload || null;
+  paintTheme(); paintLook();
 }
+// The background in use, as the address to draw it from; '' for none (also UPLOAD in a browser that has no such picture).
+const wallNow = () => (S.wall?.url === UPLOAD ? upload?.url || '' : wallUrl(S.wall?.url));
+function paintTheme() {
+  const root = document.documentElement, mode = S.theme === 'light' || (S.theme !== 'dark' && prefersLight.matches) ? 'light' : 'dark';
+  Object.assign(root.dataset, { theme: S.theme, mode, tone: pickOf(TONES, S.tone, 'obsidian'), accent: pickOf(ACCENTS, S.accent, 'mono'), size: pickOf({ s: 1, m: 1, l: 1 }, S.textSize, 'm') });
+  if (S.wall?.url === UPLOAD) loadUpload();
+  const url = wallNow(), own = S.wall?.url === UPLOAD;
+  root.toggleAttribute('data-wall', !!url);
+  if (!url) { root.style.removeProperty('--wall'); return; }
+  const dim = wallDim(own ? upload : S.wall, mode);
+  root.style.setProperty('--wall', `url(${JSON.stringify(own ? url : wallAt(url))})`);
+  root.style.setProperty('--dim', `${Math.round(dim.chat * 100)}%`);
+  root.style.setProperty('--dim-home', `${Math.round(dim.home * 100)}%`);
+}
+prefersLight.addEventListener('change', () => { if (S.theme === 'system') paintTheme(); });
+const stepDetail = () => (S.technical ? 'technical' : S.density === 'verbose' ? 'verbose' : 'compact');
+// One choice of a row: a radio button drawn as what it stands for.
+const lookChoice = (id, value, name, art, named = true) => `<label title="${name}"><input type="radio" name="${id}" value="${value}" aria-label="${name}">${art}${named ? `<em>${name}</em>` : ''}</label>`;
+const MINI = '<i></i><i></i><u></u>';
+$('#setTone').innerHTML = Object.entries(TONES).map(([id, name]) => lookChoice('setTone', id, name, `<span class="mini" data-tone="${id}">${MINI}</span>`)).join('');
+$('#setAccent').innerHTML = Object.entries(ACCENTS).map(([id, a]) => lookChoice('setAccent', id, a.name, `<span class="dot" data-accent="${id}"></span>`, false)).join('');
+// The user's own links, checked: they may come from another browser through sync, or from a backup.
+const ownWalls = () => [...new Set((Array.isArray(S.walls) ? S.walls : []).map(wallUrl))].filter((u) => u && !WALLS.some((w) => w.url === u)).slice(0, WALLS_MAX);
+const linkName = (url, own = ownWalls()) => (own.length > 1 && own.includes(url) ? `Link ${own.indexOf(url) + 1}` : 'Your link');
+let wallsShown = '';
+// The tiles load once the page is opened: a lazy picture in a page that isn't shown is never asked for.
+function paintWalls() {
+  loadUpload();
+  const own = ownWalls(), key = `${own.join(' ')} ${upload?.url.length || 0} ${upload?.url.slice(-64) || ''}`;
+  if (key !== wallsShown || !$('#setWall').children.length) {
+    wallsShown = key;
+    const pic = (url, src = wallAt(url, 'tile')) => `<span class="mini pic"><img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`;
+    $('#setWall').innerHTML = lookChoice('setWall', '', 'None', `<span class="mini now">${MINI}</span>`)
+      + WALLS.map((w) => lookChoice('setWall', w.url, w.name, pic(w.url))).join('')
+      + own.map((u) => lookChoice('setWall', esc(u), linkName(u, own), pic(u))).join('')
+      + (upload ? lookChoice('setWall', UPLOAD, 'Yours', pic('', upload.url)) : '')
+      + `<button type="button" class="wall-add" id="wallAdd"><span class="mini">${fa('plus')}</span><em>Add</em></button>`;
+  }
+  $('#wallRemove').hidden = !own.includes(S.wall?.url) && !(S.wall?.url === UPLOAD && upload);
+}
+function paintLook() {
+  const at = { setTheme: ['light', 'dark'].includes(S.theme) ? S.theme : 'system', setTone: pickOf(TONES, S.tone, 'obsidian'), setAccent: pickOf(ACCENTS, S.accent, 'mono'),
+    setWall: wallNow() && S.wall.url, setSize: pickOf({ s: 1, m: 1, l: 1 }, S.textSize, 'm'), setDensity: stepDetail() };
+  paintWalls();
+  for (const [id, v] of Object.entries(at)) for (const r of document.querySelectorAll(`#${id} input`)) r.checked = r.value === v;
+  paintSetNav();
+}
+const setLook = (key) => (e) => { S[key] = e.target.value; paintTheme(); paintLook(); save(); };
+$('#setTheme').onchange = setLook('theme');
+$('#setTone').onchange = setLook('tone');
+$('#setAccent').onchange = setLook('accent');
+$('#setSize').onchange = setLook('textSize');
+// Reads the picture once, small, for how much to dim it (wallDim). Throws when the link isn't a picture that can be read.
+async function readWall(url) {
+  const res = await fetch(wallAt(url, 'probe'), { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return { url, ...await rangeOf(await res.blob()) };
+}
+async function rangeOf(blob) {
+  const bmp = await createImageBitmap(blob);
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = Math.max(1, Math.min(256, Math.round((64 * bmp.height) / bmp.width)));
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  return greyRange(g.getImageData(0, 0, c.width, c.height).data);
+}
+let wallAsked = 0;
+async function setWall(url) {
+  const turn = ++wallAsked;
+  const wall = url === UPLOAD ? { ...DEFAULTS.wall, url } : url ? await readWall(url) : { ...DEFAULTS.wall };
+  if (turn !== wallAsked) return false; // another was picked meanwhile
+  S.wall = wall;
+  paintTheme();
+  save();
+  return true;
+}
+$('#setWall').onchange = async (e) => {
+  await setWall(e.target.value).catch(() => toast('Couldn’t load that picture', 2600));
+  paintLook();
+};
+$('#setWall').addEventListener('click', (e) => { if (e.target.closest('#wallAdd')) showWallForm(true); });
+function showWallForm(on) {
+  $('#wallForm').hidden = !on;
+  $('#wallErr').hidden = true;
+  if (on) { $('#wallLink').value = ''; $('#wallLink').focus(); } else $('#wallAdd')?.focus();
+}
+$('#wallCancel').onclick = () => showWallForm(false);
+$('#wallForm').onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); showWallForm(false); } };
+$('#wallForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const url = wallUrl($('#wallLink').value), err = $('#wallErr'), btn = $('#wallSave');
+  const fail = (text) => { err.textContent = text; err.hidden = false; $('#wallLink').focus(); };
+  if (!url) return fail('Use a link that starts with https://');
+  btn.disabled = true;
+  try {
+    if (!await setWall(url)) return;
+    S.walls = [...new Set([...ownWalls(), ...(WALLS.some((w) => w.url === url) ? [] : [url])])].slice(-WALLS_MAX);
+    save(); paintLook(); showWallForm(false);
+  } catch { fail('That link isn’t a picture. Right-click a picture and copy its image address.'); } finally { btn.disabled = false; }
+};
+$('#wallUpload').onclick = () => $('#wallFile').click();
+$('#wallFile').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const { url } = await readImage(file, { redraw: true });
+    upload = { url, ...await rangeOf(await (await fetch(url)).blob()) };
+    putShared('wallUpload', upload);
+    await setWall(UPLOAD);
+    paintLook(); showWallForm(false);
+  } catch (err) { $('#wallErr').textContent = err.message || 'Couldn’t use that picture.'; $('#wallErr').hidden = false; }
+};
+$('#wallRemove').onclick = async () => {
+  if (S.wall.url === UPLOAD) { upload = null; putShared('wallUpload', null); }
+  S.walls = ownWalls().filter((u) => u !== S.wall.url);
+  await setWall('');
+  paintLook();
+  $('#setWall input').focus();
+};
 function paintDensity() {
   const verbose = S.density === 'verbose';
   document.body.classList.toggle('verbose', verbose);
@@ -7172,11 +7304,12 @@ async function addFiles(list) {
 }
 
 // Images: downscaled (longest side IMAGE_MAX_SIDE, JPEG) and shown as thumbnails until sent.
-async function readImage(file) {
+// redraw: at its new size even when it could be kept as it is, so what comes out is never large.
+async function readImage(file, { redraw = false } = {}) {
   if (file.size > IMAGE_MAX_BYTES) throw new Error(`“${file.name}” is too big (${(file.size / 1048576).toFixed(0)} MB).`);
   const bmp = await createImageBitmap(file).catch(() => null);
   if (!bmp) throw new Error(`Couldn’t read “${file.name || 'the image'}” as an image.`);
-  const asIs = keepImage(file, bmp.width, bmp.height);
+  const asIs = !redraw && keepImage(file, bmp.width, bmp.height);
   const { w, h } = fitSize(bmp.width, bmp.height, IMAGE_MAX_SIDE);
   let url;
   if (asIs) {
@@ -7962,6 +8095,7 @@ chrome.storage.onChanged?.addListener((ch, area) => {
     paintTheme(); paintDensity(); paintModel(); paintMode(); paintKeys();
     if (document.querySelector('#settings.show')) paintSettings();
   }
+  if (theirs('wallUpload')) { upload = nv('wallUpload') || null; paintTheme(); paintLook(); }
   if (theirs('memory')) { memory = Array.isArray(nv('memory')) ? nv('memory') : []; paintMemory(); }
   if (theirs('contextFiles')) {
     const saved = nv('contextFiles');
