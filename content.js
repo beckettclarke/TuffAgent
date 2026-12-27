@@ -1154,7 +1154,7 @@
     if ((root.innerText || '').trim().length >= n) return true;
     let size = 0;
     for (const el of elements(root)) {
-      if (!el.shadowRoot && !el.getRootNode().host) continue;
+      if (!shadowOf(el) && !el.getRootNode().host) continue;
       for (const c of kidsOf(el)) if (c.nodeType === 3 && (size += c.data.trim().length) >= n) return true;
     }
     return false;
@@ -3082,7 +3082,7 @@
   // Returns whether the mouse events are still due.
   function pressDown(target, x, y, init, detail) {
     const doc = target.ownerDocument;
-    const focused = () => { let a = doc.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; };
+    const focused = () => { let a = doc.activeElement; for (let n; a && (n = shadowOf(a)?.activeElement);) a = n; return a; };
     const had = focused();
     const pointer = mouse(target, 'pointerdown', x, y, init);
     const down = pointer && mouse(target, 'mousedown', x, y, { detail, ...init });
@@ -5189,7 +5189,7 @@
   // reply hasn't started streaming), give it a moment to show up first instead
   // of answering "gone" at once.
   const GONE_GRACE = 1500;
-  // How much text the page holds: its own, plus that of the open shadow roots
+  // How much text the page holds: its own, plus that of the shadow roots
   // and same-origin frames the last walk found (textContent stops at both).
   let textRoots = null, textRootsAt = 0;
   function textSize() {
@@ -5198,7 +5198,8 @@
     if (!textRoots || now - textRootsAt > 2000) {
       textRoots = []; textRootsAt = now;
       for (const el of elements(body)) {
-        if (el.shadowRoot) textRoots.push(el.shadowRoot);
+        const sr = shadowOf(el);
+        if (sr) textRoots.push(sr);
         else if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') { const d = frameDoc(el); if (d?.body) textRoots.push(d.body); }
       }
     }
@@ -5773,14 +5774,15 @@
     });
   }
 
-  // ── File inputs (including hidden inputs, open shadow roots, same-origin iframes) ──
+  // ── File inputs (including hidden inputs, shadow roots, same-origin iframes) ──
   function collectFileInputs(root = document, out = [], frameIdx = null) {
     const walk = (node) => {
       if (!node) return;
       if (node.nodeType === 1) {
         if (node.id === HOST_ID || MIRROR.test(node.id || '')) return;
         if (node.tagName === 'INPUT' && node.type === 'file') out.push({ el: node, frameIdx });
-        if (node.shadowRoot) walk(node.shadowRoot);
+        const sr = shadowOf(node);
+        if (sr) walk(sr);
         if (node.tagName === 'IFRAME' || node.tagName === 'FRAME') {
           const d = frameDoc(node);
           if (d) collectFileInputs(d, out, out.length);
@@ -5888,7 +5890,8 @@
         if (direct) return direct;
       }
       for (const el of root.querySelectorAll ? root.querySelectorAll('*') : []) {
-        if (el.shadowRoot) { const hit = search(el.shadowRoot); if (hit) return hit; }
+        const sr = shadowOf(el);
+        if (sr) { const hit = search(sr); if (hit) return hit; }
         if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
           const d = frameDoc(el);
           if (d) { const hit = search(d); if (hit) return hit; }
