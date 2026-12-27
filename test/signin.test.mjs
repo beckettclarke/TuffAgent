@@ -163,6 +163,9 @@ test('sign_in: a password that turns up in a result is taken out, until the next
   assert.equal(scrub(`it is ${PASS}, ${PASS}`), 'it is •••, •••');
   assert.equal(scrub(undefined), undefined);
   forgetSecrets();
+  await signIn({}, site(['code']).api);
+  assert.equal(scrub('code=123456 order 91234567'), 'code=••• order 91234567');
+  forgetSecrets();
   // A password that is a plain word would take that word out of every page.
   await signIn({}, site(['password'], { values: { username: 'ada', password: 'password' } }).api);
   assert.equal(scrub('Forgot password?'), 'Forgot password?');

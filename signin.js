@@ -24,9 +24,12 @@ export const signInTool = (tabId) => ({
 // Passwords used in this run. Nothing should ever hold one; if a tool result does (a page
 // that prints what was typed), it is taken out. A short plain word is left: it is everywhere.
 const used = new Set();
-export const forgetSecrets = () => used.clear();
+const usedCodes = new Set();
+export const forgetSecrets = () => { used.clear(); usedCodes.clear(); };
 export function scrub(text) {
-  if (typeof text !== 'string' || !used.size) return text;
+  if (typeof text !== 'string' || !(used.size || usedCodes.size)) return text;
+  // A code only as a number of its own, not inside a longer one.
+  for (const c of usedCodes) text = text.replace(new RegExp(`(?<![\\w.])${c}(?![\\w]|\\.\\d)`, 'g'), '•••');
   for (const s of [...used].sort((a, b) => b.length - a.length)) if (text.includes(s)) text = text.replaceAll(s, '•••');
   return text;
 }
@@ -163,6 +166,7 @@ export async function signIn(a, api) {
       const now = await api.urls(form.at);
       const got = await logins.get(login.id, now, [...(form.user ? ['username'] : []), ...(form.pass ? ['password'] : []), ...(form.code ? ['code'] : [])]);
       remember(got.password);
+      if (/^\w{6,10}$/.test(got.code || '')) usedCodes.add(got.code);
       if (form.kind === 'code' && !got.code) return { text: `The site asks for a one-time code, and the login in 1Password has none. ${askCode}`, label: 'A code is needed', done: false };
       if (form.pass && !got.password) throw new Error(`The login in 1Password has no password. ${HELP}`);
       if (form.kind === 'username' && !got.username) throw new Error(`The login in 1Password has no username. ${HELP}`);
