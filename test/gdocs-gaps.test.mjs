@@ -735,6 +735,12 @@ test('gdocs_command: atomic Find and replace reports exact replacement count and
   assert.match(r.text, /Find and replace: replaced 3 occurrences of “Sample” with “Example” \(dialog closed\)/);
   assert.equal(open, false);
 
+  // The new text is found again by the same search: not a leftover.
+  total = 3;
+  h.api.click = async (id, x, y) => { await origClick(id, x, y); if (x === 90) open = false; };
+  assert.match((await gdocs.exec('gdocs_command', { find: 'sample', replace_with: 'SAMPLE' }, h.api)).text, /replaced 3 occurrences of “sample” with “SAMPLE” \(dialog closed\)\. .*check with gdocs_read/);
+  h.api.click = async (id, x, y) => { await origClick(id, x, y); if (x === 40) total = 0; if (x === 90) open = false; };
+
   // Zero matches closes dialog cleanly without replacing.
   total = 0;
   const r0 = await gdocs.exec('gdocs_command', { find: 'Nonexistent', replace_with: 'X' }, h.api);

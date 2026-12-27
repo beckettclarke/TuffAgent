@@ -4776,13 +4776,17 @@ async function run(name, a, api) {
           }
           await clickFound(api, id, actionBtn);
           markEdited(api);
-          await until(api, id, pageFindReplaceDialog, (d) => !d?.open || (d.count && d.count.total !== foundCount), 1200);
+          // New text that holds the old ("victor" → "VICTOR", "cat" → "cats") is found again: those
+          // are results, not leftovers.
+          const again = repl.toLowerCase().split(needle.toLowerCase()).length - 1;
+          await until(api, id, pageFindReplaceDialog, (d) => !d?.open || (d.count && d.count.total !== foundCount), again ? 500 : 1200);
           const afterDlg = await api.page(id, pageFindReplaceDialog).catch(() => null);
-          const remCount = afterDlg?.count?.total ?? 0;
+          const counted = afterDlg?.count?.total ?? 0, own = again && replaceAll && foundCount != null && counted === foundCount * again;
+          const remCount = own ? 0 : counted;
           const replaced = foundCount != null ? (replaceAll ? Math.max(0, foundCount - remCount) : (remCount < foundCount ? 1 : 0)) : (replaceAll ? 'all' : 1);
           await closeFR();
           return {
-            text: `Find and replace: replaced ${replaced} occurrence${replaced === 1 ? '' : 's'} of “${clip(needle, 40)}” with “${clip(repl, 40)}”${remCount > 0 ? ` (${remCount} remaining)` : ''} (dialog closed).`,
+            text: `Find and replace: replaced ${replaced} occurrence${replaced === 1 ? '' : 's'} of “${clip(needle, 40)}” with “${clip(repl, 40)}”${remCount > 0 ? ` (${remCount} remaining)` : ''} (dialog closed).${own ? ' The new text contains the old, so a count cannot confirm it: check with gdocs_read.' : ''}`,
             label: `Replaced ${replaced}× “${clip(needle, 24)}”`,
           };
         } catch (e) {
