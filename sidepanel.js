@@ -5726,6 +5726,7 @@ function paintSetNav() {
     sync: [!$('#syncNote').hidden || !$('#syncListsNote').hidden ? 'Needs a look' : !$('#setSync').checked && !$('#setSyncLists').checked ? 'Off' : 'On'],
   };
   for (const n of document.querySelectorAll('#settings [data-sum]')) n.textContent = (says[n.dataset.sum] || []).filter(Boolean).join(' · ');
+  $('#setNavModelIcon').innerHTML = $('#setModelIcon').innerHTML;
 }
 function openAdvanced(btn, on) {
   btn.parentElement.classList.toggle('open', on);

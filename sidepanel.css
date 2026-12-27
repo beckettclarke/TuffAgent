@@ -1831,6 +1831,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .set-nav > .ic:last-child { font-size: 11px; color: var(--fg-3); transition: transform .15s; }
 .set-nav > .set-n { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-card:not([data-search-hide="1"]) + .set-adv { margin-top: 12px; }
+.set-nav > .set-prov { width: 14px; height: 14px; margin-right: -4px; border: 0; background: none; }
 .set-adv.open > .set-nav > .ic:last-child { transform: rotate(90deg); }
 .set-adv:not(.open) > .set-adv-body { display: none; }
 /* One page at a time, its name in the title bar. A search lists the matches from every page under their names. */
