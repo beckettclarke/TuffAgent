@@ -431,25 +431,35 @@
     const st = f.ownerDocument.defaultView.getComputedStyle(f);
     return { x: f.clientLeft + (parseFloat(st.paddingLeft) || 0), y: f.clientTop + (parseFloat(st.paddingTop) || 0) };
   };
-  // Rect in top-level viewport coordinates (adds same-origin iframe offsets).
+  // How much a frame is drawn larger or smaller than its own page (a CSS transform); 1 when it isn't.
+  const frameScale = (f, r) => {
+    const unit = (n, d) => { const v = d ? n / d : 1; return !(v > 0) || Math.abs(v - 1) < 0.01 ? 1 : v; };
+    return { sx: unit(r.width, f.offsetWidth), sy: unit(r.height, f.offsetHeight) };
+  };
+  // Rect in top-level viewport coordinates, through the same-origin iframes it is
+  // in: a point p of its own document is at ox + p.x × sx, oy + p.y × sy.
   function rectOf(el) {
     const r = boxRect(el);
-    let x = r.left, y = r.top;
+    let ox = 0, oy = 0, sx = 1, sy = 1;
     let win = el.ownerDocument.defaultView;
     while (win && win !== window && win.frameElement) {
-      const fr = win.frameElement.getBoundingClientRect(), inset = frameInset(win.frameElement);
-      x += fr.left + inset.x; y += fr.top + inset.y;
+      const fr = win.frameElement.getBoundingClientRect(), inset = frameInset(win.frameElement), k = frameScale(win.frameElement, fr);
+      ox = fr.left + (inset.x + ox) * k.sx; oy = fr.top + (inset.y + oy) * k.sy;
+      sx *= k.sx; sy *= k.sy;
       win = win.parent;
     }
-    return { x, y, w: r.width, h: r.height, cx: x + r.width / 2, cy: y + r.height / 2, ox: x - r.left, oy: y - r.top };
+    const x = ox + r.left * sx, y = oy + r.top * sy, w = r.width * sx, h = r.height * sy;
+    return { x, y, w, h, cx: x + w / 2, cy: y + h / 2, ox, oy, sx, sy };
   }
+  // A top-level point in the coordinates of the document r's element is in.
+  const inDoc = (r, x, y) => ({ x: (x - r.ox) / r.sx, y: (y - r.oy) / r.sy });
 
   // Part of the element inside the viewport (top-level coords), or null.
   function viewRect(el) {
     const r = rectOf(el);
     const x1 = Math.max(0, r.x), y1 = Math.max(0, r.y), x2 = Math.min(innerWidth, r.x + r.w), y2 = Math.min(innerHeight, r.y + r.h);
     if (x2 - x1 < 1 || y2 - y1 < 1) return null;
-    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, ox: r.ox, oy: r.oy, full: r };
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, ox: r.ox, oy: r.oy, sx: r.sx, sy: r.sy, full: r };
   }
 
   // visible(el) && viewRect(el), measuring the element once (the walks that keep
@@ -530,8 +540,8 @@
       if (el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) {
         const d = frameDoc(el);
         if (!d) break;
-        const fr = el.getBoundingClientRect(), inset = frameInset(el);
-        lx -= fr.left + inset.x; ly -= fr.top + inset.y;
+        const fr = el.getBoundingClientRect(), inset = frameInset(el), k = frameScale(el, fr);
+        lx = (lx - fr.left) / k.sx - inset.x; ly = (ly - fr.top) / k.sy - inset.y;
         doc = d; el = topAt(d, lx, ly);
         continue;
       }
@@ -720,7 +730,7 @@
 
   // Not hidden behind a dialog, sticky header, etc.
   function onTop(el, r) {
-    const hit = topAt(el.ownerDocument, r.cx - r.ox, r.cy - r.oy);
+    const c = inDoc(r, r.cx, r.cy), hit = topAt(el.ownerDocument, c.x, c.y);
     return !hit || within(el, hit) || within(hit, el);
   }
   // A drawn line's box centre is seldom on the line (a curve, an elbow): for
@@ -1205,7 +1215,7 @@
   // (a carousel's later slides, rows scrolled out of a short pane). The hit test
   // settles it: a menu positioned outside an overflow:hidden ancestor is drawn.
   function clippedOut(el, r, boxes) {
-    const x = r.x - r.ox, y = r.y - r.oy;
+    const { x, y } = inDoc(r, r.x, r.y), w = r.w / r.sx, h = r.h / r.sy;
     for (let p = upOf(el), k = 0; p && k < 12 && p !== document.body && p !== document.documentElement; p = upOf(p), k++) {
       let box = boxes.get(p);
       if (box === undefined) {
@@ -1213,8 +1223,8 @@
         box = st.overflowX !== 'visible' || st.overflowY !== 'visible' ? p.getBoundingClientRect() : null;
         boxes.set(p, box);
       }
-      if (box && (x >= box.right - 1 || x + r.w <= box.left + 1 || y >= box.bottom - 1 || y + r.h <= box.top + 1)) {
-        const cx = x + r.w / 2, cy = y + r.h / 2;
+      if (box && (x >= box.right - 1 || x + w <= box.left + 1 || y >= box.bottom - 1 || y + h <= box.top + 1)) {
+        const cx = x + w / 2, cy = y + h / 2;
         if (cx < 0 || cy < 0 || cx > innerWidth || cy > innerHeight) return false;
         const hit = topAt(el.ownerDocument, cx, cy);
         return !(hit && (within(el, hit) || (hit !== p && within(p, hit) && within(hit, el))));
@@ -1225,12 +1235,12 @@
   // Outside the box of a scroll container around it, wherever that is: clippedOut
   // leaves what is off the screen to its caller.
   function scrolledOut(el, r) {
-    const x = r.x - r.ox, y = r.y - r.oy;
+    const { x, y } = inDoc(r, r.x, r.y), w = r.w / r.sx, h = r.h / r.sy;
     for (let p = upOf(el), k = 0; p && k < 12 && p !== document.body && p !== document.documentElement; p = upOf(p), k++) {
       const st = styleOf(p);
       if (st.overflowX === 'visible' && st.overflowY === 'visible') continue;
       const box = p.getBoundingClientRect();
-      if (x >= box.right - 1 || x + r.w <= box.left + 1 || y >= box.bottom - 1 || y + r.h <= box.top + 1) return true;
+      if (x >= box.right - 1 || x + w <= box.left + 1 || y >= box.bottom - 1 || y + h <= box.top + 1) return true;
     }
     return false;
   }
@@ -2861,7 +2871,8 @@
     }
     if (!best) return null;
     const p = clickPoint(best.el, best.r);
-    return { el: best.el, x: p.x, y: p.y, lx: p.x - best.r.ox, ly: p.y - best.r.oy, snapped: Math.round(bd) };
+    const own = inDoc(best.r, p.x, p.y);
+    return { el: best.el, x: p.x, y: p.y, lx: own.x, ly: own.y, snapped: Math.round(bd) };
   }
 
   // Click target + top-level and local (frame) coords for a ref/label/selector or a viewport x/y.
@@ -2901,7 +2912,8 @@
       // block: the text of the refusal, when a real click could not reach it.
       const block = c?.blocks && !popup ? blockedText(el, c, 'clicked') : '';
       lastNote = note;
-      return { el, x: p.x, y: p.y, lx: p.x - r.ox, ly: p.y - r.oy, covered: !!cover, popup: popup ? describe(popup) : '', block,
+      const own = inDoc(r, p.x, p.y);
+      return { el, x: p.x, y: p.y, lx: own.x, ly: own.y, covered: !!cover, popup: popup ? describe(popup) : '', block,
         way: popup && c && (c.close || c.decline) ? ` ${wayOut(c)}` : '', desc: describe(el) + note + cover, coordinate: false };
     }
     if (t.x == null || t.y == null) throw new Error('needs ref, target (visible label), selector, or x/y');
@@ -3244,7 +3256,7 @@
     try {
       const len = el.getTotalLength(), m = el.getScreenCTM();
       if (!(len > 0) || !m) return null;
-      const at = (d) => { const p = el.getPointAtLength(d); return { x: p.x * m.a + p.y * m.c + m.e + off.ox, y: p.x * m.b + p.y * m.d + m.f + off.oy }; };
+      const at = (d) => { const p = el.getPointAtLength(d); return { x: (p.x * m.a + p.y * m.c + m.e) * off.sx + off.ox, y: (p.x * m.b + p.y * m.d + m.f) * off.sy + off.oy }; };
       return [at(0), at(len)];
     } catch { return null; }
   }
