@@ -1,18 +1,23 @@
 // Where model calls can go. Every backend speaks either the OpenAI chat-completions
-// protocol (OpenRouter, OpenAI, Kimi, Qwen, DeepSeek, SubQ, xAI, Mistral, or any custom
+// protocol (OpenRouter, OpenAI, Gemini, Kimi, Qwen, DeepSeek, SubQ, xAI, Mistral, or any custom
 // base URL) or Anthropic's Messages protocol. Pure data and helpers, no browser APIs.
 
 export const OPENROUTER = 'openrouter';
 
 // kind: wire protocol.
 // effort: how a reasoning-effort choice is sent ('reasoning' = OpenRouter's object,
-//   'reasoning_effort' = OpenAI's string, 'anthropic' = output_config.effort, null = not sent).
+//   'reasoning_effort' = OpenAI's string, 'anthropic' = output_config.effort,
+//   'enable_thinking' = Qwen's switch and token budget, null = not sent).
+// efforts: [[models, levels], …], first match wins, for a provider whose models differ in the
+//   levels they take ('none' = reasoning can be turned off). A model that matches none gets no setting.
+// effortAsked: the setting is sent only when the user picked a level: nothing says what the model takes.
 // effortModels: model ids that take the setting when the catalog doesn't say (direct APIs).
 // effortMax: the name of the backend's top level, where it isn't OpenAI's "xhigh".
 // effortMin: lowest effort accepted when reasoning cannot be turned off ("none" is rejected).
 // maxParam: name of the output-token limit field.
 // echoReasoning: send the model's reasoning_content back on tool-call turns (required there).
 // noParallel: the provider rejects or ignores parallel_tool_calls, so it is left out.
+// signsCalls: tool calls carry a signature (extra_content) that has to come back with them.
 // publicModels: GET /models answers without checking auth, so checkBackend probes auth separately.
 export const BACKENDS = {
   openrouter: {
@@ -38,14 +43,20 @@ export const BACKENDS = {
   moonshot: {
     id: 'moonshot', name: 'Kimi (Moonshot)', kind: 'openai', base: 'https://api.moonshot.ai/v1',
     keyUrl: 'https://platform.moonshot.ai', billUrl: 'https://platform.moonshot.ai', keyHint: 'sk-…',
-    effort: null, maxParam: 'max_tokens', echoReasoning: true, noParallel: true,
+    // Always reasons, at "max" when nothing is sent (platform.kimi.ai, read 2026-12-26).
+    effort: 'reasoning_effort', efforts: [[/^kimi-k3[.-]2-flash/, ['low', 'medium', 'high', 'xhigh', 'max']], [/^kimi-k3/, ['low', 'high', 'max']]], effortMax: 'max',
+    maxParam: 'max_tokens', echoReasoning: true, noParallel: true,
     suggest: ['kimi-k3'],
     blurb: 'Kimi models from Moonshot AI (global endpoint).',
   },
   qwen: {
     id: 'qwen', name: 'Qwen Cloud', kind: 'openai', base: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
     keyUrl: 'https://www.alibabacloud.com/help/en/model-studio/get-api-key', billUrl: 'https://www.alibabacloud.com/help/en/model-studio/get-api-key', keyHint: 'sk-…',
-    effort: null, maxParam: 'max_tokens',
+    // The thinking-only models refuse enable_thinking: false (Model Studio, "Deep thinking", read 2026-12-26).
+    effort: 'enable_thinking', efforts: [
+      [/^qwen3[.-]7-max-(preview|2026-05-17)|^qwen3[.-]8-2[.-]4t|^qwq/, ['low', 'medium', 'high']],
+      [/^qwen(4|3[.-][5-8])-(?!.*omni)|^qwen-(plus|flash)/, ['none', 'low', 'medium', 'high']],
+    ], maxParam: 'max_tokens',
     suggest: ['qwen3.8-flash'],
     blurb: 'Qwen through Alibaba Cloud Model Studio. Keys are tied to a region: change the base URL if yours is not Singapore.',
   },
@@ -71,20 +82,26 @@ export const BACKENDS = {
   xai: {
     id: 'xai', name: 'xAI (Grok)', kind: 'openai', base: 'https://api.x.ai/v1',
     keyUrl: 'https://console.x.ai', billUrl: 'https://console.x.ai', keyHint: 'xai-…',
-    effort: null, maxParam: 'max_tokens',
+    // Only 4.3 can turn reasoning off; "none" is a 400 on the others (docs.grok.com, read 2026-12-26).
+    effort: 'reasoning_effort', efforts: [
+      [/^grok-4[.-][67]/, ['low', 'medium', 'high', 'xhigh']], [/^grok-4[.-]5/, ['low', 'medium', 'high']], [/^grok-4[.-]3/, ['none', 'low', 'medium']],
+    ], maxParam: 'max_tokens',
     blurb: 'Grok models from xAI.',
   },
   mistral: {
     id: 'mistral', name: 'Mistral', kind: 'openai', base: 'https://api.mistral.ai/v1',
     keyUrl: 'https://console.mistral.ai/api-keys', billUrl: 'https://console.mistral.ai/billing', keyHint: '…',
-    effort: null, maxParam: 'max_tokens',
+    // docs.mistral.ai "Reasoning", read 2026-12-26. Small and Medium only have off and high.
+    effort: 'reasoning_effort', efforts: [
+      [/^mistral-large-4/, ['low', 'medium', 'high']], [/^mistral-(small-(2603|latest)|medium-(3[.-]5|latest))/, ['none', 'high']],
+    ], maxParam: 'max_tokens',
     blurb: 'Mistral models from La Plateforme.',
   },
   custom: {
     id: 'custom', name: 'Custom endpoint', kind: 'openai', base: '',
     keyUrl: '', billUrl: '', keyHint: 'API key',
-    effort: null, maxParam: 'max_tokens', noParallel: true, editableBase: true,
-    blurb: 'Any OpenAI-compatible server: Ollama, LM Studio, vLLM, Together, Groq, Gemini’s compatibility endpoint and so on. Set its base URL.',
+    effort: 'reasoning_effort', effortAsked: true, maxParam: 'max_tokens', noParallel: true, editableBase: true,
+    blurb: 'Any OpenAI-compatible server: Ollama, LM Studio, vLLM, Together, Groq and so on. Set its base URL.',
   },
 };
 export const BACKEND_IDS = Object.keys(BACKENDS);
@@ -281,9 +298,22 @@ export function usageCost(usage, price, { anthropic = false } = {}) {
   return { cost, estimated: true };
 }
 
+// The effort levels a direct provider's model takes, from its `efforts`, or null.
+export const effortsOf = (backend, model) => backend?.efforts?.find(([re]) => re.test(String(model).toLowerCase()))?.[1] || null;
+// What is known of a model, with the levels its own provider documents in place of the
+// catalog's (OpenRouter can take levels the provider itself refuses).
+export function withEfforts(backend, model, info) {
+  if (!backend?.efforts) return info;
+  const efforts = effortsOf(backend, model);
+  return efforts ? { ...info, reasoning: true, efforts, mandatory: !efforts.includes('none') || undefined } : info && { ...info, efforts: undefined };
+}
+
 // Whether to send a reasoning-effort setting for this model. Unknown models on a
 // direct API get none, because a model without reasoning rejects the field.
-export function canReason(backend, model, info) {
+// asked: the user picked a level, rather than leaving it on Auto.
+export function canReason(backend, model, info, asked = false) {
+  if (backend.efforts) return !!effortsOf(backend, model);
+  if (backend.effortAsked) return asked;
   if (backend.kind === 'anthropic') return /claude-(opus|sonnet|haiku|fable|mythos)-(5|4-[6-9])/.test(String(model));
   if (!backend.effort) return false;
   if (backend.id === OPENROUTER) return info?.reasoning !== false;

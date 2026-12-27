@@ -2168,7 +2168,8 @@ await test('backends: cost uses the reported figure, else tokens × price with c
   assert.deepEqual(usageCost({ prompt_tokens: 5 }, null), { cost: 0, estimated: true, unpriced: true });
 });
 await test('backends: effort is only sent where the provider can take it', () => {
-  assert.equal(canReason(BACKENDS.moonshot, 'kimi-k3', null), false);
+  assert.equal(canReason(BACKENDS.moonshot, 'kimi-k3', null), true);
+  assert.equal(canReason(BACKENDS.moonshot, 'kimi-k2.7-code', null), false);
   assert.equal(canReason(BACKENDS.anthropic, 'claude-sonnet-5-5', null), true);
   assert.equal(canReason(BACKENDS.anthropic, 'claude-sonnet-4-5', null), false);
   assert.equal(canReason(BACKENDS.openai, 'gpt-6.1-terra', null), true);

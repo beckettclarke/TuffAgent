@@ -7,7 +7,7 @@ import { tighten, runNote, answersFrom, runLink, askLogins, downloadsFor, instal
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
-import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, fallbackRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
+import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, fallbackRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, withEfforts, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
 import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from './routing.js';
 import { DEFAULT_MAX_CALLS } from './consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
@@ -472,7 +472,7 @@ let infoModels = null;
 function infoFor(backend, id) {
   if (infoModels !== models) { infoCache.clear(); infoModels = models; }
   const k = `${backend}\n${id}`;
-  if (!infoCache.has(k)) infoCache.set(k, (backend === OPENROUTER ? models.find((m) => m.id === id) : catalogMatch(models, id) || knownModel(id)) || undefined);
+  if (!infoCache.has(k)) infoCache.set(k, (backend === OPENROUTER ? models.find((m) => m.id === id) : withEfforts(BACKENDS[backend], id, catalogMatch(models, id) || knownModel(id))) || undefined);
   return infoCache.get(k);
 }
 // The model the run in progress is using: the main one, or the fallback it switched to.
@@ -498,7 +498,7 @@ function consultInfo() {
     // Pinned: the level set in Settings is the level, and the agent isn't offered the choice.
     strict: !!c.strict && !!c.effort && c.effort !== 'auto',
     // The level the user set (none on Auto, or for a model that takes none): the tool names it.
-    level: c.effort && c.effort !== 'auto' && canReason(be, c.model, info) ? c.effort : '',
+    level: c.effort && c.effort !== 'auto' && canReason(be, c.model, info, true) ? c.effort : '',
     max: Math.max(1, Math.min(50, Math.round(+c.maxCalls) || DEFAULT_MAX_CALLS)) };
 }
 // What the tool list and system prompt say about it; fixed for the length of a run so the prompt cache stays put.
@@ -1877,7 +1877,7 @@ function requestBody(effort = S.reasoning) {
   const body = {
     model: applyRoutingSuffix(be.id, curModel(), S.routing),
     messages: buildMessages(),
-    tools: toolsFor(info ? info.vision : true, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: !!agent.logins }),
+    tools: toolsFor(info?.vision !== false, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: !!agent.logins }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
     max_tokens: outputCap(info, moreOutput),
@@ -1898,9 +1898,11 @@ function requestBody(effort = S.reasoning) {
   if (provider) body.provider = provider;
   // Providers that can't take an effort setting get none. The rest get the
   // level asked for, fitted to what the model supports (OpenRouter lists it).
-  if (canReason(be, curModel(), info)) {
-    const e = fitEffort(S.reasoning !== 'auto' ? S.reasoning : effort, info || {});
-    if (e) body.reasoning = { effort: e === 'off' ? 'none' : e };
+  const asked = S.reasoning !== 'auto';
+  if (canReason(be, curModel(), info, asked)) {
+    const e = fitEffort(asked ? S.reasoning : effort, info || {});
+    // Auto asks for little; a model with only "high" above that is left on its own default.
+    if (e && (asked || !(info?.efforts?.length === 2 && e === 'high' && effort !== 'high'))) body.reasoning = { effort: e === 'off' ? 'none' : e };
   }
   return body;
 }
@@ -2322,8 +2324,8 @@ async function run({ resume = false } = {}) {
   const ci = consultInfo();
   const consultCfg = ci && {
     name: ci.name, model: ci.model, backend: ci.be, vision: ci.vision, maxCalls: ci.max, complete,
-    canReason: !!canReason(ci.be, ci.model, ci.info), maxOut: ci.info?.maxOut || 0,
-    effort: S.consult.effort && S.consult.effort !== 'auto' && canReason(ci.be, ci.model, ci.info) ? S.consult.effort : null,
+    canReason: !!canReason(ci.be, ci.model, ci.info, !!S.consult.effort && S.consult.effort !== 'auto'), maxOut: ci.info?.maxOut || 0,
+    effort: S.consult.effort && S.consult.effort !== 'auto' && canReason(ci.be, ci.model, ci.info, true) ? S.consult.effort : null,
     efforts: { efforts: ci.info?.efforts, mandatory: ci.info?.mandatory }, strict: ci.strict,
     price: priceOf(S.consult.backend, ci.model),
     lastImage: () => (lastModelImage ? { url: lastModelImage, caption: lastModelImageText } : null),

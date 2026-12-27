@@ -201,6 +201,19 @@ function authHeaders(be) {
   return { ...(be.key ? { Authorization: `Bearer ${be.key}` } : {}), ...(be.id === OPENROUTER ? OR_HEADERS : {}) };
 }
 
+// Gemini refuses a history whose tool calls lost their signature (it is on the first call of a
+// reply). One made by another model, before the chat or the run moved here, never had one: Google's
+// stand-in says so (aistudio.google.com/docs/thought-signatures). Other providers don't know the field.
+const NO_SIGNATURE = { google: { thought_signature: 'skip_thought_signature_validator' } };
+const signedCalls = (calls, signs) => calls.map((c, i) => {
+  if (signs) return i || c.extra_content?.google?.thought_signature ? c : { ...c, extra_content: NO_SIGNATURE };
+  if (!c.extra_content) return c;
+  const { extra_content, ...rest } = c;
+  return rest;
+});
+// Qwen's levels are how many tokens it may think; High is its own limit.
+const THINKING_BUDGET = { minimal: 1024, low: 2048, medium: 8192 };
+
 // The panel builds one OpenRouter-flavoured body; direct providers get only
 // the parts they accept.
 function openaiBody(be, body) {
@@ -221,11 +234,17 @@ function openaiBody(be, body) {
   if (effort && effort !== 'auto' && be.effort === 'reasoning_effort') {
     b.reasoning_effort = effort === 'max' ? (be.effortMax || 'xhigh') : effort === 'none' && be.effortMin ? be.effortMin : effort;
   }
+  if (effort && effort !== 'auto' && be.effort === 'enable_thinking') {
+    // A thinking-only model wants the switch left out; the panel never asks one for "none".
+    b.enable_thinking = effort !== 'none';
+    if (THINKING_BUDGET[effort]) b.thinking_budget = THINKING_BUDGET[effort];
+  }
   if (be.noParallel) delete b.parallel_tool_calls;
   if (be.maxParam && be.maxParam !== 'max_tokens' && b.max_tokens != null) { b[be.maxParam] = b.max_tokens; delete b.max_tokens; }
   b.messages = (b.messages || []).map((m) => {
     if (m.role !== 'assistant') return m;
     const { reasoning_details, reasoning_content, ...rest } = m;
+    if (rest.tool_calls?.length && be.id !== 'custom') rest.tool_calls = signedCalls(rest.tool_calls, be.signsCalls);
     // Thinking models that need their reasoning back on tool-call turns.
     return be.echoReasoning && reasoning_content && m.tool_calls?.length ? { ...rest, reasoning_content } : rest;
   });
@@ -246,7 +265,7 @@ function request(be, body) {
 // without it, and the rest of the session's requests to that model leave it out.
 // reasoning_effort is here for the backends that are sent it on the strength of
 // their documentation: refused, the model runs at its own default, as before.
-const OPTIONAL_FIELDS = ['parallel_tool_calls', 'stream_options', 'session_id', 'reasoning_effort'];
+const OPTIONAL_FIELDS = ['parallel_tool_calls', 'stream_options', 'session_id', 'reasoning_effort', 'thinking_budget', 'enable_thinking'];
 const OUTPUT_LIMITS = ['max_tokens', 'max_completion_tokens'];
 const NOT_TAKEN = /unrecognized|unknown|unsupported|not supported|unexpected|not permitted|not allowed|extra (?:inputs?|fields?|param)|invalid (?:param|argument|field)|does(?:n't| not) support/i;
 const refusals = new Map(); // backend + model → { drop: Set, rename: [from, to] | null, max: number }
@@ -394,6 +413,8 @@ export async function listBackendModels(be) {
   }
   const { data = [] } = await r.json();
   return data
+    // Google's list writes "models/gemini-…"; its chat endpoint takes the bare id its docs use.
+    .map((m) => ({ ...m, id: String(m.id || '').replace(/^models\//, '') }))
     .map((m) => ({ id: m.id, name: m.display_name || m.name || m.id, created: m.created || (m.created_at ? Date.parse(m.created_at) / 1000 : 0) || 0 }))
     .filter((m) => m.id && !NOT_CHAT.test(m.id))
     .sort((a, b) => b.created - a.created);
@@ -517,6 +538,13 @@ export function openaiParser(h = {}, be = BACKENDS.openrouter, fail = (m, o) => 
       if (!ch) return;
       if (ch.finish_reason) finish = ch.finish_reason;
       const d = ch.delta || {};
+      // Mistral streams its thinking as parts of the content: [{ type: 'thinking', thinking: [{ text }] }, { type: 'text', text }].
+      if (Array.isArray(d.content)) {
+        const text = (v) => (typeof v === 'string' ? v : Array.isArray(v) ? v.map((p) => text(p?.text)).join('') : '');
+        const thought = d.content.map((p) => (p?.type === 'thinking' ? text(p.thinking) : '')).join('');
+        if (thought) { reasoning += thought; h.onReasoning?.(reasoning); }
+        d.content = d.content.map((p) => (p?.type === 'text' ? text(p.text) : '')).join('');
+      }
       const think = d.reasoning ?? d.reasoning_content;
       if (think) { reasoning += think; h.onReasoning?.(reasoning); }
       if (d.reasoning_details?.length) {
