@@ -14,6 +14,19 @@ import gmail from './gmail.js';
 import notion from './notion.js';
 import canva from './canva.js';
 
+// Every pack tool works on the current tab, or on the one named by tab_id. Said here for
+// the packs that leave it out of their own lists; keys stay in alphabetical order.
+const TAB_ID = { type: 'integer', description: 'Tab id; default the current tab' };
+const withTabId = (pack) => ({
+  ...pack,
+  tools: pack.tools.map((t) => {
+    const { name, description, parameters: p } = t.function;
+    if (p.properties.tab_id) return t;
+    const properties = Object.fromEntries(Object.entries({ ...p.properties, tab_id: TAB_ID }).sort(([a], [b]) => (a < b ? -1 : 1)));
+    return { ...t, function: { name, description, parameters: { ...p, properties } } };
+  }),
+});
+
 // Without the DevTools protocol (Firefox), the apps drawn on a canvas and Canva take no input an
 // extension can send: those packs only read there. The others are ordinary pages, and work whole.
 function readOnly(pack) {
@@ -22,7 +35,7 @@ function readOnly(pack) {
   return { ...rest, tools, prompt: `${pack.title}: ${name} reads it, exactly and in full; use it rather than screenshots. This browser has no tools for editing it. If the task needs an edit, try the ordinary page tools and read back with ${name}; when an edit doesn't land, say that editing here takes Chrome.` };
 }
 export const packsFor = (canDebug) => (canDebug ? [gdocs, gsheets, gslides, github, gmail, notion, canva]
-  : [readOnly(gdocs), readOnly(gsheets), readOnly(gslides), github, gmail, notion, readOnly(canva)]);
+  : [readOnly(gdocs), readOnly(gsheets), readOnly(gslides), github, gmail, notion, readOnly(canva)]).map(withTabId);
 export const PACKS = packsFor(CAN_DEBUG);
 
 const byTool = new Map(PACKS.flatMap((p) => p.tools.map((t) => [t.function.name, p])));

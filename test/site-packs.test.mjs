@@ -10,6 +10,7 @@ import gmail from '../sites/gmail.js';
 import notion from '../sites/notion.js';
 import canva from '../sites/canva.js';
 import { openingRead, OPENING_READ } from '../tools.js';
+import { PACKS } from '../sites/index.js';
 import { sheetsEnv } from './sheets-env.mjs';
 
 const packs = [gdocs, gsheets, gslides, github, gmail, notion, canva];
@@ -31,6 +32,16 @@ test('every pack that opens a run with a read keeps that read within its budget'
   const out = await openingRead(gsheets, 5, (n, a) => gsheets.exec(n, a, sheetsEnv({ exportsByGid: { 0: big } }).api));
   assert.match(out, /3000 rows/);
   assert.ok(out.length < OPENING_READ.chars + 1000, `${out.length} chars`);
+});
+
+test('every pack tool can be aimed at a tab, with its arguments in alphabetical order', () => {
+  for (const p of PACKS) {
+    for (const t of p.tools) {
+      const keys = Object.keys(t.function.parameters.properties);
+      assert.ok(keys.includes('tab_id'), `${t.function.name} needs tab_id`);
+      assert.deepEqual(keys, [...keys].sort(), t.function.name);
+    }
+  }
 });
 
 test('the Sheets final check runs with no arguments and stays bounded', async () => {
