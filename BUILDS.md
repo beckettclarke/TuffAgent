@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ah (2026-12-27)
+
+Looks only; nothing that affects a run. Unit tests pass, and the panel was checked in Chrome with demo data, dark and light. Not tried in Tuff or Firefox.
+
+### Changed
+- The Companion panel opens with a banner of the apps it links: Claude, ChatGPT and T3 Code, then TuffAgent, then 1Password. The icons are in `icons/apps`, taken from the Mac apps.
+
 ## 1.39.0ag (2026-12-27)
 
 Settings reorganised, for the user to try before it is pushed. No benchmark was run. Unit tests and `check-companion.mjs` (with the companion built earlier) pass, and the Settings pages were clicked through in Chrome with demo data. Not tried in Tuff or Firefox.
