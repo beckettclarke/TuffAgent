@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0at (2026-12-27)
+
+No benchmark was run. Unit tests pass. The four photos were looked at in Chrome, dark and light, in Obsidian.
+
+### Changed
+- Backgrounds are much fainter: `looks.js` `LIMITS` now holds a photo's worst part close to the canvas, rather than only as far as text needs. In dark, the fern goes from 25% covered to 74% on the empty chat and from 61% to 83% in a conversation; the ocean from 57% to 88% and from 82% to 92%.
+
 ## 1.39.0as (2026-12-27)
 
 No benchmark was run. Unit tests, all browser suites, `check-ask.mjs` and `check-companion.mjs` (with the companion built earlier) pass. Tried in Chrome, dark and light, and in Tuff, dark: themes, accents, a photo, a link, an upload, removing them. Text contrast is at least 4.5:1 in every theme and accent. Not tried in Firefox. `check-two-panels.mjs` was updated for the new controls but not run: Playwright isn't installed on this computer.
