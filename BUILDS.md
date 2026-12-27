@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0az (2026-12-27)
+
+Nothing that affects a run. Unit tests pass. Looked at with a saved chat in Tuff (dark, with a background) and Chrome (dark; light with a background). Not tried in Firefox.
+
+### Changed
+- Copy, Edit and Run again have 5px clear above and below (was 1px) and sit further apart; the user found 1.39.0ay cramped. Messages are 28px apart instead of 20px to fit them, and text followed by more steps has 7px more under it.
+- Copy's clickable area reaches up to the text, so it stays while the pointer crosses the gap to it.
+
 ## 1.39.0ay (2026-12-27)
 
 Nothing that affects a run. Unit tests pass. Looked at with a saved chat in Tuff (dark, with and without a background) and Chrome (dark; light with a background). Not tried in Firefox.
