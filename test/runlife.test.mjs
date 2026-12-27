@@ -1,9 +1,9 @@
 // The run's life around the loop (runlife.js): caps, offline, the fallback
-// model, what changed, progress on an early end, Resume, diagnostics.
+// model, progress on an early end, Resume, diagnostics.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fallbackRef } from '../backends.js';
-import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, dayKey, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, redact } from '../runlife.js';
+import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, dayKey, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, progressReport, resumeMessage, BADGE, runNotification, diagnostics, redact } from '../runlife.js';
 import { apiError } from '../llm.js';
 
 test('caps: the defaults stop the $0.455 runaway (on time) and none of the normal runs', () => {
@@ -100,32 +100,6 @@ test('the fallback setting: a bare id from before v5 belongs to the provider it 
   assert.equal(fallbackRef('a/b', 'deepseek', 5), 'a/b', 'since v5 a bare id is OpenRouter’s');
   assert.equal(fallbackRef('openai::gpt-6.1-sol', 'deepseek', 4), 'openai::gpt-6.1-sol');
   assert.equal(fallbackRef('', 'deepseek'), '');
-});
-
-test('what changed: successful edits, one line each, repeats dropped, capped', () => {
-  const log = [
-    { type: 'run' },
-    { type: 'tool', name: 'read_page', ok: true, label: 'Read the page' },
-    { type: 'tool', name: 'click', ok: true, label: 'Clicked [e5] button "Save"' },
-    { type: 'tool', name: 'click', ok: true, label: 'Clicked [e5] button "Save"' },
-    { type: 'tool', name: 'type', ok: false, label: 'Typing — failed' },
-    { type: 'tool', name: 'type', ok: true, label: 'Typed into [e3] textbox "Title"\nmore detail' },
-    { type: 'tool', name: 'table', ok: true, args: { action: 'read' }, label: 'Read table' },
-    { type: 'tool', name: 'table', ok: true, args: { action: 'write' }, label: 'Wrote 3 cells' },
-    { type: 'tool', name: 'gdocs_read', ok: true, label: 'Read the document' },
-    { type: 'tool', name: 'gdocs_format', ok: true, label: 'Formatted 2 headings' },
-    { type: 'tool', name: 'gdocs_write', ok: true, auto: true, label: 'Final check' },
-    { type: 'tool', name: 'run_js', ok: true, label: 'Ran script' },
-    { type: 'tool', name: 'key', ok: true, label: 'Cancelled' },
-  ];
-  const plain = (t) => t.replace(/\[e\d+\] \w+ /g, '');
-  const { lines, more } = changeList(log, { pack: (n) => n.startsWith('gdocs_'), label: plain });
-  assert.deepEqual(lines, ['Clicked "Save"', 'Typed into "Title"', 'Wrote 3 cells', 'Formatted 2 headings']);
-  assert.equal(more, 0);
-  const many = Array.from({ length: 20 }, (_, i) => ({ type: 'tool', name: 'click', ok: true, label: `Clicked ${i}` }));
-  const capped = changeList(many, { max: 12 });
-  assert.equal(capped.lines.length, 12);
-  assert.equal(capped.more, 8);
 });
 
 test('progress: what the checklist says is done and left, for a run that ended on an error', () => {

@@ -88,32 +88,6 @@ export function fallbackReason(err, { exhausted = false, elsewhere = false } = {
   return '';
 }
 
-// ── What changed ──
-// Core tools that change the page or the disk. run_js, navigate and scrolling
-// are left out: they are mostly looking, and their labels say little.
-const CHANGE_TOOLS = new Set(['click', 'type', 'paste', 'select_option', 'key', 'batch', 'menu', 'dialog', 'drag', 'drag_paths', 'reorder', 'click_points', 'upload', 'download']);
-// A site pack's tools change things unless they only read or select.
-const PACK_READS = /_(?:read|select)$/;
-// One line per successful change, in order, repeats dropped, at most `max`.
-// pack(name): whether a tool is a site pack's. label: turns a step label into
-// what the user sees (refs stripped).
-export function changeList(log = [], { max = 12, pack = () => false, label = (s) => s } = {}) {
-  const seen = new Set(), lines = [];
-  for (const e of log) {
-    if (e?.type !== 'tool' || e.ok === false || e.auto) continue;
-    const n = String(e.name || '');
-    const counts = CHANGE_TOOLS.has(n) || (n === 'table' && e.args?.action === 'write') || (pack(n) && !PACK_READS.test(n));
-    if (!counts) continue;
-    let line = String(label(String(e.label || '').split('\n')[0]) || '').replace(/\s+/g, ' ').trim();
-    if (!line || /^(?:cancelled|skipped)/i.test(line)) continue;
-    if (line.length > 140) line = line.slice(0, 139) + '…';
-    if (seen.has(line)) continue;
-    seen.add(line);
-    lines.push(line);
-  }
-  return { lines: lines.slice(0, max), more: Math.max(0, lines.length - max) };
-}
-
 // ── Progress when a run ends early ──
 const LEFT = { todo: 'not started', in_progress: 'in progress', failed: 'failed', blocked: 'blocked' };
 // What the checklist says is done and what is left, as plain lines ('' when

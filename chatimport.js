@@ -116,7 +116,6 @@ function cleanMessage(m, ids) {
     if (meta) out._meta = meta;
     const outs = cleanOutputs(m._outputs);
     if (outs) out._outputs = outs;
-    if (isObj(m._changes) && Array.isArray(m._changes.lines)) out._changes = { lines: m._changes.lines.filter((l) => typeof l === 'string').slice(0, 200).map((l) => l.slice(0, 500)), more: num(m._changes.more) || 0 };
     if (isObj(m._wait)) {
       const w = compact({ needed_from_user: str(m._wait.needed_from_user, 2000), reason: str(m._wait.reason, 2000) });
       if (Object.keys(w).length) out._wait = w;

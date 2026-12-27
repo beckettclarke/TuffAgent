@@ -29,7 +29,7 @@ import { confirmMode, plainAction, approvalQuestion, cleanSiteRules, SUGGESTED_S
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
 import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, imageInView, buildHistory, contextUse, deltaFloor, trimBlock, MAX_SQUEEZE, isContinuation } from './visual.js';
 import { wantedUrls } from './reader.js';
-import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, startsTogether, PARALLEL, mergeSteers, steerExtras } from './runlife.js';
+import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, startsTogether, PARALLEL, mergeSteers, steerExtras } from './runlife.js';
 import { explainLog } from './explain.js';
 import { setUserFiles } from './tools.js';
 import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
@@ -59,8 +59,6 @@ const DEFAULTS = {
   // strict: the level set here is the level; off, the agent may ask for a higher one.
   consult: { enabled: false, backend: OPENROUTER, model: 'anthropic/claude-sonnet-5.5', effort: 'medium', strict: false, maxCalls: DEFAULT_MAX_CALLS },
   reasoning: 'auto', fast: true, capPrice: true, routing: 'default', overlay: true, technical: false, density: 'compact', memSuggest: false,
-  // Misc: the collapsed "What changed" list under a finished run's answer.
-  showChanges: false,
   // Cookie banners: 'reject' (decline where the banner offers it, never accept), 'accept', or 'off' (left to the agent).
   cookies: 'reject',
   // Web search (prompt.js SEARCH_ENGINES): the results URL in the prompt and for a plain-text navigate.
@@ -72,7 +70,7 @@ const DEFAULTS = {
   notify: false,
   // Remote MCP servers (E5): [{ name, url, token, headers, enabled, oauth, off }]. Per device, never backed up.
   mcp: [],
-  trusted: true, mode: 'full', maxSteps: 300, unlimited: true, instructions: '', loader: 'line', theme: 'system', recent: [], v: 5,
+  trusted: true, mode: 'full', maxSteps: 300, unlimited: true, instructions: '', theme: 'system', recent: [], v: 5,
   // Spending and time caps (runlife.js): a run that reaches one pauses with Continue / Stop. 0 is off.
   ...CAP_DEFAULTS,
   // The model, on any connected provider (a modelRef), the run switches to when its own can't go on ('' for none).
@@ -1250,19 +1248,6 @@ class Turn {
     follow();
   }
 
-  // What the run changed, from its log (runlife.js changeList): collapsed under the answer.
-  changes({ lines = [], more = 0 } = {}, { silent = false } = {}) {
-    if (!lines.length || !S.showChanges) return;
-    const d = el('details', 'changes');
-    if (silent) d.style.animation = 'none';
-    d.innerHTML = `<summary>${fa('list-check')}<span>What changed (${lines.length + more})</span></summary><ul></ul>`;
-    const ul = d.querySelector('ul');
-    for (const l of lines) ul.appendChild(el('li')).textContent = l;
-    if (more) ul.appendChild(el('li', 'more')).textContent = `…and ${more} more (the log has them all)`;
-    this.root.appendChild(d);
-    follow();
-  }
-
   // A card asking the user something, with buttons, in the bottom bar in place
   // of the composer; resolves with the id of the one pressed, or null when the
   // run is stopped. The chat keeps a record of what was decided.
@@ -1549,7 +1534,6 @@ function replayReply(m, turn, results, { open, host = thread }) {
   }
   if (m._wait) waitCard(turn, m._wait, { open, quiet: true });
   if (m._outputs?.length) turn.outputs(m._outputs, { silent: true });
-  if (m._changes) turn.changes(m._changes, { silent: true });
   if (m._meta) turn.meta(m._meta);
   return turn;
 }
@@ -3107,12 +3091,6 @@ async function run({ resume = false } = {}) {
       turn.outputs(turnOutputs);
       if (lastAssistant) lastAssistant._outputs = turnOutputs;
       turnOutputs = [];
-    }
-    // What this run changed, from its log: under the answer, collapsed.
-    const changed = changeList(chatLog.slice(logStart), { pack: (n) => !!packOf(n), label: plainLabel });
-    if (changed.lines.length) {
-      turn.changes(changed);
-      if (lastAssistant) lastAssistant._changes = changed;
     }
     turn.meta(meta, { live: true });
     recordStats({ ...meta, usage: runUsage });
@@ -5732,7 +5710,6 @@ function paintSettings() {
   $('#setOverlay').checked = S.overlay;
   $('#setDensity').value = S.technical ? 'technical' : S.density === 'verbose' ? 'verbose' : 'compact';
   $('#setMemSuggest').checked = !!S.memSuggest;
-  $('#setShowChanges').checked = !!S.showChanges;
   $('#setNotify').checked = !!S.notify;
   paintSync();
   $('#setTrusted').checked = S.trusted;
@@ -5753,7 +5730,6 @@ function paintSettings() {
   paintFiles();
   paintPrompts();
   paintProfile();
-  $('#setLoader').value = S.loader;
   $('#setTheme').value = S.theme;
   paintStorage();
   paintProviderSummary();
@@ -5923,7 +5899,6 @@ $('#setDensity').onchange = (e) => {
   save();
 };
 $('#setMemSuggest').onchange = (e) => { S.memSuggest = e.target.checked; save(); };
-$('#setShowChanges').onchange = (e) => { S.showChanges = e.target.checked; save(); };
 // Notifications are an optional permission, asked for when the switch goes on
 // (a click is the user gesture the request needs). Refused: the switch goes back off.
 $('#setNotify').onchange = async (e) => {
@@ -6813,7 +6788,6 @@ $('#setFallbackBtn').onclick = () => {
 };
 const paintInstr = () => setCount('#setInstrN', S.instructions.trim() ? 'Set' : '');
 $('#setInstr').oninput = (e) => { S.instructions = e.target.value; paintInstr(); save(); };
-$('#setLoader').onchange = (e) => { S.loader = e.target.value; paintLoader(); save(); };
 $('#setTheme').onchange = (e) => { S.theme = e.target.value; paintTheme(); save(); };
 function paintTheme() {
   document.documentElement.dataset.theme = S.theme;
@@ -7777,7 +7751,7 @@ $('#backupYes').onclick = async () => { const fn = backupPending; closeBackupAsk
 function backupError(text) { const e = $('#backupErr'); e.textContent = text; e.hidden = !text; }
 // Everything the panel shows from settings, after they change underneath it.
 function repaintAll() {
-  paintTheme(); paintDensity(); paintLoader(); paintModel();
+  paintTheme(); paintDensity(); paintModel();
   setMode(S.mode, { silent: true });
   if (document.querySelector('#settings.show')) paintSettings();
 }
@@ -7869,7 +7843,7 @@ async function pullSettings({ first = false, paint = true } = {}) {
   if (changed.length) {
     S = next;
     writeSettings();
-    if (paint) { paintTheme(); paintDensity(); paintLoader(); paintMode(); if (document.querySelector('#settings.show')) paintSettings(); }
+    if (paint) { paintTheme(); paintDensity(); paintMode(); if (document.querySelector('#settings.show')) paintSettings(); }
   }
   return Object.keys(synced).length;
 }
@@ -7969,7 +7943,7 @@ chrome.storage.onChanged?.addListener((ch, area) => {
   const nv = (k) => ch[k].newValue;
   if (theirs('settings') && nv('settings') && typeof nv('settings') === 'object') {
     S = { ...DEFAULTS, ...nv('settings'), mode: S.mode };
-    paintTheme(); paintDensity(); paintLoader(); paintModel(); paintMode(); paintKeys();
+    paintTheme(); paintDensity(); paintModel(); paintMode(); paintKeys();
     if (document.querySelector('#settings.show')) paintSettings();
   }
   if (theirs('memory')) { memory = Array.isArray(nv('memory')) ? nv('memory') : []; paintMemory(); }
@@ -8313,8 +8287,6 @@ async function paintKeys() {
   };
   $('#keyList').innerHTML = rows.map(([k, what]) => `<dt>${kbd(k)}</dt><dd>${esc(what)}</dd>`).join('');
 }
-// Line or text (ASCII meter) loader in the composer while the agent works.
-function paintLoader() { document.body.dataset.loader = S.loader; activity.sync(); }
 // ── Onboarding ──
 // Six screens (onboard.js lists them): connect a provider and pick a model, the
 // expert, spending caps, safety, tab access, then what to know. Each Continue
@@ -8770,7 +8742,6 @@ function obFinish() {
   // Another browser may have changed settings while this panel was closed (painted just below).
   if (S.syncSettings && !TASK) await pullSettings({ first: true, paint: false }).then(() => pushSettings()).catch(() => {});
   queueListSync(3000);
-  paintLoader();
   paintTheme();
   paintDensity();
   paintKeys();

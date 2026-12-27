@@ -1082,7 +1082,6 @@ body.running .activity { grid-template-rows: 1fr; margin: -13px -10px 9px -14px;
   animation: waitFill var(--wait) linear both !important;
 }
 @keyframes waitFill { from { transform: scaleX(0); } }
-.act-meter { font: 11px/32px var(--mono); white-space: pre; color: var(--focus-fg); letter-spacing: -.02em; flex: none; }
 .act-icon {
   width: 20px;
   height: 20px;
@@ -1163,14 +1162,13 @@ body[data-phase="wait"] .bouncer .bb { opacity: .75; }
 body[data-phase="think"] .bouncer { --w: 26%; --dur: 1.7s; }
 body[data-phase="think"] .bouncer .bb2 { display: block; opacity: .65; }
 
-body.running[data-loader="line"]:is([data-phase="write"], [data-phase="plan"], [data-phase="act"]) .tracer,
-body.running[data-loader="line"]:is([data-phase="wait"], [data-phase="think"]) .bouncer { opacity: 1; }
-body.running.timed[data-loader="line"][data-phase] .tracer { opacity: 0; }
+body.running:is([data-phase="write"], [data-phase="plan"], [data-phase="act"]) .tracer,
+body.running:is([data-phase="wait"], [data-phase="think"]) .bouncer { opacity: 1; }
+body.running.timed[data-phase] .tracer { opacity: 0; }
 /* A loader rests while it is out of sight. activity.js sets these a moment after
    one has faded out and lifts them before it fades back in; left running, they
    kept the panel drawing 60 frames a second for as long as it was open. */
 body.tracer-off .tracer, body.bouncer-off .bouncer .bb { animation-play-state: paused; }
-body[data-loader="line"] .act-meter { display: none; }
 
 #input {
   display: block;
@@ -2858,15 +2856,8 @@ button.sched-run:hover { background: var(--hover); color: var(--fg); }
   box-shadow: 0 24px 60px -16px rgb(0 0 0 / .9);
 }
 
-/* ── Run lifecycle: progress on an error, what changed, waiting and resume cards, stop confirm ── */
+/* ── Run lifecycle: progress on an error, waiting and resume cards, stop confirm ── */
 .err-progress { margin-top: 8px; padding-top: 8px; border-top: 1px solid color-mix(in oklch, var(--err) 22%, transparent); white-space: pre-wrap; font: 11px/1.5 var(--mono); color: var(--fg-2); max-height: 220px; overflow: auto; }
-.changes { font: 11.5px/1.45 var(--font); color: var(--fg-2); animation: fade .25s ease both; }
-.changes > summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--fg-3); list-style: none; border-radius: 6px; }
-.changes > summary::-webkit-details-marker { display: none; }
-.changes > summary:hover, .changes[open] > summary { color: var(--fg-strong); }
-.changes > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.changes ul { margin: 6px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
-.changes li.more { list-style: none; margin-left: -20px; color: var(--fg-3); }
 .wait-reply { flex: 1 0 100%; display: flex; flex-direction: column; gap: 8px; }
 .wait-reply textarea {
   resize: none; min-height: 32px; max-height: 120px; padding: 7px 10px; border-radius: 10px;
