@@ -1585,7 +1585,7 @@ function askCard(turn, questions, signal, remote) {
     const n = questions.length;
     const state = questions.map(() => ({ picked: [], other: '', useOther: false }));
     let at = 0, moving = 0;
-    const card = dockCard({ icon: 'circle-question', title: '', cls: 'dk-q', canStop: true });
+    const card = dockCard({ icon: questions[0].icon || 'circle-question', title: '', cls: 'dk-q', canStop: true });
     card.insertAdjacentHTML('beforeend', `<div class="aq-tabs" role="tablist" aria-label="Questions"></div>
       <div class="aq-body"><div class="aq-q"></div><small class="aq-hint"></small><div class="aq-opts"></div></div>
       <div class="ap-acts"><button type="button" class="btn ghost sm aq-skip">Skip</button><span class="aq-gap"></span><button type="button" class="btn ghost sm aq-back">Back</button><button type="button" class="btn sm ap-ok aq-next"><span class="aq-next-l">Next</span><kbd class="aq-key" aria-hidden="true">⏎</kbd></button></div>`);
@@ -1610,9 +1610,9 @@ function askCard(turn, questions, signal, remote) {
     };
     const paint = () => {
       const q = questions[at], st = state[at];
-      title.textContent = n > 1 ? `Question ${at + 1} of ${n}` : 'Question';
+      title.textContent = n > 1 ? `Question ${at + 1} of ${n}` : q.title || 'Question';
       $c('.aq-q').textContent = q.question;
-      $c('.aq-hint').textContent = q.fixed ? 'Pick one, or Skip not to.' : !q.options.length ? 'Type your answer.' : q.multi ? 'Pick any that apply, or add your own.' : 'Pick one, or type your own.';
+      $c('.aq-hint').textContent = q.fixed ? q.hint : !q.options.length ? 'Type your answer.' : q.multi ? 'Pick any that apply, or add your own.' : 'Pick one, or type your own.';
       opts.innerHTML = '';
       opts.setAttribute('role', q.multi ? 'group' : 'radiogroup');
       opts.setAttribute('aria-label', q.question);
@@ -3641,7 +3641,7 @@ async function askLogin(turn, logins, { site, inside }, signal) {
   const on = `on ${site}${inside ? `, inside ${inside}` : ''}`, name = (l) => l.username || l.title;
   if (logins.length > 1) {
     const labels = logins.map((l, i) => (logins.some((x, j) => j !== i && name(x) === name(l)) ? `${name(l)} (${i + 1})` : name(l)));
-    const got = await askCard(turn, [{ question: `Sign in ${on} with which 1Password login?${bridge ? ` Asked by ${bridge.by}.` : ''}`, multi: false, fixed: true, options: logins.map((l, i) => ({ label: labels[i], description: l.title })) }], signal);
+    const got = await askCard(turn, [{ question: `Sign in ${on} with which 1Password login?${bridge ? ` Asked by ${bridge.by}.` : ''}`, icon: ONEPASSWORD, title: 'Sign in with 1Password?', hint: 'Pick a login, or skip to not sign in.', multi: false, fixed: true, options: logins.map((l, i) => ({ label: labels[i], description: l.title })) }], signal);
     return logins[labels.indexOf(got?.[0]?.picked[0])]?.id || null;
   }
   const [l] = logins;

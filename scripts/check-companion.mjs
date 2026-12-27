@@ -368,6 +368,7 @@ try {
     // ── Which login; a wrong password ──
     const wrong = await signIn(at('one'), { choose: 'work@example.test', look: 'login-choose' });
     check(/work@example/.test(wrong.card) && /ada@example/.test(wrong.card) && !/clinic/i.test(wrong.card), 'with two logins the user picks; others in the vault aren’t shown', wrong.card);
+    check(/Sign in with 1Password\?/.test(wrong.card) && /skip to not sign in/.test(wrong.card), 'and the card says what it is for, and how to say no', wrong.card);
     check(/didn't accept/.test(wrong.said) && /Wrong email or password/.test(wrong.said), 'a refusal is told, with what the page says', wrong.said);
     check(wrong.left.tries.length === 1 && wrong.left.fields === 'work@example.test||', 'tried once, and the password is out of the page', JSON.stringify(wrong.left));
 
