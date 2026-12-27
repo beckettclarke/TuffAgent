@@ -233,6 +233,15 @@
   }
   chrome.windows?.onRemoved?.addListener((id) => { if (asking && asking.win === id) asking.done(false); });
 
+  // The window a run's page goes in: the last used, never the pairing window. Tuff calls that one
+  // "normal" too, and runs started while it was open went away with it.
+  async function homeWindow() {
+    const fits = (w) => w && !w.incognito && w.id !== asking?.win;
+    const last = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+    if (fits(last)) return last;
+    return (await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => [])).find(fits) || null;
+  }
+
   // ── Runs ──
   const runs = new Map(); // id → { id, agent, prompt, url, limits, made, status, …what the page last said, told }
   const pages = new Map(); // id → the run page's port
@@ -311,8 +320,8 @@
       keep();
       try {
         const page = chrome.runtime.getURL(`sidepanel.html?run=${r.id}`);
-        const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
-        if (win && !win.incognito) r.page = (await chrome.tabs.create({ url: page, active: false, windowId: win.id }))?.id;
+        const win = await homeWindow();
+        if (win) r.page = (await chrome.tabs.create({ url: page, active: false, windowId: win.id }))?.id;
         else r.page = (await chrome.windows.create({ url: page, focused: false }))?.tabs?.[0]?.id;
       } catch (e) { update(r, { status: 'failed', error: `Couldn’t open a tab: ${e?.message || e}` }); }
       setTimeout(() => { if (r.status === 'starting' && !pages.has(r.id)) update(r, { status: 'failed', error: 'The run’s page didn’t open.' }); }, 30000);

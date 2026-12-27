@@ -26,7 +26,7 @@ function browser({ companion, native = true, granted = true, store = false } = {
     permissions: { contains: async () => granted },
     storage: { local: area(w.local), session: area(w.session) },
     alarms: { create: (n) => w.alarms.add(n), clear: (n) => w.alarms.delete(n), onAlarm },
-    windows: { onRemoved: event(), getLastFocused: async () => ({ id: 1 }), create: async (o) => { w.windows.push(o); return { id: 50 + w.windows.length }; }, remove: async () => {} },
+    windows: { onRemoved: event(), getLastFocused: async () => ({ id: w.front ?? 1 }), getAll: async () => [{ id: w.front ?? 1 }, { id: 1 }], create: async (o) => { w.windows.push(o); return { id: 50 + w.windows.length }; }, remove: async () => {} },
     tabs: { create: async (o) => { w.tabs.push(o); return { id: 90 + w.tabs.length }; } },
   };
   vm.runInNewContext(fs.readFileSync(new URL('../companionbg.js', import.meta.url), 'utf8'), { chrome, navigator: { userAgent: 'Chrome' }, crypto: webcrypto, TextEncoder, URL, setTimeout: (f, ms) => setTimeout(f, ms).unref(), clearTimeout, console });
@@ -613,6 +613,21 @@ test('a run’s log is one of its files: scrubbed, and cut shorter before a step
   const short = JSON.parse(logFile(entries, {}, undefined, 10000).content);
   assert.equal(short.log.length, entries.length);
   assert.match(short.log[1].result, /…\[\d+ chars\]$/);
+});
+
+test('a run’s page never goes in the pairing window, which closes on its own', async () => {
+  const w = browser({ companion: on });
+  await tick();
+  const { result: { token } } = await w.allow();
+  const other = w.ask('pair', {}, { name: 'Other' });
+  await tick();
+  w.front = 50 + w.windows.length;
+  await w.ask('run', { prompt: 'x' }, { token });
+  assert.equal(w.tabs.at(-1).windowId, 1);
+  w.front = 7;
+  await w.ask('run', { prompt: 'y' }, { token });
+  assert.equal(w.tabs.at(-1).windowId, 7);
+  void other;
 });
 
 test('reload: only for an agent the user allowed it to, in a copy run from a folder, and never under a run', async () => {
