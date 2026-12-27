@@ -70,7 +70,7 @@ function background({ schedules, session = {}, win = { id: 3 } }) {
     windows: { getLastFocused: async () => { if (!win) throw new Error('no window'); return win; }, create: async (o) => w.windows.push(o) },
     tabs: { create: async (o) => w.tabs.push(o) },
   };
-  vm.runInNewContext(fs.readFileSync(new URL('../background.js', import.meta.url), 'utf8'), { chrome, Date, structuredClone, encodeURIComponent });
+  vm.runInNewContext(fs.readFileSync(new URL('../background.js', import.meta.url), 'utf8'), { chrome, navigator: { locks: { request: async (_n, f) => f() } }, Date, structuredClone, encodeURIComponent });
   const fire = async (k, arg) => { for (const f of on[k]) f(arg); await new Promise((r) => setTimeout(r, 10)); };
   return Object.assign(w, { go: () => fire('alarm', { name: 'schedules' }), startup: () => fire('startup') });
 }
