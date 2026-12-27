@@ -6252,7 +6252,7 @@ async function mcpSignIn(srv, auth) {
   const oauth = await signIn({ url: srv.url, header: auth?.header, open: signInTab });
   $('#mcpNote').textContent = 'Connecting…';
   let kept = oauth;
-  const [status] = await loadMcp([{ ...srv, enabled: true, oauth }], { fresh: true, onOauth: (_, o) => { kept = o; } });
+  const [status] = await loadMcp([{ ...srv, enabled: true, oauth }], { fresh: true, check: true, onOauth: (_, o) => { kept = o; } });
   if (status?.error) throw new Error(status.error);
   return { oauth: kept, status };
 }
@@ -6299,7 +6299,7 @@ $('#mcpForm').onsubmit = async (e) => {
   fail('');
   btn.disabled = true; $('#mcpNote').textContent = 'Connecting…';
   try {
-    let [st] = await loadMcp([added], { fresh: true });
+    let [st] = await loadMcp([added], { fresh: true, check: true });
     if (st?.auth && !added.token) {
       const done = await mcpSignIn(added, st.auth);
       added.oauth = done.oauth; st = done.status;

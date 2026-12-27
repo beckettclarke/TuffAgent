@@ -5699,7 +5699,8 @@ const clientFor = (server, onOauth) => {
 // Connects the enabled servers and lists their tools (each server once a panel
 // session unless `fresh`). Returns per server: { name, tools } or { name, error },
 // with `auth` when the server wants a sign-in. onOauth(server, oauth) keeps a renewed one.
-export async function loadMcp(servers = [], { fresh = false, signal, onOauth } = {}) {
+// check: only connect and list (Settings trying one server): the tools a run has stay as they are.
+export async function loadMcp(servers = [], { fresh = false, signal, onOauth, check = false } = {}) {
   const on = servers.filter((s) => s.enabled !== false);
   if (fresh) for (const s of on) mcpClients.delete(mcpKey(s));
   const results = await Promise.all(on.map(async (server) => {
@@ -5709,9 +5710,8 @@ export async function loadMcp(servers = [], { fresh = false, signal, onOauth } =
       return { server, client, tools: client.tools };
     } catch (e) { return { server, error: e.message, auth: e.auth }; }
   }));
-  mcpTools.clear();
-  mcpDefs = [];
-  for (const r of results) {
+  if (!check) { mcpTools.clear(); mcpDefs = []; }
+  for (const r of check ? [] : results) {
     if (!r.tools) continue;
     const defs = mcpToolDefs(r.server, r.tools), named = namedTools(r.tools);
     defs.forEach((d, i) => { if (!mcpTools.has(d.function.name)) { mcpTools.set(d.function.name, { server: r.server, client: r.client, tool: named[i] }); mcpDefs.push(d); } });

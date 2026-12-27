@@ -88,6 +88,9 @@ test('mcp: server tools join the agent’s for a run, ask once per tool, and rep
     const names = toolsFor(true, [], { mcp: true }).map((t) => t.function.name);
     assert.ok(names.includes('mcp_tracker__search_issues') && names.includes('mcp_tracker__create-issue'));
     assert.ok(!toolsFor(true).some((t) => isMcpTool(t.function.name)), 'only when asked for');
+    // Settings trying another server leaves the run's tools alone.
+    assert.deepEqual(await loadMcp([{ name: 'Other', url: 'https://mcp.test/', token: 't', enabled: true }], { fresh: true, check: true }), [{ name: 'Other', tools: ['search_issues', 'create-issue'] }]);
+    assert.deepEqual(toolsFor(true, [], { mcp: true }).map((t) => t.function.name), names);
     const asked = [];
     Object.assign(agent, { confirm: 'risky', approve: async (r) => { asked.push(r.action); return true; } });
     bindRun(new AbortController().signal);
