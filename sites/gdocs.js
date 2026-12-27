@@ -3667,6 +3667,8 @@ async function run(name, a, api) {
         for (const k of ks) await api.keys(id, k);
         if (ks.length) ownNote = ' as new paragraphs';
       }
+      // Replacing with nothing is deleting: there is no text to type over the selection.
+      if (html == null && a.replace && String(a.text) === '') await api.keys(id, 'Backspace');
       const chunks = html != null ? html.split(/<!--\s*pagebreak\s*-->/i) : String(a.text).split(/^\s*\\pagebreak\s*$/m);
       // A banner from an earlier paste stays up until closed; one run read an old
       // "problem retrieving the image" as the new image failing, tried again and

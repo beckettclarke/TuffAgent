@@ -806,3 +806,9 @@ test('reads asked for together run one after the other and leave trusted input a
   assert.equal(most, 1);
   assert.equal(h.api.agent.trusted, false);
 });
+
+test('gdocs_write with empty text and an occurrence deletes the passage', async () => {
+  const h = harness({ total: 2 });
+  await gdocs.exec('gdocs_write', { replace: 'Section Two', occurrence: 2, text: '' }, h.api);
+  assert.equal(h.keys.at(-1), 'Backspace');
+});
