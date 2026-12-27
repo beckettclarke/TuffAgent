@@ -1,6 +1,6 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
-import { cleanServers, serverSlug } from './mcp.js';
+import { cleanServers, serverSlug, parseHeaders } from './mcp.js';
 import { signIn } from './mcpauth.js';
 import { pickLogin } from './signin.js';
 import { tighten, runNote, answersFrom, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS } from './companion.js';
@@ -69,7 +69,7 @@ const DEFAULTS = {
   confirm: 'risky', runJs: true, siteRules: [],
   // A desktop notification when a run ends while the panel isn't in view (C1).
   notify: false,
-  // Remote MCP servers (E5): [{ name, url, token, enabled, oauth }]. Per device, never backed up.
+  // Remote MCP servers (E5): [{ name, url, token, headers, enabled, oauth, off }]. Per device, never backed up.
   mcp: [],
   trusted: true, mode: 'full', maxSteps: 300, unlimited: true, instructions: '', loader: 'line', theme: 'system', recent: [], v: 5,
   // Spending and time caps (runlife.js): a run that reaches one pauses with Continue / Stop. 0 is off.
@@ -6301,7 +6301,7 @@ function paintMcp(status = paintMcp.status || {}) {
       <input type="checkbox" class="switch" aria-label="Use this server"><button type="button" class="mem-del" title="Remove server" aria-label="Remove server">${fa('trash-can')}</button>`);
     row.querySelector('.mem-sites').textContent = `${srv.name} · ${srv.url}`;
     const st = status[serverSlug(srv.name)];
-    row.querySelector('.mem-text').textContent = !st ? (srv.oauth ? 'Signed in' : srv.token ? 'Token set' : '') : st.error ? `Unavailable: ${st.error}` : `${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}: ${st.tools.slice(0, 8).join(', ')}${st.tools.length > 8 ? '…' : ''}`;
+    row.querySelector('.mem-text').textContent = !st ? (srv.oauth ? 'Signed in' : srv.token ? 'Token set' : srv.headers ? 'Headers set' : '') : st.error ? `Unavailable: ${st.error}` : `${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}: ${st.tools.slice(0, 8).join(', ')}${st.tools.length > 8 ? '…' : ''}`;
     const sw = row.querySelector('.switch');
     sw.checked = srv.enabled;
     sw.onchange = () => { S.mcp = mcpNow().map((x) => (x.name === srv.name ? { ...x, enabled: sw.checked } : x)); save(); paintMcp(); };
@@ -6326,8 +6326,10 @@ function paintMcp(status = paintMcp.status || {}) {
 $('#mcpForm').onsubmit = async (e) => {
   e.preventDefault();
   const err = $('#mcpErr'), btn = $('#mcpAdd');
-  const [added] = cleanServers([{ name: $('#mcpName').value, url: $('#mcpUrl').value, token: $('#mcpToken').value }]);
+  const extra = parseHeaders($('#mcpHeaders').value);
+  const [added] = cleanServers([{ name: $('#mcpName').value, url: $('#mcpUrl').value, token: $('#mcpToken').value, headers: extra.headers }]);
   const fail = (t) => { err.textContent = t; err.hidden = !t; };
+  if (extra.error) return fail(extra.error);
   if (!added) return fail('Give it a name and an http(s) address, like https://example.com/mcp.');
   if (mcpNow().some((x) => serverSlug(x.name) === serverSlug(added.name))) return fail('There is already a server with that name.');
   fail('');
@@ -6342,7 +6344,7 @@ $('#mcpForm').onsubmit = async (e) => {
     S.mcp = [...mcpNow(), added];
     save();
     paintMcp({ ...paintMcp.status, [serverSlug(added.name)]: st });
-    for (const id of ['#mcpName', '#mcpUrl', '#mcpToken']) $(id).value = '';
+    for (const id of ['#mcpName', '#mcpUrl', '#mcpToken', '#mcpHeaders']) $(id).value = '';
     showAdd('mcpForm', false);
     toast(`Connected ${added.name}: ${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}`);
   } catch (e) { fail(`Couldn’t sign in: ${e.message}`); } finally { btn.disabled = false; $('#mcpNote').textContent = ''; }

@@ -5701,16 +5701,16 @@ async function run(name, a, hooks = {}) {
 }
 
 // ── MCP servers (E5, mcp.js) ──
-// Clients by server (URL and token), kept for the panel session; the tools
+// Clients by server (URL, token and headers), kept for the panel session; the tools
 // found when a run starts, and their definitions in the order the servers are.
 const mcpClients = new Map();
 const mcpTools = new Map();
 let mcpDefs = [];
 const mcpOk = new Set();
-const mcpKey = (s) => `${s.url}\n${s.token}\n${s.oauth?.client || ''}`;
+const mcpKey = (s) => `${s.url}\n${s.token}\n${s.oauth?.client || ''}\n${JSON.stringify(s.headers || {})}`;
 const clientFor = (server, onOauth) => {
   const key = mcpKey(server);
-  if (!mcpClients.has(key)) mcpClients.set(key, new McpClient({ url: server.url, token: server.token }));
+  if (!mcpClients.has(key)) mcpClients.set(key, new McpClient({ url: server.url, token: server.token, headers: server.headers }));
   // The settings have the newest sign-in: another window may have renewed it.
   return Object.assign(mcpClients.get(key), { oauth: server.oauth || null, onOauth: onOauth ? (o) => onOauth(server, o) : null });
 };

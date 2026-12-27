@@ -702,13 +702,14 @@
               <div class="set-item" data-words="tools integrations plugins">
                 <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>MCP servers</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setMcpN"></span></div>
                 <div class="set-more" hidden>
-                  <small class="set-note">Remote tools over HTTP (Streamable HTTP). Their tools join the agent’s when a run starts. A server that asks you to sign in opens its page in a tab; others can take a bearer token. Sign-ins and tokens stay on this device.</small>
+                  <small class="set-note">Remote tools over HTTP (Streamable HTTP). Their tools join the agent’s when a run starts. A server that asks you to sign in opens its page in a tab; others can take a bearer token, or headers of their own. Sign-ins, tokens and headers stay on this device.</small>
                   <div id="mcpList" class="mem-list"></div>
                   <button class="btn ghost sm set-add" type="button" data-add="mcpForm">Add a server</button>
                   <form id="mcpForm" class="mem-form" hidden>
                     <input id="mcpName" type="text" spellcheck="false" autocomplete="off" placeholder="Name, e.g. Linear" aria-label="Server name">
                     <input id="mcpUrl" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.com/mcp" aria-label="Server URL">
                     <input id="mcpToken" type="password" spellcheck="false" autocomplete="off" placeholder="Token (only if it needs one)" aria-label="Bearer token (only if the server needs one)">
+                    <textarea id="mcpHeaders" rows="2" spellcheck="false" autocomplete="off" placeholder="Extra headers, one per line (optional)&#10;X-API-Key: …" aria-label="Extra headers, one per line (optional)"></textarea>
                     <div class="mem-acts"><small id="mcpNote"></small><span><button class="btn ghost sm" type="button" data-add-close>Cancel</button> <button class="btn ghost sm" type="submit" id="mcpAdd">Connect</button></span></div>
                     <p class="set-warn" id="mcpErr" hidden></p>
                   </form>

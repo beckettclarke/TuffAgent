@@ -109,7 +109,7 @@ export function settingSecrets(s = {}) {
   for (const v of Object.values(isObj(s.keys) ? s.keys : {})) add(v);
   add(s.apiKey);
   for (const v of Object.values(isObj(s.bases) ? s.bases : {})) add(v);
-  for (const m of Array.isArray(s.mcp) ? s.mcp : []) { add(m?.url); add(m?.token); add(m?.oauth?.access); add(m?.oauth?.refresh); add(m?.oauth?.secret); }
+  for (const m of Array.isArray(s.mcp) ? s.mcp : []) { add(m?.url); add(m?.token); add(m?.oauth?.access); add(m?.oauth?.refresh); add(m?.oauth?.secret); for (const v of Object.values(isObj(m?.headers) ? m.headers : {})) { add(v); add(String(v).split(' ').pop()); } }
   return [...out].filter((v) => v.length >= 6).sort((a, b) => b.length - a.length);
 }
 

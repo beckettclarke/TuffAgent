@@ -3,7 +3,8 @@
 import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { McpClient, mcpToolName, isMcpTool, cleanServers, rpcAnswer, mcpToolDefs, mcpResult, mcpAsks } from '../mcp.js';
+import { settingSecrets } from '../backup.js';
+import { McpClient, mcpToolName, isMcpTool, parseHeaders, cleanServers, rpcAnswer, mcpToolDefs, mcpResult, mcpAsks } from '../mcp.js';
 
 // A server with two tools. sse: answer as an event stream. Records each request.
 function fakeServer({ sse = false, token = '' } = {}) {
@@ -74,6 +75,20 @@ test('mcp: names, servers, definitions, results and when to ask', () => {
   assert.equal(mcpAsks({ destructiveHint: false }, 'risky'), false);
   assert.equal(mcpAsks({ destructiveHint: false }, 'all'), true);
   assert.equal(mcpAsks({}, 'off'), false);
+});
+
+test('mcp: a server’s own headers go with every request, never over the transport’s', async () => {
+  assert.deepEqual(parseHeaders('X-API-Key: abc: 1\n\n Authorization : Basic zz '), { headers: { 'X-API-Key': 'abc: 1', Authorization: 'Basic zz' } });
+  assert.match(parseHeaders('nonsense').error, /isn’t a header/);
+  assert.match(parseHeaders('Content-Type: x').error, /set by TuffAgent/);
+  assert.match(parseHeaders('mcp-session-id: x').error, /set by TuffAgent/);
+  assert.match(parseHeaders('X-A: caf\u00e9').error, /can’t carry/);
+  assert.deepEqual(cleanServers([{ name: 'A', url: 'https://a.test/', headers: { 'X-A': 'b' } }])[0].headers, { 'X-A': 'b' });
+  assert.ok(settingSecrets({ mcp: [{ headers: { Authorization: 'Basic secret99' } }] }).includes('secret99'), 'kept out of exports');
+  const got = [];
+  const fetch = async (u, o) => { got.push(o.headers); return fakeServer().fetch(u, o); };
+  await new McpClient({ url: 'https://a.test/', headers: { 'X-API-Key': 'k' }, fetch }).listTools();
+  assert.ok(got.length >= 3 && got.every((h) => h['X-API-Key'] === 'k' && h['Content-Type'] === 'application/json'));
 });
 
 test('mcp: tools whose names come out the same after cutting are all offered', () => {

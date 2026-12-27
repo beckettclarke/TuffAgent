@@ -32,8 +32,25 @@ export function uniqueToolName(server, tool, taken = new Set()) {
 }
 export const isMcpTool = (name) => /^mcp_[a-z0-9_]+__/.test(String(name || ''));
 
+// Extra headers for a server, from "Name: value" lines: { headers } or { error }.
+// The ones the transport and the browser set are not the user's to change.
+const OWN_HEADERS = /^(content-(type|length)|accept|host|origin|cookie|connection|mcp-.*)$/i;
+export function parseHeaders(text) {
+  const headers = {};
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const m = /^\s*([!#$%&'*+.^_`|~\w-]+)\s*:\s*(.*?)\s*$/.exec(line);
+    if (!m || !m[2]) return { error: `“${line.trim().slice(0, 30)}” isn’t a header. Write each as Name: value.` };
+    if (/[^\x20-\x7e]/.test(m[2])) return { error: `The value of ${m[1]} has characters a header can’t carry.` };
+    if (OWN_HEADERS.test(m[1])) return { error: `${m[1]} is set by TuffAgent or the browser.` };
+    headers[m[1]] = m[2];
+  }
+  return { headers };
+}
+const cleanHeaders = (h) => parseHeaders(Object.entries(h && typeof h === 'object' ? h : {}).map(([k, v]) => `${k}: ${v}`).join('\n')).headers || {};
+
 // Servers as the settings keep them, checked: a name, an http(s) URL, an
-// optional token or OAuth sign-in, on or off. Names are unique by their slug.
+// optional token or OAuth sign-in, extra headers, on or off. Names are unique by their slug.
 export function cleanServers(list) {
   const out = [];
   for (const r of Array.isArray(list) ? list : []) {
@@ -42,7 +59,8 @@ export function cleanServers(list) {
     try { url = new URL(String(r?.url ?? '').trim()); } catch { continue; }
     if (!name || !/^https?:$/.test(url.protocol) || out.some((x) => serverSlug(x.name) === serverSlug(name))) continue;
     const oauth = cleanAuth(r?.oauth);
-    out.push({ name, url: url.href, token: String(r?.token ?? '').trim(), enabled: r?.enabled !== false, ...(oauth ? { oauth } : {}) });
+    const headers = cleanHeaders(r?.headers);
+    out.push({ name, url: url.href, token: String(r?.token ?? '').trim(), enabled: r?.enabled !== false, ...(oauth ? { oauth } : {}), ...(Object.keys(headers).length ? { headers } : {}) });
   }
   return out;
 }
@@ -64,8 +82,8 @@ export function rpcAnswer(body, contentType, id) {
 
 export class McpClient {
   // oauth: a sign-in (mcpauth.js) used instead of a token; onOauth gets it when it is renewed.
-  constructor({ url, token = '', oauth = null, onOauth = null, fetch: f = globalThis.fetch?.bind(globalThis), timeoutMs = TIMEOUT_MS } = {}) {
-    this.url = url; this.token = token; this.oauth = oauth; this.onOauth = onOauth; this.renewing = null; this.fetch = f; this.timeoutMs = timeoutMs;
+  constructor({ url, token = '', headers = {}, oauth = null, onOauth = null, fetch: f = globalThis.fetch?.bind(globalThis), timeoutMs = TIMEOUT_MS } = {}) {
+    this.url = url; this.token = token; this.headers = headers; this.oauth = oauth; this.onOauth = onOauth; this.renewing = null; this.fetch = f; this.timeoutMs = timeoutMs;
     this.session = ''; this.seq = 0; this.ready = null; this.info = null;
   }
   // Renews the sign-in, once for every call waiting on it. False: the user has to sign in again.
@@ -78,7 +96,7 @@ export class McpClient {
   async post(msg, signal, again = false) {
     if (this.oauth?.expires && this.oauth.expires - Date.now() < 60000) await this.renew();
     const bearer = this.oauth?.access || this.token;
-    const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': MCP_PROTOCOL };
+    const headers = { ...this.headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': MCP_PROTOCOL };
     if (bearer) headers.Authorization = `Bearer ${bearer}`;
     if (this.session) headers['Mcp-Session-Id'] = this.session;
     const ctl = new AbortController();
