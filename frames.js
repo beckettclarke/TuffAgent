@@ -94,15 +94,20 @@ export function pointProbe(x, y) {
   return [i, (x - ox) / sx, (y - oy) / sy];
 }
 // Runs in the top document: where its child frames with these child numbers sit.
-export function frameRects(want) {
+// known: the child numbers of the frames that may be shown, given when a wanted
+// one has no number; every frame that isn't one of them is then included.
+export function frameRects(want, known = null) {
+  // Closed shadow roots too, where the browser lets an extension in.
+  const rootOf = (e) => { try { return e.shadowRoot || e.openOrClosedShadowRoot || globalThis.chrome?.dom?.openOrClosedShadowRoot?.(e) || null; } catch { return null; } };
   const out = [];
   const walk = (root) => {
     for (const el of root.querySelectorAll('*')) {
-      if (el.shadowRoot) walk(el.shadowRoot);
+      const sr = rootOf(el);
+      if (sr) walk(sr);
       if (!/^I?FRAME$/.test(el.tagName)) continue;
       let i = -1;
       for (let k = 0, n = Math.min(window.length, 500); k < n; k++) if (window[k] === el.contentWindow) { i = k; break; }
-      if (!want.includes(i)) continue;
+      if (!want.includes(i) && !(known && !known.includes(i))) continue;
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) out.push({ x: r.left, y: r.top, w: r.width, h: r.height });
     }
@@ -535,8 +540,11 @@ export function createFrames({ cs, sleep, move, onFrame, rule = () => null, gate
     const tops = tree.filter((f) => f.parentFrameId === 0 && tree.some((g) => chainRule(tree, g.frameId, rule)?.rule === 'blocked' && within(tree, g.frameId, f.frameId)));
     if (!tops.length) return [];
     const idx = await indexes(tabId);
-    const want = tops.map((f) => idx.get(f.frameId)).filter((i) => i != null && i >= 0);
-    const [got] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: frameRects, args: [want] }).catch(() => []);
+    const numbered = (list) => list.map((f) => idx.get(f.frameId)).filter((i) => i != null && i >= 0);
+    const want = numbered(tops);
+    // One of them can't be told apart (sandboxed, or in a shadow root): cover every frame not known to be another.
+    const known = want.length < tops.length ? numbered(tree.filter((f) => f.parentFrameId === 0 && !tops.includes(f))) : null;
+    const [got] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: frameRects, args: [want, known] }).catch(() => []);
     return Array.isArray(got?.result) ? got.result : [];
   }
   // Frame id is top or lies inside it.
