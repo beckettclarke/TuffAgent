@@ -9,6 +9,7 @@ import github from '../sites/github.js';
 import gmail from '../sites/gmail.js';
 import notion from '../sites/notion.js';
 import canva from '../sites/canva.js';
+import { openingRead, OPENING_READ } from '../tools.js';
 import { sheetsEnv } from './sheets-env.mjs';
 
 const packs = [gdocs, gsheets, gslides, github, gmail, notion, canva];
@@ -22,6 +23,14 @@ test('every pack finalCheck names one of its own tools that runs with no argumen
     assert.ok(tool, `${p.id}.finalCheck "${p.finalCheck}" is not one of its tools`);
     assert.deepEqual(tool.function.parameters.required || [], [], `${p.finalCheck} must not require arguments`);
   }
+});
+
+test('every pack that opens a run with a read keeps that read within its budget', async () => {
+  for (const p of packs.filter((x) => x.opening)) assert.ok(p.tools.some((t) => t.function.name === p.opening), `${p.id}.opening must be one of its tools`);
+  const big = Array.from({ length: 3000 }, (_, i) => `Item ${i + 1} with a longish name\t${i}`).join('\n');
+  const out = await openingRead(gsheets, 5, (n, a) => gsheets.exec(n, a, sheetsEnv({ exportsByGid: { 0: big } }).api));
+  assert.match(out, /3000 rows/);
+  assert.ok(out.length < OPENING_READ.chars + 1000, `${out.length} chars`);
 });
 
 test('the Sheets final check runs with no arguments and stays bounded', async () => {
