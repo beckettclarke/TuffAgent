@@ -798,3 +798,11 @@ test('exportDoc: waits while document is still saving after an edit', async () =
   await gdocs.exec('gdocs_read', { format: 'text' }, h.api);
   assert.equal(exportedAfterSaved, true, 'exportDoc waited for saving:true to clear before exporting');
 });
+
+test('reads asked for together run one after the other and leave trusted input as it was', async () => {
+  let going = 0, most = 0;
+  const h = harness({ handlers: { pageExport: async () => { most = Math.max(most, ++going); await new Promise((r) => setTimeout(r, 5)); going--; return { body: 'Words' }; } } });
+  await Promise.all([1, 2, 3].map(() => gdocs.exec('gdocs_read', { format: 'text' }, h.api)));
+  assert.equal(most, 1);
+  assert.equal(h.api.agent.trusted, false);
+});

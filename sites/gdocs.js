@@ -2371,6 +2371,8 @@ async function postDraft(api, id) {
 // Whether the current tool call has sent anything that can change the document
 // (set by the api wrapper in exec), so a failure can say what state it left.
 let edited = false;
+// Settles when the calls asked for so far have finished.
+let before = Promise.resolve();
 let finding = false;
 // The paragraph place (matchPlacesDetailed) the last select landed on, when it was mapped.
 let lastPlace = null;
@@ -5146,7 +5148,14 @@ export default {
   },
   // Docs ignores synthetic input, so these tools always use trusted (DevTools) input.
   // Every failure says what it left: nothing changed, or possibly a partial edit.
-  async exec(name, a, api) {
+  // One at a time: reads may be asked for together, and which tab is exported, what was
+  // edited and the trusted-input switch are shared by every call.
+  exec(name, a, api) {
+    const turn = before.then(() => this.execOne(name, a, api));
+    before = turn.catch(() => {});
+    return turn;
+  },
+  async execOne(name, a, api) {
     if (api.sleep) sleep = api.sleep;
     if (api.now) now = api.now;
     const prev = api.agent.trusted;
