@@ -2,6 +2,20 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ax (2026-12-27)
+
+Nothing that affects a run. Unit tests, all browser suites and `check-companion.mjs` (with the companion built earlier) pass. The pages were clicked through in Chrome, and looked at in Chrome (dark, light, narrow) and Tuff (dark). Not tried in Firefox.
+
+### Changed
+- Usage and data: lifetime usage is always open, with the cost large, a bar of cached input, new input and output, and the rest as rows. The expert only shows once it has been used.
+- Every settings page says what a setting does under its name, instead of behind an arrow. Only the results the search shows for models, access and providers still open from their name.
+- Lists have a page of their own: site rules, form-fill profile, prices, MCP servers, notes, files, saved prompts, scheduled tasks. Leaving one closes its form.
+- The search engine is a row of the engines' own icons (`icons/search`, bundled, nothing is fetched). Cookie banners are three buttons. Connectors have their apps' icons.
+- A file goes by its name and a scheduled task by what it does, rather than by size and time.
+
+### Known
+- Not new: a synced setting changed less than 1.5 seconds before the panel closes goes back to its old value at the next launch, as `queueSettingsSync` hasn't sent it and sync wins at boot. Seen with a site rule, in 1.39.0aw too.
+
 ## 1.39.0aw (2026-12-27)
 
 Nothing that affects a run. Unit tests and `check-companion.mjs` (with the companion built earlier) pass. Looked at in Chrome, dark and light; not tried in Tuff or Firefox.
