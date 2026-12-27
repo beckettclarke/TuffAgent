@@ -2125,8 +2125,10 @@ function stripPlaceholders(name, a) {
     if ((a[x] == null && a[y] == null) || (when && zero(a[x]) && zero(a[y]))) { delete a[x]; delete a[y]; }
   };
   // A start that is already named (or a burst) makes a 0,0 point a filler.
+  // canva_set's x and y are where the element goes: 0,0 is the corner, unless width and height are 0 as well.
+  const placed = name === 'canva_set' && !(a.w != null && a.h != null && zero(a.w) && zero(a.h));
   const named = a.ref != null || a.target != null || a.selector != null || a.element != null || a.index != null;
-  for (const [x, y] of [['x', 'y'], ['start_x', 'start_y'], ['from_x', 'from_y']]) dropPair(x, y, named || a.points != null || a.paths != null);
+  for (const [x, y] of [['x', 'y'], ['start_x', 'start_y'], ['from_x', 'from_y']]) dropPair(x, y, (named && !placed) || a.points != null || a.paths != null);
   const toNamed = a.to_ref != null || a.to_target != null;
   dropPair('to_x', 'to_y', toNamed);
   if (name === 'drag' || name === 'drag_paths') {

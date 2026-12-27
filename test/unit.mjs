@@ -261,6 +261,10 @@ await test('normalize: drag accepts start/from/to point and offset aliases, hold
   assert.deepEqual({ x: d2.x, y: d2.y, dx: d2.dx, dy: d2.dy, to_position: d2.to_position }, { x: 15, y: 25, dx: -40, dy: 60, to_position: 'top' });
   const [, d3] = normalize('drag', { from_x: 5, from_y: 6, dx: 7, dy: 8 });
   assert.deepEqual({ x: d3.x, y: d3.y, dx: d3.dx, dy: d3.dy }, { x: 5, y: 6, dx: 7, dy: 8 });
+  const [, cs0] = normalize('canva_set', { target: 'Title', x: 0, y: 0 });
+  assert.deepEqual([cs0.x, cs0.y], [0, 0], 'the top left corner is a real place to put an element');
+  const [, cs1] = normalize('canva_set', { target: 'Title', x: 0, y: 0, w: 0, h: 0, text: 'Hi' });
+  assert.equal(cs1.x, undefined, 'all zeros is filler');
   const [, dp] = normalize('drag_paths', { paths: [{ ref: '[e1]', to_ref: '2' }] });
   assert.deepEqual(dp.paths, [{ ref: 'e1', to_ref: 'e2' }]);
   // Alphabetical property order keeps drag start/space/ref before destinations and
