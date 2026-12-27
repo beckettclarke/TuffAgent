@@ -288,7 +288,7 @@ function text(p, { ar, ints, idContexts, r, cxRefine }) {
       if (p.refine && (huff ? r.bit1() : ar.int(ints.RI))) {
         const dw = sure(read('RDW', huff?.rdw)), dh = sure(read('RDH', huff?.rdh)), dx = sure(read('RDX', huff?.rdx)), dy = sure(read('RDY', huff?.rdy));
         let coder = ar, next = 0;
-        if (huff) { const size = huff.rsize.read(r); r.align(); next = r.p + size; coder = new Arith(r.data, r.p, r.end); }
+        if (huff) { const size = huff.rsize.read(r); r.align(); next = r.p + size; coder = new Arith(r.data, r.p, Math.min(r.end, next)); }
         b = refine(coder, cxRefine, b.w + dw, b.h + dh, b, (dw >> 1) + dx, (dh >> 1) + dy, p.refine);
         if (huff) r.p = next;
       }
@@ -345,7 +345,7 @@ function symbolDict(r, { symbols: given, tables, last }) {
         const dx = read('RDX', huff && standard(15)), dy = read('RDY', huff && standard(15)), from = symbols[id];
         if (!from) throw bad('a symbol number');
         let coder = ar, next = 0;
-        if (huff) { const size = standard(1).read(r); r.align(); next = r.p + size; coder = new Arith(r.data, r.p, r.end); }
+        if (huff) { const size = standard(1).read(r); r.align(); next = r.p + size; coder = new Arith(r.data, r.p, Math.min(r.end, next)); }
         symbols.push(refine(coder, cx.r, width, height, from, dx, dy, refineOpts));
         if (huff) r.p = next;
       } else {
