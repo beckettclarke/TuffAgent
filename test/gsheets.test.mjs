@@ -6,6 +6,7 @@ import gsheets, { linesMoved, sheetIdOf, gidOf, colToLetters, parseCol, parseA1R
 import { isReadOnlyCall } from '../guard.js';
 import { mutates } from '../safety.js';
 import { sheetsEnv } from './sheets-env.mjs';
+import { buildZip, bytesToBase64, readXlsxCharts } from '../xlsx.js';
 
 test('gsheets URL and A1 helpers parse IDs, gids, columns and ranges', () => {
   assert.equal(sheetIdOf('https://docs.google.com/spreadsheets/d/1AbC_dEf-99/edit#gid=42'), '1AbC_dEf-99');
@@ -253,5 +254,76 @@ test('gsheets pack contracts: read-only guards, matching, and alphabetical tool 
   for (const t of gsheets.tools) {
     const keys = Object.keys(t.function.parameters.properties);
     assert.deepEqual(keys, [...keys].sort(), `schema keys for ${t.function.name} must be alphabetical`);
+  }
+});
+
+// A workbook with sheets Sheet1 and Summary, and charts [{ sheet, kind, title, refs }] on them.
+function chartBook(charts) {
+  const NAMES = ['Sheet1', 'Summary'], O = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+  const rels = (l) => `<Relationships>${l.map(([id, type, to]) => `<Relationship Id="${id}" Type="${O}${type}" Target="${to}"/>`).join('')}</Relationships>`;
+  const files = { 'xl/workbook.xml': `<workbook><sheets>${NAMES.map((n, i) => `<sheet name="${n}" sheetId="${i}" r:id="r${i}"/>`).join('')}</sheets></workbook>`, 'xl/_rels/workbook.xml.rels': rels(NAMES.map((n, i) => [`r${i}`, 'worksheet', `worksheets/s${i}.xml`])) };
+  NAMES.forEach((n, i) => {
+    const mine = charts.map((c, k) => [c, k]).filter(([c]) => c.sheet === n);
+    files[`xl/worksheets/s${i}.xml`] = '<worksheet/>';
+    files[`xl/worksheets/_rels/s${i}.xml.rels`] = rels([['d', 'drawing', `../drawings/d${i}.xml`]]);
+    files[`xl/drawings/d${i}.xml`] = '<x/>';
+    files[`xl/drawings/_rels/d${i}.xml.rels`] = rels(mine.map(([, k]) => [`c${k}`, 'chart', `../charts/c${k}.xml`]));
+  });
+  charts.forEach((c, k) => {
+    const el = c.kind === 'column' ? 'bar' : c.kind;
+    files[`xl/charts/c${k}.xml`] = `<c:chartSpace><c:chart><c:title><a:t>${c.title.replace(/&/g, '&amp;')}</a:t></c:title><c:plotArea><c:${el}Chart>${el === 'bar' ? `<c:barDir val="${c.kind === 'column' ? 'col' : 'bar'}"/>` : ''}${c.refs.map((q) => `<c:f>${q}</c:f>`).join('')}</c:${el}Chart><c:valAx><c:title><a:t>Axis</a:t></c:title></c:valAx></c:plotArea></c:chart></c:chartSpace>`;
+  });
+  return buildZip(Object.entries(files).map(([name, data]) => ({ name, data })));
+}
+
+test('charts are read from the exported workbook: sheet, kind, title and cells', async () => {
+  const charts = [{ sheet: 'Summary', kind: 'column', title: 'Cost & price', refs: ['Summary!$B$1', 'Summary!$B$2:$B$4'] }, { sheet: 'Sheet1', kind: 'pie', title: '', refs: [] }, { sheet: 'Summary', kind: 'bar', title: 'B', refs: [] }];
+  assert.deepEqual(await readXlsxCharts(chartBook(charts)), [charts[1], charts[0], charts[2]]);
+});
+
+// The chart editor as Google draws it: it opens `slow` reads after Insert › Chart, as a pie.
+function chartEnv({ slow = 5, opens = true, takes = true } = {}) {
+  const env = makeSheetsEnv({}), charts = [], { page, click, exec, insertText } = env.api;
+  let reads = -1, tab = 'setup', gallery = false, titles = false, focused = false, inserts = 0;
+  const TYPES = ['Pie chart', 'Column chart'], cur = () => charts.at(-1);
+  env.api.exec = async (n, a) => { if (a.path?.join() === 'Insert,Chart') { inserts++; reads = 0; charts.push({ sheet: 'Sheet1', kind: 'pie', title: 'Revenue', refs: ['Sheet1!$A$2:$A$4', 'Sheet1!$B$2:$B$4'] }); } return exec(n, a); };
+  env.api.page = async (id, fn, args = []) => {
+    if (fn.name === 'pageExportSheetBytes') return { ok: true, b64: bytesToBase64(chartBook(charts)) };
+    if (fn.name !== 'pageChartEditor') return page(id, fn, args);
+    if (reads < 0 || !opens || reads++ < slow) return { open: false };
+    const show = args[0] || '';
+    return {
+      open: true, tab, type: tab === 'setup' ? (cur().kind === 'pie' ? TYPES[0] : TYPES[1]) : null, typeBtn: { x: 901, y: 1 }, setup: { x: 902, y: 1 }, customize: { x: 903, y: 1 },
+      titlesOpen: titles, title: titles ? cur().title : null, titleFocused: focused, which: titles ? 'Chart title' : '', close: { x: 904, y: 1 },
+      at: show === 'type:Column chart' && gallery ? { x: 905, y: 1 } : show === 'titles' && tab === 'customize' ? { x: 906, y: 1 } : show === 'title' && titles ? { x: 907, y: 1 } : null,
+    };
+  };
+  env.api.click = async (id, x, y) => {
+    await click(id, x, y);
+    if (x === 901) gallery = true;
+    if (x === 903) tab = 'customize';
+    if (x === 905 && takes) cur().kind = 'column';
+    if (x === 906) titles = true;
+    focused = x === 907;
+  };
+  env.api.insertText = async (id, t) => { if (focused) cur().title = t; return insertText(id, t); };
+  return { env, charts, inserts: () => inserts };
+}
+
+test('gsheets_chart: one chart, its kind and title set and read back; the same cells again are refused', async () => {
+  const c = chartEnv();
+  const r = await gsheets.exec('gsheets_chart', { range: 'A1:B4', type: 'column', title: 'Revenue by region' }, c.env.api);
+  assert.match(r.text, /Added: column chart “Revenue by region” on Sheet1 from A2:A4, B2:B4 \(read back from the file\)\. Sheet1 now has 1 chart\./);
+  await assert.rejects(gsheets.exec('gsheets_chart', { range: 'A1:B4' }, c.env.api), /already has a chart from these cells[^]*Nothing was added/);
+  assert.equal(c.inserts(), 1);
+  await assert.rejects(gsheets.exec('gsheets_chart', { range: 'A1' }, c.env.api), /not a range of cells/);
+  await assert.rejects(gsheets.exec('gsheets_chart', { range: 'A1:B4', type: 'donut' }, c.env.api), /type must be one of/);
+});
+
+test('gsheets_chart: a chart that is in but not as asked says so, and not to insert it again', async () => {
+  for (const [how, why] of [[{ opens: false }, /the chart editor did not open/], [{ takes: false }, /the type is not Column chart; it is a pie chart, not column/]]) {
+    const c = chartEnv(how);
+    await assert.rejects(gsheets.exec('gsheets_chart', { range: 'A1:B4' }, c.env.api), (e) => why.test(e.message) && /The chart was added[^]*Don't insert it again/.test(e.message));
+    assert.equal(c.inserts(), 1);
   }
 });

@@ -171,6 +171,7 @@ Some sites get extra tools (in Firefox, those for Google Docs, Sheets, Slides an
 | `gsheets_read` | Reads the sheet from its export with A1 coordinates, any sheet tab without switching to it. `range` takes `B5`, `A1:F30`, `Sheet2!A1:D10`, whole columns or rows (`B:D`, `2:5`), open ranges (`A2:C`) and named ranges; `formulas:true` lists the formulas in it too. |
 | `gsheets_write` | Pastes a table of rows at a cell, sets up to 50 cells (values or formulas such as `=SUM(B3:B10)`), or clears a range, then checks the values against the export. |
 | `gsheets_format` · `gsheets_sheet` | Bold, italic, alignment, wrapping, number formats, text and fill colours and merged cells on a range (a merge that would drop values is refused); switch, add or rename sheet tabs, rename the spreadsheet, freeze rows and columns, insert or delete whole rows and columns (deleting asks first unless Permission is on Full Access). |
+| `gsheets_chart` · `gsheets_share` | Adds a column, bar, line, area, pie, doughnut or scatter chart from a range, with a title, and checks it in the exported file; link sharing, returning the link. |
 
 </details>
 
@@ -201,8 +202,8 @@ After a click in a Canva design, the result says what got selected, for example 
 | `gslides_read` | Reads the deck from its export with slide numbers, titles, text, active slide and speaker notes; supports `slides` ranges (`"1-5"`) and `query`. |
 | `gslides_slide` | Navigates to, adds (with optional layout), duplicates, deletes, moves or renames slides, checking slide count and active index. |
 | `gslides_edit` | Updates or appends speaker notes with readback, writes one text box (or adds one), or runs Find & Replace across the deck with export verification. |
-
 | `gslides_share` | Link sharing, checked in the Share dialog, returning the link. |
+
 </details>
 
 <details>

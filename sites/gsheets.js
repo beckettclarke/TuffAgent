@@ -3,7 +3,7 @@
 // none of the cells. This pack reads sheets cleanly through Sheets' own
 // TSV/CSV export endpoints, navigates exact A1 ranges through the DOM Name Box,
 // pastes multi-row tables in one call, and verifies edits against the export.
-import { parseDelimited, readXlsxFormulas } from '../xlsx.js';
+import { parseDelimited, readXlsxCharts, readXlsxFormulas } from '../xlsx.js';
 import { control } from './controls.js';
 import { shareFile, shareTool } from './gshare.js';
 import { SWATCH, hexTaken, pageCustomColorBtn, pageHexBox, pageSwatch, toHex } from './gdocs.js';
@@ -546,13 +546,118 @@ async function changeLines(api, id, sid, url, a, action) {
   return { text: `${past}.${ok ? ' Read back from the export.' : ` There is no data there, so the export cannot show it.`}`, label: insert ? `Inserted ${count} ${kind}${count === 1 ? '' : 's'}` : `Deleted ${said}` };
 }
 
-async function readWorkbook(api, tabId, sheetId, sheetName) {
+async function workbookBytes(api, tabId, sheetId) {
   const r = await api.page(tabId, pageExportSheetBytes, [sheetId]);
   if (!r?.ok) throw new Error(r?.status === 413 ? 'the .xlsx export is too large' : `the .xlsx export returned HTTP ${r?.status || '?'}`);
   const bin = atob(r.b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return readXlsxFormulas(bytes, sheetName);
+  return bytes;
+}
+const readWorkbook = async (api, tabId, sheetId, sheetName) => readXlsxFormulas(await workbookBytes(api, tabId, sheetId), sheetName);
+
+// Runs in the page. The chart editor panel, or { open: false }. `show` ('type:Column chart',
+// 'titles', 'title') is first scrolled into view, then given as `at` when it is there.
+function pageChartEditor(show = '') {
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const mid = (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const ed = [...document.querySelectorAll('.waffle-charteditor-sidebar')].find(vis);
+  if (!ed) return { open: false };
+  const said = (e) => (e.getAttribute('aria-label') || e.innerText || '').trim();
+  const named = (sel, re) => [...ed.querySelectorAll(sel)].find((e) => vis(e) && re.test(said(e)));
+  const type = named('[role=button]', /^chart type\b/i), setup = named('[role=tab]', /^setup$/i), custom = named('[role=tab]', /^customi[sz]e$/i);
+  const titles = named('[role=button]', /^chart & axis titles$/i), title = named('textarea, input', /^title text$/i), which = named('[role=listbox]', /^title type/i);
+  const want = show.startsWith('type:') ? [...document.querySelectorAll('.docs-charts-editor-charttype-option')].find((e) => vis(e) && said(e).toLowerCase() === show.slice(5).toLowerCase())
+    : { titles, title }[show];
+  want?.scrollIntoView({ block: 'center' });
+  const on = (e) => e?.getAttribute('aria-selected') === 'true';
+  return {
+    open: true, tab: on(custom) ? 'customize' : on(setup) ? 'setup' : '',
+    type: type ? said(type).replace(/^chart type:?\s*/i, '') : null, typeBtn: type ? mid(type) : null,
+    setup: setup ? mid(setup) : null, customize: custom ? mid(custom) : null,
+    titlesOpen: titles?.getAttribute('aria-expanded') === 'true',
+    title: title ? title.value : null, titleFocused: !!title && document.activeElement === title, which: which ? which.innerText.trim() : '',
+    close: (() => { const e = named('[role=button]', /^close$/i); return e ? mid(e) : null; })(),
+    at: want ? mid(want) : null,
+  };
+}
+
+const CHARTS = { column: 'Column chart', bar: 'Bar chart', line: 'Line chart', area: 'Area chart', pie: 'Pie chart', doughnut: 'Doughnut chart', scatter: 'Scatter chart' };
+const chartLine = (c) => `${c.kind || 'other'} chart${c.title ? ` “${c.title}”` : ''} on ${c.sheet} from ${[...new Set(c.refs.map((q) => q.replace(/\$/g, '').replace(`${c.sheet}!`, '')))].join(', ') || 'no cells'}`;
+
+// Insert one chart from a range and set its kind and title. Google opens the editor a moment
+// after the chart is in; a second Insert › Chart in that moment left a stray chart behind.
+async function addChart(api, id, sid, a) {
+  const kind = String(a.type || 'column').toLowerCase().replace(/\s*chart$/, ''), full = CHARTS[kind];
+  if (!full) throw new Error(`gsheets_chart type must be one of ${Object.keys(CHARTS).join(', ')}. Nothing was changed.`);
+  if (!a.range) throw new Error('gsheets_chart needs range: the labels and the numbers, with their header row. Nothing was changed.');
+  const ask = parseA1Range(a.range);
+  if (!ask || ask.open || ask.single) throw new Error(`"${a.range}" is not a range of cells such as "A1:B4". Nothing was changed.`);
+  if (a.sheet && !ask.sheet) await switchToSheet(api, id, a.sheet);
+  const { parsed, state } = await goToRange(api, id, a.range);
+  const sheet = state?.tabs?.find((t) => t.active)?.name || parsed.sheet || '';
+  const all = async () => readXlsxCharts(await workbookBytes(api, id, sid));
+  const drawsFrom = (c) => c.sheet === sheet && c.refs.some((q) => { const p = parseA1Range(q); return p && (!p.sheet || p.sheet === sheet) && p.r1 >= parsed.r1 && p.r2 <= parsed.r2 && p.c1 >= parsed.c1 && p.c2 <= parsed.c2; });
+  const before = await all();
+  const twin = !a.another && before.find(drawsFrom);
+  if (twin) throw new Error(`${sheet} already has a chart from these cells: ${chartLine(twin)}. Nothing was added. Double-click it to change it, or pass another:true for a second one.`);
+
+  const editor = async (want, ms = 4000, show = '') => {
+    for (let left = ms; left > 0; left -= 120) {
+      const e = await api.page(id, pageChartEditor, [show]);
+      if (e && want(e)) return e;
+      await api.sleep(120);
+    }
+    return null;
+  };
+  await api.exec('menu', { path: ['Insert', 'Chart'], tab_id: id });
+  const problems = [];
+  let e = await editor((q) => q.open && (q.type != null || q.customize), 12000);
+  if (!e) problems.push('the chart editor did not open');
+  else {
+    if (e.type == null && e.setup) { await api.click(id, e.setup.x, e.setup.y); e = await editor((q) => q.type != null) || e; }
+    if ((e.type || '').toLowerCase() !== full.toLowerCase()) {
+      if (e.typeBtn) await api.click(id, e.typeBtn.x, e.typeBtn.y);
+      let pick = await editor((q) => q.at, 3000, `type:${full}`);
+      if (pick) { await api.sleep(150); pick = await api.page(id, pageChartEditor, [`type:${full}`]); } // scrolled: where it is now
+      if (pick?.at) await api.click(id, pick.at.x, pick.at.y);
+      if (!pick?.at || !(await editor((q) => (q.type || '').toLowerCase() === full.toLowerCase()))) problems.push(`the type is not ${full}`);
+    }
+    if (a.title) {
+      const title = String(a.title);
+      if (e.customize) await api.click(id, e.customize.x, e.customize.y);
+      let t = await editor((q) => q.at, 3000, 'titles');
+      if (t && !t.titlesOpen) { await api.sleep(150); t = await api.page(id, pageChartEditor, ['titles']); await api.click(id, t.at.x, t.at.y); }
+      t = await editor((q) => q.at && (!q.which || /^chart title/i.test(q.which)), 3000, 'title');
+      for (let k = 0; t?.at && !t.titleFocused && k < 3; k++) { await api.sleep(150); t = await api.page(id, pageChartEditor, ['title']); await api.click(id, t.at.x, t.at.y); await api.sleep(100); t = await api.page(id, pageChartEditor, ['title']); }
+      if (!t?.titleFocused) problems.push('the title box did not take the keyboard');
+      else {
+        await api.keys(id, `${api.MAC ? 'Meta' : 'Control'}+a`);
+        await api.insertText(id, title);
+        if (!(await editor((q) => q.title === title, 1500))) problems.push('the title box shows something else');
+        await api.sleep(400); // the chart takes the title a moment after it is typed
+      }
+    }
+    const shut = await api.page(id, pageChartEditor);
+    if (shut?.close) await api.click(id, shut.close.x, shut.close.y);
+  }
+  // What the file says now, once Google has saved it.
+  let added = [], now = before;
+  for (let k = 0; k < 4; k++) {
+    await waitSaved(api, id, 4000);
+    now = await all();
+    const left = before.map(chartLine);
+    added = now.filter((c) => { const i = left.indexOf(chartLine(c)); if (i >= 0) left.splice(i, 1); return i < 0; });
+    if (added.length && added.some((c) => c.kind === kind && (!a.title || c.title === String(a.title)))) break;
+    await api.sleep(700);
+  }
+  const mine = added[0];
+  if (!mine) throw new Error(`Insert › Chart ran, but the file shows no new chart${problems.length ? ` (${problems.join('; ')})` : ''}. Take a screenshot before trying again: a second try can leave two charts.`);
+  if (mine.kind !== kind) problems.push(`it is a ${mine.kind || 'different'} chart, not ${kind}`);
+  if (a.title && mine.title !== String(a.title)) problems.push(`its title is “${mine.title}”`);
+  if (problems.length) throw new Error(`The chart was added (${chartLine(mine)}), but ${[...new Set(problems)].join('; ')}. Don't insert it again: double-click the chart and fix that in the chart editor.`);
+  const here = now.filter((c) => c.sheet === sheet).length;
+  return { text: `Added: ${chartLine(mine)} (read back from the file). ${sheet} now has ${here} chart${here === 1 ? '' : 's'}.`, label: `Added a ${kind} chart` };
 }
 
 // The formulas inside a read range, one per line with what the cell shows, cut at max chars.
@@ -592,6 +697,7 @@ async function run(name, a, api) {
   const mod = api.MAC ? 'Meta' : 'Control';
 
   if (name === 'gsheets_share') return shareFile(name, a, api, id);
+  if (name === 'gsheets_chart') return addChart(api, id, sid, a);
   switch (name) {
     case 'gsheets_read': {
       const st = await waitSaved(api, id, 2000);
@@ -903,6 +1009,7 @@ export default {
 - Write tables in ONE call with gsheets_write(rows:[["A","B"],["1","2"]], start:"A1") (pastes TSV cleanly and verifies against export). Use gsheets_write(cells:[{cell:"B2",value:"=SUM(B3:B10)"}]) for scattered cells or formulas, and clear_range to clear a range.
 - Format ranges with gsheets_format(align:"center", bold:true, fill_color:"#fff2cc", number_format:"Currency", range:"A1:D1"); it also merges and unmerges cells.
 - Switch/add sheet tabs, rename the spreadsheet, freeze header rows/columns, or insert/delete whole rows and columns with gsheets_sheet(action:"insert_rows", at:"5", count:2).
+- Add a chart with ONE gsheets_chart(range:"Summary!A1:B4", type:"column", title:"…") call; it inserts it, sets the kind and title, and checks the file. Never Insert › Chart twice: the editor opens a moment late.
 - Share with gsheets_share(access:"anyone", role:"commenter"); it checks the Share dialog and returns the link.`,
   icon(name, a = {}) {
     switch (name) {
@@ -910,6 +1017,7 @@ export default {
       case 'gsheets_write': return a.clear_range ? 'trash-2' : 'table';
       case 'gsheets_format': return 'bold';
       case 'gsheets_sheet': return a.action === 'add' ? 'plus' : a.action === 'rename_spreadsheet' ? 'type' : /^delete_/.test(a.action) ? 'trash-2' : /^insert_/.test(a.action) ? 'plus' : 'layers';
+      case 'gsheets_chart': return 'chart-column';
       case 'gsheets_share': return 'globe';
       default: return 'file-spreadsheet';
     }
@@ -920,11 +1028,20 @@ export default {
       case 'gsheets_write': return a.clear_range ? `Clearing ${a.clear_range}` : a.rows ? `Writing at ${a.start || 'A1'}` : 'Updating cells';
       case 'gsheets_format': return a.range ? `Formatting ${a.range}` : 'Formatting sheet';
       case 'gsheets_sheet': return a.action === 'switch' ? `Switching to “${a.name || ''}”` : a.action === 'add' ? 'Adding sheet' : a.action === 'rename_spreadsheet' ? 'Renaming spreadsheet' : 'Updating sheet';
+      case 'gsheets_chart': return `Adding a ${a.type || 'column'} chart`;
       case 'gsheets_share': return a.access || a.role ? `Sharing (${a.role || a.access})` : 'Checking sharing settings';
       default: return name;
     }
   },
   tools: [
+    fn('gsheets_chart', 'Add a chart to a Google Sheet from a range (labels and numbers, with the header row), set its kind and title, and check it in the exported file. The chart goes on the sheet the range is on.', {
+      another: { type: 'boolean', description: 'Add it even though the sheet already has a chart from these cells' },
+      range: { type: 'string', description: 'Cells to draw, e.g. "A1:B4" or "Summary!A1:B4"' },
+      sheet: { type: 'string', description: 'Sheet tab the range is on, when the range does not name it' },
+      ...tabProp,
+      title: { type: 'string', description: 'Chart title' },
+      type: { type: 'string', enum: Object.keys(CHARTS), description: 'Default column' },
+    }, ['range']),
     fn('gsheets_read', 'Read a Google Sheet directly from its export with exact A1 column/row coordinates, list all sheet tabs, and show the active cell and formula bar.', {
       format: { type: 'string', enum: ['table', 'csv', 'tsv', 'summary'], description: 'Output format; default table' },
       formulas: { type: 'boolean', description: 'Also list the formulas in the range (table format)' },

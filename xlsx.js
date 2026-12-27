@@ -457,3 +457,34 @@ export async function readXlsxFormulas(bytes, sheetName = null) {
   }
   return { sheets: sheets.map((x) => x.name), names, formulas };
 }
+
+// The charts in an .xlsx: [{ sheet, kind, title, refs }] in the file's order. kind is the
+// file's own word ('bar', 'column', 'line', 'pie', …); refs are the cells they draw from.
+export async function readXlsxCharts(bytes) {
+  const dec = new TextDecoder();
+  const parts = await unzip(bytes, (n) => /^xl\/(?:workbook\.xml|(?:worksheets|drawings|charts)\/[^/]+\.xml)$|^xl\/(?:worksheets\/|drawings\/)?_rels\/[^/]+\.rels$/.test(n));
+  const read = (n) => dec.decode(parts.get(n) || new Uint8Array());
+  // What a part points at: [{ id, type, path }].
+  const links = (path) => {
+    const cut = path.lastIndexOf('/') + 1, dir = path.slice(0, cut);
+    return [...read(`${dir}_rels/${path.slice(cut)}.rels`).matchAll(/<Relationship\b([^>]*)\/?>/g)].map((m) => ({
+      id: xmlAttr(m[1], 'Id'), type: (xmlAttr(m[1], 'Type') || '').split('/').pop(), path: new URL(xmlAttr(m[1], 'Target') || '', `http://x/${dir}`).pathname.slice(1),
+    }));
+  };
+  const book = links('xl/workbook.xml'), out = [];
+  for (const m of read('xl/workbook.xml').matchAll(/<sheet\b([^>]*)\/?>/g)) {
+    const part = book.find((l) => l.id === xmlAttr(m[1], 'r:id'))?.path;
+    if (!part) continue;
+    for (const drawing of links(part).filter((l) => l.type === 'drawing')) for (const c of links(drawing.path).filter((l) => l.type === 'chart')) {
+      const xml = read(c.path), at = xml.indexOf('<c:plotArea'), area = xml.slice(at);
+      const kind = /<c:(\w+?)(?:3D)?Chart>/.exec(area)?.[1] || '';
+      out.push({
+        sheet: xmlAttr(m[1], 'name'),
+        kind: kind === 'bar' && /<c:barDir\b[^>]*val="col"/.test(area) ? 'column' : kind,
+        title: [...xml.slice(0, Math.max(0, at)).matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((t) => unXml(t[1])).join(''),
+        refs: [...area.matchAll(/<c:f>([^<]*)<\/c:f>/g)].map((t) => unXml(t[1])),
+      });
+    }
+  }
+  return out;
+}
