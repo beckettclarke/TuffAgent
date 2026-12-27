@@ -654,11 +654,12 @@ export async function complete({ backend, apiKey, body, signal, onText, onReason
   let buf = '';
 
   try {
-    for (;;) {
+    for (let ended = false; !ended;) {
       const { value, done } = await reader.read();
-      if (done) break;
-      poke();
-      buf += dec.decode(value, { stream: true });
+      ended = done;
+      if (!done) poke();
+      // The last line may come without a line break after it.
+      buf += done ? `${dec.decode()}\n` : dec.decode(value, { stream: true });
       let nl;
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl).trim();
