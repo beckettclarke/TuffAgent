@@ -5,6 +5,7 @@
 // pastes multi-row tables in one call, and verifies edits against the export.
 import { parseDelimited, readXlsxFormulas } from '../xlsx.js';
 import { control } from './controls.js';
+import { shareFile, shareTool } from './gshare.js';
 import { SWATCH, hexTaken, pageCustomColorBtn, pageHexBox, pageSwatch, toHex } from './gdocs.js';
 
 const SHEET_RE = /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/;
@@ -590,6 +591,7 @@ async function run(name, a, api) {
   if (!sid) throw new Error('The current tab is not a Google Sheet (docs.google.com/spreadsheets/d/…). Open one first.');
   const mod = api.MAC ? 'Meta' : 'Control';
 
+  if (name === 'gsheets_share') return shareFile(name, a, api, id);
   switch (name) {
     case 'gsheets_read': {
       const st = await waitSaved(api, id, 2000);
@@ -900,13 +902,15 @@ export default {
 - Read data with gsheets_read (reads the whole sheet or a range via export, lists all tabs, and shows the active cell/formula; formulas:true lists the range's formulas). Never take screenshots or run_js to read cell values.
 - Write tables in ONE call with gsheets_write(rows:[["A","B"],["1","2"]], start:"A1") (pastes TSV cleanly and verifies against export). Use gsheets_write(cells:[{cell:"B2",value:"=SUM(B3:B10)"}]) for scattered cells or formulas, and clear_range to clear a range.
 - Format ranges with gsheets_format(align:"center", bold:true, fill_color:"#fff2cc", number_format:"Currency", range:"A1:D1"); it also merges and unmerges cells.
-- Switch/add sheet tabs, rename the spreadsheet, freeze header rows/columns, or insert/delete whole rows and columns with gsheets_sheet(action:"insert_rows", at:"5", count:2).`,
+- Switch/add sheet tabs, rename the spreadsheet, freeze header rows/columns, or insert/delete whole rows and columns with gsheets_sheet(action:"insert_rows", at:"5", count:2).
+- Share with gsheets_share(access:"anyone", role:"commenter"); it checks the Share dialog and returns the link.`,
   icon(name, a = {}) {
     switch (name) {
       case 'gsheets_read': return 'file-spreadsheet';
       case 'gsheets_write': return a.clear_range ? 'trash-2' : 'table';
       case 'gsheets_format': return 'bold';
       case 'gsheets_sheet': return a.action === 'add' ? 'plus' : a.action === 'rename_spreadsheet' ? 'type' : /^delete_/.test(a.action) ? 'trash-2' : /^insert_/.test(a.action) ? 'plus' : 'layers';
+      case 'gsheets_share': return 'globe';
       default: return 'file-spreadsheet';
     }
   },
@@ -916,6 +920,7 @@ export default {
       case 'gsheets_write': return a.clear_range ? `Clearing ${a.clear_range}` : a.rows ? `Writing at ${a.start || 'A1'}` : 'Updating cells';
       case 'gsheets_format': return a.range ? `Formatting ${a.range}` : 'Formatting sheet';
       case 'gsheets_sheet': return a.action === 'switch' ? `Switching to “${a.name || ''}”` : a.action === 'add' ? 'Adding sheet' : a.action === 'rename_spreadsheet' ? 'Renaming spreadsheet' : 'Updating sheet';
+      case 'gsheets_share': return a.access || a.role ? `Sharing (${a.role || a.access})` : 'Checking sharing settings';
       default: return name;
     }
   },
@@ -977,6 +982,7 @@ export default {
       ...tabProp,
       title: { type: 'string', description: 'New spreadsheet title for action:"rename_spreadsheet"' },
     }, ['action']),
+    shareTool('gsheets_share'),
   ],
   exec: run,
 };

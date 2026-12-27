@@ -6,6 +6,7 @@
 import { CAN_DEBUG } from '../compat.js';
 import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor } from '../expect.js';
 import { openPdf } from '../pdftext.js';
+import { shareFile, shareTool } from './gshare.js';
 
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);
 // WebKit (Tuff): Option+/ reaches Docs as a typed "/", which replaces what is selected.
@@ -629,15 +630,6 @@ function pageFindReplaceDialog() {
     close: close && vis(close) ? at(close) : null,
     count,
   };
-}
-// The top-right Share button in Google Docs' titlebar.
-function pageShareButton() {
-  const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none'; };
-  const el = document.getElementById('docs-titlebar-share-client-button')
-    || [...document.querySelectorAll('[role=button], button')].find((b) => vis(b) && /^share\b/i.test((b.getAttribute('aria-label') || b.innerText || '').trim()) && b.getBoundingClientRect().top < 120);
-  if (!el || !vis(el)) return null;
-  const r = el.getBoundingClientRect();
-  return { x: r.x + r.width / 2, y: r.y + r.height / 2, label: (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim() };
 }
 // The alt text box: the Alt text dialog's Description, or the Image options side sheet's field.
 function pageAltBox() {
@@ -2244,36 +2236,6 @@ export function toStart(text) {
   const s = String(text ?? '').trim();
   const n = typeof Intl !== 'undefined' && Intl.Segmenter ? [...new Intl.Segmenter().segment(s)].length : [...s].length;
   return n && n <= 120 ? `ArrowRight ArrowLeft${n > 1 ? `*${n}` : ''}` : 'ArrowLeft';
-}
-
-// Parse Google Docs' Share dialog (including inside its cross-origin Drive iframe) from a read_page snapshot.
-export function parseShareSnapshot(snapshotText) {
-  const s = String(snapshotText || '');
-  const lines = s.split('\n');
-  let access = '', accessRef = null, role = '', roleRef = null, doneRef = null, sawGeneral = false;
-  const updating = /\bupdating\b|\bsaving\b/i.test(s);
-  const open = /general access|share\s+[“"']|anyone with the link|restricted change general access|copy link/i.test(s);
-  for (const line of lines) {
-    if (/general access/i.test(line)) sawGeneral = true;
-    const m = line.match(/^\s*\[((?:f\d+)?e\d+)\]\s+(\S+)\s+(.*)$/);
-    if (!m) continue;
-    const [, ref, kind, rest] = m;
-    const rl = rest.toLowerCase();
-    const isCtrl = /^(?:button|combobox|listbox|menuitem|menuitemradio|option|select)$/.test(kind);
-    if (!isCtrl) continue;
-    if (!accessRef && (/change general access/.test(rl) || (sawGeneral && /"(?:restricted|anyone with the link)\b/.test(rl)))) {
-      accessRef = ref;
-      if (/anyone with the link/.test(rl)) access = 'anyone';
-      else if (/restricted/.test(rl)) access = 'restricted';
-    }
-    if (!roleRef && (/change role|viewer role|commenter role|editor role|role\b/.test(rl) || (access === 'anyone' && /"(?:viewer|commenter|editor)(?:\s+change role)?"/i.test(rl)))) {
-      if (/"commenter\b|value="commenter"/.test(rl)) { role = 'commenter'; roleRef = ref; }
-      else if (/"editor\b|value="editor"/.test(rl)) { role = 'editor'; roleRef = ref; }
-      else if (/"viewer\b|value="viewer"/.test(rl)) { role = 'viewer'; roleRef = ref; }
-    }
-    if (!doneRef && kind === 'button' && /"(?:done|save)"/i.test(rl)) doneRef = ref;
-  }
-  return { open: open || !!(accessRef || doneRef), access, accessRef, role, roleRef, doneRef, updating };
 }
 
 const TABLE_COMMANDS = {
@@ -4640,112 +4602,7 @@ async function run(name, a, api) {
       return { text: `${command}${count > 1 ? ` ×${count}` : ''} at r${row}c${col} of table ${t}: ${size(before)} → ${size(g)}.`, label: `${command} (table ${t})` };
     }
 
-    case 'gdocs_share': {
-      const wantAccess = a.access != null ? String(a.access).trim().toLowerCase() : null;
-      const wantRole = a.role != null ? String(a.role).trim().toLowerCase() : null;
-      if (wantAccess && !['restricted', 'anyone'].includes(wantAccess)) {
-        throw new Error('gdocs_share access must be "restricted" or "anyone". Nothing was changed.');
-      }
-      if (wantRole && !['viewer', 'commenter', 'editor'].includes(wantRole)) {
-        throw new Error('gdocs_share role must be "viewer", "commenter", or "editor". Nothing was changed.');
-      }
-      if (wantAccess === 'restricted' && wantRole) {
-        throw new Error('gdocs_share role only applies when access is "anyone" (not "restricted"). Nothing was changed.');
-      }
-      const targetAccess = wantAccess || (wantRole ? 'anyone' : null);
-      const readOnly = !targetAccess && !wantRole;
-      const readShare = async () => {
-        const snap = await api.exec('read_page', { mode: 'interactive', viewport_only: true, max_chars: 12000, tab_id: id });
-        return parseShareSnapshot(snap?.text || '');
-      };
-      const waitShare = async (pred, ms = 4000) => {
-        const end = now() + ms;
-        let last = null;
-        for (;;) {
-          last = await readShare().catch(() => null);
-          if (last && pred(last)) return last;
-          if (now() >= end) return last;
-          await sleep(180);
-        }
-      };
-      await closeMenus(api, id);
-      const shareBtn = await api.page(id, pageShareButton).catch(() => null);
-      if (shareBtn) {
-        await clickFound(api, id, shareBtn);
-      } else {
-        await api.exec('click', { target: 'Share', tab_id: id });
-      }
-      let st = await waitShare((s) => s.open && !s.updating && (s.accessRef || s.doneRef), 4500);
-      if (!st?.open) {
-        throw new Error('The Share dialog did not open. Click the Share button directly and retry.');
-      }
-      const closeDialog = async (cur) => {
-        if (cur?.doneRef) {
-          await api.exec('click', { ref: cur.doneRef, tab_id: id }).catch(() => {});
-        } else {
-          await api.keys(id, 'Escape').catch(() => {});
-        }
-        await sleep(250);
-        await focusDoc(api, id).catch(() => {});
-      };
-      try {
-        if (readOnly) {
-          await closeDialog(st);
-          return {
-            text: `Share settings (verified in Share dialog): General access = ${st.access || 'unknown'}${st.role ? `, role = ${st.role}` : ''}. (Note: the top toolbar Share tooltip can lag behind the dialog.)`,
-            label: `Checked sharing (${st.access || '?'}${st.role ? ', ' + st.role : ''})`,
-          };
-        }
-        const changed = [];
-        const ACCESS_LABEL = { restricted: 'Restricted', anyone: 'Anyone with the link' };
-        const ROLE_LABEL = { viewer: 'Viewer', commenter: 'Commenter', editor: 'Editor' };
-        if (targetAccess && st.access !== targetAccess) {
-          if (!st.accessRef) throw new Error('Could not find the General access control in the Share dialog.');
-          await api.exec('click', { ref: st.accessRef, tab_id: id });
-          await sleep(200);
-          await api.exec('click', { target: ACCESS_LABEL[targetAccess], tab_id: id });
-          st = await waitShare((s) => !s.updating && s.access === targetAccess, 4000);
-          if (!st || st.access !== targetAccess) {
-            throw new Error(`General access in the Share dialog still shows "${st?.access || 'unknown'}" instead of "${targetAccess}".`);
-          }
-          changed.push(`access=${targetAccess}`);
-        }
-        if (wantRole) {
-          if (!st.roleRef) st = await waitShare((s) => !s.updating && !!s.roleRef, 2500) || st;
-          if (st.role !== wantRole) {
-            if (!st.roleRef) throw new Error('Could not find the role dropdown (Viewer/Commenter/Editor) in the Share dialog.');
-            await api.exec('click', { ref: st.roleRef, tab_id: id });
-            await sleep(200);
-            await api.exec('click', { target: ROLE_LABEL[wantRole], tab_id: id });
-            st = await waitShare((s) => !s.updating && s.role === wantRole, 4000);
-            if (!st || st.role !== wantRole) {
-              throw new Error(`Link role in the Share dialog still shows "${st?.role || 'unknown'}" instead of "${wantRole}".`);
-            }
-            changed.push(`role=${wantRole}`);
-          }
-        }
-        // Final verification read inside the Share dialog before clicking Done.
-        const finalSt = await readShare().catch(() => st) || st;
-        if (targetAccess && finalSt.access && finalSt.access !== targetAccess) {
-          throw new Error(`Share dialog verification mismatch: General access is "${finalSt.access}" instead of "${targetAccess}".`);
-        }
-        if (wantRole && finalSt.role && finalSt.role !== wantRole) {
-          throw new Error(`Share dialog verification mismatch: link role is "${finalSt.role}" instead of "${wantRole}".`);
-        }
-        await closeDialog(finalSt);
-        const effAccess = finalSt.access || targetAccess;
-        const effRole = effAccess === 'anyone' ? (finalSt.role || wantRole || '') : '';
-        return {
-          text: `${changed.length ? 'Updated' : 'Already matched'} Share settings (verified in Share dialog): General access = ${effAccess}${effRole ? `, role = ${effRole}` : ''}. (Note: the top toolbar Share tooltip may lag behind the dialog.)`,
-          label: `Sharing: ${effAccess}${effRole ? ` (${effRole})` : ''}`,
-        };
-      } catch (e) {
-        await api.keys(id, 'Escape').catch(() => {});
-        await sleep(120);
-        await api.keys(id, 'Escape').catch(() => {});
-        throw e;
-      }
-    }
+    case 'gdocs_share': return shareFile(name, a, api, id, { before: () => closeMenus(api, id), after: () => focusDoc(api, id) });
 
     case 'gdocs_command': {
       // Atomic Find & Replace mode: open Find and replace, report exact replacement count, and close cleanly.
@@ -5184,10 +5041,7 @@ export default {
     fn('gdocs_mode', 'Switch to editing, suggesting (edits become suggestions) or viewing mode.', {
       mode: { type: 'string', enum: ['editing', 'suggesting', 'viewing'] },
     }, ['mode']),
-    fn('gdocs_share', 'Inspect or update Google Docs General access sharing (Restricted vs Anyone with the link) and link role (viewer, commenter, editor), verifying the actual role inside the Share dialog before clicking Done.', {
-      access: { type: 'string', enum: ['restricted', 'anyone'], description: 'General access: "restricted" or "anyone" (Anyone with the link). Omit both access and role to read current settings.' },
-      role: { type: 'string', enum: ['viewer', 'commenter', 'editor'], description: 'Role when access is "anyone" (implies access:"anyone" if access is omitted)' },
-    }),
+    shareTool('gdocs_share'),
     fn('gdocs_command', 'Run a Docs menu command by name through the menu search (falling back to Format › Table for table commands like "Merge cells"), or run atomic Find and replace with find + replace_with (reports exact replacement count and closes the dialog). Inserts (bookmark, contents, lines, breaks) are checked and normalize leftover empty styled paragraphs.', {
       find: { type: 'string', description: 'Find and replace mode: text to search for' },
       match_case: { type: 'boolean', description: 'Find and replace mode: match case' },

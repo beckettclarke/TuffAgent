@@ -11,7 +11,8 @@ import { pagesPdf } from './pdf/make.mjs';
 import { openPdf } from '../pdftext.js';
 
 globalThis.chrome = { tabs: { get: async () => ({ id: 7, url: 'https://docs.google.com/document/d/abc123/edit?tab=t.0#heading=h.x' }) } };
-const { default: gdocs, ownParagraphKeys, unwrapDocLinks, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck, parseClaimString, parseShareSnapshot, hexTaken } = await import('../sites/gdocs.js');
+const { default: gdocs, ownParagraphKeys, unwrapDocLinks, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck, parseClaimString, hexTaken } = await import('../sites/gdocs.js');
+const { parseShareSnapshot, shareFile } = await import('../sites/gshare.js');
 
 // Lines of one PDF page, top down.
 const page = (...lines) => lines.map((l, i) => `BT /F1 12 Tf 72 ${740 - i * 20} Td (${l}) Tj ET`).join('\n');
@@ -642,48 +643,39 @@ test('parseClaimString: parses shorthand formatting, merge, TOC, comment, and su
   assert.equal(cm.note_resolved, true);
 });
 
-test('gdocs_share: updates Restricted → Anyone with the link + Commenter, verifies dialog role, and supports read-only check', async () => {
-  let curAccess = 'restricted';
-  let curRole = 'viewer';
+test('sharing: picks from the dialog once its menu has come, checks the role, and returns the link', async () => {
+  let access = 'restricted', role = 'viewer', menu = '', wait = 0;
   const clicks = [];
-  const snap = () => [
-    'Share "Feature Test Document"',
-    'General access',
-    curAccess === 'anyone'
-      ? '[f1e10] button "Anyone with the link change general access"'
-      : '[f1e10] button "Restricted change general access"',
-    ...(curAccess === 'anyone' ? [`[f1e12] button "${curRole[0].toUpperCase()}${curRole.slice(1)} change role"`] : []),
-    '[f1e20] button "Done"',
-  ].join('\n');
+  const snap = () => {
+    if (menu && wait > 0) wait--;
+    const entries = menu && !wait ? (menu === 'access' ? [`[f1e30] menuitemradio "check Restricted" checked`, '[f1e31] menuitemradio "Anyone with the link"'] : ['[f1e40] menuitemradio "check Viewer" checked', '[f1e41] menuitemradio "Commenter"', '[f1e42] menuitemradio "Editor"']) : [];
+    return ['[f1e1] dialog "Share "Feature Test Document""', ...entries, '[f1e5] button "Owner." expanded=false disabled', '[f1e6] h3 "General access"',
+      access === 'anyone' ? '[f1e10] button "Anyone with the link change general access"' : '[f1e10] button "Restricted change general access"',
+      ...(access === 'anyone' ? [`[f1e12] button "${role[0].toUpperCase()}${role.slice(1)}. change link permission" expanded=false`] : []),
+      '[f1e19] button "Copy link"', '[f1e20] button "Done"'].join('\n');
+  };
   const parsed = parseShareSnapshot(snap());
-  assert.equal(parsed.open, true);
-  assert.equal(parsed.access, 'restricted');
-  assert.equal(parsed.accessRef, 'f1e10');
-  assert.equal(parsed.doneRef, 'f1e20');
-
-  const h = harness({
-    handlers: { pageShareButton: () => ({ x: 900, y: 20, label: 'Share. Private to only me.' }) },
-  });
+  assert.deepEqual([parsed.open, parsed.access, parsed.accessRef, parsed.doneRef], [true, 'restricted', 'f1e10', 'f1e20']);
+  const h = harness({ handlers: { pageShareButton: () => ({ x: 900, y: 20, label: 'Share. Private to only me.' }) } });
   h.api.exec = async (n, a) => {
     if (n === 'read_page') return { text: snap() };
-    if (n === 'click') {
-      clicks.push(a.ref || a.target);
-      if (a.target === 'Anyone with the link') curAccess = 'anyone';
-      if (a.target === 'Commenter') curRole = 'commenter';
-    }
+    clicks.push(a.ref || a.target);
+    if (a.ref === 'f1e10') { menu = 'access'; wait = 4; } // the menu takes its time
+    if (a.ref === 'f1e12') { menu = 'role'; wait = 4; }
+    if (a.ref === 'f1e31') { access = 'anyone'; menu = ''; }
+    if (a.ref === 'f1e41') { role = 'commenter'; menu = ''; }
     return { text: '' };
   };
   const r = await gdocs.exec('gdocs_share', { access: 'anyone', role: 'commenter' }, h.api);
-  assert.match(r.text, /Updated Share settings \(verified in Share dialog\): General access = anyone, role = commenter/);
-  assert.ok(clicks.includes('f1e10') && clicks.includes('Anyone with the link') && clicks.includes('f1e12') && clicks.includes('Commenter') && clicks.includes('f1e20'));
+  assert.match(r.text, /Updated Share settings \(verified in Share dialog\): General access = anyone, role = commenter\. Link: https:\/\/docs\.google\.com\/document\/d\/[\w-]+\/edit\?usp=sharing/);
+  assert.deepEqual(clicks, ['f1e10', 'f1e31', 'f1e12', 'f1e41', 'f1e20']);
 
-  // Read-only check reports actual dialog role without changing anything.
-  const chk = await gdocs.exec('gdocs_share', {}, h.api);
-  assert.match(chk.text, /Share settings \(verified in Share dialog\): General access = anyone, role = commenter/);
+  // Reading changes nothing, and says the role too.
+  assert.match((await gdocs.exec('gdocs_share', {}, h.api)).text, /^Share settings \(verified in Share dialog\): General access = anyone, role = commenter/);
+  assert.deepEqual(clicks.slice(5), ['f1e20']);
+  assert.match((await shareFile('gslides_share', { access: 'anyone', role: 'commenter' }, h.api, 1)).text, /^Already matched/);
 
-  // Invalid restricted + role combo refuses with zero mutations.
-  const bad = await err(gdocs.exec('gdocs_share', { access: 'restricted', role: 'commenter' }, h.api));
-  assert.match(bad, /role only applies when access is "anyone".*Nothing was changed/);
+  assert.match(await err(gdocs.exec('gdocs_share', { access: 'restricted', role: 'commenter' }, h.api)), /role only applies when access is "anyone".*Nothing was changed/);
 });
 
 test('gdocs_command: atomic Find and replace reports exact replacement count and closes dialog', async () => {

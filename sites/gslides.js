@@ -5,6 +5,7 @@
 // against readback and export.
 import { partPath, walk } from '../office.js';
 import { inflateZip, xmlAttr } from '../xlsx.js';
+import { shareFile, shareTool } from './gshare.js';
 
 const PRES_RE = /^https:\/\/docs\.google\.com\/presentation\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/;
 const NEW_RE = /^https:\/\/(?:slides\.new|docs\.google\.com\/presentation\/create)\b/i;
@@ -460,6 +461,7 @@ async function run(name, a, api) {
   }
   const mod = api.MAC ? 'Meta' : 'Control';
 
+  if (name === 'gslides_share') return shareFile(name, a, api, id);
   switch (name) {
     case 'gslides_read': {
       const fmt = a.format === 'text' ? 'text' : 'outline';
@@ -707,12 +709,14 @@ export default {
 - Read slides cleanly with gslides_read (reads the deck via export: text, tables, images and their alt text, shape colours, links, speaker notes; pass slides:"1-5" or query to focus). It is also the check for your own edits. Never screenshot just to read slide text.
 - Manage slides with gslides_slide(action:"go", slide:3), action:"add" (optional layout), "duplicate", "delete", "move" (to:"up"|"down"|"start"|"end"|number), or "rename" (title).
 - Edit speaker notes with gslides_edit(notes:"...", slide:2) or find-and-replace text across the deck with gslides_edit(replace:"old", text:"new").
-- Write one text box: gslides_read(boxes:true) numbers the open slide's boxes, then gslides_edit(box:"2", slide:3, text:"...") replaces that box's text; box:"new" adds a text box.`,
+- Write one text box: gslides_read(boxes:true) numbers the open slide's boxes, then gslides_edit(box:"2", slide:3, text:"...") replaces that box's text; box:"new" adds a text box.
+- Share with gslides_share(access:"anyone", role:"viewer"); it checks the Share dialog and returns the link.`,
   icon(name, a = {}) {
     switch (name) {
       case 'gslides_read': return 'layers';
       case 'gslides_slide': return a.action === 'add' ? 'plus' : a.action === 'delete' ? 'trash-2' : a.action === 'rename' ? 'type' : a.action === 'move' ? 'move' : 'layers';
       case 'gslides_edit': return a.notes != null ? 'sticky-note' : 'square-pen';
+      case 'gslides_share': return 'globe';
       default: return 'layers';
     }
   },
@@ -721,6 +725,7 @@ export default {
       case 'gslides_read': return a.slides ? `Reading slides ${a.slides}` : 'Reading presentation';
       case 'gslides_slide': return a.action === 'go' ? `Going to slide ${a.slide || ''}` : a.action === 'add' ? 'Adding slide' : a.action === 'delete' ? `Deleting slide ${a.slide || ''}` : a.action === 'rename' ? 'Renaming presentation' : 'Updating slides';
       case 'gslides_edit': return a.notes != null ? 'Editing speaker notes' : a.box != null ? 'Writing a text box' : 'Replacing text in slides';
+      case 'gslides_share': return a.access || a.role ? `Sharing (${a.role || a.access})` : 'Checking sharing settings';
       default: return name;
     }
   },
@@ -753,6 +758,7 @@ export default {
       text: { type: 'string', description: 'Replacement text for replace, or the text of box' },
       top: { type: 'number', description: 'For box:"new": how far from the top of the slide, in percent (default 40)' },
     }),
+    shareTool('gslides_share'),
   ],
   exec: run,
 };
