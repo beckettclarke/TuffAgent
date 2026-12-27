@@ -297,13 +297,15 @@ function pageSheetState() {
   };
 }
 
+// The export answers from another Google address that allows any page, but none with credentials:
+// 'include' made every export fail in Tuff (WebKit). The user's cookies go to docs.google.com alone.
 async function pageExportSheet(sheetId, gid, fmt) {
   const q = new URLSearchParams({ format: fmt || 'tsv' });
   if (gid != null && gid !== '') q.set('gid', String(gid));
   // A second signed-in account keeps its number in the address (/u/1/).
   const user = (location.pathname.match(/^\/spreadsheets\/(u\/\d+\/)/) || [])[1] || '';
   const url = `${location.origin}/spreadsheets/${user}d/${sheetId}/export?${q.toString()}`;
-  const res = await fetch(url, { credentials: 'include' });
+  const res = await fetch(url, { credentials: 'same-origin' });
   const text = await res.text();
   return { ok: res.ok, status: res.status, text };
 }
@@ -312,7 +314,7 @@ async function pageExportSheet(sheetId, gid, fmt) {
 async function pageExportSheetBytes(sheetId) {
   const user = (location.pathname.match(/^\/spreadsheets\/(u\/\d+\/)/) || [])[1] || '';
   const url = `${location.origin}/spreadsheets/${user}d/${sheetId}/export?format=xlsx`;
-  const res = await fetch(url, { credentials: 'include' });
+  const res = await fetch(url, { credentials: 'same-origin' });
   if (!res.ok) return { ok: false, status: res.status };
   const b = new Uint8Array(await res.arrayBuffer());
   if (b.length > 40 * 1024 * 1024) return { ok: false, status: 413 };

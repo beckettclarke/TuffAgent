@@ -437,7 +437,7 @@ async function pageExport(fmt, tab) {
   if (!m) return { err: 'not a document URL' };
   const url = location.origin + m[1] + '/export?format=' + fmt + (tab ? '&tab=' + encodeURIComponent(tab) : '');
   try {
-    const r = await fetch(url, { credentials: 'include' });
+    const r = await fetch(url, { credentials: 'same-origin' });
     return r.ok ? { body: await r.text() } : { err: 'HTTP ' + r.status, url };
   } catch (e) { return { err: String(e?.message || e), url }; }
 }
@@ -447,7 +447,7 @@ async function pageExportBytes(fmt, tab) {
   if (!m) return { err: 'not a document URL' };
   const url = location.origin + m[1] + '/export?format=' + fmt + (tab ? '&tab=' + encodeURIComponent(tab) : '');
   try {
-    const r = await fetch(url, { credentials: 'include' });
+    const r = await fetch(url, { credentials: 'same-origin' });
     if (!r.ok) return { err: 'HTTP ' + r.status, url };
     const b = new Uint8Array(await r.arrayBuffer());
     let s = '';
@@ -490,7 +490,7 @@ async function pageMobileView(tab) {
   if (!m) return { err: 'not a document URL' };
   const url = location.origin + m[1] + '/mobilebasic' + (tab ? '?tab=' + encodeURIComponent(tab) : '');
   try {
-    const r = await fetch(url, { credentials: 'include' });
+    const r = await fetch(url, { credentials: 'same-origin' });
     if (!r.ok) return { err: 'HTTP ' + r.status };
     if (/accounts\.google\.com|ServiceLogin/.test(r.url)) return { err: 'a sign-in page came back' };
     return { body: await r.text() };

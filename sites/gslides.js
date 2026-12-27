@@ -219,7 +219,7 @@ async function pageExportSlides(presId, fmt) {
   // A second signed-in account keeps its number in the address (/u/1/).
   const user = (location.pathname.match(/^\/presentation\/(u\/\d+\/)/) || [])[1] || '';
   const url = `${location.origin}/presentation/${user}d/${presId}/export/${fmt || 'txt'}`;
-  const res = await fetch(url, { credentials: 'include' });
+  const res = await fetch(url, { credentials: 'same-origin' });
   const text = await res.text();
   return { ok: res.ok, status: res.status, text };
 }
