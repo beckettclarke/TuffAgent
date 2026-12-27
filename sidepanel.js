@@ -4814,6 +4814,8 @@ const accBtn = (key) => $(`.set-acc[data-acc="${key}"]`);
 function paintAccess(mode, perm) {
   for (const [key, title, m, v] of [['mode', 'Tab access', MODES[mode], mode], ['perm', 'Permission', PERMISSIONS[perm], perm]]) {
     const b = accBtn(key);
+    // Drawn only when it changes: redrawing under a click takes away what was clicked, which then counts as a click outside the menu and closes it.
+    if (b.dataset.v === v) continue;
     b.dataset.v = v;
     b.innerHTML = `${fa(key === 'mode' ? 'globe' : 'shield-check')}<span>${esc(m.short || m.name)}</span>${fa('chevron-down')}`;
     b.setAttribute('aria-label', `${title}: ${m.name}`);

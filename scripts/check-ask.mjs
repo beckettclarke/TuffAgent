@@ -16,6 +16,7 @@
 //    and Dismiss gives the composer back.
 // 4. Ask before acting: Approve / Deny is in the bottom bar too.
 // 5. Permission and tab access share the composer's menu; a change mid-run counts at once.
+//    The same two in Settings open from a real click on the button's label or icon.
 // 6. Full Access waits for nobody.
 // --shots writes pictures (open, answered, waiting).
 import path from 'node:path';
@@ -235,6 +236,23 @@ try {
   await press('.ap-acts button');
   await ended();
   check(prompts.length === 2 && prompts[0] !== 'null' && prompts[0] === prompts[1], 'and leaves the run\'s prompt as it was', prompts.map((p) => p.length).join());
+
+  // Settings › Access, with real mouse clicks: they land on what is inside the button, which button.click() does not.
+  await panel.evaluate(`document.querySelector('#settingsBtn').click(); return true;`);
+  await sleep(400);
+  const mouse = async (sel) => {
+    const at = await panel.evaluate(`const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 };`);
+    for (const type of ['mousePressed', 'mouseReleased']) await panel.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
+    await sleep(100);
+    return panel.evaluate(`const a = document.querySelector('#accMenu'); return a.hidden ? '' : a.dataset.acc;`);
+  };
+  const opened = [];
+  for (const key of ['mode', 'perm']) for (const part of ['span', '.ic:last-child']) opened.push(await mouse(`[data-acc="${key}"] > ${part}`), await mouse(`[data-acc="${key}"] > ${part}`));
+  check(opened.join() === 'mode,,mode,,perm,,perm,', 'in Settings, a click on either button opens its menu and another closes it', opened.join());
+  await mouse('[data-acc="perm"] > span');
+  const left = await mouse('#accMenu [data-perm="off"] b');
+  await sleep(500);
+  check(left === '' && await panel.evaluate(`return document.querySelector('[data-acc="perm"]').innerText.trim() + '|' + (await chrome.storage.local.get('settings')).settings.confirm;`) === 'Full Access|off', 'and a pick there is saved and shown on the button');
 
   // ── 6. Full Access: a question and a delete, without a card ──
   await setup({ confirm: 'off' });
