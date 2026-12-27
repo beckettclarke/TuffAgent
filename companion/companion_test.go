@@ -481,3 +481,30 @@ func TestAnEmptyFieldDoesNotHideAFilledOne(t *testing.T) {
 		t.Error(u, p)
 	}
 }
+
+// An agent that stops reading must not hold up the others, or the beats.
+func TestAStalledAgentHoldsUpNobody(t *testing.T) {
+	ownHome(t)
+	say, hear, _, _ := startHost(t, time.Hour)
+	<-hear
+	door := filepath.Join(socketsPath(), fmt.Sprintf("%d.sock", os.Getpid()))
+	stalled, c := must(dial(door)), (net.Conn)(nil)
+	defer stalled.Close()
+	must(0, sendLine(stalled, []byte(`{"id":1}`)))
+	<-hear
+	c = must(dial(door))
+	defer c.Close()
+	must(0, sendLine(c, []byte(`{"id":1}`)))
+	<-hear
+	began := time.Now()
+	for range 20 {
+		say(`{"c":1,"m":{"id":1,"result":"` + strings.Repeat("x", 800_000) + `"}}`)
+	}
+	say(`{"c":2,"m":{"id":1}}`)
+	if line := string(must(readLine(bufio.NewReader(c)))); line != `{"id":1}` {
+		t.Fatal(line)
+	}
+	if took := time.Since(began); took > 3*time.Second {
+		t.Error("held up for", took)
+	}
+}

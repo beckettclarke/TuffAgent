@@ -42,6 +42,8 @@ const (
 	// Beats without an answer after which nobody is there.
 	missedBeats = 4
 	maxClients  = 64
+	// Messages waiting for one agent before it is taken to be gone.
+	maxQueued = 256
 )
 
 func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
@@ -116,8 +118,24 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 		}
 	}()
 
-	clients, next := map[int]net.Conn{}, 1
+	// Each has a queue and a writer of its own, so that one that stops reading holds up nobody.
+	type client struct {
+		net.Conn
+		queue chan []byte
+	}
+	clients, next := map[int]*client{}, 1
+	var writers sync.WaitGroup
 	defer func() {
+		// What was said last still gets out.
+		done := make(chan struct{})
+		for _, c := range clients {
+			close(c.queue)
+		}
+		go func() { writers.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+		}
 		for _, c := range clients {
 			c.Close()
 		}
@@ -125,6 +143,7 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 	drop := func(id int) {
 		if c := clients[id]; c != nil {
 			delete(clients, id)
+			close(c.queue)
 			c.Close()
 			tell(object{"c": id, "closed": true})
 		}
@@ -172,8 +191,12 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 				}()
 			} else if c := clients[m.C]; c != nil && m.M != nil {
 				var line bytes.Buffer
-				if json.Compact(&line, m.M) == nil && sendLine(c, line.Bytes()) != nil {
-					drop(m.C)
+				if json.Compact(&line, m.M) == nil {
+					select {
+					case c.queue <- line.Bytes():
+					default: // hasn't read for that long: it is gone
+						drop(m.C)
+					}
 				}
 			}
 
@@ -184,7 +207,19 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 			}
 			id := next
 			next++
-			clients[id] = c
+			mine := &client{c, make(chan []byte, maxQueued)}
+			clients[id] = mine
+			writers.Add(1)
+			go func() {
+				defer writers.Done()
+				for line := range mine.queue {
+					// Closed, it is dropped by its reader below.
+					if sendLine(c, line) != nil {
+						c.Close()
+						return
+					}
+				}
+			}()
 			go func() {
 				in := bufio.NewReader(c)
 				for {
