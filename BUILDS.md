@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bb (2026-12-27)
+
+The companion banner only. No benchmark was run. Unit tests and `check-ask.mjs` pass. Looked at in Chrome (dark and light, 280, 363 and 480 px wide), with pressing and closing it, and in Tuff (dark). Not tried in Firefox.
+
+### Changed
+- The companion's banner on the empty chat is a card again, 112 px tall instead of 48, as the user picked: Claude, TuffAgent and 1Password in front, four more apps small and soft behind them. In a panel under about 340 px wide only TuffAgent, 1Password and Bitwarden are drawn. When it shows and what it opens are as they were.
+
 ## 1.39.0ba (2026-12-27)
 
 Nothing that affects a run. Unit tests and `check-companion.mjs` (with the companion built earlier) pass. The sync fix was tried in Chrome by closing the panel straight after a change, by stopping it from sending at all, and with changes coming from another browser. Shortcuts was looked at in Chrome (dark, light, narrow) and Tuff (dark). Not tried in Firefox.
