@@ -42,7 +42,7 @@ test('formatGmailList and formatGmailThread produce clean bounded output', () =>
   assert.match(thread, /Please pay by Friday\./);
 });
 
-function makeGmailEnv({ mode = 'list', askMode = 'risky', stuck = false, open = null, folded = false, deaf = false } = {}) {
+function makeGmailEnv({ mode = 'list', askMode = 'risky', stuck = false, open = null, folded = false, deaf = false, refuses = false } = {}) {
   let currentUrl = 'https://mail.google.com/mail/u/0/#inbox';
   let viewKind = mode;
   let composeOpen = false;
@@ -69,7 +69,7 @@ function makeGmailEnv({ mode = 'list', askMode = 'risky', stuck = false, open = 
       if (x === 600 && y === 420) { focus = 'to'; return; }
       if (x === 600 && y === 460) { focus = 'subject'; return; }
       if (x === 600 && y === 520) { focus = 'body'; return; }
-      if (x === 620 && y === 680) { log.push({ op: 'sent' }); composeOpen = false; return; }
+      if (x === 620 && y === 680) { if (refuses) return; log.push({ op: 'sent' }); composeOpen = false; return; }
     },
     keys: async (_id, keys) => { log.push({ op: 'keys', keys }); },
     insertText: async (_id, text) => {
@@ -147,6 +147,10 @@ test('gmail_compose never drops a recipient without saying so', async () => {
   const deaf = makeGmailEnv({ deaf: true });
   await assert.rejects(gmail.exec('gmail_compose', { to: 'bob@co.test', body: 'Hi', send: true }, deaf.api), /does not show bob@co\.test/);
   assert.ok(!deaf.log.some((l) => l.op === 'sent'));
+});
+
+test('gmail_compose only reports a message as sent once its box has closed', async () => {
+  await assert.rejects(gmail.exec('gmail_compose', { to: 'bob@co.test', body: 'Hi', send: true }, makeGmailEnv({ refuses: true }).api), /still open/);
 });
 
 test('gmail pack contracts: read-only guards, matching, and alphabetical tool schemas', () => {

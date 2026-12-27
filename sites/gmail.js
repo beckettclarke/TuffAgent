@@ -510,7 +510,12 @@ async function run(name, a, api) {
         }
         if (!after?.send) throw new Error('Could not find the Send button; the email remains saved as a draft.');
         await api.click(id, after.send.x, after.send.y);
-        await api.sleep(450);
+        let open = true;
+        for (let i = 0; open && i < 12; i++) {
+          await api.sleep(i ? 500 : 300);
+          open = (await api.page(id, pageGmailComposeControls))?.draft === 'current';
+        }
+        if (open) throw new Error('Pressed Send, but the message is still open, so it was most likely not sent. Look at the page for what Gmail says about it before trying again.');
         return {
           text: `Sent email "${subjSummary}" to ${toSummary}.`,
           label: `Sent “${api.clip(subjSummary, 28)}”`,
