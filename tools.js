@@ -424,6 +424,8 @@ let haltGen = 0;
 const pausedError = () => Object.assign(new DOMException('Cut off: the user took over the page', 'AbortError'), { paused: true });
 const stoppedError = () => (paused && !runSignal?.aborted ? pausedError() : new DOMException('Stopped', 'AbortError'));
 const halted = () => !!runSignal?.aborted || paused;
+// What work outside the page (fetches, PDFs, the expert, MCP servers) stops on: a stop or a take over.
+const callSignal = () => haltCtrl?.signal || runSignal;
 // Hard per-run loop guard and Docs failure circuit (guard.js).
 const callGuard = createCallGuard();
 export function resetCallGuard() { callGuard.reset(); }
@@ -452,7 +454,7 @@ export function bindRun(signal) {
   signal.addEventListener('abort', () => { killJs(); }, { once: true });
 }
 const sleep = (ms) => new Promise((r, j) => {
-  const s = haltCtrl?.signal || runSignal;
+  const s = callSignal();
   if (s?.aborted) return j(stoppedError());
   const t0 = performance.now();
   const on = () => { clearTimeout(t); j(stoppedError()); };
@@ -2389,7 +2391,7 @@ async function quickSnapshot(tabId, maxChars = 10000, view = null) {
   if (consentBusy) return '';
   try {
     const pdf = await pdfTabOf(tabId);
-    if (pdf) return `\n\nPage now:\n${await pdfView(pdf, { maxChars }, runSignal)}`;
+    if (pdf) return `\n\nPage now:\n${await pdfView(pdf, { maxChars }, callSignal())}`;
     const { s, note } = await openingView(tabId, maxChars);
     // A new page: always printed in full, and the base later views compare to.
     const opts = view ? { full: true, ordinal: view.ordinal, floor: view.floor } : { full: true };
@@ -2405,7 +2407,7 @@ async function tabDigest(id, url) {
   if (siteRuleFor(agent.siteRules, url)?.rule === 'blocked') return '';
   try {
     const pdf = await pdfTabOf(id);
-    const s = await within(pdf ? pdfView(pdf, { maxChars: TAB_DIGEST.chars }, runSignal)
+    const s = await within(pdf ? pdfView(pdf, { maxChars: TAB_DIGEST.chars }, callSignal())
       : cs(id, 'snapshot', { mode: 'all', viewportOnly: true, maxChars: TAB_DIGEST.chars, wait: true }), TAB_DIGEST.ms);
     if (typeof s !== 'string' || !s.trim()) return '';
     // It is that tab's text, not the current one's.
@@ -3797,7 +3799,7 @@ export async function exec(name, a = {}, hooks = {}) {
     const work = run(name, a, hooks);
     working.add(work);
     work.catch(() => {}).finally(() => working.delete(work));
-    r = await Promise.race([work, whenStopped(haltCtrl?.signal || runSignal)]);
+    r = await Promise.race([work, whenStopped(callSignal())]);
     // An explicit view:"none"/"compact" asked for no image.
     if (AUTO_SHOT_TOOLS.has(name) && a.view !== 'none' && a.view !== 'compact') await surfaceShot(r, resultTab(a, tabBefore));
     r = clean(r);
@@ -4067,14 +4069,14 @@ async function readYouTubeTab(id, tab, opts) {
     });
     playerData = res?.result || null;
   } catch {}
-  let yt = await fetchYouTubeTranscript(tab.url, { playerData, signal: runSignal, credentials: 'include' }).catch(() => null);
+  let yt = await fetchYouTubeTranscript(tab.url, { playerData, signal: callSignal(), credentials: 'include' }).catch(() => null);
   if (!yt) return null;
   // Listed captions whose address answered nothing: read the video's own
   // transcript panel in the tab (opened, read and closed again; youtube.js).
   if (!yt.hasCaptions && yt.captionsListed) {
     const got = await within(chrome.scripting.executeScript({ target: { tabId: id }, world: 'MAIN', func: readTranscriptPanel, args: [8000] }), 12000).catch(() => null);
     const segs = got?.[0]?.result?.segs;
-    if (Array.isArray(segs) && segs.length) yt = (await fetchYouTubeTranscript(tab.url, { playerData, cues: segs, signal: runSignal }).catch(() => null)) || yt;
+    if (Array.isArray(segs) && segs.length) yt = (await fetchYouTubeTranscript(tab.url, { playerData, cues: segs, signal: callSignal() }).catch(() => null)) || yt;
   }
   // No transcript: the page text is read as for any page, after a line that says why.
   if (!yt.hasCaptions) {
@@ -4104,7 +4106,7 @@ async function readBackground(a) {
     try { known.add(siteOf(new URL(t.url).hostname)); } catch {}
   }
   return readUrls(a, {
-    signal: runSignal, base: tab?.url, single: agent.lockedTabId != null,
+    signal: callSignal(), base: tab?.url, single: agent.lockedTabId != null,
     credentials: (url) => credentialsFor(url, known),
     allow: (url) => { const r = siteRuleFor(agent.siteRules, url); return r?.rule === 'blocked' ? blockedText(r.host) : null; },
     // A frame's link refs (f2e7) are asked of that frame.
@@ -4124,7 +4126,7 @@ async function readBackground(a) {
     tab: /^https?:/i.test(tab?.url || '') ? { url: tab.url, read: async () => {
       const opts = { maxChars: a.max_chars || 15000, offset: a.offset || 0, selector: a.selector, query: a.query, any: !!a.any };
       const pdf = await pdfTabOf(id);
-      if (pdf) return pdfGetText(pdf, opts, runSignal);
+      if (pdf) return pdfGetText(pdf, opts, callSignal());
       const yt = await readYouTubeTab(id, tab, opts);
       if (yt?.text != null) return yt.text;
       const s = await cs(id, 'text', opts);
@@ -4271,7 +4273,7 @@ async function run(name, a, hooks = {}) {
     case 'read_page': {
       const id = await resolveTab(a);
       const pdf = await pdfTabOf(id);
-      if (pdf) return { text: await pdfView(pdf, { maxChars: a.max_chars || 10000 }, runSignal), label: `Read PDF ${hostOf(pdf.url)}` };
+      if (pdf) return { text: await pdfView(pdf, { maxChars: a.max_chars || 10000 }, callSignal()), label: `Read PDF ${hostOf(pdf.url)}` };
       const s = await cs(id, 'snapshot', { mode: a.mode || 'all', viewportOnly: !!a.viewport_only, maxChars: a.max_chars, wait: true });
       const tab = await chrome.tabs.get(id);
       const kind = a.viewport_only ? 'viewport' : `page:${a.mode === 'interactive' ? 'interactive' : 'all'}`;
@@ -4283,7 +4285,7 @@ async function run(name, a, hooks = {}) {
       if (a.urls) return readBackground(a);
       const id = await resolveTab(a);
       const pdf = await pdfTabOf(id);
-      if (pdf) return { text: await pdfGetText(pdf, { maxChars: a.max_chars || 15000, offset: a.offset || 0, selector: a.selector, query: a.query, any: !!a.any }, runSignal), label: `Read PDF ${hostOf(pdf.url)}` };
+      if (pdf) return { text: await pdfGetText(pdf, { maxChars: a.max_chars || 15000, offset: a.offset || 0, selector: a.selector, query: a.query, any: !!a.any }, callSignal()), label: `Read PDF ${hostOf(pdf.url)}` };
       const opts = { maxChars: a.max_chars || 15000, offset: a.offset || 0, selector: a.selector, query: a.query, any: !!a.any };
       const tab = await chrome.tabs.get(id);
       const yt = await readYouTubeTab(id, tab, opts);
@@ -4298,7 +4300,7 @@ async function run(name, a, hooks = {}) {
       const id = await resolveTab(a);
       const pdf = await pdfTabOf(id);
       if (pdf) {
-        const lines = await pdfGetText(pdf, { query: a.query, maxChars: 6000 }, runSignal);
+        const lines = await pdfGetText(pdf, { query: a.query, maxChars: 6000 }, callSignal());
         return { text: `This tab is a PDF: it has no elements or refs to find. Lines of its text that mention "${a.query}":\n${lines.slice(lines.indexOf('\n\n') + 2)}\n(get_text reads the text; screenshot shows the page — click by x/y on it to use the viewer.)`, label: `Searched PDF for “${clip(a.query, 30)}”` };
       }
       const q = { query: a.query, occurrence: a.occurrence, reveal: !!a.reveal };
@@ -5310,10 +5312,10 @@ async function run(name, a, hooks = {}) {
         const tab = await chrome.tabs.get(id);
         if (meta) return { text: '', title: tab.title || '', url: tab.url || '' };
         const pdf = await pdfTabOf(id);
-        const t = pdf ? await pdfGetText(pdf, { maxChars }, runSignal) : await cs(id, 'text', { maxChars, selector });
+        const t = pdf ? await pdfGetText(pdf, { maxChars }, callSignal()) : await cs(id, 'text', { maxChars, selector });
         return { text: t ?? '', title: tab.title || '', url: tab.url || '' };
       };
-      return runConsult(a, { cfg, capture, pageText, signal: runSignal, onProgress: hooks.onProgress });
+      return runConsult(a, { cfg, capture, pageText, signal: callSignal(), onProgress: hooks.onProgress });
     }
 
     case 'surface_inspect': {
@@ -5612,7 +5614,7 @@ async function run(name, a, hooks = {}) {
       // A scanned PDF's pages come back as pictures too (they aren't kept with the file).
       let scans = null;
       if (f.user && f.content == null) {
-        const got = await userFileText(f.name, runSignal);
+        const got = await userFileText(f.name, callSignal());
         if (typeof got === 'string') f.content = got;
         else { f.content = got.text; scans = got.images; }
       }
@@ -5729,7 +5731,7 @@ async function runMcp(name, a) {
     await askUser(m.server.url, `Use “${m.tool.title || m.tool.name}” on the MCP server ${m.server.name} (asked once per tool this run)`, `The user denied using ${m.tool.name} on ${m.server.name}, so it did not run.`);
     mcpOk.add(name);
   }
-  const r = mcpResult(await m.client.callTool(m.tool.name, a, runSignal));
+  const r = mcpResult(await m.client.callTool(m.tool.name, a, callSignal()));
   if (r.error) throw new Error(`${m.server.name} › ${m.tool.name} failed: ${r.text}`);
   return { text: r.text, label: `${m.tool.title || m.tool.name} (${m.server.name})`, ...(r.image ? { image: r.image } : {}) };
 }
