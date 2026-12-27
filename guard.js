@@ -9,6 +9,7 @@
 // unmodified navigation keys 10. DOCS_FAILURE_CIRCUIT opens after 3
 // consecutive failed Docs edit calls.
 import { changedSomething } from './stall.js';
+import { editsBookmarks } from './safety.js';
 
 export function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -42,6 +43,7 @@ export const READ_ONLY_TOOLS = new Set([
 ]);
 
 export function isReadOnlyCall(name, args = {}) {
+  if (editsBookmarks(name, args)) return false;
   if (READ_ONLY_TOOLS.has(name)) return true;
   if (/_(read|list|find|get|inspect|selection)$/.test(name)) return true;
   if (name === 'table' && args?.action === 'read') return true;
@@ -69,6 +71,7 @@ export function isIndependentAfterFailure(failed, nextName, nextArgs = {}) {
 }
 
 export function isObservationCall(name, args = {}) {
+  if (editsBookmarks(name, args)) return false;
   if (OBSERVATION_TOOLS.has(name)) return true;
   return isReadOnlyCall(name, args);
 }

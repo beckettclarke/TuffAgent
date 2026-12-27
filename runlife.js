@@ -8,6 +8,8 @@
 // run in the exports cost $0.015–$0.147 and took 1–19 minutes; the runaway
 // Docs run on 1.25.0 cost $0.455 over 105 minutes (the time cap stops that one).
 // 0 turns a cap off.
+import { editsBookmarks } from './safety.js';
+
 export const CAP_DEFAULTS = { capRunCost: 0.5, capRunMinutes: 30, capDayCost: 5 };
 
 const positive = (v) => (Number.isFinite(+v) && +v > 0 ? +v : 0);
@@ -204,6 +206,7 @@ export function startsTogether(n, a = {}) {
   // reveal scrolls the page, and so does a table read from_row (it scrolls the
   // grid and puts it back): actions, in order with the rest.
   if (n === 'find' && a.reveal) return false;
+  if (editsBookmarks(n, a)) return false;
   if (PARALLEL.has(n)) return true;
   if (n === 'table' && a.action === 'read') return a.from_row == null;
   if (n === 'clipboard' && a.action === 'read') return true;

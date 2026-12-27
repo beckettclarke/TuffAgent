@@ -155,7 +155,10 @@ export const SUGGESTED_SITE_RULES = [
 // Tools that only look: allowed on a Read-only site. The rest change something.
 const LOOKS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'scroll', 'hover', 'wait', 'tabs_list', 'tab_open', 'tab_switch', 'tab_close',
   'tab_group', 'navigate', 'downloads', 'history_search', 'bookmarks', 'surface_inspect', 'consult', 'checklist', 'output_file', 'read_context', 'request_help', 'ask_user']);
+// Bookmarks are the user's own: adding or removing one is a change, not a look.
+export const editsBookmarks = (name, a = {}) => name === 'bookmarks' && (a?.action === 'create' || a?.action === 'remove');
 export function mutates(name, a = {}) {
+  if (editsBookmarks(name, a)) return true;
   if (LOOKS.has(name)) return false;
   if (name === 'table') return a.action === 'write';
   if (name === 'clipboard') return a.action === 'paste';

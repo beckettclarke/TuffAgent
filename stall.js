@@ -12,9 +12,11 @@ export const STALL = {
   maxAdvice: 4, adviceGapMs: 90_000,
 };
 
+import { editsBookmarks } from './safety.js';
+
 // Tools that act on a page (as opposed to reading it, waiting, or bookkeeping).
 const READS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'surface_inspect', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'checklist', 'wait', 'consult', 'read_context', 'output_file', 'request_help', 'ask_user']);
-const isAction = (name, args) => !READS.has(name)
+const isAction = (name, args) => (!READS.has(name) || editsBookmarks(name, args))
   && !/_(read|list|find|get|inspect|selection)$/.test(name)
   && !(name === 'table' && args?.action === 'read')
   && !(name === 'clipboard' && args?.action === 'read');

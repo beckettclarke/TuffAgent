@@ -3,6 +3,7 @@
 // round to verifyRound, and adds the short note it may return to the end of
 // that round's newest result, hidden from the user. Nothing here stops a run.
 import './keys.js';
+import { editsBookmarks } from './safety.js';
 
 export const CONVERGE = Object.freeze({
   // C4. Rounds that only read or checked, after the work looks finished, before
@@ -54,6 +55,7 @@ export function callKind(name, args = {}, ok = true, text = '') {
   if (NEUTRAL.has(name)) return 'neutral';
   if (name === 'table') return a.action === 'read' ? 'look' : ok ? 'edit' : 'neutral';
   if (name === 'clipboard') return a.action === 'read' || a.action === 'copy' ? 'look' : a.action === 'clear' ? 'neutral' : ok ? 'edit' : 'neutral';
+  if (editsBookmarks(name, a)) return ok ? 'edit' : 'neutral';
   if (LOOK.has(name) || /_(read|list|find|get|inspect|selection|search)$/.test(name)) return 'look';
   if (/_more$/.test(name)) return 'neutral';
   if (name === 'key') return keysOnlyLook(a.keys) ? 'look' : ok ? 'edit' : 'neutral';

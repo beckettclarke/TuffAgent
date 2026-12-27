@@ -3803,7 +3803,7 @@ export async function exec(name, a = {}, hooks = {}) {
     if (tr && e && typeof e === 'object') e.metrics = { ...(e.metrics || {}), trace: traceText(tr, performance.now() - since) };
     throw clean(e);
   } finally {
-    if (guarded && !name.startsWith('gdocs_') && mutates(name, a) && callKind(name, a) !== 'look' && await onDocument(a.tab_id != null ? +a.tab_id : tabBefore)) agent.editSeq = (agent.editSeq || 0) + 1;
+    if (guarded && !name.startsWith('gdocs_') && mutates(name, a) && name !== 'bookmarks' && callKind(name, a) !== 'look' && await onDocument(a.tab_id != null ? +a.tab_id : tabBefore)) agent.editSeq = (agent.editSeq || 0) + 1;
     if (tr && tracing === tr) tracing = null;
   }
   if (guarded && endsPan(name, a)) pans.clear(a.tab_id != null ? +a.tab_id : agent.tabId);
@@ -5435,10 +5435,15 @@ async function run(name, a, hooks = {}) {
           return { text: clip(out.join('\n'), 14000) || 'Empty.', label: 'Read bookmarks' };
         }
         case 'create': {
+          if (askMode() === 'all') await askUser(null, `Add the bookmark “${clip(String(a.title || a.url || ''), 60)}”`, 'The user denied adding the bookmark, so nothing was added.');
           const b = await chrome.bookmarks.create({ title: a.title, url: a.url ? toUrl(a.url) : undefined, parentId: a.parent_id });
           return { text: `Created ${fmt(b)}`, label: `Bookmarked “${clip(b.title, 30)}”` };
         }
         case 'remove': {
+          if (askMode()) {
+            const [b] = await chrome.bookmarks.get(String(a.id));
+            await askUser(null, `Delete the bookmark “${clip(b?.title || b?.url || String(a.id), 60)}”`, 'The user denied deleting the bookmark, so it is still there.');
+          }
           await chrome.bookmarks.remove(String(a.id));
           return { text: `Removed bookmark ${a.id}`, label: 'Removed bookmark' };
         }
