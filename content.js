@@ -3749,7 +3749,8 @@
   function signInSubmit() {
     const f = signInNow, last = signInPut.at(-1)?.el;
     if (!last?.isConnected || !last.value) return 'gone';
-    const btn = f.btn?.isConnected ? f.btn : signInButton(f.form, last);
+    // The form may have been looked for again since, and not found.
+    const btn = f?.btn?.isConnected ? f.btn : signInButton(f ? f.form : last.form, last);
     if (btn && (btn.matches(':disabled') || btn.getAttribute('aria-disabled') === 'true')) return 'off';
     if (btn) btn.click(); else press(last, { key: 'Enter', code: 'Enter', keyCode: 13 });
     return 'sent';
