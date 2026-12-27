@@ -42,7 +42,7 @@ test('formatGmailList and formatGmailThread produce clean bounded output', () =>
   assert.match(thread, /Please pay by Friday\./);
 });
 
-function makeGmailEnv({ mode = 'list', askMode = 'risky', stuck = false, open = null } = {}) {
+function makeGmailEnv({ mode = 'list', askMode = 'risky', stuck = false, open = null, folded = false, deaf = false } = {}) {
   let currentUrl = 'https://mail.google.com/mail/u/0/#inbox';
   let viewKind = mode;
   let composeOpen = false;
@@ -65,6 +65,7 @@ function makeGmailEnv({ mode = 'list', askMode = 'risky', stuck = false, open = 
       log.push({ op: 'click', x, y });
       if (x === 250 && y === 150) { viewKind = 'thread'; currentUrl = 'https://mail.google.com/mail/u/0/#inbox/T1'; return; }
       if (x === 40 && y === 90) { if (composeOpen && stuck) return; composeOpen = true; toList = []; subjVal = ''; bodyVal = ''; draft = ''; return; }
+      if (x === 600 && y === 400) { folded = false; return; }
       if (x === 600 && y === 420) { focus = 'to'; return; }
       if (x === 600 && y === 460) { focus = 'subject'; return; }
       if (x === 600 && y === 520) { focus = 'body'; return; }
@@ -73,7 +74,7 @@ function makeGmailEnv({ mode = 'list', askMode = 'risky', stuck = false, open = 
     keys: async (_id, keys) => { log.push({ op: 'keys', keys }); },
     insertText: async (_id, text) => {
       log.push({ op: 'insertText', text });
-      if (focus === 'to') toList.push(text);
+      if (focus === 'to') { if (!deaf) toList.push(text); }
       else if (focus === 'subject') subjVal = text;
       else if (focus === 'body') bodyVal += text;
     },
@@ -93,7 +94,7 @@ function makeGmailEnv({ mode = 'list', askMode = 'risky', stuck = false, open = 
       if (fn.name === 'pageGmailComposeTrigger') return { x: 40, y: 90 };
       if (fn.name === 'pageGmailComposeControls') {
         if (!composeOpen) return null;
-        return { to: { x: 600, y: 420, value: '' }, subject: { x: 600, y: 460, value: subjVal }, body: { x: 600, y: 520, text: bodyVal }, send: { x: 620, y: 680 }, recipients: [...toList], draft };
+        return { to: folded ? null : { x: 600, y: 420, value: '' }, recipientsArea: folded === true ? { x: 600, y: 400 } : null, subject: { x: 600, y: 460, value: subjVal }, body: { x: 600, y: 520, text: bodyVal }, send: { x: 620, y: 680 }, recipients: [...toList], draft };
       }
       if (fn.name === 'pageGmailMarkDraft') { draft = args[0]; return true; }
       if (fn.name === 'pageGmailActionButton') return { x: 300, y: 80, label: args[0] === 'delete' ? 'Delete' : 'Archive' };
@@ -137,6 +138,15 @@ test('gmail_compose leaves a draft the user has open alone', async () => {
   const stuck = makeGmailEnv({ open, stuck: true });
   await assert.rejects(gmail.exec('gmail_compose', { to: 'bob@co.test', body: 'Hi Bob' }, stuck.api), /already open/);
   assert.ok(!stuck.log.some((l) => l.op === 'insertText'));
+});
+
+test('gmail_compose never drops a recipient without saying so', async () => {
+  const folded = makeGmailEnv({ folded: true });
+  assert.match((await gmail.exec('gmail_compose', { to: 'bob@co.test', body: 'Hi' }, folded.api)).text, /To: bob@co\.test/, 'the folded line is opened first');
+  await assert.rejects(gmail.exec('gmail_compose', { to: 'bob@co.test', body: 'Hi' }, makeGmailEnv({ folded: 'shut' }).api), /was not added/);
+  const deaf = makeGmailEnv({ deaf: true });
+  await assert.rejects(gmail.exec('gmail_compose', { to: 'bob@co.test', body: 'Hi', send: true }, deaf.api), /does not show bob@co\.test/);
+  assert.ok(!deaf.log.some((l) => l.op === 'sent'));
 });
 
 test('gmail pack contracts: read-only guards, matching, and alphabetical tool schemas', () => {

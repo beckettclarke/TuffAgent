@@ -264,12 +264,14 @@ function pageGmailComposeControls(reveal = 'body') {
   if (!bodyEl) return null;
   const dlg = bodyEl.closest('div[role="dialog"], .M9, .AD') || document;
   const toEl = dlg.querySelector('input[aria-label*="To recipients" i], input[peoplekit-id], textarea[name="to"], input[aria-label="To" i]');
-  const ccEl = dlg.querySelector('input[aria-label*="Cc recipients" i], textarea[name="cc"], input[aria-label="Cc" i]');
+  const ccEl = dlg.querySelector('input[aria-label*="Cc recipients" i]:not([aria-label*="Bcc" i]), textarea[name="cc"], input[aria-label="Cc" i]');
   const bccEl = dlg.querySelector('input[aria-label*="Bcc recipients" i], textarea[name="bcc"], input[aria-label="Bcc" i]');
   const ccToggle = [...dlg.querySelectorAll('span[role="link"], button')].find((x) => visible(x) && /^cc$/i.test((x.textContent || '').trim()));
   const bccToggle = [...dlg.querySelectorAll('span[role="link"], button')].find((x) => visible(x) && /^bcc$/i.test((x.textContent || '').trim()));
   const subjEl = dlg.querySelector('input[name="subjectbox"]');
   const sendBtn = [...dlg.querySelectorAll('div[role="button"], button')].find((b) => visible(b) && /^send\b/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()));
+  // With the caret elsewhere Gmail folds the address fields into one line, which opens when pressed.
+  const area = [...dlg.querySelectorAll('.aoD.hl, .aoD')].find(visible);
   const aim = { to: toEl, cc: ccEl, bcc: bccEl, ccToggle, bccToggle, subject: subjEl, send: sendBtn, body: bodyEl }[reveal];
   show(aim && visible(aim) ? aim : bodyEl);
   const toChips = [...dlg.querySelectorAll('[data-hovercard-id], span[email]')].map((x) => x.getAttribute('email') || x.getAttribute('data-hovercard-id') || '').filter(Boolean);
@@ -277,6 +279,7 @@ function pageGmailComposeControls(reveal = 'body') {
     to: toEl && visible(toEl) ? { ...center(toEl), value: toEl.value || '' } : null,
     cc: ccEl && visible(ccEl) ? center(ccEl) : null,
     bcc: bccEl && visible(bccEl) ? center(bccEl) : null,
+    recipientsArea: area ? center(area) : null,
     ccToggle: ccToggle ? center(ccToggle) : null,
     bccToggle: bccToggle ? center(bccToggle) : null,
     subject: subjEl && visible(subjEl) ? { ...center(subjEl), value: subjEl.value || '' } : null,
@@ -366,6 +369,20 @@ async function enterAddresses(api, id, pt, raw) {
     await api.keys(id, 'Enter');
     await api.sleep(60);
   }
+}
+
+async function fillAddresses(api, id, key, raw) {
+  if (!String(raw || '').trim()) return;
+  const read = () => api.page(id, pageGmailComposeControls, [key]);
+  let ctl = await read();
+  for (const way of ['recipientsArea', `${key}Toggle`]) {
+    if (ctl?.[key] || !ctl?.[way]) continue;
+    await api.click(id, ctl[way].x, ctl[way].y);
+    await api.sleep(150);
+    ctl = await read();
+  }
+  if (!ctl?.[key]) throw new Error(`Could not open the ${key[0].toUpperCase()}${key.slice(1)} field, so ${raw} was not added. The draft is open and was not sent.`);
+  await enterAddresses(api, id, ctl[key], raw);
 }
 
 async function run(name, a, api) {
@@ -463,15 +480,7 @@ async function run(name, a, api) {
       if (!reuse && ctl.draft === 'old') throw new Error('Another draft is already open here and no new one opened, so nothing was written. Close that draft first (Gmail keeps it in Drafts).');
       await api.page(id, pageGmailMarkDraft, ['current']);
 
-      if (a.to && ctl.to) await enterAddresses(api, id, ctl.to, a.to);
-      if (a.cc) {
-        if (!ctl.cc && ctl.ccToggle) { await api.click(id, ctl.ccToggle.x, ctl.ccToggle.y); await api.sleep(150); ctl = await api.page(id, pageGmailComposeControls); }
-        if (ctl?.cc) await enterAddresses(api, id, ctl.cc, a.cc);
-      }
-      if (a.bcc) {
-        if (!ctl.bcc && ctl.bccToggle) { await api.click(id, ctl.bccToggle.x, ctl.bccToggle.y); await api.sleep(150); ctl = await api.page(id, pageGmailComposeControls); }
-        if (ctl?.bcc) await enterAddresses(api, id, ctl.bcc, a.bcc);
-      }
+      for (const key of ['to', 'cc', 'bcc']) await fillAddresses(api, id, key, a[key]);
       if (a.subject != null && ctl?.subject) {
         const at = (await api.page(id, pageGmailComposeControls, ['subject']))?.subject || ctl.subject;
         await api.click(id, at.x, at.y);
@@ -489,10 +498,13 @@ async function run(name, a, api) {
       }
       await api.sleep(200);
       const after = await api.page(id, pageGmailComposeControls, ['send']);
-      const toSummary = after?.recipients?.length ? after.recipients.join(', ') : (a.to || '(existing recipients)');
+      const toSummary = after?.recipients?.length ? after.recipients.join(', ') : '(none shown)';
+      const shown = new Set((after?.recipients || []).map((r) => r.toLowerCase()));
+      const missing = [a.to, a.cc, a.bcc].flatMap((v) => String(v || '').match(/[^\s<>,;]+@[^\s<>,;]+/g) || []).filter((r) => !shown.has(r.toLowerCase()));
       const subjSummary = after?.subject?.value || a.subject || '(current thread)';
 
       if (a.send === true) {
+        if (missing.length) throw new Error(`The draft does not show ${missing.join(', ')} as a recipient, so it was not sent. It is open: check the recipients there.`);
         if (api.askMode?.() && api.askMode() !== 'off' && api.askUser) {
           await api.askUser(id, `Send email “${clip(subjSummary, 40)}” to ${clip(toSummary, 50)}`, 'The user denied sending the email, so it remains saved as a draft.');
         }
@@ -505,7 +517,7 @@ async function run(name, a, api) {
         };
       }
       return {
-        text: `Draft ready (${mode}) — To: ${toSummary} | Subject: ${subjSummary} | Body: ${after?.body?.text?.length || 0} chars. (Not sent; pass send:true to send.)`,
+        text: `Draft ready (${mode}) — To: ${toSummary} | Subject: ${subjSummary} | Body: ${after?.body?.text?.length || 0} chars. (Not sent; pass send:true to send.)${missing.length ? ` WARNING: ${missing.join(', ')} does not show as a recipient; check the To field.` : ''}`,
         label: `Drafted “${api.clip(subjSummary, 28)}”`,
       };
     }
