@@ -370,7 +370,7 @@ export async function unzip(bytes, want = () => true, cap = 64 * 1024 * 1024, to
   return out;
 }
 
-async function inflateZip(data, cap) {
+export async function inflateZip(data, cap = 64 * 1024 * 1024) {
   if (typeof DecompressionStream === 'function') {
     try {
       const r = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();

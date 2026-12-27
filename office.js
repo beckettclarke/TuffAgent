@@ -31,7 +31,7 @@ const local = (n) => n.slice(n.indexOf(':') + 1);
 
 // Every tag and run of text in order: fn({ open, close, empty, name, attrs, text }).
 // Return false from fn to stop.
-function walk(xml, fn) {
+export function walk(xml, fn) {
   const re = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<[?!][^>]*>|<(\/?)([^\s/>]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+)/g;
   for (let m; (m = re.exec(xml));) {
     if (m[3]) { if (fn({ name: local(m[3]), close: !!m[2], empty: !!m[5], attrs: m[4] }) === false) return; }

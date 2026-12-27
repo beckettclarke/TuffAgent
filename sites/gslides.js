@@ -1,8 +1,10 @@
 // Google Slides site pack (Chrome / trusted CDP).
 // Google Slides draws slide content as SVG/canvas ("sketchy"), so DOM snapshots
-// miss slide text and layout. This pack reads decks cleanly through Slides'
-// /export/txt and /export/html endpoints, reads/navigates the filmstrip and
-// speaker notes in the DOM, and verifies edits against readback and export.
+// miss slide text and layout. This pack reads decks from their .pptx export,
+// reads/navigates the filmstrip and speaker notes in the DOM, and verifies edits
+// against readback and export.
+import { partPath, walk } from '../office.js';
+import { inflateZip, xmlAttr } from '../xlsx.js';
 
 const PRES_RE = /^https:\/\/docs\.google\.com\/presentation\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/;
 const NEW_RE = /^https:\/\/(?:slides\.new|docs\.google\.com\/presentation\/create)\b/i;
@@ -42,40 +44,86 @@ export function parseSlideRange(raw, total = Infinity) {
   return out.size ? [...out].sort((a, b) => a - b) : null;
 }
 
-// Parse Google Slides /export/txt into per-slide records.
-// Slides separates slides with form-feed (\f) or leading/trailing blank runs around slide breaks.
-export function parseExportText(txt) {
-  const clean = String(txt || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  if (!clean.trim()) return [];
-  const rawSlides = clean.includes('\f')
-    ? clean.split('\f')
-    : clean.split(/\n-{3,}\n/);
-  // Trim trailing empty page after final form-feed.
-  while (rawSlides.length > 1 && !rawSlides.at(-1).trim()) rawSlides.pop();
-  return rawSlides.map((chunk, i) => {
-    const lines = chunk.split('\n').map((l) => l.trimEnd());
-    while (lines.length && !lines[0].trim()) lines.shift();
-    while (lines.length && !lines.at(-1).trim()) lines.pop();
-    const title = lines.find((l) => l.trim())?.trim() || '(blank slide)';
-    return { index: i + 1, title, lines, text: lines.join('\n') };
+// The slides of a deck from the XML of its .pptx export: { index, title, lines, notes, text, hidden }.
+// Google's text export runs all slides together with nothing between them, so it can't tell them apart.
+const relTargets = (xml) => {
+  const out = new Map();
+  walk(xml || '', (t) => { if (t.name === 'Relationship' && !t.close) out.set(xmlAttr(t.attrs, 'Id'), { type: String(xmlAttr(t.attrs, 'Type')).split('/').at(-1), target: xmlAttr(t.attrs, 'Target') || '' }); });
+  return out;
+};
+const relsOf = (files, part) => relTargets(files[part.replace(/([^/]*)$/, '_rels/$1.rels')]);
+
+export function parseDeck(files) {
+  const main = 'ppt/presentation.xml', rels = relsOf(files, main), order = [];
+  walk(files[main] || '', (t) => { if (t.name === 'sldId' && !t.close) { const r = rels.get(xmlAttr(t.attrs, 'r:id')); if (r) order.push(partPath(main, r.target)); } });
+  return order.map((part, i) => {
+    const xml = files[part] || '', links = relsOf(files, part), noted = [...links.values()].find((r) => r.type === 'notesSlide');
+    const notes = noted ? slideParts(files[partPath(part, noted.target)] || '').filter((q) => q.holder === 'body').flatMap((q) => q.plain).join('\n').trim() : '';
+    const parts = slideParts(xml, links), lines = [];
+    const top = parts.find((q) => /^(title|ctrTitle)$/.test(q.holder) && q.plain.some(Boolean));
+    if (top) lines.push(...top.shown.filter(Boolean));
+    for (const q of parts) {
+      if (q === top) continue;
+      if (q.rows) lines.push(`Table, ${q.rows.length} rows × ${q.rows[0]?.length || 0} columns:`, ...q.rows.map((r) => `| ${r.join(' | ')} |`));
+      else if (q.kind === 'pic') lines.push(`[image, ${q.alt ? `alt text "${q.alt}"` : 'no alt text'}]`);
+      else {
+        if (!q.holder && q.fill && q.geom) lines.push(`[shape: ${q.geom}, filled ${q.fill}]`);
+        lines.push(...q.shown.filter(Boolean));
+      }
+    }
+    return { index: i + 1, title: top?.plain.filter(Boolean).join(' ') || '', lines, plain: parts.flatMap((q) => q.plain).filter(Boolean), notes, hidden: /<p:sld\b[^>]*\bshow="(?:0|false)"/.test(xml), text: lines.join('\n') };
   });
 }
 
-// Extract plain text per slide from /export/html as a structured fallback.
-export function parseExportHtml(html) {
-  const s = String(html || '');
-  const sections = [...s.matchAll(/<section\b[^>]*>([\s\S]*?)<\/section>/gi)];
-  const chunks = sections.length ? sections.map((m) => m[1]) : [s];
-  const decode = (t) => t
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-    .split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
-  return chunks.map((c, i) => {
-    const lines = decode(c);
-    return { index: i + 1, title: lines[0] || '(blank slide)', lines, text: lines.join('\n') };
+// The boxes, pictures and tables of one slide, in the order the file has them. `plain` is a
+// box's paragraphs as typed, `shown` the same with **bold**, [links](…) and bullets marked.
+function slideParts(xml, links = new Map()) {
+  const out = [];
+  let q = null, inText = false, style = false, line = false, para = null, run = null, row = null, cell = null;
+  const flat = (t) => t.replace(/\s+/g, ' ').trim();
+  const endPara = () => {
+    if (!para || !q) return;
+    const plain = flat(para.plain), shown = plain ? `${para.bullet ? '• ' : ''}${flat(para.shown)}` : '';
+    if (cell) { if (plain) cell.push(plain); } else q.shown.push(shown);
+    q.plain.push(plain);
+    para = null;
+  };
+  const endRun = () => {
+    if (!run || !para) { run = null; return; }
+    const [, a, mid, b] = /^(\s*)([\s\S]*?)(\s*)$/.exec(run.text);
+    let t = mid && run.bold ? `**${mid}**` : mid;
+    if (mid && run.link) t = `[${t}](${run.link})`;
+    para.plain += run.text; para.shown += a + t + b;
+    run = null;
+  };
+  walk(xml, (t) => {
+    if (t.text != null) { if (inText && run) run.text += t.text; return; }
+    const { name: n, close, empty, attrs } = t, starts = !close, ends = close || empty;
+    if (n === 'sp' || n === 'pic' || n === 'graphicFrame') {
+      if (starts) q = { kind: n, holder: '', plain: [], shown: [], alt: '', fill: '', geom: '' };
+      if (ends && q) { out.push(q); q = null; }
+      return;
+    }
+    if (!q) return;
+    if (n === 'cNvPr' && starts) q.alt = xmlAttr(attrs, 'descr') || xmlAttr(attrs, 'title') || '';
+    else if (n === 'ph' && starts) q.holder = xmlAttr(attrs, 'type') || 'body';
+    else if (n === 'spPr') style = !ends;
+    else if (n === 'ln') line = !ends;
+    else if (n === 'prstGeom' && starts) q.geom = xmlAttr(attrs, 'prst') || '';
+    else if ((n === 'srgbClr' || n === 'schemeClr') && starts) { if (style && !line && !q.fill) q.fill = n === 'srgbClr' ? `#${String(xmlAttr(attrs, 'val')).toLowerCase()}` : `theme colour ${xmlAttr(attrs, 'val')}`; }
+    else if (n === 'tbl' && starts) q.rows = [];
+    else if (n === 'tr') { if (starts) row = []; if (ends && row) { q.rows?.push(row); row = null; } }
+    else if (n === 'tc') { if (starts) cell = []; if (ends && cell) { row?.push(cell.join(' / ')); cell = null; } }
+    else if (n === 'p') { if (starts) para = { plain: '', shown: '', bullet: q.holder === 'body' } /* a body's bullets come from the theme, and one without them says so */; if (ends) endPara(); }
+    else if ((n === 'buChar' || n === 'buAutoNum') && starts && para) para.bullet = true;
+    else if (n === 'buNone' && starts && para) para.bullet = false;
+    else if (n === 'br' && starts && para) { para.plain += ' '; para.shown += ' '; }
+    else if (n === 'r' || n === 'fld') { if (starts) run = { text: '', bold: false, link: '' }; if (ends) endRun(); }
+    else if (n === 'rPr' && starts && run) run.bold = /^(1|true)$/.test(xmlAttr(attrs, 'b') || '');
+    else if (n === 'hlinkClick' && starts && run) run.link = links.get(xmlAttr(attrs, 'r:id'))?.target || '';
+    else if (n === 't') inText = !ends;
   });
+  return out;
 }
 
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
@@ -89,14 +137,14 @@ export function formatSlides(slides, {
   const header = [
     `"${title || 'Untitled presentation'}" — ${count} slide${count === 1 ? '' : 's'}${activeIndex ? ` (active: slide ${activeIndex})` : ''}`,
     partial ? `PARTIAL READ: ${partial}` : '',
-    notes ? `Active slide notes: ${clip(notes.replace(/\s+/g, ' ').trim(), 400)}` : '',
+    notes && !all.some((sl) => sl.notes) ? `Active slide notes: ${clip(notes.replace(/\s+/g, ' ').trim(), 400)}` : '',
   ].filter(Boolean).join('\n');
 
   let list = indices ? all.filter((sl) => indices.includes(sl.index)) : all;
   const terms = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (terms.length) {
     list = list.filter((sl) => {
-      const hay = `${sl.title}\n${sl.text}`.toLowerCase();
+      const hay = `${sl.title}\n${sl.text}\n${sl.notes || ''}`.toLowerCase();
       return terms.every((t) => hay.includes(t));
     });
     if (!list.length) return `${header}\n\n(no slides matched "${query}" in ${all.length} slides)`;
@@ -109,13 +157,14 @@ export function formatSlides(slides, {
     const mark = sl.index === activeIndex ? '*' : '';
     let block;
     if (format === 'outline') {
-      const rest = sl.lines.slice(1).filter((l) => l.trim());
-      const preview = rest.slice(0, 6).map((l) => `  ${clip(l.trim(), 160)}`).join('\n');
-      const more = rest.length > 6 ? `\n  … (+${rest.length - 6} more line${rest.length - 6 === 1 ? '' : 's'})` : '';
-      block = `${mark}Slide ${sl.index}: ${clip(sl.title, 160)}${preview ? '\n' + preview : ''}${more}`;
+      const own = sl.title && sl.lines[0]?.replace(/\*\*/g, '') === sl.title ? sl.lines.slice(1) : sl.lines;
+      const preview = own.slice(0, 12).map((l) => `  ${clip(l, 200)}`).join('\n');
+      const more = own.length > 12 ? `\n  … (+${own.length - 12} more line${own.length === 13 ? '' : 's'}; format:"text" gives all)` : '';
+      block = `${mark}Slide ${sl.index}${sl.hidden ? ' (skipped in the show)' : ''}: ${clip(sl.title, 160) || (sl.lines.length ? '(no title)' : '(blank slide)')}${preview ? '\n' + preview : ''}${more}`;
     } else {
-      block = `--- ${mark}Slide ${sl.index} ---\n${sl.text || '(blank slide)'}`;
+      block = `--- ${mark}Slide ${sl.index}${sl.hidden ? ' (skipped in the show)' : ''} ---\n${sl.text || '(blank slide)'}`;
     }
+    if (sl.notes) block += `\n  Notes: ${format === 'outline' ? clip(sl.notes.replace(/\s+/g, ' '), 300) : sl.notes}`;
     if (chars + block.length + 2 > maxChars && shown > 0) { cut = true; break; }
     lines.push(block);
     chars += block.length + 2;
@@ -140,30 +189,31 @@ function pageSlidesState() {
   const saveText = (saveEl?.getAttribute?.('aria-label') || saveEl?.textContent || '').trim();
   const saving = /saving/i.test(saveText);
 
-  const thumbEls = [...document.querySelectorAll('.punch-filmstrip-thumbnail, [role=option][aria-label*="Slide" i]')]
-    .filter((el, _, all) => !all.some((o) => o !== el && o.contains(el))); // one slide can match twice, one inside the other
-  const seen = new Set();
-  const thumbs = [];
-  for (const el of thumbEls) {
-    if (seen.has(el)) continue;
-    seen.add(el);
+  // The drawn list isn't in the slides' order (a moved slide keeps its old place in it), so
+  // each slide's number is the one painted beside it.
+  const thumbs = [...document.querySelectorAll('.punch-filmstrip-thumbnail')].map((el, i) => {
     const r = el.getBoundingClientRect();
-    const label = (el.getAttribute('aria-label') || el.querySelector?.('[role=option][aria-label]')?.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim();
-    const active = el.getAttribute('aria-selected') === 'true'
-      || el.classList.contains('punch-filmstrip-selected-thumbnail')
-      || !!el.querySelector?.('.punch-filmstrip-selected-thumbnail, [aria-selected="true"]');
-    thumbs.push({
-      index: thumbs.length + 1,
-      label,
-      active,
+    return {
+      index: parseInt(el.querySelector('.punch-filmstrip-thumbnail-pagenumber')?.textContent, 10) || i + 1,
+      id: el.getAttribute('data-slide-page-id') || '',
+      active: !!el.querySelector('.punch-filmstrip-selected-thumbnail-pagenumber, .punch-filmstrip-selected-thumbnail'),
       x: Math.round(r.left + r.width / 2),
       y: Math.round(r.top + r.height / 2),
-      visible: r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight,
-    });
-  }
+      visible: r.width > 4 && r.height > 4 && r.top + r.height / 2 > 0 && r.top + r.height / 2 < innerHeight,
+    };
+  }).sort((a, b) => a.index - b.index);
+  // A long deck's last slides aren't drawn until the list is scrolled to them, but the list is
+  // already as tall as all of them.
+  const tall = document.querySelector('.punch-filmstrip-thumbnails')?.getBoundingClientRect().height || 0;
+  const step = thumbs.length > 1 ? (thumbs.at(-1).y - thumbs[0].y) / (thumbs.at(-1).index - thumbs[0].index) : 0;
+  const total = Math.max(thumbs.at(-1)?.index || 0, step > 20 ? Math.floor(tall / step) : 0);
+  // The address names the open slide.
+  const open = (location.href.match(/slide=id\.([\w-]+)/g) || []).at(-1)?.slice('slide=id.'.length);
+  if (open && thumbs.some((t) => t.id === open)) for (const t of thumbs) t.active = t.id === open;
   const activeThumb = thumbs.find((t) => t.active);
   const notesEl = document.querySelector('#speakernotes .sketchy-text-content-text, .punch-viewer-speakernotes-text-body, #speakernotes [contenteditable="true"], #speakernotes');
-  const notes = (notesEl?.innerText || notesEl?.textContent || '').replace(/\u200B/g, '').trim();
+  const drawn = (notesEl?.innerText || notesEl?.textContent || '').replace(/\u200B/g, '').replace(/\u00a0/g, ' ').trim();
+  const notes = /^click\s+to\s+add\s+speaker\s+notes$/i.test(drawn) ? '' : drawn; // the hint in an empty one
   const nr = notesEl ? notesEl.getBoundingClientRect() : null;
   const tr = titleEl ? titleEl.getBoundingClientRect() : null;
   const slideCanvas = document.querySelector('.punch-viewer-svgpage-svgcontainer, #workspace-container svg');
@@ -173,8 +223,8 @@ function pageSlidesState() {
     title,
     saving,
     saveText,
-    totalSlides: thumbs.length,
-    activeIndex: activeThumb ? activeThumb.index : (thumbs.length ? 1 : null),
+    totalSlides: total,
+    activeIndex: activeThumb ? activeThumb.index : (total === 1 ? 1 : null), // unknown is not slide 1
     thumbs,
     notes,
     notesBox: nr && nr.width > 10 && nr.height > 10 ? { x: Math.round(nr.left + Math.min(nr.width / 2, 120)), y: Math.round(nr.top + Math.min(nr.height / 2, 40)) } : null,
@@ -205,23 +255,50 @@ function pageSlideShapes() {
   };
 }
 
-function pageScrollThumb(index) {
-  const thumbEls = [...document.querySelectorAll('.punch-filmstrip-thumbnail, [role=option][aria-label*="Slide" i]')]
-    .filter((el, _, all) => !all.some((o) => o !== el && o.contains(el)));
-  const el = thumbEls[index - 1];
-  if (!el) return null;
-  el.scrollIntoView?.({ block: 'center', inline: 'nearest' });
-  const r = el.getBoundingClientRect();
-  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), visible: r.width > 4 && r.height > 4 };
+function pageOpenSlide(id) {
+  location.hash = `#slide=id.${id}`;
+  return true;
 }
 
-async function pageExportSlides(presId, fmt) {
+function pageScrollList(part) {
+  const list = document.querySelector('.punch-filmstrip-scroll');
+  if (list) list.scrollTop = Math.max(0, list.scrollHeight * part - list.clientHeight / 2);
+  return !!list;
+}
+
+function pageScrollThumb(index) {
+  const all = [...document.querySelectorAll('.punch-filmstrip-thumbnail')];
+  const el = all.find((e, i) => (parseInt(e.querySelector('.punch-filmstrip-thumbnail-pagenumber')?.textContent, 10) || i + 1) === index);
+  if (!el) return null;
+  el.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  const r = el.getBoundingClientRect(), y = r.top + r.height / 2;
+  return { x: Math.round(r.left + r.width / 2), y: Math.round(y), visible: r.width > 4 && r.height > 4 && y > 0 && y < innerHeight };
+}
+
+// The deck's .pptx export, without its pictures: only the XML of the slides, their notes and the
+// list that orders them comes back, still packed ([name, packed, base64]). Unpacking them here
+// fails in WebKit, whose DecompressionStream refuses its input in an extension's world.
+async function pageExportDeck(presId) {
   // A second signed-in account keeps its number in the address (/u/1/).
   const user = (location.pathname.match(/^\/presentation\/(u\/\d+\/)/) || [])[1] || '';
-  const url = `${location.origin}/presentation/${user}d/${presId}/export/${fmt || 'txt'}`;
-  const res = await fetch(url, { credentials: 'same-origin' });
-  const text = await res.text();
-  return { ok: res.ok, status: res.status, text };
+  const res = await fetch(`${location.origin}/presentation/${user}d/${presId}/export/pptx`, { credentials: 'same-origin' });
+  if (!res.ok || /text\/html/.test(res.headers.get('content-type') || '')) return { ok: false, status: res.status };
+  const bytes = new Uint8Array(await res.arrayBuffer()), view = new DataView(bytes.buffer), files = [];
+  let end = bytes.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) return { ok: false, status: res.status };
+  let at = view.getUint32(end + 16, true);
+  for (let n = view.getUint16(end + 10, true); n > 0; n--) {
+    const method = view.getUint16(at + 10, true), size = view.getUint32(at + 20, true), nameLen = view.getUint16(at + 28, true), head = view.getUint32(at + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLen));
+    at += 46 + nameLen + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+    if (!/^ppt\/(_rels\/presentation\.xml\.rels|presentation\.xml|slides\/|notesSlides\/)/.test(name) || name.endsWith('/')) continue;
+    const from = head + 30 + view.getUint16(head + 26, true) + view.getUint16(head + 28, true);
+    let raw = '';
+    for (let k = from; k < from + size; k += 8192) raw += String.fromCharCode(...bytes.subarray(k, Math.min(k + 8192, from + size)));
+    files.push([name, method === 8, btoa(raw)]);
+  }
+  return { ok: true, status: res.status, files };
 }
 
 function pageFindReplaceState() {
@@ -255,28 +332,28 @@ function pageFindReplaceState() {
 // ── Pack orchestration helpers ──
 
 const TRANSIENT = /Load failed|Failed to fetch|NetworkError/i;
-async function exportSlides(api, tabId, presId, fmt = 'txt') {
-  let last = null;
+async function readDeck(api, tabId, presId) {
+  let last;
   for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await api.sleep(800 * attempt);
     try {
-      const r = await api.page(tabId, pageExportSlides, [presId, fmt]);
-      if (r?.ok) return r.text;
-      if (r && (r.status === 429 || r.status >= 500) && attempt < 2) {
-        await api.sleep(800 * (attempt + 1));
-        continue;
+      const r = await api.page(tabId, pageExportDeck, [presId]);
+      if (r?.ok) {
+        const files = {}, dec = new TextDecoder();
+        for (const [part, packed, data] of r.files) {
+          const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+          files[part] = dec.decode(packed ? await inflateZip(bytes) : bytes);
+        }
+        return parseDeck(files);
       }
-      last = new Error(`Google Slides export (${fmt}) returned HTTP ${r?.status || '?'}.`);
-      break;
+      last = new Error(`Google Slides' export could not be downloaded (HTTP ${r?.status || '?'}).`);
+      if (!(r?.status === 429 || r?.status >= 500)) break;
     } catch (e) {
       last = e;
-      if (TRANSIENT.test(e?.message || '') && attempt < 2) {
-        await api.sleep(800 * (attempt + 1));
-        continue;
-      }
-      break;
+      if (!TRANSIENT.test(e?.message || '')) break;
     }
   }
-  throw last || new Error('Could not export the Google Slides presentation.');
+  throw last;
 }
 
 async function waitSaved(api, tabId, capMs = 4000) {
@@ -297,16 +374,34 @@ async function goToSlide(api, tabId, targetIndex) {
     throw new Error(`Slide ${targetIndex} is out of range${total ? ` (deck has ${total} slide${total === 1 ? '' : 's'})` : ''}.`);
   }
   if (st?.activeIndex === n) return st;
-  let pt = st?.thumbs?.[n - 1];
-  if (!pt || !pt.visible) pt = await api.page(tabId, pageScrollThumb, [n]);
-  if (!pt || !pt.visible) throw new Error(`Could not locate slide ${n} thumbnail in the filmstrip.`);
-  await api.click(tabId, pt.x, pt.y);
-  await api.sleep(250);
-  const after = await api.page(tabId, pageSlidesState);
-  if (after?.activeIndex != null && after.activeIndex !== n) {
-    throw new Error(`Clicked slide ${n}, but slide ${after.activeIndex} is active.`);
+  const settle = async (tries) => {
+    let now;
+    for (let i = 0; i < tries; i++) { // a heavy slide takes a moment to open
+      await api.sleep(i ? 300 : 200);
+      now = await api.page(tabId, pageSlidesState);
+      if (now?.activeIndex === n) return now;
+    }
+    return now;
+  };
+  // Slides opens the slide its address names, and brings it into view in the list. Scrolling
+  // the list ourselves doesn't last: Slides puts it back before the click.
+  let want = st?.thumbs?.find((t) => t.index === n);
+  for (let i = 0; i < 8 && !want && total; i++) { // not drawn yet
+    await api.page(tabId, pageScrollList, [(n - 1) / total]);
+    await api.sleep(250);
+    want = (await api.page(tabId, pageSlidesState))?.thumbs?.find((t) => t.index === n);
   }
-  return after;
+  let now = st;
+  if (want?.id && await api.page(tabId, pageOpenSlide, [want.id])) now = await settle(5);
+  // Then the click a person would make, so the next keys go to the list of slides.
+  let pt = now?.thumbs?.find((t) => t.index === n);
+  if (!pt?.visible) pt = await api.page(tabId, pageScrollThumb, [n]);
+  if (pt?.visible) {
+    await api.click(tabId, pt.x, pt.y);
+    now = await settle(4);
+  } else if (now?.activeIndex !== n) throw new Error(`Could not locate slide ${n} thumbnail in the filmstrip.`);
+  if (now?.activeIndex != null && now.activeIndex !== n) throw new Error(`Asked for slide ${n}, but slide ${now.activeIndex} is open.`);
+  return now;
 }
 
 export const shapeList = (shapes) => shapes.map((s) => `[${s.index}] ${s.text ? 'text' : 'shape'}, ${s.left}% from the left, ${s.top}% from the top, ${s.width}% × ${s.height}% of the slide`).join('\n');
@@ -315,11 +410,11 @@ export const shapeList = (shapes) => shapes.map((s) => `[${s.index}] ${s.text ? 
 // the deck's export before and after is what tells whether the right text changed.
 async function writeBox(api, id, pid, a, mod) {
   const st = a.slide != null ? await goToSlide(api, id, a.slide) : await api.page(id, pageSlidesState);
-  const n = st?.activeIndex || 1, want = String(a.text ?? '').replace(/\r\n?/g, '\n');
+  const n = st?.activeIndex || Math.floor(+a.slide) || 1, want = String(a.text ?? '').replace(/\r\n?/g, '\n');
   if (!want.trim()) throw new Error('gslides_edit box needs text, what the box should say. Nothing was changed.');
   const drawn = await api.page(id, pageSlideShapes);
   if (!drawn) throw new Error('Could not find the shapes of this slide on the page. Nothing was changed.');
-  const linesOf = async () => (parseExportText(await exportSlides(api, id, pid, 'txt'))[n - 1]?.lines || []).map((l) => l.trim()).filter(Boolean);
+  const linesOf = async () => (await readDeck(api, id, pid))[n - 1]?.plain || [];
   const before = await linesOf();
   if (a.box === 'new') {
     const { page } = drawn;
@@ -339,7 +434,7 @@ async function writeBox(api, id, pid, a, mod) {
   // Out of the text, then out of the box: the next keys belong to the slide.
   await api.keys(id, 'Escape*2');
   let now = [];
-  const lines = want.split('\n').map((l) => l.trim()).filter(Boolean);
+  const lines = want.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   let ok = false;
   for (let i = 0; i < 4 && !ok; i++) {
     if (i) await api.sleep(700);
@@ -367,27 +462,14 @@ async function run(name, a, api) {
 
   switch (name) {
     case 'gslides_read': {
-      const fmt = ['outline', 'text', 'html'].includes(a.format) ? a.format : 'outline';
+      const fmt = a.format === 'text' ? 'text' : 'outline';
       const maxChars = Math.max(500, Math.min(40000, Math.floor(+a.max_chars || 12000)));
       const st = await api.page(id, pageSlidesState);
       let slides = [];
       let partial = '';
-      if (fmt === 'html') {
-        try {
-          const html = await exportSlides(api, id, pid, 'html');
-          slides = parseExportHtml(html);
-        } catch (e) {
-          partial = `HTML export unavailable (${e.message}); showing filmstrip labels only.`;
-          slides = (st?.thumbs || []).map((t) => ({ index: t.index, title: t.label || `Slide ${t.index}`, lines: [t.label || `Slide ${t.index}`], text: t.label || '' }));
-        }
-      } else {
-        try {
-          const txt = await exportSlides(api, id, pid, 'txt');
-          slides = parseExportText(txt);
-        } catch (e) {
-          partial = `Text export unavailable (${e.message}); showing filmstrip labels only.`;
-          slides = (st?.thumbs || []).map((t) => ({ index: t.index, title: t.label || `Slide ${t.index}`, lines: [t.label || `Slide ${t.index}`], text: t.label || '' }));
-        }
+      try { slides = await readDeck(api, id, pid); } catch (e) {
+        partial = `what is on the slides could not be read (${e.message}) Only their number is known; a screenshot shows them.`;
+        slides = (st?.thumbs || []).map((t) => ({ index: t.index, title: '(not read)', lines: [], text: '(not read)' }));
       }
       const total = Math.max(st?.totalSlides || 0, slides.length);
       const indices = parseSlideRange(a.slides, total || Infinity);
@@ -545,8 +627,8 @@ async function run(name, a, api) {
         const want = String(a.notes);
         if (want) await api.insertText(id, want);
         const after = await waitSaved(api, id, 3000);
-        const got = after?.notes || '';
-        const matched = !want || got.includes(want.trim().slice(0, 80));
+        const got = after?.notes || '', flat = (t) => t.replace(/\s+/g, ' ').trim(); // Slides shows spaces as no-break ones
+        const matched = !want || flat(got).includes(flat(want).slice(0, 80));
         return {
           text: `Updated speaker notes on slide ${after?.activeIndex || a.slide || '?'}.${matched ? ' Read back from speaker notes.' : ` Warning: notes now read "${clip(got, 120)}".`}`,
           label: `Updated slide ${after?.activeIndex || a.slide || ''} notes`.trim(),
@@ -588,7 +670,7 @@ async function run(name, a, api) {
       await waitSaved(api, id, 3500);
       let verifyNote = '';
       try {
-        const afterTxt = await exportSlides(api, id, pid, 'txt');
+        const afterTxt = (await readDeck(api, id, pid)).flatMap((sl) => [...sl.plain, sl.notes]).join('\n');
         const hasNew = !replStr || afterTxt.includes(replStr);
         const stillOld = afterTxt.includes(findStr);
         verifyNote = hasNew && !stillOld
@@ -622,7 +704,7 @@ export default {
   opening: 'gslides_read',
   finalCheck: 'gslides_read',
   prompt: `Google Slides tools are loaded (slides render on SVG/canvas, so DOM snapshots miss slide text and notes):
-- Read slides cleanly with gslides_read (reads the deck via export, shows slide count, active slide and speaker notes; pass slides:"1-5" or query to focus). Never screenshot just to read slide text.
+- Read slides cleanly with gslides_read (reads the deck via export: text, tables, images and their alt text, shape colours, links, speaker notes; pass slides:"1-5" or query to focus). It is also the check for your own edits. Never screenshot just to read slide text.
 - Manage slides with gslides_slide(action:"go", slide:3), action:"add" (optional layout), "duplicate", "delete", "move" (to:"up"|"down"|"start"|"end"|number), or "rename" (title).
 - Edit speaker notes with gslides_edit(notes:"...", slide:2) or find-and-replace text across the deck with gslides_edit(replace:"old", text:"new").
 - Write one text box: gslides_read(boxes:true) numbers the open slide's boxes, then gslides_edit(box:"2", slide:3, text:"...") replaces that box's text; box:"new" adds a text box.`,
@@ -643,9 +725,9 @@ export default {
     }
   },
   tools: [
-    fn('gslides_read', 'Read a Google Slides presentation from its export with slide numbers, titles, text, active slide and speaker notes.', {
+    fn('gslides_read', 'Read a Google Slides presentation from its export: every slide\'s title, text (**bold**, [links](…), • bullets), tables, images with their alt text, filled shapes and speaker notes, and which slide is open.', {
       boxes: { type: 'boolean', description: 'Also number the boxes on the open slide, with their places, for gslides_edit box' },
-      format: { type: 'string', enum: ['outline', 'text', 'html'], description: 'Output detail; default outline' },
+      format: { type: 'string', enum: ['outline', 'text'], description: 'outline (default) shortens long slides; text gives everything' },
       max_chars: { type: 'integer', description: 'Character cap (default 12000, max 40000)' },
       query: { type: 'string', description: 'Optional space-separated terms to filter slides' },
       slides: { type: 'string', description: 'Optional 1-based slide selector, e.g. "3", "1-5", or "1,4,6"' },
