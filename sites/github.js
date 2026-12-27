@@ -342,6 +342,16 @@ function pageCommentControls(reveal = 'box') {
   };
 }
 
+// The template chooser some repositories put in front of the form: the link to a
+// blank issue, if they allow one, and the templates' names.
+function pageIssueChooser() {
+  const txt = (e) => (e.textContent || '').replace(/\s+/g, ' ').trim();
+  const links = [...document.querySelectorAll('a[href*="/issues/new"]')];
+  const blank = links.find((l) => /blank issue/i.test(txt(l)) || /[?&]template=BLANK_ISSUE\b/i.test(l.href));
+  const names = links.filter((l) => l !== blank && /[?&]template=/.test(l.href)).map((l) => ({ name: txt(l).slice(0, 60), url: l.href })).filter((t) => t.name);
+  return { blank: blank?.href || '', templates: names.slice(0, 12) };
+}
+
 function pageNewIssueControls(reveal = 'title') {
   const title = document.querySelector('input#issue_title, input[name="issue[title]"], input[placeholder*="Title" i]');
   const body = document.querySelector('textarea#issue_body, textarea[name="issue[body]"], textarea[placeholder*="Type your description" i], textarea[placeholder*="Leave a comment" i]');
@@ -471,7 +481,16 @@ async function run(name, a, api) {
           await api.exec('navigate', { url: `https://github.com/${repo}/issues/new`, tab_id: id });
           await api.sleep(400);
         }
-        const form = await api.page(id, pageNewIssueControls);
+        let form = await api.page(id, pageNewIssueControls);
+        if (!form && /\/issues\/new\/choose\b/.test((await chrome.tabs.get(id)).url || '')) {
+          const pick = await api.page(id, pageIssueChooser);
+          if (!pick?.blank) {
+            throw new Error(`${repo} only takes issues through its templates${pick?.templates?.length ? `: ${pick.templates.map((t) => `“${t.name}” ${t.url}`).join('; ')}` : ''}. Nothing was submitted: navigate to the one that fits, then call github_issue again or fill in its form.`);
+          }
+          await api.exec('navigate', { url: pick.blank, tab_id: id });
+          await api.sleep(400);
+          form = await api.page(id, pageNewIssueControls);
+        }
         if (!form) throw new Error('Could not find the GitHub new-issue form (are you signed in?).');
         await api.click(id, form.title.x, form.title.y);
         await api.keys(id, `${mod}+a`);
