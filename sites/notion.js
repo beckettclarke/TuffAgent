@@ -112,7 +112,7 @@ function pageNotionRead() {
   const properties = [];
   for (const row of document.querySelectorAll('[data-testid="property-row"], .notion-page-details-controls [role="row"], div[role="table"] [role="row"]')) {
     if (row.closest('.notion-page-content')) continue;
-    const cells = [...row.querySelectorAll('[role="cell"], [role="rowheader"], > div')].filter(visible);
+    const cells = [...row.querySelectorAll('[role="cell"], [role="rowheader"], :scope > div')].filter(visible);
     if (cells.length >= 2) {
       const name = txt(cells[0]);
       const value = txt(cells[1]);
