@@ -2,6 +2,23 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0am (2026-12-27)
+
+The companion can use Bitwarden and Raycast, so the warning in 1.39.0aj about their icons no longer holds. Both are off until turned on, and need a companion built from this version: it is still called 0.4.0, and an earlier 0.4.0 has neither. No benchmark was run. Unit tests, the companion's own tests, `check-companion.mjs` (now seven parts, with stand-ins for both password managers) and `check-companion-install.mjs` pass on macOS in Chrome. Bitwarden's real `bw` 2026.11.2 was tried against a stand-in server: unlock with a master password, find, fill values, lock. Not tried: unlocking through the Bitwarden app, a real Bitwarden account, the Raycast app, Tuff, Firefox, and Windows or Linux beyond `go vet`.
+
+### Agent behaviour
+- `sign_in` is offered when 1Password or Bitwarden is on, and its description names the ones that are. With only 1Password on, its description is as it was.
+- With no login saved for a site, the result says which managers were looked in.
+
+### Added
+- **Bitwarden** in the Companion panel, through Bitwarden's command-line tool, which the user installs and logs in to. With both managers on, both are looked in. A locked Bitwarden is only brought up when 1Password had nothing, and never with Full Access.
+- **Raycast** in the Companion panel (macOS and Windows): a folder of script commands to run, list and stop tasks, and an `mcp.json` for Raycast's AI.
+- `tuffagent raycast`, `tuffagent stop all`, `tuffagent run --stay` (waits while a question is answered in the browser), and `TUFFAGENT_TASK` for the task's text.
+
+### Changed
+- The Bitwarden icon is the one from its Mac app.
+- `tuffagent runs` says so when there are none.
+
 ## 1.39.0al (2026-12-27)
 
 Nothing that affects a run. Unit tests pass, and real mouse drags in Chrome no longer pick the icons up. The attaching itself was reported in Tuff and wasn't reproduced in Chrome; not tried in Tuff.
