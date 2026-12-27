@@ -540,7 +540,7 @@ function follow(force) {
   if (force) { stick = true; paintJump(); }
   if (!stick || scrollQueued) return;
   scrollQueued = true;
-  requestAnimationFrame(() => { scrollQueued = false; scroller.scrollTop = scroller.scrollHeight; });
+  requestAnimationFrame(() => { scrollQueued = false; scroller.scrollTop = thread.children.length ? scroller.scrollHeight : 0; });
 }
 $('#jump').onclick = () => { scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' }); };
 
