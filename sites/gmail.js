@@ -258,7 +258,9 @@ function pageGmailComposeControls(reveal = 'body') {
   const visible = (el) => el && el.getBoundingClientRect().width > 2 && el.getBoundingClientRect().height > 2;
   const center = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left + Math.min(r.width / 2, 120)), y: Math.round(r.top + Math.min(r.height / 2, 30)) }; };
   const bodies = [...document.querySelectorAll('div[role="textbox"][aria-label*="Message Body" i], div.Am.Al.editable')].filter(visible);
-  const bodyEl = bodies.at(-1);
+  // The draft being worked on, else one that has just opened, else the last.
+  const mark = (el) => el.getAttribute('data-tuff-draft');
+  const bodyEl = bodies.find((el) => mark(el) === 'current') || bodies.filter((el) => !mark(el)).at(-1) || bodies.at(-1);
   if (!bodyEl) return null;
   const dlg = bodyEl.closest('div[role="dialog"], .M9, .AD') || document;
   const toEl = dlg.querySelector('input[aria-label*="To recipients" i], input[peoplekit-id], textarea[name="to"], input[aria-label="To" i]');
@@ -281,7 +283,19 @@ function pageGmailComposeControls(reveal = 'body') {
     body: { ...center(bodyEl), text: (bodyEl.innerText || bodyEl.textContent || '').trim() },
     send: sendBtn ? center(sendBtn) : null,
     recipients: [...new Set(toChips)],
+    draft: mark(bodyEl) || '',
   };
+}
+
+// 'old' sets every open draft aside, so the next one to open can be told apart;
+// 'current' takes the one the controls above point at.
+function pageGmailMarkDraft(as) {
+  const bodies = [...document.querySelectorAll('div[role="textbox"][aria-label*="Message Body" i], div.Am.Al.editable')].filter((el) => el.getBoundingClientRect().width > 2 && el.getBoundingClientRect().height > 2);
+  const mark = (el) => el.getAttribute('data-tuff-draft');
+  if (as === 'old') { for (const el of bodies) el.setAttribute('data-tuff-draft', 'old'); return true; }
+  const el = bodies.find((b) => mark(b) === 'current') || bodies.filter((b) => !mark(b)).at(-1) || bodies.at(-1);
+  el?.setAttribute('data-tuff-draft', 'current');
+  return !!el;
 }
 
 function pageGmailActionButton(action) {
@@ -430,7 +444,15 @@ async function run(name, a, api) {
         throw new Error('gmail_compose mode must be "new", "reply", "reply_all", or "forward".');
       }
       let ctl = await api.page(id, pageGmailComposeControls);
-      if (!ctl) {
+      // An open draft with something in it is only written to when it is the one from the last call,
+      // or when the call names nothing to write (send the draft that is open).
+      const written = ctl && (ctl.recipients?.length || ctl.subject?.value || ctl.body?.text);
+      const writes = [a.to, a.cc, a.bcc, a.subject, a.markdown, a.body].some((v) => v != null && v !== '');
+      const whole = a.to && (a.body != null || a.markdown != null);
+      const reply = mode !== 'new';
+      const reuse = ctl && (!writes || (ctl.draft === 'current' ? !(written && whole) : !(reply ? ctl.body?.text : written)));
+      if (!reuse) {
+        if (ctl) await api.page(id, pageGmailMarkDraft, ['old']);
         const trig = await api.page(id, pageGmailComposeTrigger, [mode]);
         if (!trig) throw new Error(`Could not find the "${mode}" button on this Gmail view.`);
         await api.click(id, trig.x, trig.y);
@@ -438,6 +460,8 @@ async function run(name, a, api) {
         ctl = await api.page(id, pageGmailComposeControls);
       }
       if (!ctl) throw new Error('Could not open the Gmail compose box.');
+      if (!reuse && ctl.draft === 'old') throw new Error('Another draft is already open here and no new one opened, so nothing was written. Close that draft first (Gmail keeps it in Drafts).');
+      await api.page(id, pageGmailMarkDraft, ['current']);
 
       if (a.to && ctl.to) await enterAddresses(api, id, ctl.to, a.to);
       if (a.cc) {
