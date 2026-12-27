@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import { McpClient } from '../mcp.js';
-import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
+import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, adAfterLaunch, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
 
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fire: (...a) => fs.forEach((f) => f(...a)) }; };
@@ -573,4 +573,15 @@ test('companion: Bitwarden and Raycast are asked for by the extension’s own pa
   const { token } = (await w.allow()).result, n = ops().length;
   for (const m of ['bw.get', 'bw.unlock', 'bitwarden', 'raycast.add']) assert.ok((await w.ask(m, {}, { token })).error, m);
   assert.equal(ops().length, n, 'agents have no method for either');
+});
+
+test('banner: from the second launch on, until it is answered or the companion was on', () => {
+  const first = adAfterLaunch(undefined);
+  assert.deepEqual(first, { ad: { opens: 1 }, show: false });
+  const second = adAfterLaunch(first.ad);
+  assert.deepEqual(second, { ad: { opens: 2 }, show: true });
+  assert.deepEqual(adAfterLaunch(second.ad), second);
+  assert.equal(adAfterLaunch({ done: true }).show, false);
+  assert.deepEqual(adAfterLaunch({ opens: 2 }, true), { ad: { done: true }, show: false });
+  assert.deepEqual(adAfterLaunch({ opens: 'x' }), first);
 });

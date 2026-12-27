@@ -6,6 +6,16 @@ import { capLimits } from './runlife.js';
 // The companion that comes with this version of TuffAgent; the same as `version` in companion/support.go.
 export const COMPANION_VERSION = '0.4.0';
 
+// The banner for the companion on the empty chat, as `companionAd` in local storage: how often the
+// panel was opened, once it was set up, and `done` when the user has answered it. It shows from the
+// second time on. Never to someone who has had the companion on.
+export const AD_FROM = 2;
+export function adAfterLaunch(ad, hadIt = false) {
+  if (ad?.done || hadIt) return { ad: { done: true }, show: false };
+  const opens = Math.min((+ad?.opens || 0) + 1, AD_FROM);
+  return { ad: { opens }, show: opens >= AD_FROM };
+}
+
 // Where the ready-made companion is: in the GitHub release of TuffAgent itself, beside the zips
 // (.github/workflows/release.yml). A build between releases (four numbers) takes the latest one's.
 export const downloadsFor = (version) => `https://github.com/beckettclarke/TuffAgent/releases/${/^\d+\.\d+\.\d+$/.test(version) ? `download/v${version}` : 'latest/download'}`;

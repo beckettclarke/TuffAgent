@@ -3,7 +3,7 @@ import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel
 import { cleanServers, serverSlug, localName, localUrl, parseHeaders, MAX_TOOLS as MCP_MAX } from './mcp.js';
 import { signIn } from './mcpauth.js';
 import { pickLogin, findIn, whose } from './signin.js';
-import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, localServers, addServerCommand, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS } from './companion.js';
+import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, localServers, addServerCommand, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS, adAfterLaunch } from './companion.js';
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, gapParts, sameTimes, pastRuns, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
@@ -4514,6 +4514,19 @@ async function showWhatsNew() {
   $('#wnClose').onclick = () => { done(); input.focus(); };
   $('#wnLink').addEventListener('click', done);
 }
+// The companion's banner on the empty chat (companion.js adAfterLaunch). Pressing or closing it is
+// the answer: it isn't there the next time. An update note goes first, and it waits its turn.
+async function showCompanionAd() {
+  if (!COMPANION || isPrivateWindow || !anyConnected()) return;
+  const { companionAd, companion, whatsNew } = await chrome.storage.local.get(['companionAd', 'companion', 'whatsNew']).catch(() => ({}));
+  const { ad, show } = adAfterLaunch(companionAd, !!companion);
+  const keep = (v) => chrome.storage.local.set({ companionAd: v }).catch(() => {});
+  if (JSON.stringify(ad) !== JSON.stringify(companionAd)) keep(ad);
+  if (!show || whatsNew?.to) return;
+  $('#compAd').hidden = false;
+  $('#compAdGo').onclick = () => { keep({ done: true }); openCompanion(); };
+  $('#compAdClose').onclick = () => { keep({ done: true }); $('#compAd').hidden = true; input.focus(); };
+}
 // Browser pages, a new tab and the extension stores can't be read or acted on, so
 // suggestions adapt to the active site (G7) and grey out page-bound items there.
 const NO_PAGE = /^(chrome|edge|brave|opera|vivaldi|about|chrome-extension|moz-extension|view-source|devtools|resource|chrome-search):|^https:\/\/(chrome\.google\.com\/webstore|chromewebstore\.google\.com|microsoftedge\.microsoft\.com\/addons|addons\.mozilla\.org)(\/|$)/i;
@@ -6169,6 +6182,7 @@ function paintCompanion(s) {
   if (now === companionShown) return;
   companionShown = now;
   $('#setCompanion').checked = s.on;
+  if (s.on) $('#compAd').hidden = true;
   $('#companionStateN').textContent = s.on ? (old && here ? 'Update ready' : COMPANION_WORDS[s.state] || '') : '';
   setValue('#setCompanionBtn', '#setCompanionName', s.on ? COMPANION_WORDS[s.state] || 'On' : 'Off', 'Companion', 'Open the companion');
   setValue('#setBitwardenBtn', '#setBitwardenName', s.bw?.on ? 'On' : 'Off', 'Bitwarden', 'Open the companion');
@@ -8785,6 +8799,7 @@ function obFinish() {
   loadModels();
   showWhatsNew();
   const { setupStep } = await chrome.storage.local.get('setupStep').catch(() => ({}));
+  if (!resumeStep(setupStep)) showCompanionAd();
   if (!anyConnected()) showOnboard();
   else if (resumeStep(setupStep)) showOnboard(resumeStep(setupStep));
   else input.focus();

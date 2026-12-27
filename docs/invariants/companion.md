@@ -20,6 +20,7 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - The switch (in the sheet behind the Companion button at the top of the panel) is off by default; **Copy command** in the same sheet turns it on. Off, there is no native port, no alarm and no `nativeMessaging` permission; ordinary runs take no code path of the companion's.
    - Turning it off stops the runs other agents started, disconnects and gives the permission back.
    - A missing or broken companion is only ever reported in that sheet, never during a run. The one exception is `sign_in`'s own result, which exists only once the user has turned 1Password or Bitwarden on.
+   - It is advertised in one place: a banner on the empty chat (`adAfterLaunch` in `companion.js`), from the second time the panel is opened after setup. Pressing it, closing it or having turned the companion on ends it for good. Never during a run, in a private window, over an update note, or where there can be no companion.
 
 2. **Who may ask.**
    - The socket is a file, not a network port, in a folder only the user can open, and the host refuses a peer that belongs to another user. All three systems have such sockets and can say whose the peer is.
