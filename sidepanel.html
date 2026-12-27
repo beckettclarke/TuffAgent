@@ -637,12 +637,13 @@
               <div class="set-item" data-words="memory slash commands templates">
                 <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Saved prompts</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setPromptsN"></span></div>
                 <div class="set-more" hidden>
-                  <small class="set-note">Type <kbd>/</kbd> and a name to use one. <em>{blank}</em> marks a part to fill in; <kbd>Tab</kbd> jumps between them.</small>
+                  <small class="set-note">Type <kbd>/</kbd> and a name to use one. <em>{blank}</em> marks a part to fill in; <kbd>Tab</kbd> jumps between them. <em>{{url}}</em>, <em>{{title}}</em>, <em>{{site}}</em> and <em>{{date}}</em> fill themselves in from the open page. <kbd>/run</kbd> <em>name</em> sends one at once: <em>/run weekly-report topic=sales</em>.</small>
                   <div id="promptList" class="mem-list"></div>
                   <div class="set-acts"><button class="btn ghost sm set-add" type="button" data-add="promptForm">New prompt</button> <button class="btn ghost sm" id="promptImport" type="button">Import</button> <button class="btn ghost sm" id="promptExport" type="button">Export</button></div>
                   <form id="promptForm" class="mem-form" hidden>
                     <input id="promptName" type="text" spellcheck="false" autocomplete="off" placeholder="Name, e.g. weekly-report" aria-label="Prompt name">
                     <textarea id="promptText" rows="3" placeholder="e.g. Open {site}, find this week's numbers and summarise them in a table." aria-label="Prompt"></textarea>
+                    <input id="promptSites" type="text" spellcheck="false" autocomplete="off" placeholder="Offer it on these sites (optional), e.g. github.com" aria-label="Sites to offer it on (optional)">
                     <div class="mem-acts"><small id="promptCount"></small><span><button class="btn ghost sm" type="button" id="promptCancel" data-add-close>Cancel</button> <button class="btn ghost sm" type="submit" id="promptSave">Save prompt</button></span></div>
                     <p class="set-warn" id="promptErr" hidden></p>
                   </form>

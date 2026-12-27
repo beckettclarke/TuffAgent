@@ -5,6 +5,7 @@
 export const COMMANDS = [
   { id: 'new', icon: 'plus', desc: 'Start a new chat' },
   { id: 'model', icon: 'microchip', desc: 'Choose the model and reasoning' },
+  { id: 'run', icon: 'bookmark', desc: 'Send a saved prompt', arg: 'name, slot=value' },
   { id: 'pin', icon: 'thumbtack', desc: 'Pin a rule for this chat', arg: 'rule' },
   { id: 'unpin', icon: 'thumbtack-slash', desc: 'Remove a pinned rule', arg: 'n | all | words' },
   { id: 'rules', icon: 'list-ul', desc: 'Show this chat’s pinned rules' },

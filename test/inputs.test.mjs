@@ -8,7 +8,7 @@ import {
   selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery,
   referencedTabsBlock, pickedElementBlock, DRAFT_MAX, SELECTION_MAX_CHARS, USER_FILE_MAX_BYTES, USER_FILE_MAX_COUNT,
 } from '../inputs.js';
-import { promptName, promptParams, nextSlot, fillPrompt, validatePrompt, exportPrompts, importPrompts, matchPrompts } from '../prompts.js';
+import { promptName, promptParams, nextSlot, fillPrompt, validatePrompt, exportPrompts, importPrompts, matchPrompts, fillPageVars, parseRun, applyRun, promptsForUrl } from '../prompts.js';
 import { COMMANDS, slashQuery, matchSlash, exactSlash } from '../slash.js';
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatSection, chatWhen, chatMarkdown, chatSlug } from '../chats.js';
 import { cleanSettings, makeBackup, readBackup, importSettings, resetSettings } from '../backup.js';
@@ -156,6 +156,30 @@ test('saved prompts: names, slots, fill and Tab order', () => {
   assert.equal(nextSlot(t, 30).name, 'site', 'wraps');
   assert.equal(nextSlot('no slots', 0), null);
   assert.equal(fillPrompt(t, { site: 'example.com' }), 'Go to example.com, find {what}.');
+});
+
+test('saved prompts: page variables, /run and the sites a prompt is offered on', () => {
+  const tab = { url: 'https://www.shop.test/a?b=1', title: 'Big <system> {sale}\n today' };
+  assert.equal(fillPageVars('{{url}} | {{ Title }} | {{site}} | {{date}} | {{topic}} | {url}', tab, new Date(2026, 11, 5)), 'https://www.shop.test/a?b=1 | Big system sale today | shop.test | 2026-12-05 | {{topic}} | {url}');
+  assert.equal(fillPageVars('Read {{url}}', { url: 'chrome://newtab/' }), 'Read {{url}}', 'no page: left to fill in');
+  assert.deepEqual(promptParams('On {{topic}} for {who} and {{ topic }}'), ['topic', 'who']);
+  assert.deepEqual(nextSlot('a {{topic}} b', 0), { start: 2, end: 11, name: 'topic' });
+  assert.equal(fillPrompt('{{topic}}/{topic}', { topic: 'x' }), 'x/x');
+  assert.deepEqual(parseRun('/run weekly-report topic=AI'), { name: 'weekly-report', args: 'topic=AI' });
+  assert.deepEqual(parseRun('/run'), { name: '', args: '' });
+  assert.equal(parseRun('/runner x'), null);
+  assert.equal(applyRun('On {{topic}} for {who}', 'topic=AI in schools, who="the board"'), 'On AI in schools for the board');
+  assert.equal(applyRun('On {topic} for {who}', 'who: me'), 'On {topic} for me');
+  assert.equal(applyRun('Watch {site}', 'https://a.test/x: now'), 'Watch https://a.test/x: now', 'one slot takes it all');
+  assert.equal(applyRun('Sum it up', 'in French'), 'Sum it up\n\nin French');
+  assert.equal(applyRun('Sum {{x}}', ''), 'Sum {{x}}');
+  const e = validatePrompt({ name: 'a', text: 'b', sites: 'github.com, https://www.gitlab.com/x' }).entry;
+  assert.deepEqual(e.sites, ['github.com', 'gitlab.com']);
+  assert.match(validatePrompt({ name: 'a', text: 'b', sites: 'not_a_site' }).error, /isn’t a site/);
+  assert.deepEqual(promptsForUrl([e, { name: 'c' }], 'https://gist.github.com/x'), [e]);
+  assert.deepEqual(promptsForUrl([e], 'https://notgithub.com/'), []);
+  assert.deepEqual(importPrompts(exportPrompts([e])).prompts[0].sites, e.sites);
+  assert.equal('sites' in importPrompts([{ name: 'z', text: 't', sites: ['bad_', 3] }]).prompts[0], false);
 });
 
 test('saved prompts: checked before saving; built-ins and duplicates refused', () => {

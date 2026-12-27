@@ -33,7 +33,7 @@ import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addD
 import { explainLog } from './explain.js';
 import { setUserFiles } from './tools.js';
 import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
-import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, PROMPT_MAX } from './prompts.js';
+import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, fillPageVars, parseRun, applyRun, promptsForUrl, PROMPT_MAX } from './prompts.js';
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatSection, chatWhen, chatMarkdown, chatSlug, slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings, exportSettings, settingSecrets, scrubExport, scrubText } from './backup.js';
 import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced } from './settingsync.js';
@@ -4450,6 +4450,8 @@ function submit() {
   // ("/pin " with the space is already filled in: rules.js answers it.)
   const c = exactSlash(v, savedSlash(''));
   if (c && (!c.arg || v === v.trimEnd())) { runSlash(c); return; }
+  const named = parseRun(v);
+  if (named) { runPrompt(named); return; }
   if (slashCommand(v)) { input.value = ''; autosize(); updateSend(); draftChanged(); return; }
   // A saved prompt's {slots} left as they were: point at the first, once (D3).
   if (slotsWarn(v)) return;
@@ -4498,12 +4500,15 @@ async function showWhatsNew() {
 // Browser pages, a new tab and the extension stores can't be read or acted on, so
 // suggestions adapt to the active site (G7) and grey out page-bound items there.
 const NO_PAGE = /^(chrome|edge|brave|opera|vivaldi|about|chrome-extension|moz-extension|view-source|devtools|resource|chrome-search):|^https:\/\/(chrome\.google\.com\/webstore|chromewebstore\.google\.com|microsoftedge\.microsoft\.com\/addons|addons\.mozilla\.org)(\/|$)/i;
+// The tab the panel is on, for a prompt's {{url}}, {{title}} and {{site}}.
+let pageNow = { url: '', title: '' };
 function paintSuggestions(url = paintSuggestions.url) {
   if (url === undefined) return;
   paintSuggestions.url = url;
   const blocked = !url || NO_PAGE.test(url);
-  const list = suggestionsForUrl(blocked ? '' : url);
-  const sig = `${blocked ? '1' : '0'}|${list.map((s) => s.label).join('|')}`;
+  const mine = blocked ? [] : promptsForUrl(savedPrompts, url).map((p) => ({ label: `/${p.name}`, prompt: p.text, icon: 'bookmark', saved: p }));
+  const list = [...mine, ...suggestionsForUrl(blocked ? '' : url)].slice(0, 4);
+  const sig = `${blocked ? '1' : '0'}|${list.map((s) => s.label + (s.saved ? s.prompt : '')).join('|')}`;
   if (paintSuggestions.sig === sig) return;
   paintSuggestions.sig = sig;
   const box = $('#empty .suggestions');
@@ -4515,9 +4520,10 @@ function paintSuggestions(url = paintSuggestions.url) {
       `<span class="go">${fa(s.icon)}</span><span class="st">${esc(s.label)}</span>`);
     b.dataset.prompt = s.prompt;
     b.setAttribute('aria-disabled', String(off));
-    b.title = off ? 'Open a web page first: TuffAgent can’t work on this one' : '';
+    b.title = off ? 'Open a web page first: TuffAgent can’t work on this one' : s.saved ? s.prompt.slice(0, 300) : '';
     b.onclick = () => {
       if (b.getAttribute('aria-disabled') === 'true') { toast('Open a web page first: TuffAgent can’t work on this one', 3000); return; }
+      if (s.saved) { runPrompt({ name: s.saved.name, args: '' }); return; }
       send(b.dataset.prompt);
     };
     box.appendChild(b);
@@ -4804,7 +4810,8 @@ async function refreshTab() {
       ? `Locked tab\n${t?.url || ''}`.trim()
       : (t?.url || '');
   paintMode();
-  paintSuggestions(t?.url || '');
+  pageNow = { url: t?.url || '', title: t?.title || '' };
+  paintSuggestions(pageNow.url);
 }
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   if (windowId !== agent.windowId) return;
@@ -7255,18 +7262,29 @@ function paintVersions(w, msg) {
 // ── Saved prompts (D3): storage "savedPrompts", prompts.js ──
 let savedPrompts = [];
 const BUILTIN_NAMES = SLASH_COMMANDS.map((c) => c.id);
-const saveSavedPrompts = () => putShared('savedPrompts', savedPrompts);
-chrome.storage.local.get('savedPrompts').then(({ savedPrompts: p }) => { if (Array.isArray(p)) savedPrompts = p.filter((x) => x?.name && typeof x.text === 'string'); }).catch(() => {});
+const saveSavedPrompts = () => { paintSuggestions(); return putShared('savedPrompts', savedPrompts); };
+chrome.storage.local.get('savedPrompts').then(({ savedPrompts: p }) => { if (Array.isArray(p)) savedPrompts = p.filter((x) => x?.name && typeof x.text === 'string'); paintSuggestions(); }).catch(() => {});
 const savedSlash = (q) => matchPrompts(savedPrompts, q);
 // While a saved prompt's slots are being filled, Tab moves between them and a send with one left asks once.
 const promptFill = { on: false, warned: false };
-function usePrompt(p) {
-  input.value = p.text;
+function usePrompt(p, text = p.text) {
+  input.value = fillPageVars(text, pageNow);
   autosize(); updateSend(); draftChanged();
   input.focus();
-  promptFill.on = promptParams(p.text).length > 0;
+  promptFill.on = promptParams(input.value).length > 0;
   promptFill.warned = false;
   if (!promptFill.on || !selectSlot(0)) input.setSelectionRange(input.value.length, input.value.length);
+}
+// /run name …: fills the prompt's slots from what follows the name, then sends it. With a
+// slot still open it waits in the composer instead.
+function runPrompt({ name, args }) {
+  const p = savedPrompts.find((x) => x.name === name);
+  if (!p) {
+    toast(name ? `There is no saved prompt called ${name}` : savedPrompts.length ? `Say which one: ${savedPrompts.slice(0, 4).map((x) => x.name).join(', ')}${savedPrompts.length > 4 ? '…' : ''}` : 'No saved prompts yet. Add one in Settings › Prompts and schedules', 3200);
+    return;
+  }
+  usePrompt(p, applyRun(p.text, args));
+  if (!promptFill.on) submit();
 }
 function selectSlot(from) {
   const s = nextSlot(input.value, from);
@@ -7345,12 +7363,12 @@ function paintPrompts() {
     const row = el('div', 'mem prompt-row', `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div></div>
       <button type="button" class="mem-del" title="Edit prompt" aria-label="Edit prompt">${fa('pen')}</button>
       <button type="button" class="mem-del" title="Delete prompt" aria-label="Delete prompt">${fa('trash-can')}</button>`);
-    row.querySelector('.mem-sites').textContent = '/' + p.name;
+    row.querySelector('.mem-sites').textContent = '/' + p.name + (p.sites?.length ? ` · ${p.sites.join(', ')}` : '');
     row.querySelector('.mem-text').textContent = p.text;
     const [edit, del] = row.querySelectorAll('.mem-del');
     edit.onclick = () => {
       promptEditId = p.id;
-      $('#promptName').value = p.name; $('#promptText').value = p.text;
+      $('#promptName').value = p.name; $('#promptText').value = p.text; $('#promptSites').value = (p.sites || []).join(', ');
       $('#promptSave').textContent = 'Save changes';
       showAdd('promptForm', true);
       $('#promptText').focus();
@@ -7367,7 +7385,7 @@ function paintPrompts() {
 }
 function resetPromptForm() {
   promptEditId = null;
-  $('#promptName').value = ''; $('#promptText').value = '';
+  $('#promptName').value = ''; $('#promptText').value = ''; $('#promptSites').value = '';
   $('#promptSave').textContent = 'Save prompt';
   $('#promptErr').hidden = true;
   showAdd('promptForm', false);
@@ -7375,11 +7393,11 @@ function resetPromptForm() {
 $('#promptCancel').onclick = resetPromptForm;
 $('#promptForm').onsubmit = (e) => {
   e.preventDefault();
-  const r = validatePrompt({ name: $('#promptName').value, text: $('#promptText').value }, savedPrompts, { builtins: BUILTIN_NAMES, id: promptEditId });
+  const r = validatePrompt({ name: $('#promptName').value, text: $('#promptText').value, sites: $('#promptSites').value }, savedPrompts, { builtins: BUILTIN_NAMES, id: promptEditId });
   const err = $('#promptErr');
   err.textContent = r.error || ''; err.hidden = !r.error;
   if (r.error) return;
-  if (promptEditId) savedPrompts = savedPrompts.map((p) => (p.id === promptEditId ? { ...p, ...r.entry, updated: Date.now() } : p));
+  if (promptEditId) savedPrompts = savedPrompts.map((p) => (p.id === promptEditId ? { ...p, sites: undefined, ...r.entry, updated: Date.now() } : p));
   else savedPrompts = [...savedPrompts, { id: newId(), ...r.entry, created: Date.now() }];
   saveSavedPrompts();
   toast(promptEditId ? `Saved /${r.entry.name}` : `Saved: type /${r.entry.name} to use it`);

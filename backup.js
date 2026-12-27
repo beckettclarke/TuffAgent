@@ -34,7 +34,7 @@ export function makeBackup({ settings = {}, memory = [], savedPrompts = [], cont
     settings: s,
     fallbackRefs: true,
     memory: (memory || []).map(({ id, sites, content, enabled, created }) => ({ id, sites, content, enabled, created })),
-    savedPrompts: (savedPrompts || []).map(({ id, name, text, created }) => ({ id, name, text, created })),
+    savedPrompts: (savedPrompts || []).map(({ id, name, text, created, sites }) => ({ id, name, text, created, ...(sites?.length ? { sites } : {}) })),
     contextFiles: (contextFiles || []).map(({ id, name, content, chars, always, created }) => ({ id, name, content, chars, always, created })),
   };
 }
@@ -53,7 +53,7 @@ export function readBackup(data, defaults) {
   return {
     settings,
     memory: list(data.memory, (m) => isObj(m) && Array.isArray(m.sites) && m.sites.every(str) && str(m.content) && m.content.trim()),
-    savedPrompts: list(data.savedPrompts, (p) => isObj(p) && str(p.name) && str(p.text)),
+    savedPrompts: list(data.savedPrompts, (p) => isObj(p) && str(p.name) && str(p.text))?.map(({ sites, ...p }) => (Array.isArray(sites) && sites.length && sites.every(str) ? { ...p, sites } : p)),
     contextFiles: list(data.contextFiles, (f) => isObj(f) && str(f.name) && str(f.content)),
     exportedAt: str(data.exportedAt) ? data.exportedAt : '',
     version: str(data.version) ? data.version : '',

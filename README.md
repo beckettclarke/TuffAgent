@@ -117,6 +117,7 @@ git clone https://github.com/beckettclarke/TuffAgent.git
 | <kbd>/</kbd> | Open the command palette (<kbd>↑</kbd> <kbd>↓</kbd> choose, <kbd>⏎</kbd> or <kbd>Tab</kbd> run, <kbd>Esc</kbd> close) |
 | `/pin` text · `/unpin` n · `/rules` | Pin a rule to this chat (up to 8, 240 characters each), remove one (by number, words, or `all`), list them |
 | `/attach` | Attach a context file (a writing style guide, notes) to this chat. Same as the paperclip, or dropping a file on the panel |
+| `/run` name · `/`name | Send a saved prompt (Settings › Prompts and schedules), filling its slots: `/run weekly-report topic=sales, week=12`. With a slot still empty, it waits in the composer. `/`name always puts it there first. `{{url}}`, `{{title}}`, `{{site}}` and `{{date}}` fill themselves in from the open page. A prompt kept for a site is offered in an empty chat there; it never sends itself |
 | `/new` · `/model` · `/mode` · `/history` · `/export` · `/settings` | New chat, model picker, permission and tab access, past chats, export this chat's log, settings |
 
 On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the shortcuts with the keys your browser actually has bound.
