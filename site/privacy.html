@@ -112,7 +112,7 @@
       <p>TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose, through OpenRouter or directly from the provider you connect (Claude, OpenAI, Google Gemini, Kimi, Qwen Cloud, DeepSeek, SubQ, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.</p>
 
       <h2 id="stored">What is stored on your device</h2>
-      <p>All of this lives in the extension’s local storage and never leaves your browser unless you export it, apart from the preferences that <strong>Sync settings</strong> copies (below).</p>
+      <p>All of this lives in the extension’s local storage and never leaves your browser unless you export it, apart from what <strong>Sync settings</strong> and <strong>Sync notes and prompts</strong> copy (below).</p>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Data</th><th>Why</th></tr></thead>
         <tbody>
@@ -127,6 +127,7 @@
         </tbody>
       </table></div>
       <p><strong>Settings › Usage and data › Sync settings</strong> is on by default. While it is on, your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser’s sync storage, which your browser copies, through its own sync service (Google’s for Chrome, Microsoft’s for Edge, Mozilla’s for Firefox), to your other browsers signed in to the same account and syncing. API keys, base URLs, MCP servers and their tokens, the chosen provider and models (main, fallback and expert), the form-fill profile, your recent prompts and chats are never synced. Turning sync off stops new changes from going up. One exception to the default: version 1.36.0 had sync off, so if your settings were saved while you had that version, your switch stays as it was until you change it.</p>
+      <p><strong>Settings › Usage and data › Sync notes and prompts</strong> is off by default, and has to be turned on in each browser. While it is on, your site notes, saved prompts and scheduled tasks (what to do, where and when) go through the same sync storage. What a scheduled task reported, its chats and its model are never synced, and neither is an entry with something in it that looks like a password, key or card number. Turning it off removes them from the sync storage; another browser that still has it on puts its own copies back.</p>
       <p>You can delete chats one at a time from <strong>History</strong>, or all at once from <strong>Settings › Usage and data › Chat history › Delete all</strong>. Disconnecting a provider under <strong>Settings › Model › Providers and keys</strong> removes its key. Removing the extension deletes everything it stored in that browser.</p>
 
       <h2 id="sent">What is sent, and to whom</h2>

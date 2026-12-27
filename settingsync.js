@@ -1,6 +1,7 @@
 // Settings › Usage and data › Sync settings (D10): preferences mirrored to
 // chrome.storage.sync, so the same choices follow the user to their other
-// browsers signed in to the same account. Opt-in, and off by default.
+// browsers signed in to the same account. On by default. Notes, prompts and
+// scheduled tasks have a switch of their own (listsync.js).
 //
 // One sync item per setting ("s:<name>"), so a change writes only what changed
 // and two browsers changing different settings don't overwrite each other.
@@ -15,7 +16,7 @@ import { cleanSettings } from './backup.js';
 
 export const SYNC_PREFIX = 's:';
 // Stays on this device.
-export const LOCAL_ONLY = new Set(['keys', 'apiKey', 'bases', 'mcp', 'backend', 'model', 'fallback', 'consult', 'mode', 'recent', 'v', 'profile', 'syncSettings']);
+export const LOCAL_ONLY = new Set(['keys', 'apiKey', 'bases', 'mcp', 'backend', 'model', 'fallback', 'consult', 'mode', 'recent', 'v', 'profile', 'syncSettings', 'syncLists']);
 // chrome.storage.sync limits: QUOTA_BYTES_PER_ITEM counts the key plus its value as JSON.
 export const ITEM_BYTES = 8192;
 export const TOTAL_BYTES = 102400;

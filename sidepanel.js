@@ -37,6 +37,7 @@ import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, m
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatSection, chatWhen, chatMarkdown, chatSlug, slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings, exportSettings, settingSecrets, scrubExport, scrubText } from './backup.js';
 import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced } from './settingsync.js';
+import { mergeLists, isListKey } from './listsync.js';
 import { sharedWrites, mergeDrafts, lockFor, runClaims } from './shared.js';
 import { headKey, planChat, commitChat, assembleChat, cacheFromRead, chatKeys, keysOf, migrateChat, STORE } from './chatstore.js';
 import { readChatExport, importSummary, IMPORT_LIMITS } from './chatimport.js';
@@ -80,6 +81,8 @@ const DEFAULTS = {
   profile: { ...EMPTY_PROFILE },
   // Settings › Usage and data › Sync settings (settingsync.js): mirror preferences to chrome.storage.sync. Per device.
   syncSettings: true,
+  // Sync notes and prompts, scheduled tasks too (listsync.js). Off until the user turns it on. Per device.
+  syncLists: false,
 };
 // Settings › Web pages › Cookie banners, as the engine and the prompt take it.
 const cookieChoice = () => (['reject', 'accept', 'off'].includes(S.cookies) ? S.cookies : 'reject');
@@ -5852,6 +5855,7 @@ const editSchedules = (fn) => withLock('tuff-schedules', async () => {
   await chrome.storage.local.set({ schedules: list });
   schedules = list;
   armSchedules(list);
+  queueListSync();
   return out;
 });
 async function loadSchedules() {
@@ -6717,7 +6721,7 @@ async function proposeMemoryNotes({ task, summary, hosts, be, turn }) {
 let memory = [];
 // What memory has given the current run: note ids and characters used.
 let runMemory = null;
-const saveMemory = () => putShared('memory', memory);
+const saveMemory = () => { queueListSync(); return putShared('memory', memory); };
 async function loadMemory() {
   const { memory: saved } = await chrome.storage.local.get('memory');
   memory = Array.isArray(saved) ? saved : [];
@@ -7336,7 +7340,7 @@ function paintVersions(w, msg) {
 // ── Saved prompts (D3): storage "savedPrompts", prompts.js ──
 let savedPrompts = [];
 const BUILTIN_NAMES = SLASH_COMMANDS.map((c) => c.id);
-const saveSavedPrompts = () => { paintSuggestions(); return putShared('savedPrompts', savedPrompts); };
+const saveSavedPrompts = () => { paintSuggestions(); queueListSync(); return putShared('savedPrompts', savedPrompts); };
 chrome.storage.local.get('savedPrompts').then(({ savedPrompts: p }) => { if (Array.isArray(p)) savedPrompts = p.filter((x) => x?.name && typeof x.text === 'string'); paintSuggestions(); }).catch(() => {});
 const savedSlash = (q) => matchPrompts(savedPrompts, q);
 // While a saved prompt's slots are being filled, Tab moves between them and a send with one left asks once.
@@ -7703,6 +7707,12 @@ function paintSync() {
     : syncTooBig.length ? `Too long to sync, kept on this browser: ${syncTooBig.map((k) => names[k] || k).join(', ')}` : '';
   note.textContent = text;
   note.hidden = !text;
+  $('#syncListsRow').hidden = !SYNC;
+  $('#setSyncLists').checked = !!S.syncLists;
+  const lists = !S.syncLists ? '' : listsFailed ? `Couldn’t sync notes and prompts: ${listsFailed}`
+    : listsLeft ? `${listsLeft} ${listsLeft === 1 ? 'entry stays' : 'entries stay'} on this browser: too big or too many for sync, or with what looks like a password.` : '';
+  $('#syncListsNote').textContent = lists;
+  $('#syncListsNote').hidden = !lists;
 }
 async function setSettingsSync(on) {
   S.syncSettings = on;
@@ -7717,8 +7727,55 @@ async function setSettingsSync(on) {
   }
   paintSync();
 }
+// ── Settings › Usage and data › Sync notes and prompts: listsync.js. ──
+let listTimer = 0, listsLeft = 0, listsFailed = '', listsTurn = Promise.resolve();
+function queueListSync(ms = 2000) {
+  if (!S.syncLists || !SYNC || TASK || isPrivateWindow) return;
+  clearTimeout(listTimer);
+  listTimer = setTimeout(() => syncLists().catch(() => {}), ms);
+}
+// Brings the lists and sync together, one panel at a time. Read from storage, which has every
+// panel's latest, under the lock the scheduler writes its list with.
+const syncLists = () => (listsTurn = listsTurn.catch(() => {}).then(() => withLock('tuff-schedules', async () => {
+  if (!S.syncLists || !SYNC || isPrivateWindow) return;
+  const raw = await SYNC.get(null).catch((e) => { listsFailed = String(e?.message || e); return null; });
+  if (!raw) { paintSync(); return; }
+  const { listSync = {}, ...lists } = await chrome.storage.local.get(['memory', 'savedPrompts', 'schedules', 'listSync']);
+  const r = mergeLists(lists, raw, listSync, { builtins: BUILTIN_NAMES });
+  if (r.changed.includes('memory')) { memory = r.lists.memory; putShared('memory', memory); paintMemory(); }
+  if (r.changed.includes('savedPrompts')) { savedPrompts = r.lists.savedPrompts; putShared('savedPrompts', savedPrompts); paintPrompts(); paintSuggestions(); }
+  if (r.changed.includes('schedules')) {
+    schedules = r.lists.schedules;
+    await chrome.storage.local.set({ schedules });
+    armSchedules(schedules);
+    paintSchedules();
+  }
+  listsLeft = r.left; listsFailed = '';
+  try {
+    if (Object.keys(r.up).length) await SYNC.set(r.up);
+    if (r.drop.length) await SYNC.remove(r.drop);
+    await chrome.storage.local.set({ listSync: r.base });
+  } catch (e) { listsFailed = String(e?.message || e); } // what was agreed before stands, and it is tried again
+  paintSync();
+})));
+$('#setSyncLists').onchange = async (e) => {
+  S.syncLists = e.target.checked;
+  writeSettings();
+  clearTimeout(listTimer);
+  listsLeft = 0; listsFailed = '';
+  if (S.syncLists) { await syncLists(); if (!listsFailed) toast('Notes and prompts will sync to your other browsers', 2600); }
+  else {
+    // Taken out of the account too. A browser that still syncs puts its own back.
+    await listsTurn.catch(() => {});
+    const keys = Object.keys(await SYNC.get(null).catch(() => ({}))).filter(isListKey);
+    if (keys.length) await SYNC.remove(keys).catch(() => {});
+    await chrome.storage.local.remove('listSync');
+  }
+  paintSync();
+};
 $('#setSync').onchange = (e) => setSettingsSync(e.target.checked);
 chrome.storage.onChanged?.addListener((ch, area) => {
+  if (area === 'sync' && Object.keys(ch).some(isListKey)) queueListSync(500);
   if (area !== 'sync' || TASK || !S.syncSettings || !Object.keys(ch).some((k) => k.startsWith(SYNC_PREFIX))) return;
   pullSettings();
 });
@@ -8533,6 +8590,7 @@ function obFinish() {
   S.fallback = fallbackRef(S.fallback, S.backend, settings?.v);
   // Another browser may have changed settings while this panel was closed (painted just below).
   if (S.syncSettings && !TASK) await pullSettings({ first: true, paint: false }).then(() => pushSettings()).catch(() => {});
+  queueListSync(3000);
   paintLoader();
   paintTheme();
   paintDensity();

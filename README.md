@@ -364,6 +364,7 @@ The clock button opens your chat history. Search chats and their messages, click
 | Steps per run | No limit | Model rounds per request, up to 500. |
 | Money per run, money per day, time per run | $0.50 a run, $5 a day, 30 minutes | A run that reaches one pauses with **Continue** / **Stop**. An empty field is no limit. |
 | Sync settings | On | Preferences follow you to your other browsers signed in to the same account. Keys, MCP servers, every model choice, the panel mode and the form-fill profile stay on each device. |
+| Sync notes and prompts | Off | Site notes, saved prompts and scheduled tasks follow you the same way. Turn it on in each browser. A task arrives switched off, so two browsers don't both run it; its reports, chats and model stay where it ran. What doesn't fit in the browser's sync space (about 100 KB) or looks like a password stays on that browser. |
 | Instructions and notes | — | **Instructions for every run**: added to the system prompt. **Notes for specific sites**: notes (500 characters each) given when a run starts on a matching site, or moves to one; matched on the tab's address, never on page text, about 3,000 characters per run at most. Notes that look like secrets or attempts to override the agent's rules are refused. **Files**: Markdown or text files (up to 20, 100,000 characters each), such as a guide to how you write. On for every chat, or attached to one with the paperclip. Each message lists only their names and first lines; the agent reads one in full with `read_context` when the task needs it, and that text stays whole for the rest of the run. |
 | Chat history | — | How many chats are saved and how much space they use, with **Import…** and **Delete all**. |
 | Backup | — | Settings, notes, prompts and files as one JSON file, to export or import. Provider keys are never included. |
@@ -477,7 +478,7 @@ python3 -m http.server
 - Your API keys are kept in the extension's local storage on this device, and each is sent only to its own provider.
 - Page content goes to the model you choose, on the provider you chose, only while the agent is working on a task. With expert consult on, the questions and any screenshots or page text you let it attach also go to the expert's provider. What the agent reads with its tools goes there too: earlier chats it searches (`history_search` with `source: "chats"`) and, when it asks for it, your system clipboard.
 - Chats and logs stay in the browser unless you export them.
-- With **Sync settings** on (the default), preferences go through your browser account's sync to your other browsers. Keys, MCP servers, model choices and the form-fill profile don't.
+- With **Sync settings** on (the default), preferences go through your browser account's sync to your other browsers. Keys, MCP servers, model choices and the form-fill profile don't. Site notes, saved prompts and scheduled tasks go only if you turn on **Sync notes and prompts**.
 - The full policy is in [`PRIVACY.md`](PRIVACY.md).
 
 > [!WARNING]
