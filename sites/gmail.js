@@ -88,7 +88,7 @@ export function formatGmailThread(data, { query = '', offset = 0, maxChars = 140
 
   msgs.forEach((m, i) => {
     lines.push(`--- [${i + 1}] From: ${m.from || '(unknown)'}${m.to ? ` | To: ${m.to}` : ''}${m.date ? ` | ${m.date}` : ''} ---`);
-    if (m.attachments?.length) lines.push(`Attachments: ${m.attachments.join(', ')}`);
+    if (m.attachments?.length) lines.push(`Attachments: ${m.attachments.map((f) => (f.url ? `${f.name} <${f.url}>` : f.name || f)).join(', ')}`);
     lines.push(m.body || '(collapsed or empty message)');
     lines.push('');
   });
@@ -149,7 +149,14 @@ function pageGmailRead() {
       const toEls = [...n.querySelectorAll('.g2')];
       const to = [...new Set(toEls.map((x) => x.getAttribute('email') || txt(x)).filter(Boolean))].join(', ');
       const date = n.querySelector('.g3')?.getAttribute('title') || txt(n.querySelector('.g3'));
-      const attachments = [...new Set([...n.querySelectorAll('.aZo .aV3, .aQH span.aV3, [download_url]')].map(txt).filter(Boolean))];
+      // download_url reads "type:name:address".
+      const files = [...n.querySelectorAll('[download_url]')].map((el) => /^[^:]*:(.+?):(https:\/\/.+)$/.exec(el.getAttribute('download_url') || '')).filter(Boolean).map((m) => {
+        let name = m[1];
+        try { name = decodeURIComponent(name); } catch {}
+        return { name, url: m[2] };
+      });
+      const named = [...new Set([...n.querySelectorAll('.aZo .aV3, .aQH span.aV3, [download_url]')].map(txt).filter(Boolean))];
+      const attachments = files.length ? files.filter((f, i) => files.findIndex((g) => g.url === f.url) === i) : named;
       messages.push({ from, to, date, attachments, body: txt(bodyEl) });
     }
     return {
@@ -290,6 +297,10 @@ function pageGmailComposeControls(reveal = 'body') {
   const aim = { to: toEl, cc: ccEl, bcc: bccEl, ccToggle, bccToggle, subject: subjEl, send: sendBtn, body: bodyEl }[reveal];
   if (aim === bodyEl && bodyEl.getBoundingClientRect().height > innerHeight * 0.8) bodyEl.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
   else show(aim && visible(aim) ? aim : bodyEl);
+  const files = [...new Set([...dlg.querySelectorAll('[aria-label^="Attachment:" i], .dL')].filter(visible).map((el) => (el.querySelector('.vI')?.textContent || (el.getAttribute('aria-label') || '').replace(/^attachment:\s*/i, '').replace(/\.\s*press .*$/i, '')).trim()).filter(Boolean))];
+  const fileInput = bodies.length && dlg !== document ? dlg.querySelector('input[type="file"]') : null;
+  for (const el of document.querySelectorAll('[data-tuff-attach]')) el.removeAttribute('data-tuff-attach');
+  fileInput?.setAttribute('data-tuff-attach', '');
   const toChips = [...dlg.querySelectorAll('[data-hovercard-id], span[email]')].map((x) => x.getAttribute('email') || x.getAttribute('data-hovercard-id') || '').filter(Boolean);
   return {
     to: toEl && visible(toEl) ? { ...center(toEl), value: toEl.value || '' } : null,
@@ -303,6 +314,9 @@ function pageGmailComposeControls(reveal = 'body') {
     send: sendBtn ? center(sendBtn) : null,
     recipients: [...new Set(toChips)],
     draft: mark(bodyEl) || '',
+    files,
+    fileInput: !!fileInput,
+    uploading: [...dlg.querySelectorAll('[role="progressbar"]')].some(visible),
   };
 }
 
@@ -457,6 +471,26 @@ async function fillAddresses(api, id, key, raw) {
   await enterAddresses(api, id, ctl[key], raw);
 }
 
+// Puts files in the open draft, each named the way the upload tool names them, and waits
+// until Gmail lists every one and has finished uploading it.
+async function attachFiles(api, id, list) {
+  for (const f of list) {
+    const src = Object.fromEntries(['content', 'download_id', 'filename', 'output_file', 'user_file'].filter((k) => f?.[k] != null).map((k) => [k, f[k]]));
+    const before = (await api.page(id, pageGmailComposeControls))?.files?.length || 0;
+    const ctl = await api.page(id, pageGmailComposeControls);
+    await api.exec('upload', { ...src, selector: ctl?.fileInput ? '[data-tuff-attach]' : '[data-tuff-draft="current"]', tab_id: id });
+    let now = null;
+    for (let i = 0; i < 80; i++) {
+      now = await api.page(id, pageGmailComposeControls);
+      if ((now?.files?.length || 0) > before && !now.uploading) break;
+      await api.sleep(500);
+    }
+    const what = src.filename || src.output_file || src.user_file || `download ${src.download_id}`;
+    if ((now?.files?.length || 0) <= before) throw new Error(`Gmail does not list "${what}" in the draft, so it was most likely not attached. The draft is open and was not sent.`);
+    if (now.uploading) throw new Error(`"${what}" is still uploading after 40 seconds. The draft is open and was not sent: wait, then call gmail_compose with send:true.`);
+  }
+}
+
 async function run(name, a, api) {
   const id = await api.resolveTab(a);
   const tab = await chrome.tabs.get(id);
@@ -536,7 +570,9 @@ async function run(name, a, api) {
       // An open draft with something in it is only written to when it is the one from the last call,
       // or when the call names nothing to write (send the draft that is open).
       const written = ctl && (ctl.recipients?.length || ctl.subject?.value || ctl.body?.text);
-      const writes = [a.to, a.cc, a.bcc, a.subject, a.markdown, a.body].some((v) => v != null && v !== '');
+      const attach = Array.isArray(a.attach) ? a.attach : a.attach ? [a.attach] : [];
+      for (const f of attach) if (!['content', 'download_id', 'output_file', 'user_file'].some((k) => f?.[k] != null)) throw new Error('Each gmail_compose attach item needs user_file, output_file, download_id, or content with filename. Nothing was written.');
+      const writes = attach.length > 0 || [a.to, a.cc, a.bcc, a.subject, a.markdown, a.body].some((v) => v != null && v !== '');
       const whole = a.to && (a.body != null || a.markdown != null);
       const reply = mode !== 'new';
       const reuse = ctl && (!writes || (ctl.draft === 'current' ? !(written && whole) : !(reply ? ctl.body?.text : written)));
@@ -568,8 +604,10 @@ async function run(name, a, api) {
           await api.insertText(id, String(a.body ?? ''));
         }
       }
+      if (attach.length) await attachFiles(api, id, attach);
       await api.sleep(200);
       const after = await api.page(id, pageGmailComposeControls, ['send']);
+      const files = after?.files?.length ? ` | Attached: ${after.files.join(', ')}` : '';
       const toSummary = after?.recipients?.length ? after.recipients.join(', ') : '(none shown)';
       const shown = new Set((after?.recipients || []).map((r) => r.toLowerCase()));
       const missing = [a.to, a.cc, a.bcc].flatMap((v) => String(v || '').match(/[^\s<>,;]+@[^\s<>,;]+/g) || []).filter((r) => !shown.has(r.toLowerCase()));
@@ -578,7 +616,7 @@ async function run(name, a, api) {
       if (a.send === true) {
         if (missing.length) throw new Error(`The draft does not show ${missing.join(', ')} as a recipient, so it was not sent. It is open: check the recipients there.`);
         if (api.askMode?.() && api.askMode() !== 'off' && api.askUser) {
-          await api.askUser(id, `Send email “${clip(subjSummary, 40)}” to ${clip(toSummary, 50)}`, 'The user denied sending the email, so it remains saved as a draft.');
+          await api.askUser(id, `Send email “${clip(subjSummary, 40)}” to ${clip(toSummary, 50)}${after?.files?.length ? ` with ${clip(after.files.join(', '), 60)}` : ''}`, 'The user denied sending the email, so it remains saved as a draft.');
         }
         if (!after?.send) throw new Error('Could not find the Send button; the email remains saved as a draft.');
         await api.click(id, after.send.x, after.send.y);
@@ -589,12 +627,12 @@ async function run(name, a, api) {
         }
         if (open) throw new Error('Pressed Send, but the message is still open, so it was most likely not sent. Look at the page for what Gmail says about it before trying again.');
         return {
-          text: `Sent email "${subjSummary}" to ${toSummary}.`,
+          text: `Sent email "${subjSummary}" to ${toSummary}.${files.replace(' | ', ' ')}`,
           label: `Sent “${api.clip(subjSummary, 28)}”`,
         };
       }
       return {
-        text: `Draft ready (${mode}) — To: ${toSummary} | Subject: ${subjSummary} | Body: ${after?.body?.text?.length || 0} chars. (Not sent; pass send:true to send.)${missing.length ? ` WARNING: ${missing.join(', ')} does not show as a recipient; check the To field.` : ''}`,
+        text: `Draft ready (${mode}) — To: ${toSummary} | Subject: ${subjSummary} | Body: ${after?.body?.text?.length || 0} chars${files}. (Not sent; pass send:true to send.)${missing.length ? ` WARNING: ${missing.join(', ')} does not show as a recipient; check the To field.` : ''}`,
         label: `Drafted “${api.clip(subjSummary, 28)}”`,
       };
     }
@@ -672,7 +710,7 @@ export default {
   title: 'Gmail',
   match: (url) => GMAIL_RE.test(String(url || '')),
   prompt: `Gmail tools are loaded:
-- Read the current inbox/search list or full open email thread with gmail_read (expands collapsed messages automatically).
+- Read the current inbox/search list or full open email thread with gmail_read (expands collapsed messages automatically). Attachments come with their address: get_text(urls:[...]) reads one, download(url) saves it.
 - Jump to a folder, label or Gmail search in one call with gmail_search(query:"from:alice has:attachment") or gmail_search(folder:"sent").
 - Open and read a thread from the list in one call with gmail_open(index:1) or gmail_open(match:"Invoice").
 - Compose a draft, reply or forward with gmail_compose(body:"...", subject:"...", to:"a@b.com") (saves as a draft by default; set send:true only when asked to send).
@@ -718,6 +756,7 @@ export default {
       ...tabProp,
     }),
     fn('gmail_compose', 'Compose a new email, reply, reply-all, or forward in Gmail. Saves as a draft by default; set send:true only when sending is requested.', {
+      attach: { type: 'array', items: { type: 'object', properties: { content: { type: 'string' }, download_id: { type: 'integer' }, filename: { type: 'string' }, output_file: { type: 'string' }, user_file: { type: 'string' } } }, description: 'Files to attach, each by one source as in upload: {"user_file":"cv.pdf"}, {"output_file":"report.csv"}, {"download_id":3} or {"content":"...","filename":"notes.txt"}' },
       bcc: { type: 'string', description: 'Comma-separated Bcc addresses' },
       body: { type: 'string', description: 'Plain text message body' },
       cc: { type: 'string', description: 'Comma-separated Cc addresses' },

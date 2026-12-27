@@ -40,6 +40,7 @@ test('formatGmailList and formatGmailThread produce clean bounded output', () =>
   assert.match(thread, /Subject: Q4 Invoice/);
   assert.match(thread, /Attachments: q4\.pdf/);
   assert.match(thread, /Please pay by Friday\./);
+  assert.match(formatGmailThread({ messages: [{ attachments: [{ name: 'a.pdf', url: 'https://mail.google.com/x' }] }] }), /Attachments: a\.pdf <https:\/\/mail\.google\.com\/x>/);
 });
 
 function makeGmailEnv({ mode = 'list', askMode = 'risky', stuck = false, open = null, folded = false, deaf = false, refuses = false } = {}) {
@@ -197,6 +198,23 @@ test('gmail_action labels a thread through the Labels menu, and reads it back', 
   assert.deepEqual([...a.on], []);
   await assert.rejects(gmail.exec('gmail_action', { action: 'label', label: 'Trips' }, a.env.api), /no label "Trips".*Nothing was changed/);
   await assert.rejects(gmail.exec('gmail_action', { action: 'label' }, a.env.api), /needs label/);
+});
+
+test('gmail_compose attaches files, and does not send one Gmail did not take', async () => {
+  for (const takes of [true, false]) {
+    const env = makeGmailEnv(), files = [], { page, exec } = env.api;
+    env.api.page = async (id, fn, args) => { const r = await page(id, fn, args); return fn.name === 'pageGmailComposeControls' && r ? { ...r, files: [...files], fileInput: true } : r; };
+    env.api.exec = async (n, a) => { if (n === 'upload' && takes) files.push(a.user_file); return exec(n, a); };
+    const go = gmail.exec('gmail_compose', { attach: [{ user_file: 'cv.pdf' }], body: 'Hi', send: true, to: 'bob@co.test' }, env.api);
+    if (takes) {
+      assert.match((await go).text, /Sent email.*Attached: cv\.pdf/);
+      assert.ok(env.log.some((l) => l.op === 'askUser' && /cv\.pdf/.test(l.action)), 'the question names the file');
+    } else {
+      await assert.rejects(go, /not attached.*not sent/);
+      assert.ok(!env.log.some((l) => l.op === 'sent'));
+    }
+  }
+  await assert.rejects(gmail.exec('gmail_compose', { attach: [{ filename: 'x' }], to: 'b@co.test' }, makeGmailEnv().api), /attach item needs/);
 });
 
 test('gmail pack contracts: read-only guards, matching, and alphabetical tool schemas', () => {
