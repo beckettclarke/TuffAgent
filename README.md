@@ -202,6 +202,7 @@ After a click in a Canva design, the result says what got selected, for example 
 | `gslides_slide` | Navigates to, adds (with optional layout), duplicates, deletes, moves or renames slides, checking slide count and active index. |
 | `gslides_edit` | Updates or appends speaker notes with readback, writes one text box (or adds one), or runs Find & Replace across the deck with export verification. |
 
+| `gslides_share` | Link sharing, checked in the Share dialog, returning the link. |
 </details>
 
 <details>
