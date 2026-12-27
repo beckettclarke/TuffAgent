@@ -382,7 +382,7 @@ svg { flex: none; }
    would cover the photo. So the chat itself fades out at both ends instead. */
 [data-wall] .top { background: none; border-bottom-color: transparent; }
 [data-wall] .dock::before { display: none; }
-[data-wall] main#scroll { -webkit-mask-image: linear-gradient(transparent, #000 16px calc(100% - 28px), transparent); mask-image: linear-gradient(transparent, #000 16px calc(100% - 28px), transparent); }
+[data-wall] main#scroll { -webkit-mask-image: linear-gradient(transparent, #000 16px calc(100% - var(--fade)), transparent); mask-image: linear-gradient(transparent, #000 16px calc(100% - var(--fade)), transparent); }
 
 /* Mono section labels */
 .eyebrow, .pick-sec, .step-body .k, .err-card b {
@@ -457,6 +457,11 @@ svg { flex: none; }
 #companionBtn .upd-dot[hidden], [inert] .upd-dot { display: none; }
 
 /* ── Scroll area ── */
+/* The fade over the bottom of the chat is for text going on under the composer. Scrolled to the
+   end (.at-end, sidepanel.js) nothing does, and it would only dim the last message's Copy button. */
+main#scroll { --fade: 28px; }
+main#scroll.at-end { --fade: 0px; }
+main#scroll.at-end ~ .dock::before { opacity: 0; }
 main#scroll {
   flex: 1;
   overflow-y: auto;

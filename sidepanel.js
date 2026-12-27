@@ -534,7 +534,9 @@ let stick = true;
 // The start screen can be taller than a short panel, but it has no end to go to.
 const paintJump = () => $('#jump').classList.toggle('show', !stick && thread.children.length > 0);
 scroller.addEventListener('scroll', () => {
-  stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
+  const below = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+  stick = below < 60;
+  scroller.classList.toggle('at-end', below < 4);
   paintJump();
   if (replayCursor > 0 && !scrollQueued && !stick && scroller.scrollTop < 160) loadMoreReplay();
 }, { passive: true });
