@@ -59,10 +59,12 @@ export function greyRange(px) {
   return { lo: at(0.005), hi: at(0.995) };
 }
 
-// How much canvas (0 to 1) goes over a picture for 4.5:1 text on its worst part.
-// canvas: the grey the picture is mixed with. chat, home: the limit for a grey behind the
-// faintest text of a conversation, and behind the empty chat's, which is all in the main text colour.
-const LIMITS = { dark: { canvas: 24, chat: 60, home: 106 }, light: { canvas: 242, chat: 170, home: 128 } };
+// How much canvas (0 to 1) goes over a picture. It is a hint of the picture, not the picture: its
+// worst part (the brightest in dark, the darkest in light) ends up only a little off the canvas,
+// so a bright photo is dimmed hard and a nearly black one hardly. That is also well within what
+// 4.5:1 text needs. canvas: the grey the picture is mixed with. chat, home: the grey its worst
+// part may reach behind a conversation, and behind the empty chat, which has less text.
+const LIMITS = { dark: { canvas: 24, chat: 40, home: 48 }, light: { canvas: 242, chat: 222, home: 212 } };
 export function wallDim({ lo = 0, hi = 255 } = {}, mode = 'dark') {
   const { canvas, ...limits } = LIMITS[mode === 'light' ? 'light' : 'dark'];
   const worst = mode === 'light' ? lo : hi;
@@ -70,5 +72,5 @@ export function wallDim({ lo = 0, hi = 255 } = {}, mode = 'dark') {
     const past = mode === 'light' ? limit - worst : worst - limit;
     return Math.max(least, past > 0 ? Math.ceil((100 * past) / Math.abs(canvas - worst)) / 100 : 0);
   };
-  return { chat: dim(limits.chat, 0.3), home: dim(limits.home, 0.25) };
+  return { chat: dim(limits.chat, 0.5), home: dim(limits.home, 0.3) };
 }

@@ -352,7 +352,7 @@ The clock button opens your chat history. Search chats and their messages, click
 | Mode | System | System, Light or Dark. |
 | Theme | Obsidian | The panel's colours: Obsidian (black and white), Graphite, Midnight, Forest, Plum or Ember, each with a dark and a light side. |
 | Accent | Mono | The colour of buttons, switches, the working line, and the glow on pages the agent controls. |
-| Background | None | A picture behind the chat: one of four Unsplash photos, a link to a picture, or one you upload. It is dimmed as much as the text on it needs. Linked pictures load from their site; an uploaded one stays on this device. |
+| Background | None | A picture behind the chat: one of four Unsplash photos, a link to a picture, or one you upload. It is kept faint, and fainter in a conversation. Linked pictures load from their site; an uploaded one stays on this device. |
 | Text size | Medium | Small, medium or large text in the chat. |
 | Choose hosts by | Fastest | OpenRouter only. **Fastest** routes to the lowest-latency host. **Fastest writing (Nitro)** (`:nitro`) goes by how fast hosts write, which matters most when the model thinks a lot; the fast tiers cost more, so they are only used with Block pricey hosts off. **Lowest price (Floor)** (`:floor`) picks the cheapest. **OpenRouter’s pick** leaves it to OpenRouter. Whichever it is, a run leaves a host that starts queueing or is far slower than the model usually is on it. |
 | Page highlight | On | Glow, cursor and the pill with **Stop** and **Take over** on pages the agent controls. Off, those buttons go too; **Take over** stays in the panel. |
