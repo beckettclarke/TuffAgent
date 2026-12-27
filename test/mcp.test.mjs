@@ -99,6 +99,33 @@ test('mcp: tools switched off are not offered, and make room under the limit', (
   assert.deepEqual(cleanServers([{ name: 'A', url: 'https://a.test/', off: ['x', 'x', 3, ''] }])[0].off, ['x']);
 });
 
+test('mcp: a server’s resources and prompts are one tool each', async () => {
+  const asked = [];
+  const answer = {
+    initialize: { capabilities: { resources: {}, prompts: {} } },
+    'resources/list': { resources: [{ uri: 'file:///a.md', name: 'A', description: 'Notes' }], nextCursor: 'p2' },
+    'resources/templates/list': { resourceTemplates: [{ uriTemplate: 'db://{table}', name: 'Table' }] },
+    'resources/read': { contents: [{ uri: 'file:///a.md', text: 'hello' }, { uri: 'x', blob: 'QUJD', mimeType: 'image/png' }, { uri: 'y', blob: 'QUJD', mimeType: 'application/zip' }] },
+    'prompts/list': { prompts: [{ name: 'review', description: 'Review code', arguments: [{ name: 'lang', required: true }, { name: 'depth' }] }] },
+    'prompts/get': { messages: [{ role: 'user', content: { type: 'text', text: 'Review this.' } }] },
+  };
+  const fetch = async (u, { body }) => {
+    const { id, method, params } = JSON.parse(body); asked.push([method, params]);
+    return new Response(id == null ? null : JSON.stringify({ jsonrpc: '2.0', id, ...(answer[method] ? { result: answer[method] } : { error: { message: 'Method not found' } }) }), { status: id == null ? 202 : 200, headers: { 'content-type': 'application/json' } });
+  };
+  const c = new McpClient({ url: 'https://r.test/', fetch });
+  const [res, pro] = await c.listTools();
+  assert.deepEqual([res.name, pro.name], ['resources', 'prompts']);
+  assert.ok(!asked.some(([m]) => m === 'tools/list'), 'it says it has no tools');
+  assert.equal(mcpResult(await c.run(res)).text, '- file:///a.md · A: Notes\n- db://{table} · Table (template: fill in the {parts})\nMore: pass cursor "p2"');
+  const read = mcpResult(await c.run(res, { uri: 'file:///a.md' }));
+  assert.equal(read.text, 'hello\n[application/zip file y, not text]'); assert.equal(read.image, 'data:image/png;base64,QUJD');
+  assert.equal(mcpResult(await c.run(pro)).text, '- review: Review code (args: lang, depth?)');
+  assert.equal(mcpResult(await c.run(pro, { name: 'review', args: '{"lang":"go","depth":2}' })).text, 'Review this.');
+  assert.deepEqual(asked.at(-1)[1], { name: 'review', arguments: { lang: 'go', depth: '2' } });
+  await assert.rejects(c.run(pro, { name: 'review', args: '[1]' }), /not a JSON object/);
+});
+
 test('mcp: tools whose names come out the same after cutting are all offered', () => {
   const long = 'z'.repeat(70);
   const names = mcpToolDefs({ name: 'S' }, [{ name: `${long}a` }, { name: `${long}b` }, { name: 'x.y' }, { name: 'x y' }]).map((d) => d.function.name);

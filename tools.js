@@ -5751,7 +5751,7 @@ async function runMcp(name, a) {
     await askUser(m.server.url, `Use “${m.tool.title || m.tool.name}” on the MCP server ${m.server.name} (asked once per tool this run)`, `The user denied using ${m.tool.name} on ${m.server.name}, so it did not run.`);
     mcpOk.add(name);
   }
-  const r = mcpResult(await m.client.callTool(m.tool.name, a, callSignal()));
+  const r = mcpResult(await m.client.run(m.tool, a, callSignal()));
   if (r.error) throw new Error(`${m.server.name} › ${m.tool.name} failed: ${r.text}`);
   return { text: r.text, label: `${m.tool.title || m.tool.name} (${m.server.name})`, ...(r.image ? { image: r.image } : {}) };
 }
