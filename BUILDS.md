@@ -2,6 +2,28 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0af (2026-12-27)
+
+A review's list of feature gaps and additions, one commit each. No benchmark was run. Unit tests, the companion's Go tests (macOS; vetted for Linux and Windows) and `check-companion.mjs` pass. Browser suites pass in Chrome except three virtual-list checks in `dynamic`, which ran out of time while a game was using the computer; 1.39.0ae fails them on it too. Site tools were tried on stand-in pages only. Not tried in Tuff or Firefox, on the live sites, with real provider APIs or with the real 1Password app.
+
+### Agent behaviour
+- The fallback model can be on another provider.
+- Reasoning effort is sent to Kimi, Qwen, Grok, Mistral and custom endpoints that take it. Google Gemini is a provider of its own.
+- `scroll` with `find`: a list that draws a frame late gets the whole `SCAN_MAX_MS` (9 s, was `SCAN_MS`, 4.5 s), and a search that ran out of time says how far it got instead of that the text isn't there.
+- Every site pack tool takes `tab_id`.
+- Canva: `canva_set` rewrites text, `canva_delete`, `canva_page`; less used tools wait behind `canva_more` unless the request points at them (schema for a small edit 5,052 → 3,162 characters).
+- Google Sheets: the opening read is `gsheets_read`; rows and columns can be inserted and deleted, cells coloured and merged. Google Slides: text boxes can be read, edited and added.
+- GitHub: reviews, merging, labels, Enterprise hosts. Gmail: labels, attachments. Notion: insert before or after a block, delete a block; `replace_block` on an empty block no longer selects the whole page.
+- Site packs work in Firefox: all of GitHub, Gmail and Notion, and reading for Docs, Sheets, Slides and Canva.
+- `blob:` PDFs, Word, Excel, PowerPoint and EPUB files can be read.
+- MCP: extra headers, tools switched on and off, resources and prompts as a tool each, up to `MAX_TOOLS` (40) a server. Servers that are programs on this computer run through the companion: 30 s to answer when a run starts, `LOCAL_CALL_MS` (120 s) for a call.
+- `sign_in`: up to 100 logins of a site (was 20), its own host's first; a username or password in a field of the user's own is found; kept to the vaults the user picks.
+
+### Added
+- Scheduled tasks can be edited, and show their past runs. Saved prompts with page variables, `/run`, and an offer on chosen sites. A context meter.
+- Sync notes and prompts, off by default, scheduled tasks included (`listsync.js`). A task arrives switched off.
+- Companion: `server add`, `list` and `remove`; `browser_look`, `browser_file` and `tuffagent file`; progress and cancelling for MCP clients. Calling off `browser_run` stops its task. Still 0.4.0, which hasn't been released: rebuild it to get these.
+
 ## 1.39.0ae (2026-12-26)
 
 Fixes for a review's high and medium findings, one commit each. No benchmark was run. Unit tests, all browser suites and `check-companion.mjs` pass in Chrome. Not tried in Tuff or Firefox, on the live Gmail, Notion, GitHub or Google sites, or with the real 1Password app.
