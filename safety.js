@@ -162,6 +162,10 @@ export function mutates(name, a = {}) {
   if (LOOKS.has(name)) return false;
   if (name === 'table') return a.action === 'write';
   if (name === 'clipboard') return a.action === 'paste';
+  // Moving around inside an app: opening a thread, a page, a slide or a sheet tab.
+  if (name === 'gmail_open' || name === 'notion_navigate') return false;
+  if (name === 'gslides_slide') return String(a.action || '').toLowerCase() !== 'go';
+  if (name === 'gsheets_sheet') return String(a.action || '').toLowerCase() !== 'switch';
   // _more: a pack answering what one of its tools takes (a call it stands for has that tool's name by now).
   if (/_(?:read|list|find|get|outline|search|more)$/.test(name)) return false;
   return true;
