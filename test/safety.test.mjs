@@ -96,6 +96,9 @@ test('site rules: cleaned, matched on subdomains, Blocked over Read-only; reads 
 test('background reads: cookies only for sites open in the window or opened by the run', () => {
   assert.equal(S.siteOf('mail.google.com'), 'google.com');
   assert.equal(S.siteOf('news.bbc.co.uk'), 'bbc.co.uk');
+  assert.equal(S.siteOf('console.x.ai'), 'x.ai');
+  assert.equal(S.siteOf('docs.ibm.io'), 'ibm.io');
+  assert.equal(S.siteOf('a.shop.com.au'), 'shop.com.au');
   const known = new Set(['google.com']);
   assert.equal(S.credentialsFor('https://docs.google.com/x', known), 'include');
   assert.equal(S.credentialsFor('https://evil.test/x', known), 'omit');

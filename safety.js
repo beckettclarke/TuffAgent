@@ -177,14 +177,16 @@ export const readOnlyText = (host, name) => `${host} is Read-only in the user's 
 // The part of a host that cookies are usually scoped to: "mail.google.com" →
 // "google.com", "news.bbc.co.uk" → "bbc.co.uk". Approximate, which is enough to
 // tell a site the user has open from one they don't.
+const PUBLIC_SECOND = new Set('ac ad asn av bel biz co com cri ed edu firm gen go gob gok gouv gov govt gr gub id idf ind info int k12 kg lg ltd me mil muni name ne net nhs nic nom ny or org plc police pro pvt re res sc sch tm web'.split(' '));
 export function siteOf(host) {
   const h = String(host ?? '').toLowerCase().replace(/\.+$/, '');
   if (!h || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(h) || h.startsWith('[')) return h;
   const labels = h.split('.');
   if (labels.length <= 2) return h;
-  const two = labels.slice(-2);
-  // co.uk, com.au, ne.jp…: the registrable part is one label longer.
-  const n = two[0].length <= 3 && two[1].length === 2 ? 3 : 2;
+  const [second, tld] = labels.slice(-2);
+  // co.uk, com.au, ne.jp…: the registrable part is one label longer. Known names
+  // only: x.ai and ibm.io are sites themselves.
+  const n = tld.length === 2 && (PUBLIC_SECOND.has(second) || (tld === 'br' && second.length <= 3)) ? 3 : 2;
   return labels.slice(-n).join('.');
 }
 // Cookies go only to sites the user has open in this window or the run has opened.
