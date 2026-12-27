@@ -802,38 +802,23 @@
         <section class="set-sec" data-cat="data" aria-labelledby="setH-data">
           <h3 class="set-head" id="setH-data"><i class="ic" aria-hidden="true"><svg><use href="#i-chart-column"/></svg></i>Usage and data</h3>
           <div class="set-card">
-            <div class="set-item" data-words="cost spent money tokens">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Lifetime usage</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setUsageN"></span></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Counted on this device. Deleting chat history keeps it.</small>
-                <small class="set-note" id="usageSince">—</small>
-                <div class="life-grid usage-grid" id="usageGrid"></div>
-                <small class="set-note" id="usageExpert"></small>
-              </div>
+            <div class="set-item plain usage" data-words="cost spent money tokens">
+              <div class="set-line"><span class="set-two"><b>Lifetime usage</b><small id="usageSince"></small></span><span class="usage-cost" id="setUsageN"></span></div>
+              <div class="usage-bar" id="usageBar" aria-hidden="true"></div>
+              <dl class="usage-rows" id="usageRows"></dl>
             </div>
-            <div class="set-item" data-words="clear">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Chat history</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setChatsN"></span></div>
-              <div class="set-more" hidden>
-                <small class="set-note"><span id="setChats">—</span></small>
-                <div class="set-acts">
-                  <button class="btn ghost sm" id="importChats" type="button" title="Add chats from an Export log (JSON) file">Import…</button>
-                  <button class="btn ghost sm danger" id="clearChats" type="button">Delete all</button>
-                </div>
-                <p class="set-note import-note" id="chatImportMsg" role="status" hidden></p>
-              </div>
+          </div>
+          <div class="set-card">
+            <div class="set-item plain" data-words="clear storage">
+              <div class="set-line"><span class="set-two"><b>Chat history</b><small id="setChats"></small></span><span class="set-acts"><button class="btn ghost sm" id="importChats" type="button" title="Add chats from an Export log (JSON) file">Import…</button><button class="btn ghost sm danger" id="clearChats" type="button">Delete all</button></span></div>
+              <p class="set-note import-note" id="chatImportMsg" role="status" hidden></p>
             </div>
-            <button type="button" class="set-nav" data-cat="sync" id="setSyncNav"><b>Sync</b><span class="set-n" data-sum="sync"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <div class="set-item">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Backup</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-acts"><button class="btn ghost sm" id="backupExport" type="button">Export</button> <button class="btn ghost sm" id="backupImport" type="button">Import…</button></span></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Settings, notes, prompts and files as one JSON file. Provider keys are never included.</small>
-              </div>
+            <button type="button" class="set-nav" data-cat="sync" id="setSyncNav"><span class="set-two"><b>Sync</b><small>Settings, notes and prompts</small></span><span class="set-n" data-sum="sync"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <div class="set-item plain">
+              <div class="set-line"><span class="set-two"><b>Backup</b><small>One file, without keys</small></span><span class="set-acts"><button class="btn ghost sm" id="backupImport" type="button">Import…</button><button class="btn ghost sm" id="backupExport" type="button">Export</button></span></div>
             </div>
-            <div class="set-item" data-words="defaults">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Reset settings</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm danger" id="settingsReset" type="button">Reset…</button></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Puts every setting back to its default. Notes, prompts, files and chats are kept.</small>
-              </div>
+            <div class="set-item plain" data-words="defaults">
+              <div class="set-line"><span class="set-two"><b>Reset settings</b><small>Notes, prompts, files and chats stay</small></span><button class="btn ghost sm danger" id="settingsReset" type="button">Reset…</button></div>
             </div>
             <div id="backupAsk" class="backup-ask" hidden>
               <small id="backupAskText"></small>

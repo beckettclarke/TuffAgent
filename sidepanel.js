@@ -730,18 +730,25 @@ function setTip(el, html) {
 // history leaves all of this alone.
 const EMPTY_STATS = { tokens: 0, cost: 0, steps: 0, ms: 0, longestMs: 0, runs: 0, ccalls: 0, ctokens: 0, ccost: 0, cms: 0, input: 0, cached: 0, output: 0, reasoning: 0, since: 0, perf: undefined };
 let stats = { ...EMPTY_STATS };
-// Settings › Usage and data: the lifetime totals in full.
+// Settings › Usage and data: what it all cost, the tokens by kind as a bar and its key, then time and the expert.
+// Totals from before the split by kind have only the sum: no bar then.
 function paintUsage() {
-  const box = $('#usageGrid');
+  const box = $('#usageRows');
   if (!box) return;
   const since = stats.since ? new Date(stats.since).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : 'today';
-  const cell = (v, k) => `<div class="life-cell"><b>${v}</b><span>${k}</span></div>`;
-  setCount('#setUsageN', fmtCost((stats.cost || 0) + (stats.ccost || 0)));
-  $('#usageSince').textContent = `Since ${since} · ${(stats.runs || 0).toLocaleString()} run${stats.runs === 1 ? '' : 's'}`;
-  box.innerHTML = cell(fmtTok(stats.input || 0), 'Input') + cell(fmtTok(stats.cached || 0), 'Cached') + cell(fmtTok(stats.output || 0), 'Output') +
-    cell(fmtTok(stats.reasoning || 0), 'Reasoning') + cell(fmtCost(stats.cost || 0), 'Cost') + cell(fmtTok(stats.tokens || 0), 'Total') +
-    cell(fmtDur(stats.ms || 0), 'Total time') + cell(fmtDur(stats.longestMs || 0), 'Longest run');
-  $('#usageExpert').textContent = stats.ccalls ? `Expert: ${stats.ccalls.toLocaleString()} call${stats.ccalls === 1 ? '' : 's'}, ${fmtTok(stats.ctokens || 0)} tokens, ${fmtCost(stats.ccost || 0)}` : 'Expert: not used yet';
+  const plural = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
+  const { runs = 0, input = 0, cached = 0, output = 0, reasoning = 0, tokens = 0, ms = 0, longestMs = 0, ccalls = 0, ctokens = 0, ccost = 0 } = stats;
+  $('#setUsageN').textContent = fmtCost((stats.cost || 0) + ccost);
+  $('#usageSince').textContent = `${plural(runs, 'run')} since ${since}`;
+  const kinds = [['cached', 'Cached input', cached], ['fresh', 'New input', Math.max(0, input - cached)], ['output', 'Output', output, reasoning && `${fmtTok(reasoning)} reasoning`]];
+  const bar = $('#usageBar');
+  bar.hidden = !(input + output);
+  bar.innerHTML = kinds.filter(([, , n]) => n).map(([k, , n]) => `<i class="k-${k}" style="flex-grow:${n}"></i>`).join('');
+  const row = (name, value, sub = '', kind = '') => `<div>${kind && `<i class="k-${kind}" aria-hidden="true"></i>`}<dt>${name}${sub ? ` <small>${sub}</small>` : ''}</dt><dd>${value}</dd></div>`;
+  box.innerHTML = (bar.hidden ? '' : kinds.map(([k, name, n, sub]) => row(name, fmtTok(n), sub, k)).join('')) +
+    row('Total tokens', fmtTok(tokens)) +
+    (ccalls ? row('Expert', fmtCost(ccost), `${plural(ccalls, 'call')}, ${fmtTok(ctokens)} tokens`) : '') +
+    row('Time working', fmtDur(ms), longestMs ? `longest run ${fmtDur(longestMs)}` : '');
 }
 async function loadStats() {
   const { stats: saved, chats = [] } = await chrome.storage.local.get(['stats', 'chats']);
@@ -8395,8 +8402,7 @@ async function paintStorage() {
     const bytes = await chrome.storage.local.getBytesInUse(null);
     size = bytes >= 1048576 ? ` · ${(bytes / 1048576).toFixed(1)} MB` : ` · ${Math.max(1, Math.round(bytes / 1024))} KB`;
   } catch {}
-  $('#setChats').textContent = chats.length ? `${chats.length} chat${chats.length === 1 ? '' : 's'} saved on this device${size}` : 'Nothing saved yet';
-  setCount('#setChatsN', chats.length ? `${chats.length} chat${chats.length === 1 ? '' : 's'}` : '');
+  $('#setChats').textContent = chats.length ? `${chats.length} chat${chats.length === 1 ? '' : 's'}${size}` : 'Nothing saved yet';
   $('#clearChats').disabled = !chats.length;
   paintSetNav();
 }
