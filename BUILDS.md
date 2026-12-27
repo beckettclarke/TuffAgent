@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0aq (2026-12-27)
+
+No benchmark was run. Unit tests and `check-ask.mjs` pass. The banner was checked in Chrome (dark at 300, 363 and 480 px wide, light at 363 px), with when it shows and goes away. In Tuff (360 px, dark) its size, place and the press were checked by script, without a picture. Not tried in Firefox.
+
+### Added
+- A banner for the companion above the headline of the empty chat, from the second time the panel is opened once a provider is connected (`AD_FROM` 2). Pressing it opens the companion's sheet. It is gone for good once pressed, closed, or the companion has been turned on, and waits while an update note is shown.
+
+### Fixed
+- In a panel too short for the empty chat, it opened scrolled to its end. It now opens at its top.
+
 ## 1.39.0ap (2026-12-27)
 
 No benchmark was run. Unit tests and `check-ask.mjs` pass. The page was checked in Chrome (dark and light, 300 and 360 px wide) and Tuff (dark, 360 px). `check-two-panels.mjs` was not run: Playwright isn't installed on this computer.
