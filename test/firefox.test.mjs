@@ -60,7 +60,7 @@ test('compat: a Firefox user agent with no debugger API turns the DevTools paths
   assert.equal(FIREFOX, true);
   assert.equal(CAN_DEBUG, false);
   // Apps on a canvas take no input an extension can send: their packs only read here.
-  assert.deepEqual(Object.fromEntries(PACKS.map((p) => [p.id, p.tools.length])), { gdocs: 1, gsheets: 1, gslides: 1, github: 4, gmail: 5, notion: 3, canva: 1 });
+  assert.deepEqual(Object.fromEntries(PACKS.map((p) => [p.id, p.tools.length])), { gdocs: 1, gsheets: 1, gslides: 1, github: 5, gmail: 5, notion: 3, canva: 1 });
   for (const p of PACKS.filter((x) => x.tools.length === 1)) assert.ok(!new RegExp(`${p.id}_(?!read)`).test(p.prompt), `${p.id}'s notes name no tool that isn't there`);
   const names = toolsFor(true, ['gdocs', 'canva']).map((t) => t.function.name);
   assert.deepEqual(names.filter((n) => /^(gdocs|canva)_/.test(n)), ['gdocs_read', 'canva_read']);
