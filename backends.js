@@ -104,6 +104,10 @@ export function parseRef(ref = '') {
   return i < 0 ? { backend: OPENROUTER, model: String(ref) } : { backend: ref.slice(0, i), model: ref.slice(i + 2) };
 }
 
+// The fallback setting as a reference. Before settings v5 it was a bare model id on the
+// main provider, whichever that was.
+export const fallbackRef = (fallback, backend, v = 5) => (fallback && (+v || 1) < 5 && !String(fallback).includes('::') ? modelRef(backend, fallback) : fallback || '');
+
 // ── Matching a provider's own model id to the OpenRouter catalog ──
 // "claude-sonnet-5-5", "claude-sonnet-5.5" and "anthropic/claude-sonnet-5.5" all
 // normalize alike, so a direct model borrows OpenRouter's capability and price data.

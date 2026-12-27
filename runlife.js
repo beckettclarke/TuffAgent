@@ -71,15 +71,20 @@ export const probeDelay = (n) => Math.min(2000 * 2 ** Math.max(0, n), 30_000);
 // ── Fallback model ──
 // Why the run should go on with the fallback model, or '' to fail as before.
 // exhausted: the call's retries (or the run's recoveries) are used up.
-export function fallbackReason(err, { exhausted = false } = {}) {
+// elsewhere: the fallback is on another provider, with a key and limits of its own.
+export function fallbackReason(err, { exhausted = false, elsewhere = false } = {}) {
   if (!err || err.name === 'AbortError' || err.overflow || err.slowStart) return '';
   const m = String(err.message || ''), s = +err.status || 0;
-  // A key, credit or rate problem is the account's: another model on it won't help.
+  // A key, credit or rate problem is the account's: another model on it won't help, another provider does.
+  if (elsewhere && s === 401) return 'its provider refused the key';
+  if (elsewhere && s === 402) return 'its account is out of credits';
+  if (elsewhere && exhausted && s === 429) return 'its provider is limiting requests';
   if (s === 401 || s === 402 || s === 429) return '';
   if (/(?:no endpoints? found that support|does(?:n['’]t| not) support) tool|tool(?:s| use| calling| calls)? (?:is |are )?(?:not supported|unsupported)/i.test(m)) return 'it doesn’t support tools';
   if (/(?:does(?:n['’]t| not) support|not support(?:ed)? for) (?:image|vision|multimodal)|image input (?:is )?not supported/i.test(m)) return 'it can’t take this request';
   if (s === 404 || /no endpoints found|not a valid model|model.{0,30}(?:not (?:found|available)|does not exist|unavailable)/i.test(m)) return 'it isn’t available';
   if (exhausted && s >= 500) return 'its provider keeps failing';
+  if (elsewhere && exhausted && !s && err.transport) return 'its provider can’t be reached';
   return '';
 }
 

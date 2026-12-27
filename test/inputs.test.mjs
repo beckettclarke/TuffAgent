@@ -259,6 +259,10 @@ test('backup: no keys or base URLs in it; only known settings of the right type 
   assert.equal(r.memory.length, 1);
   assert.equal(r.contextFiles.length, 0);
   assert.match(readBackup({ app: 'TuffAgent', chats: [] }, DEFAULTS).error, /chat export/);
+  // A fallback names its provider since 1.39; one from an older file was on the file's main provider.
+  const D = { ...DEFAULTS, fallback: '' }, old = { app: 'TuffAgent', kind: 'backup', settings: { backend: 'deepseek', fallback: 'deepseek-chat' } };
+  assert.equal(readBackup(old, D).settings.fallback, 'deepseek::deepseek-chat');
+  assert.equal(readBackup({ ...old, fallbackRefs: true, settings: { backend: 'deepseek', fallback: 'a/b' } }, D).settings.fallback, 'a/b');
   assert.match(readBackup({ hello: 1 }, DEFAULTS).error, /isn’t a TuffAgent backup/);
 });
 

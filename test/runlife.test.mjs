@@ -2,6 +2,7 @@
 // model, what changed, progress on an early end, Resume, diagnostics.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fallbackRef } from '../backends.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, dayKey, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, redact } from '../runlife.js';
 import { apiError } from '../llm.js';
 
@@ -79,6 +80,26 @@ test('fallback: tools not supported, a missing model, or 5xx after the retries; 
   assert.equal(r('429 · rate limited', 429, { exhausted: true }), '');
   assert.equal(r('400 · prompt is too long', 400), '', 'an overflow is trimmed, not switched');
   assert.equal(fallbackReason(apiError('Connection to OpenRouter failed: Load failed'), { exhausted: true }), '', 'the network, not the model');
+});
+
+test('fallback on another provider: the main one’s key, credit, rate limits and outages count too', () => {
+  const r = (msg, status, o) => fallbackReason(apiError(msg, { status }), { elsewhere: true, ...o });
+  assert.equal(r('401 · invalid api key', 401), 'its provider refused the key');
+  assert.equal(r('402 · more credits are required', 402), 'its account is out of credits');
+  assert.equal(r('429 · rate limited', 429), '', 'a rate limit is retried first');
+  assert.equal(r('429 · rate limited', 429, { exhausted: true }), 'its provider is limiting requests');
+  const gone = apiError('Connection to OpenRouter failed: Load failed');
+  assert.equal(fallbackReason(gone, { elsewhere: true }), '');
+  assert.equal(fallbackReason(gone, { elsewhere: true, exhausted: true }), 'its provider can’t be reached');
+  assert.equal(r('400 · prompt is too long', 400, { exhausted: true }), '');
+});
+
+test('the fallback setting: a bare id from before v5 belongs to the provider it was chosen on', () => {
+  assert.equal(fallbackRef('deepseek-chat', 'deepseek', 4), 'deepseek::deepseek-chat');
+  assert.equal(fallbackRef('a/b', 'openrouter', 4), 'a/b');
+  assert.equal(fallbackRef('a/b', 'deepseek', 5), 'a/b', 'since v5 a bare id is OpenRouter’s');
+  assert.equal(fallbackRef('openai::gpt-6.1-sol', 'deepseek', 4), 'openai::gpt-6.1-sol');
+  assert.equal(fallbackRef('', 'deepseek'), '');
 });
 
 test('what changed: successful edits, one line each, repeats dropped, capped', () => {

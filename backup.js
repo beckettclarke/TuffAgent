@@ -3,6 +3,7 @@
 // base URLs never go into a backup and are never replaced by one: they stay
 // on this device (as in a chat export). Pure helpers; the panel reads and
 // writes chrome.storage.local.
+import { fallbackRef, parseRef } from './backends.js';
 
 // Settings that are about the provider connection, not preferences.
 const CONNECTION = ['keys', 'apiKey', 'bases', 'mcp'];
@@ -31,6 +32,7 @@ export function makeBackup({ settings = {}, memory = [], savedPrompts = [], cont
   return {
     app: 'TuffAgent', kind: 'backup', format: 1, version, exportedAt: new Date(now).toISOString(),
     settings: s,
+    fallbackRefs: true,
     memory: (memory || []).map(({ id, sites, content, enabled, created }) => ({ id, sites, content, enabled, created })),
     savedPrompts: (savedPrompts || []).map(({ id, name, text, created }) => ({ id, name, text, created })),
     contextFiles: (contextFiles || []).map(({ id, name, content, chars, always, created }) => ({ id, name, content, chars, always, created })),
@@ -45,8 +47,11 @@ export function readBackup(data, defaults) {
   }
   const list = (v, ok) => (Array.isArray(v) ? v.filter(ok) : null);
   const str = (v) => typeof v === 'string';
+  const settings = isObj(data.settings) ? cleanSettings(data.settings, defaults) : null;
+  // A backup from before a fallback named its provider: it was on the backup's main one.
+  if (settings?.fallback) settings.fallback = fallbackRef(settings.fallback, settings.backend, data.fallbackRefs ? 5 : 4);
   return {
-    settings: isObj(data.settings) ? cleanSettings(data.settings, defaults) : null,
+    settings,
     memory: list(data.memory, (m) => isObj(m) && Array.isArray(m.sites) && m.sites.every(str) && str(m.content) && m.content.trim()),
     savedPrompts: list(data.savedPrompts, (p) => isObj(p) && str(p.name) && str(p.text)),
     contextFiles: list(data.contextFiles, (f) => isObj(f) && str(f.name) && str(f.content)),
@@ -66,6 +71,7 @@ export function importSettings(current, imported, defaults) {
   for (const k of ['recent', 'v', 'syncSettings']) if (k in current) next[k] = current[k];
   const connected = (id) => !!current.keys?.[id] || (id === 'custom' && !!current.bases?.custom);
   if (!connected(next.backend)) { next.backend = current.backend; next.model = current.model; next.fallback = current.fallback || ''; }
+  if (next.fallback && !connected(parseRef(next.fallback).backend)) next.fallback = current.fallback || '';
   if (next.consult?.backend && !connected(next.consult.backend) && current.consult) next.consult = { ...next.consult, backend: current.consult.backend, model: current.consult.model };
   return next;
 }

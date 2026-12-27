@@ -7,7 +7,7 @@ import { tighten, runNote, answersFrom, runLink, askLogins, downloadsFor, instal
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
-import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
+import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, fallbackRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from './backends.js';
 import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from './routing.js';
 import { DEFAULT_MAX_CALLS } from './consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
@@ -71,7 +71,7 @@ const DEFAULTS = {
   notify: false,
   // Remote MCP servers (E5): [{ name, url, token, enabled, oauth }]. Per device, never backed up.
   mcp: [],
-  trusted: true, mode: 'full', maxSteps: 300, unlimited: true, instructions: '', loader: 'line', theme: 'system', recent: [], v: 4,
+  trusted: true, mode: 'full', maxSteps: 300, unlimited: true, instructions: '', loader: 'line', theme: 'system', recent: [], v: 5,
   // Spending and time caps (runlife.js): a run that reaches one pauses with Continue / Stop. 0 is off.
   ...CAP_DEFAULTS,
   // A model on the main provider the run switches to when its own can't go on ('' for none).
@@ -184,6 +184,8 @@ let chatLog = [];
 let resumable = false;
 // The fallback model a run switched to (Settings › Model), for the rest of that run only.
 let runModel = '';
+// And its provider: '' while the run is on the main one.
+let runBackend = '';
 // Site packs this chat has used. Sticky, so the tool list (and the prompt cache) stays put.
 let chatPacks = new Set();
 // What the user typed in this chat when the run started, for the site tools it is
@@ -475,12 +477,13 @@ function infoFor(backend, id) {
 }
 // The model the run in progress is using: the main one, or the fallback it switched to.
 const curModel = () => runModel || S.model;
-const modelInfo = (id = curModel(), backend = S.backend) => infoFor(backend, id);
+const curBackend = () => runBackend || S.backend;
+const modelInfo = (id = curModel(), backend = curBackend()) => infoFor(backend, id);
 const isConnected = (id) => !!S.keys[id] || (id === 'custom' && !!S.bases.custom);
 const anyConnected = () => BACKEND_IDS.some(isConnected);
-const mainBackend = () => backendOf(S.backend, S);
+const mainBackend = () => backendOf(curBackend(), S);
 const priceOf = (backend, model) => priceFor(backend, model, { catalog: models, overrides: S.prices });
-const modelName = (id, backend = S.backend) => infoFor(backend, id)?.name || String(id).split('/').pop();
+const modelName = (id, backend = curBackend()) => infoFor(backend, id)?.name || String(id).split('/').pop();
 // Whether this provider takes Anthropic-style cache breakpoints.
 const cachesPrompts = () => cacheMarks(mainBackend(), curModel());
 
@@ -2077,7 +2080,7 @@ async function run({ resume = false } = {}) {
   // Other windows' panels see this chat as running until its last save is written.
   const runChat = chatId;
   runs.hold(runChat);
-  runModel = '';
+  runModel = runBackend = '';
   badge('');
   document.body.classList.add('running');
   activity.set('wait', waitingOn());
@@ -2146,8 +2149,11 @@ async function run({ resume = false } = {}) {
   const runUsage = { input: 0, cached: 0, output: 0, reasoning: 0 };
   let perf;
   const providers = {};
-  const be = mainBackend();
-  // The fallback model, if the run switches to it, comes with its own price.
+  // The fallback model, if the run switches to it, comes with its own provider and price.
+  let be = mainBackend();
+  const fallback = S.fallback && parseRef(S.fallback);
+  const otherProvider = !!fallback && fallback.backend !== S.backend;
+  const canFallBack = () => !runModel && !!fallback && isConnected(fallback.backend) && (otherProvider || fallback.model !== S.model);
   let price = priceOf(S.backend, S.model);
   // Spending and time caps (Settings › Spending and limits): Continue raises the one hit for this run.
   const capBase = capLimits(S);
@@ -2384,27 +2390,33 @@ async function run({ resume = false } = {}) {
   };
   // Settings › Model › Fallback model: the rest of this run goes to that model, and the chat says so.
   const switchModel = async (why, err) => {
-    const from = curModel();
-    runModel = S.fallback;
-    price = priceOf(S.backend, runModel);
+    const from = modelName(curModel()), fromRef = modelRef(curBackend(), curModel());
+    runModel = fallback.model;
+    runBackend = fallback.backend;
+    be = mainBackend();
+    price = priceOf(runBackend, runModel);
+    // Another provider hasn't refused the cache marks, and its prompt cache is empty anyway.
+    if (otherProvider) { cacheTail = true; capActive = true; sentShape = null; }
     agent.vision = modelInfo()?.vision !== false;
     // The host list and its slow hosts were the other model's.
     route = null;
     moreOutput = false;
     await loadCap(runModel).catch(() => {});
-    log('fallback', { from, to: runModel, reason: why, status: err?.status || undefined, message: String(err?.message || '').slice(0, 200) });
-    turn.notice(`${modelName(from)}: ${why}. Switched to ${modelName(runModel)} for the rest of this run.`);
+    log('fallback', { from: fromRef, to: S.fallback, reason: why, status: err?.status || undefined, message: String(err?.message || '').slice(0, 200) });
+    turn.notice(`${from}: ${why}. Switched to ${modelName(runModel)}${otherProvider ? ` on ${shortName(runBackend)}` : ''} for the rest of this run.`);
   };
   // The network (or the machine) went away: wait for it to come back without
   // spending the call's retries. Waits for the browser's online event, probing
   // the provider (no key, no tokens) with a growing gap in case the event never
   // comes. Returns once a probe gets any answer; throws if the run is stopped.
+  // 'down': only this provider is gone, and the fallback's answers.
   const waitOnline = async (err) => {
     const h0 = startHold();
     let note = null;
     for (let n = 0; ; n++) {
       if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
       if (navigator.onLine !== false && await reachable(be.base, signal)) break;
+      if (n >= 2 && otherProvider && canFallBack() && navigator.onLine !== false && await reachable(backendOf(fallback.backend, S).base, signal)) { endHold(h0); return 'down'; }
       if (!note) {
         note = true;
         turn.waiting('Offline, waiting for the connection');
@@ -2707,7 +2719,7 @@ async function run({ resume = false } = {}) {
       // A zero-action transport failure gets one free retry without spending recoveries.
       let slowResends = 0, lastSlowLimit = 0, lastImages = 0, freeTransportRetry = true, malformedRetries = 0, failedAttempts = 0;
       for (let attempt = 0; ; attempt++) {
-        let err = null, offline = false, fellBack = '';
+        let err = null, offline = false, fellBack = '', waited;
         const call = steerCall = new AbortController();
         const body = requestBody(effort);
         const reqClass = { images: countImages(body.messages), effort };
@@ -2820,13 +2832,13 @@ async function run({ resume = false } = {}) {
         }
         // The network (or the machine) went away: wait until it is back, then send
         // again without spending a retry (1.25.0 burned five in 15 s and died).
-        else if (looksOffline(err, navigator.onLine) && (view.discard(), await waitOnline(err))) { offline = true; attempt--; }
+        else if (looksOffline(err, navigator.onLine) && (view.discard(), waited = await waitOnline(err)) === true) { offline = true; attempt--; }
         // One zero-action transport failure retries without counting against recoveries.
-        else if (err.transport && freeTransportRetry) { freeTransportRetry = false; }
+        else if (err.transport && freeTransportRetry && waited !== 'down') { freeTransportRetry = false; }
         // The model can't go on (no tool support, gone, its provider failing after
         // every retry): the fallback model takes the rest of the run, if one is set.
-        else if (!runModel && S.fallback && S.fallback !== S.model
-          && (fellBack = fallbackReason(err, { exhausted: !err.retriable || attempt - slowResends >= RETRIES || recoveries <= 0 }))) {
+        else if (canFallBack()
+          && (fellBack = fallbackReason(err, { elsewhere: otherProvider, exhausted: waited === 'down' || !err.retriable || attempt - slowResends >= RETRIES || recoveries <= 0 }))) {
           await switchModel(fellBack, err);
           attempt = -1; slowResends = 0; freeTransportRetry = true;
         }
@@ -2849,7 +2861,7 @@ async function run({ resume = false } = {}) {
       msg._callId = callId;
       cutOff = finish === 'length';
       log('llm', {
-        round: i, call_id: callId, msg_count: messages.length, backend: S.backend, requested_model: curModel(), model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze, img_floor: imgFloor, trim_block: block,
+        round: i, call_id: callId, msg_count: messages.length, backend: curBackend(), requested_model: curModel(), model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze, img_floor: imgFloor, trim_block: block,
         images: lastImages, failed_attempts: failedAttempts || undefined, slow_resends: slowResends || undefined, adjusted: res.adjusted,
         text: msg.content || '', toolCalls: (msg.tool_calls || []).map((tc) => tc.function.name),
       });
@@ -3020,7 +3032,7 @@ async function run({ resume = false } = {}) {
     const consultOpen = open ? { ms: Date.now() - open.at, effort: open.effort, images: open.images, attempts: open.how.attempts, first_ms: open.how.firstMs } : undefined;
     log('end', { version: VERSION, steps, ms: Math.round(workedMs()), cost, tokens, estimated: estimated || undefined, perf, providers: Object.keys(providers).length ? providers : undefined, consult, consult_open: consultOpen, stopped, hitLimit, error: errored || undefined, effort,
       slow_resends: slowStats.resends || undefined, slow_lost_ms: slowStats.lostMs ? Math.round(slowStats.lostMs) : undefined,
-      held_ms: heldMs ? Math.round(heldMs) : undefined, fallback: runModel || undefined,
+      held_ms: heldMs ? Math.round(heldMs) : undefined, fallback: runModel ? modelRef(runBackend, runModel) : undefined,
       route: route?.events.length ? { base: Math.round(route.base), avoided: route.avoid.slice(), moves: route.events.length } : undefined, tasks: summarizeRun(chatLog.slice(logStart)) });
     // This run's usual first-token time becomes part of what the next one expects.
     // So do its writing speed and what each host did, for picking the next run's.
@@ -3076,7 +3088,7 @@ async function run({ resume = false } = {}) {
     // Already notified for a card still waiting on the user: not again.
     if (ending && !(ending === 'wait' && badgeOn === 'wait')) notifyRun(ending, ending === 'done' ? lastAssistant?.content : '');
     badge(ending);
-    runModel = '';
+    runModel = runBackend = '';
     await savesDone();
     await saveThread();
     runs.drop(runChat);
@@ -3085,7 +3097,7 @@ async function run({ resume = false } = {}) {
       const visited = [...new Set(chatLog.slice(logStart).filter((e) => e.type === 'tool' && e.url).map((e) => hostOfUrl(e.url)).filter(Boolean))];
       if (visited.length) {
         // A failure is logged, not swallowed: the call was made and paid for.
-        proposeMemoryNotes({ task, summary: lastAssistant.content, hosts: visited, be, turn }).catch((e) => {
+        proposeMemoryNotes({ task, summary: lastAssistant.content, hosts: visited, be: mainBackend(), turn }).catch((e) => {
           // Only in the chat it was about: another may be open by now.
           if (chatId === runChat) log('memory_suggest', { ok: false, message: String(e?.message || e).slice(0, 200) });
           console.warn('TuffAgent: site-note suggestions failed', e);
@@ -4838,7 +4850,7 @@ const pickList = $('#pickList');
 let kbIndex = -1;
 const pick = { role: 'main', backend: OPENROUTER };
 const roleModel = () => (pick.role === 'consult' ? { backend: S.consult.backend, model: S.consult.model }
-  : pick.role === 'fallback' ? { backend: S.backend, model: S.fallback } : { backend: S.backend, model: S.model });
+  : pick.role === 'fallback' ? (S.fallback ? parseRef(S.fallback) : { backend: S.backend, model: '' }) : { backend: S.backend, model: S.model });
 const price = (p) => (p == null ? '—' : p === 0 ? 'free' : p * 1e6 < 0.1 ? `$${(p * 1e6).toFixed(3)}` : `$${(p * 1e6).toFixed(2)}`);
 const ctxFmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : `${Math.round(n / 1000)}K`);
 const shortName = (id) => BACKENDS[id].name.replace(/ \(.*\)$/, '').replace(/ endpoint$/, '');
@@ -4915,9 +4927,6 @@ function modelRow(backend, m) {
 function renderBackendTabs() {
   const box = $('#pickBackends');
   box.innerHTML = '';
-  // The fallback runs on the main model's provider, so there is nothing to switch.
-  box.hidden = pick.role === 'fallback';
-  if (box.hidden) return;
   for (const id of BACKEND_IDS.filter(isConnected)) {
     const b = el('button', 'chip' + (id === pick.backend ? ' on' : ''), `<span class="chip-ic">${providerIcon(id)}</span><span>${esc(shortName(id))}</span>`);
     b.type = 'button';
@@ -5081,15 +5090,10 @@ function paintEffort() {
   }
 }
 
-// The fallback is a model of the main provider: on another one its id means nothing.
-function setBackend(id) {
-  if (S.backend !== id) S.fallback = '';
-  S.backend = id;
-}
 function chooseModel(backend, id) {
   if (pick.role === 'fallback') {
-    if (id && id === S.model) { toast('That’s the main model: pick another one'); return; }
-    S.fallback = id;
+    if (id && id === S.model && backend === S.backend) { toast('That’s the main model: pick another one'); return; }
+    S.fallback = id && modelRef(backend, id);
     save();
     paintFallback();
     closeSheets();
@@ -5097,7 +5101,7 @@ function chooseModel(backend, id) {
   }
   const ref = modelRef(backend, id);
   if (pick.role === 'consult') S.consult = { ...S.consult, backend, model: id };
-  else { setBackend(backend); S.model = id; }
+  else { S.backend = backend; S.model = id; }
   S.recent = [ref, ...S.recent.filter((x) => x !== ref)].slice(0, 8);
   save();
   paintModel();
@@ -6409,12 +6413,12 @@ function paintCaps() {
     ? 'No limit on steps or money: a run that loops keeps paying for every round until you stop it. Set a money limit above.'
     : 'No limit on steps or time: a run can keep working (and paying) for hours. A time limit pauses it.';
 }
-// The fallback model: a model id on the main provider, used when the main model
+// The fallback model, on any connected provider (a modelRef), used when the main model
 // can't go on (no tool support, unavailable, its provider failing after every retry).
 function paintFallback() {
-  const id = S.fallback || '';
-  setValue('#setFallbackBtn', '#setFallbackName', id ? modelName(id) : 'None', 'Fallback model', id ? 'Change' : 'Choose');
-  $('#setFallback').textContent = `${id ? `${id}. ` : ''}If the main model can’t go on, the run switches to this one on ${BACKENDS[S.backend]?.name || 'the same provider'} and says so.`;
+  const { backend, model: id } = parseRef(S.fallback);
+  setValue('#setFallbackBtn', '#setFallbackName', id ? modelName(id, backend) : 'None', 'Fallback model', id ? 'Change' : 'Choose');
+  $('#setFallback').textContent = `${id ? `${BACKENDS[backend]?.name || backend} · ${id}. ` : ''}If the main model can’t go on, the run switches to this one and says so. On another provider, it also covers the main one being down, out of credits or limiting requests.${id && !isConnected(backend) ? ` ${BACKENDS[backend]?.name || 'That provider'} isn’t connected, so it can’t be used now.` : ''}`;
 }
 $('#setFallbackBtn').onclick = () => {
   if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); return; }
@@ -7776,7 +7780,7 @@ function providerCard(id) {
     // First provider connected: make it the main one.
     let pickMain = false;
     if (!isConnected(S.backend) || S.backend === id && !S.model) {
-      setBackend(id);
+      S.backend = id;
       S.model = b.suggest?.[0] || '';
       pickMain = !S.model;
     }
@@ -8214,7 +8218,7 @@ async function obSaveModel() {
   S.bases = bases;
   delete backendModels[id];
   chrome.storage.local.remove('bm:' + id).catch(() => {});
-  setBackend(id);
+  S.backend = id;
   S.model = model;
   save();
   paintModel(); paintProviderSummary();
@@ -8308,6 +8312,7 @@ function obFinish() {
   S.consult = { ...DEFAULTS.consult, ...(settings?.consult || {}) };
   S.profile = { ...EMPTY_PROFILE, ...(settings?.profile || {}) };
   if (!BACKENDS[S.backend]) S.backend = OPENROUTER;
+  S.fallback = fallbackRef(S.fallback, S.backend, settings?.v);
   // Another browser may have changed settings while this panel was closed (painted just below).
   if (S.syncSettings && !TASK) await pullSettings({ first: true, paint: false }).then(() => pushSettings()).catch(() => {});
   paintLoader();
