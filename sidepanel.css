@@ -2032,17 +2032,18 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .set-app { flex: none; width: 22px; height: 22px; margin-right: 3px; border-radius: 23%; }
 .set-item.plain .set-app { width: 30px; height: 30px; margin: 0; }
 .set-item.open .set-name .ic { transform: rotate(90deg); }
-/* A setting whose explanation is always there. The row is its switch's label, or a button. */
+/* A setting whose explanation is always there. The row is its switch's label, or a button;
+   as a plain div only what is in it can be pressed, so it doesn't light up. */
 .set-item.plain { padding: 0; }
 .set-item.plain > .set-line { width: 100%; min-height: 52px; gap: 10px; padding: 7px 12px; text-align: left; cursor: pointer; }
-.set-item.plain > .set-line:hover { background: var(--hover); }
+.set-item.plain > div.set-line { cursor: default; }
+.set-item.plain > :is(label, button).set-line:hover { background: var(--hover); }
 .set-item.plain > button:focus-visible { outline-offset: -2px; border-radius: 13px; }
 .set-item.plain .set-two small { overflow: visible; white-space: normal; }
 .set-item.plain .set-line > .ic:last-child { flex: none; font-size: 11px; color: var(--fg-3); }
 /* Appearance: choices drawn as what they are. Each is a radio button, so the arrow keys move between them. */
 .set-item.look { box-shadow: none; }
-.set-item.plain.look > .set-line { min-height: 0; padding: 0; flex-wrap: wrap; gap: 8px; cursor: default; }
-.set-item.look > .set-line:hover { background: none; }
+.set-item.plain.look > .set-line { min-height: 0; padding: 0; flex-wrap: wrap; gap: 8px; }
 .set-item.look + .set-item.look { margin-top: 18px; }
 .set-item.look .set-two { flex: 1 0 100%; flex-direction: row; align-items: baseline; gap: 7px; padding: 0 4px; }
 :is(.seg, .tiles, .dots) label { position: relative; cursor: pointer; }
@@ -2054,11 +2055,6 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .seg input:focus-visible + span { outline: 1.5px solid var(--focus); outline-offset: 1px; }
 :is(.look, .wraps) .seg, :is(.look, .wraps) .seg label { flex: 1; }
 .look .seg label > span { padding-block: 7px; }
-.set-item.plain > .set-line:has(> .seg) { cursor: default; }
-.set-item.plain > .set-line:has(> .seg):hover { background: none; }
-/* A row that only holds buttons isn't one itself. */
-.set-item.plain > .set-line:has(> .set-acts, > .btn) { cursor: default; }
-.set-item.plain > .set-line:has(> .set-acts, > .btn):hover { background: none; }
 .set-acts, .set-line > .btn { flex: none; }
 .set-item.plain > .import-note { padding: 0 12px 10px; }
 /* Red only in the text until it is asked about; the button that goes ahead is the red one. */
@@ -2095,8 +2091,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .usage { --k-cached: #338ced; --k-fresh: #e76624; --k-output: #00a888; }
 [data-mode="light"] .usage { --k-cached: #257de0; --k-fresh: #f47230; --k-output: #00b894; }
 .set-item.usage { padding: 12px 12px 8px; }
-.set-item.usage > .set-line { min-height: 0; padding: 0; cursor: default; }
-.set-item.usage > .set-line:hover { background: none; }
+.set-item.usage > .set-line { min-height: 0; padding: 0; }
 .usage-cost { flex: none; font: 600 24px/1.1 var(--font); letter-spacing: -.02em; color: var(--fg-strong); }
 .usage-bar { display: flex; gap: 2px; height: 8px; margin: 12px 0 8px; border-radius: 4px; overflow: hidden; }
 .usage-bar[hidden] { display: none; }
