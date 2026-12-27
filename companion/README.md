@@ -115,7 +115,7 @@ The command stays in the companion's own folder, in a file only you can read. Tu
 tuffagent run "Which of my orders hasn't shipped?" --url https://shop.example/orders
 ```
 
-The answer goes to standard output. `tuffagent file RUN NAME --out PATH` saves a file the task made. `tuffagent help` lists the rest. If more than one browser is connected, the last one to connect is used; `--browser NAME` (or `TUFFAGENT_BROWSER`) picks another.
+The answer goes to standard output. `tuffagent file RUN NAME --out PATH` saves a file the task made; each run also has `run-log.json`, what it did step by step. `tuffagent help` lists the rest. If more than one browser is connected, the last one to connect is used; `--browser NAME` (or `TUFFAGENT_BROWSER`) picks another.
 
 ## Remove it
 

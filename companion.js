@@ -98,6 +98,20 @@ export async function filesFor(outputs, room = FILES_CHARS) {
   }
   return { files, kept };
 }
+// What a run did, step by step, as one more file of the run's: for the agent that started it to
+// find out why it went wrong or was slow. `scrub` takes keys and the like out of it, as in an export.
+export const LOG_FILE = 'run-log.json';
+const LOG_CHARS = 2_000_000;
+export function logFile(entries, about, scrub = (v) => v, max = LOG_CHARS) {
+  let log = scrub(entries), content = '';
+  // Too long: results are cut shorter before any step is left out.
+  for (const most of [Infinity, 1000, 200]) {
+    const cut = (t) => (typeof t === 'string' && t.length > most ? `${t.slice(0, most)}…[${t.length} chars]` : t);
+    content = JSON.stringify({ ...about, log: log.map((e) => ({ ...e, ...(e.result === undefined ? {} : { result: cut(e.result) }) })) });
+    if (content.length <= max) break;
+  }
+  return { name: LOG_FILE, mime: 'application/json', content, bytes: new TextEncoder().encode(content).length };
+}
 const toBase64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
 
 // The connection from a run's page to the background script. order(o) carries out an

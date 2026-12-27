@@ -3,7 +3,7 @@ import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel
 import { cleanServers, serverSlug, localName, localUrl, parseHeaders, MAX_TOOLS as MCP_MAX } from './mcp.js';
 import { signIn } from './mcpauth.js';
 import { pickLogin, findIn, whose } from './signin.js';
-import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, localServers, addServerCommand, downloadsFor, installCommand, systemOf, isOutdated, sourceCommand, COMPANION_VERSION, HELP_MS, adAfterLaunch } from './companion.js';
+import { tighten, runNote, answersFrom, filesFor, logFile, LOG_FILE, runLink, askLogins, localServers, addServerCommand, downloadsFor, installCommand, systemOf, isOutdated, sourceCommand, COMPANION_VERSION, HELP_MS, adAfterLaunch } from './companion.js';
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, gapParts, sameTimes, pastRuns, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
@@ -6565,10 +6565,15 @@ async function runBridged() {
   } finally {
     // Kept for the agent as long as the browser keeps the run: this page goes.
     const made = messages.flatMap((m) => m._outputs || []).reduce((all, f) => mergeOutputs(all, f), []);
+    // Last, so that it never takes the room of a file the run made.
+    if (chatLog.length) made.push(logFile(chatLog, { app: 'TuffAgent', version: VERSION, status: out.status }, (v) => scrubExport(v, settingSecrets(S))));
     if (made.length) {
       const { files, kept } = await filesFor(made);
-      const there = await chrome.storage.session?.set({ [`companionFiles:${BRIDGED}`]: kept }).then(() => true, () => false);
-      out.files = there ? files : files.map((f) => ({ ...f, left: true }));
+      const keep = (all) => chrome.storage.session?.set({ [`companionFiles:${BRIDGED}`]: all }).then(() => true, () => false);
+      const { [LOG_FILE]: _, ...own } = kept;
+      // No room for all of it: without the log.
+      const there = (await keep(kept)) ? files : (await keep(own)) ? files.filter((f) => f.name !== LOG_FILE) : null;
+      out.files = there || files.map((f) => ({ ...f, left: true }));
     }
     clearInterval(ticking);
     report();

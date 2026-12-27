@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import { McpClient } from '../mcp.js';
-import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, isOutdated, sourceCommand, COMPANION_CAN, adAfterLaunch, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
+import { tighten, runNote, answersFrom, filesFor, logFile, LOG_FILE, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, isOutdated, sourceCommand, COMPANION_CAN, adAfterLaunch, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
 
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fire: (...a) => fs.forEach((f) => f(...a)) }; };
@@ -600,4 +600,17 @@ test('banner: from the second launch on, until it is answered or the companion w
   assert.equal(adAfterLaunch({ done: true }).show, false);
   assert.deepEqual(adAfterLaunch({ opens: 2 }, true), { ad: { done: true }, show: false });
   assert.deepEqual(adAfterLaunch({ opens: 'x' }), first);
+});
+
+test('a run’s log is one of its files: scrubbed, and cut shorter before a step is left out', () => {
+  const entries = [{ type: 'run', prompt: 'x' }, ...Array.from({ length: 20 }, (_, i) => ({ type: 'tool', name: `t${i}`, result: `key-123 ${'y'.repeat(3000)}` }))];
+  const f = logFile(entries, { version: '1.0.0' }, (v) => JSON.parse(JSON.stringify(v).replaceAll('key-123', '[removed]')));
+  const whole = JSON.parse(f.content);
+  assert.equal(f.name, LOG_FILE);
+  assert.equal(f.bytes, Buffer.byteLength(f.content));
+  assert.equal(whole.version, '1.0.0');
+  assert.ok(!f.content.includes('key-123') && whole.log[1].result.length > 3000);
+  const short = JSON.parse(logFile(entries, {}, undefined, 10000).content);
+  assert.equal(short.log.length, entries.length);
+  assert.match(short.log[1].result, /…\[\d+ chars\]$/);
 });
