@@ -296,7 +296,9 @@ function pageSheetState() {
 async function pageExportSheet(sheetId, gid, fmt) {
   const q = new URLSearchParams({ format: fmt || 'tsv' });
   if (gid != null && gid !== '') q.set('gid', String(gid));
-  const url = `${location.origin}/spreadsheets/d/${sheetId}/export?${q.toString()}`;
+  // A second signed-in account keeps its number in the address (/u/1/).
+  const user = (location.pathname.match(/^\/spreadsheets\/(u\/\d+\/)/) || [])[1] || '';
+  const url = `${location.origin}/spreadsheets/${user}d/${sheetId}/export?${q.toString()}`;
   const res = await fetch(url, { credentials: 'include' });
   const text = await res.text();
   return { ok: res.ok, status: res.status, text };
@@ -304,7 +306,8 @@ async function pageExportSheet(sheetId, gid, fmt) {
 
 // The whole workbook as .xlsx (base64): the only export that holds formulas and named ranges.
 async function pageExportSheetBytes(sheetId) {
-  const url = `${location.origin}/spreadsheets/d/${sheetId}/export?format=xlsx`;
+  const user = (location.pathname.match(/^\/spreadsheets\/(u\/\d+\/)/) || [])[1] || '';
+  const url = `${location.origin}/spreadsheets/${user}d/${sheetId}/export?format=xlsx`;
   const res = await fetch(url, { credentials: 'include' });
   if (!res.ok) return { ok: false, status: res.status };
   const b = new Uint8Array(await res.arrayBuffer());
