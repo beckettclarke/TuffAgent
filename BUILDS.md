@@ -2,6 +2,18 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0av (2026-12-27)
+
+Nothing that affects a run. Unit tests and `check-companion.mjs` pass, with new checks for the dot and the banner, and both were looked at in Chrome, dark and light. Not tried in Tuff or Firefox.
+
+### Added
+- When the companion has an update, its button has a yellow dot as soon as the panel opens, and its menu starts with a banner that says what the update adds and has the command. The panel now asks the companion's state once at launch, if it is on.
+
+### Changed
+- A companion of the same version that lacks something this one can do counts as out of date (`COMPANION_CAN`), as builds between releases share a version.
+- In a build between releases, the update command builds the companion from source: there is no release to download it from. Installing still points at the latest release.
+- Bitwarden and Raycast are only asked how they stand while the Companion menu is open.
+
 ## 1.39.0au (2026-12-27)
 
 No benchmark was run. Unit tests pass. Looked at in Tuff, dark, on the empty chat and in a scrolled conversation.
