@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -70,10 +71,12 @@ type mcpServer struct {
 	apart          func(func())
 	writing, state sync.Mutex
 	agent          *agent
+	// The tool calls still going, by their id, to call them off.
+	going map[string]context.CancelFunc
 }
 
 func newMCP(out io.Writer, name string) *mcpServer {
-	return &mcpServer{out: out, forced: name, apart: func(f func()) { go f() }}
+	return &mcpServer{out: out, forced: name, going: map[string]context.CancelFunc{}, apart: func(f func()) { go f() }}
 }
 
 func (s *mcpServer) reply(id json.RawMessage, key string, value any) {
@@ -114,6 +117,17 @@ func (s *mcpServer) take(line []byte) {
 	var method string
 	id := m["id"]
 	if json.Unmarshal(m["method"], &method) != nil || method == "" || id == nil || string(id) == "null" {
+		if method == "notifications/cancelled" {
+			var p struct {
+				ID json.RawMessage `json:"requestId"`
+			}
+			_ = json.Unmarshal(m["params"], &p)
+			s.state.Lock()
+			if stop := s.going[string(p.ID)]; stop != nil {
+				stop()
+			}
+			s.state.Unlock()
+		}
 		return
 	}
 	params := decode(m["params"])
@@ -149,8 +163,22 @@ func (s *mcpServer) take(line []byte) {
 			return
 		}
 		a := s.theAgent()
+		ctx, stop := context.WithCancel(context.Background())
+		s.state.Lock()
+		s.going[string(id)] = stop
+		s.state.Unlock()
 		s.apart(func() {
-			said, err := useTool(name, arguments, a)
+			defer func() {
+				s.state.Lock()
+				delete(s.going, string(id))
+				s.state.Unlock()
+				stop()
+			}()
+			said, err := useTool(ctx, name, arguments, a)
+			if ctx.Err() != nil {
+				// Whoever called it off expects no answer.
+				return
+			}
 			result := object{}
 			if err != nil {
 				said = err.Error()
@@ -171,17 +199,33 @@ func needed(a object, key string) (string, error) {
 	}
 	return value, nil
 }
+
+// Starts a run. Called off while the browser starts it, it is still heard which one it is, to stop it.
+func (a *agent) start(ctx context.Context, params object) (object, error) {
+	if _, err := a.call(ctx, "runs", object{}, usualTimeout); err != nil {
+		return nil, err // pairs first, which can be called off
+	}
+	if ctx.Err() != nil {
+		return nil, errCancelled
+	}
+	return a.call(context.WithoutCancel(ctx), "run", params, usualTimeout)
+}
+func (a *agent) end(run object) {
+	if id := text(run, "id"); id != "" {
+		_, _ = a.call(context.Background(), "stop", object{"id": id}, usualTimeout)
+	}
+}
 func waitSeconds(a object, usual float64) float64 {
 	if n, ok := a["seconds"].(float64); ok {
 		usual = n
 	}
 	return math.Min(longestWait, math.Max(0, usual))
 }
-func waitFor(a *agent, id string, seconds float64) (object, error) {
-	return a.call("wait", object{"id": id, "seconds": seconds}, time.Duration((seconds+10)*float64(time.Second)))
+func waitFor(ctx context.Context, a *agent, id string, seconds float64) (object, error) {
+	return a.call(ctx, "wait", object{"id": id, "seconds": seconds}, time.Duration((seconds+10)*float64(time.Second)))
 }
 
-func useTool(tool string, a object, by *agent) (string, error) {
+func useTool(ctx context.Context, tool string, a object, by *agent) (string, error) {
 	said := func(run object, err error) (string, error) {
 		if err != nil {
 			return "", err
@@ -200,19 +244,24 @@ func useTool(tool string, a object, by *agent) (string, error) {
 				params[to] = v
 			}
 		}
-		run, err := by.call("run", params, usualTimeout)
+		run, err := by.start(ctx, params)
 		if err != nil {
 			return "", err
 		}
 		if seconds, id := waitSeconds(a, 45), text(run, "id"); seconds > 0 && id != "" {
 			// Started is what matters: if the wait goes wrong, the run_id still gets back.
-			if later, err := waitFor(by, id, seconds); err == nil {
+			if later, err := waitFor(ctx, by, id, seconds); err == nil {
 				run = later
 			}
 		}
+		if ctx.Err() != nil {
+			// The task was this call, and nobody has its run_id to stop it with.
+			by.end(run)
+			return "", errCancelled
+		}
 		return reportText(run), nil
 	case "browser_runs":
-		reply, err := by.call("runs", object{}, usualTimeout)
+		reply, err := by.call(ctx, "runs", object{}, usualTimeout)
 		if err != nil {
 			return "", err
 		}
@@ -231,19 +280,19 @@ func useTool(tool string, a object, by *agent) (string, error) {
 	}
 	switch tool {
 	case "browser_wait":
-		return said(waitFor(by, id, waitSeconds(a, longestWait)))
+		return said(waitFor(ctx, by, id, waitSeconds(a, longestWait)))
 	case "browser_steer":
 		message, err := needed(a, "message")
 		if err != nil {
 			return "", err
 		}
-		return said(by.call("steer", object{"id": id, "text": message}, usualTimeout))
+		return said(by.call(ctx, "steer", object{"id": id, "text": message}, usualTimeout))
 	case "browser_answer":
 		answers, _ := a["answers"].([]any)
 		if len(answers) == 0 || slices.ContainsFunc(answers, func(x any) bool { _, ok := x.(string); return !ok }) {
 			return "", fail("answers is missing.")
 		}
-		return said(by.call("answer", object{"id": id, "answers": answers}, usualTimeout))
+		return said(by.call(ctx, "answer", object{"id": id, "answers": answers}, usualTimeout))
 	default:
 		action, err := needed(a, "action")
 		if err != nil {
@@ -252,7 +301,7 @@ func useTool(tool string, a object, by *agent) (string, error) {
 		if !slices.Contains([]string{"pause", "resume", "stop"}, action) {
 			return "", fail("action is pause, resume or stop.")
 		}
-		return said(by.call(action, object{"id": id}, usualTimeout))
+		return said(by.call(ctx, action, object{"id": id}, usualTimeout))
 	}
 }
 

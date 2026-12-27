@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -42,7 +43,7 @@ func connectedBrowsers() []browser {
 			}
 			continue
 		}
-		reply, err := call(c, "info", object{}, "", "", 5*time.Second)
+		reply, err := call(context.Background(), c, "info", object{}, "", "", 5*time.Second)
 		c.Close()
 		if err != nil || reply == nil {
 			continue
@@ -77,8 +78,10 @@ func pickBrowser(wanted string) (browser, error) {
 	return browser{}, failAs("offline", "%s isn’t connected. Connected now: %s.", wanted, strings.Join(names, ", "))
 }
 
+var errCancelled = failAs("cancelled", "Called off.")
+
 // One question and its answer. A connection takes one at a time.
-func call(c net.Conn, method string, params object, name, token string, timeout time.Duration) (object, error) {
+func call(ctx context.Context, c net.Conn, method string, params object, name, token string, timeout time.Duration) (object, error) {
 	message := object{"id": 1, "method": method, "params": params, "name": name}
 	if token != "" {
 		message["token"] = token
@@ -91,6 +94,8 @@ func call(c net.Conn, method string, params object, name, token string, timeout 
 		return nil, fail("That message is too long.")
 	}
 	gone := failAs("offline", "The browser went away.")
+	// Called off, the connection goes, which tells the browser nobody waits any more.
+	defer context.AfterFunc(ctx, func() { c.Close() })()
 	if sendLine(c, line) != nil {
 		return nil, gone
 	}
@@ -100,6 +105,9 @@ func call(c net.Conn, method string, params object, name, token string, timeout 
 		line, err := readLine(in)
 		if errors.Is(err, os.ErrDeadlineExceeded) {
 			return nil, failAs("timeout", "The browser didn’t answer in time.")
+		}
+		if ctx.Err() != nil {
+			return nil, errCancelled
 		}
 		if err != nil {
 			return nil, gone
@@ -152,35 +160,38 @@ func newAgent(name, wanted string) *agent {
 
 const usualTimeout = 30 * time.Second
 
-func (a *agent) call(method string, params object, timeout time.Duration) (object, error) {
+func (a *agent) call(ctx context.Context, method string, params object, timeout time.Duration) (object, error) {
 	b, err := pickBrowser(a.wanted)
 	if err != nil {
 		return nil, err
 	}
 	token := getToken(a.name, b.instance)
 	if token == "" {
-		if token, err = a.pair(b, ""); err != nil {
+		if token, err = a.pair(ctx, b, ""); err != nil {
 			return nil, err
 		}
 	}
-	out, err := a.ask(b, method, params, token, timeout)
+	if ctx.Err() != nil {
+		return nil, errCancelled
+	}
+	out, err := a.ask(ctx, b, method, params, token, timeout)
 	if err != nil && codeOf(err) == "unpaired" {
 		// The user removed it in Settings, or the extension was installed afresh.
-		if token, err = a.pair(b, token); err != nil {
+		if token, err = a.pair(ctx, b, token); err != nil {
 			return nil, err
 		}
-		return a.ask(b, method, params, token, timeout)
+		return a.ask(ctx, b, method, params, token, timeout)
 	}
 	return out, err
 }
 
-func (a *agent) ask(b browser, method string, params object, token string, timeout time.Duration) (object, error) {
+func (a *agent) ask(ctx context.Context, b browser, method string, params object, token string, timeout time.Duration) (object, error) {
 	c, err := dial(b.socket)
 	if err != nil {
 		return nil, failAs("offline", "The browser went away.")
 	}
 	defer c.Close()
-	out, err := call(c, method, params, a.name, token, timeout)
+	out, err := call(ctx, c, method, params, a.name, token, timeout)
 	if out == nil {
 		out = object{}
 	}
@@ -188,7 +199,7 @@ func (a *agent) ask(b browser, method string, params object, token string, timeo
 }
 
 // Asks the user, in the browser. Calls made meanwhile wait for the same answer.
-func (a *agent) pair(b browser, old string) (string, error) {
+func (a *agent) pair(ctx context.Context, b browser, old string) (string, error) {
 	a.pairing.Lock()
 	defer a.pairing.Unlock()
 	if now := getToken(a.name, b.instance); now != "" && now != old {
@@ -197,7 +208,7 @@ func (a *agent) pair(b browser, old string) (string, error) {
 	if a.onPairing != nil {
 		a.onPairing(b)
 	}
-	reply, err := a.ask(b, "pair", object{}, "", 150*time.Second)
+	reply, err := a.ask(ctx, b, "pair", object{}, "", 150*time.Second)
 	if err != nil {
 		return "", err
 	}

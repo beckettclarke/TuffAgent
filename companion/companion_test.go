@@ -137,6 +137,101 @@ func TestARunInWords(t *testing.T) {
 	}
 }
 
+// The extension's side of a socket, for one agent that is allowed already.
+func fakeBrowser(t *testing.T, answer func(method string, params object, gone <-chan struct{}) object) {
+	ownHome(t)
+	for _, folder := range []string{home(), socketsPath()} {
+		if err := makePrivate(folder); err != nil {
+			t.Fatal(err)
+		}
+	}
+	door := must(listenAt(filepath.Join(socketsPath(), "1.sock")))
+	t.Cleanup(func() { door.Close() })
+	if err := setToken("token", "x", "i"); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			c, err := door.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				in := bufio.NewReader(c)
+				line, err := readLine(in)
+				if err != nil {
+					return
+				}
+				gone := make(chan struct{})
+				go func() { _, _ = readLine(in); close(gone) }()
+				m := decode(line)
+				params, _ := m["params"].(object)
+				result := object{"browser": "Test", "instance": "i"}
+				if method := text(m, "method"); method != "info" {
+					result = answer(method, params, gone)
+				}
+				if data, err := encode(object{"id": m["id"], "result": result}); err == nil {
+					_ = sendLine(c, data)
+				}
+			}()
+		}
+	}()
+}
+
+func TestACallCalledOffGetsNoAnswerAndItsRunStops(t *testing.T) {
+	did := make(chan string, 20)
+	fakeBrowser(t, func(method string, params object, gone <-chan struct{}) object {
+		if method != "runs" {
+			did <- method
+		}
+		if method == "wait" {
+			<-gone
+			did <- "left"
+		}
+		return object{"id": "r1", "status": "running"}
+	})
+	next := func(want string) {
+		t.Helper()
+		select {
+		case got := <-did:
+			if got != want {
+				t.Fatal(got, "not", want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("no", want)
+		}
+	}
+	read, write := io.Pipe()
+	said := bufio.NewReader(read)
+	server := newMCP(write, "x")
+	call := func(id, tool, arguments string) {
+		server.take([]byte(`{"jsonrpc":"2.0","id":` + id + `,"method":"tools/call","params":{"name":"` + tool + `","arguments":` + arguments + `}}`))
+	}
+	off := func(id string) {
+		server.take([]byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":` + id + `}}`))
+	}
+	call(`"a"`, "browser_run", `{"task":"t"}`)
+	next("run")
+	next("wait")
+	off(`"a"`)
+	next("left")
+	next("stop")
+	// A wait called off leaves the run alone.
+	call("2", "browser_wait", `{"run_id":"r1"}`)
+	next("wait")
+	off("2")
+	next("left")
+	off("99")
+	server2 := make(chan string, 1)
+	go func() { line, _ := readLine(said); server2 <- string(line) }()
+	call("3", "browser_control", `{"run_id":"r1","action":"pause"}`)
+	next("pause")
+	if line := <-server2; !strings.Contains(line, `"id":3`) {
+		t.Fatal("answered what was called off:", line)
+	}
+}
+
 func TestProtocol(t *testing.T) {
 	var out bytes.Buffer
 	server := newMCP(&out, "")

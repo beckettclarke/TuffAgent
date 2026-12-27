@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
@@ -147,7 +148,7 @@ func follow(run object, by *agent, json bool) (int, error) {
 			said = line
 		}
 		var err error
-		if run, err = by.call("wait", object{"id": id, "seconds": 2}, 15*time.Second); err != nil {
+		if run, err = by.call(context.Background(), "wait", object{"id": id, "seconds": 2}, 15*time.Second); err != nil {
 			return 0, err
 		}
 	}
@@ -295,7 +296,7 @@ To let Claude Code give it tasks:
 				params[key] = n
 			}
 		}
-		run, err := by.call("run", params, usualTimeout)
+		run, err := by.call(context.Background(), "run", params, usualTimeout)
 		if err != nil {
 			return 0, err
 		}
@@ -317,7 +318,7 @@ To let Claude Code give it tasks:
 		if err != nil {
 			return 0, err
 		}
-		run, err := by.call("wait", object{"id": id, "seconds": 0}, usualTimeout)
+		run, err := by.call(context.Background(), "wait", object{"id": id, "seconds": 0}, usualTimeout)
 		if err != nil {
 			return 0, err
 		}
@@ -326,7 +327,7 @@ To let Claude Code give it tasks:
 		if err := a.only("browser", "as", "json"); err != nil {
 			return 0, err
 		}
-		reply, err := by.call("runs", object{}, usualTimeout)
+		reply, err := by.call(context.Background(), "runs", object{}, usualTimeout)
 		if err != nil {
 			return 0, err
 		}
@@ -361,7 +362,7 @@ To let Claude Code give it tasks:
 			}
 			params["answers"] = a.words[1:]
 		}
-		run, err := by.call(name, params, usualTimeout)
+		run, err := by.call(context.Background(), name, params, usualTimeout)
 		if err != nil {
 			return 0, err
 		}
