@@ -2,6 +2,29 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ae (2026-12-26)
+
+Fixes for a review's high and medium findings, one commit each. No benchmark was run. Unit tests, all browser suites and `check-companion.mjs` pass in Chrome. Not tried in Tuff or Firefox, on the live Gmail, Notion, GitHub or Google sites, or with the real 1Password app.
+
+### Agent behaviour
+- Blocked sites: nothing of one comes back through canvas pictures, missed-target errors, downloads or a focused frame that can't be placed. `navigate` and `tab_open` take web addresses only.
+- Creating or removing a bookmark counts as a change: it asks when asking is on, and no longer runs in parallel. `canva_download` asks in the strictest mode.
+- Read-only sites allow opening a Gmail thread, a Notion page, a slide or a sheet tab.
+- The expert's reasoning effort is fitted to what its model takes. Memory notes are written with thinking off.
+- A Claude reply that is cut off is asked for again, as a dropped connection is. Taking over stops reads, expert calls and MCP calls at once.
+- Time spent paused or waiting for the user no longer counts as working time.
+- Notion, Gmail and GitHub tools scroll a control into view before clicking. `notion_write` replaces a block only with the caret in it. `gmail_compose` leaves the user's own drafts alone, checks the recipients and checks that the message went.
+- Google Docs reads asked for together run one after the other.
+- `sign_in` finds the button in other languages and inside web components, and enters a saved code where a text message is only offered.
+
+### Fixed
+- Clicks and drags in scaled frames, closed components and frames of another site; dialogs that close by themselves; dialogs and pasting in Firefox frames.
+- Google Docs: the whole outline with `offset`, deleting a chosen match, white cell backgrounds, checklist items already as asked. Google Sheets: csv and tsv keep to the range and query, and batches over several sheets are checked in each. Google Slides: each slide is counted once.
+- GitHub issues can be created past a template chooser. Gmail stars the row that was asked for. Second Google accounts work in Sheets and Slides.
+- PDFs with an unclosed text span, CMYK scans or no stated length; spreadsheets with sheets named like cells, single-quoted attributes or damage.
+- Companion: one stalled agent no longer holds up the others, long messages don't end the connection, and logins saved for an app or another localhost port aren't offered. Its version is still 0.4.0, which hasn't been released: rebuild it to get these.
+- Setup keeps the keyboard inside it, and the microphone stays lit when an earlier dictation ends late.
+
 ## 1.39.0ad (2026-12-26)
 
 No change to agent behaviour. No benchmark was run.
