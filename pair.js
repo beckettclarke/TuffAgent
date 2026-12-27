@@ -7,6 +7,7 @@ port.onMessage.addListener((m) => {
   if (m.gone) { over(); return; }
   // The name is the agent's own word for itself.
   $('head').textContent = `Allow “${m.name}”?`;
+  if (m.reload) $('more').hidden = false;
   // A moment before Allow works: a click or key meant for the window underneath doesn't count.
   setTimeout(() => { $('ok').disabled = false; }, 700);
 });

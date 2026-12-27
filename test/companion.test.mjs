@@ -14,13 +14,13 @@ const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fi
 const pipe = (name, sender) => { const p = { name, sender, sent: [], onMessage: event(), onDisconnect: event(), postMessage: (m) => p.sent.push(structuredClone(m)), disconnect: () => { p.closed = true; } }; return p; };
 
 // companionbg.js on a fake browser.
-function browser({ companion, native = true, granted = true } = {}) {
-  const w = { local: companion ? { companion } : {}, session: {}, hosts: [], alarms: new Set(), tabs: [], windows: [], reads: 0 };
-  const area = (o) => ({ get: async (k) => { w.reads++; return k in o ? { [k]: structuredClone(o[k]) } : {}; }, set: async (v) => { Object.assign(o, structuredClone(v)); } });
+function browser({ companion, native = true, granted = true, store = false } = {}) {
+  const w = { reloads: 0, local: companion ? { companion } : {}, session: {}, hosts: [], alarms: new Set(), tabs: [], windows: [], reads: 0 };
+  const area = (o) => ({ get: async (k) => { w.reads++; if (k == null) return structuredClone(o); return k in o ? { [k]: structuredClone(o[k]) } : {}; }, set: async (v) => { Object.assign(o, structuredClone(v)); } });
   const onConnect = event(), onAlarm = event();
   const chrome = {
     runtime: {
-      id: 'me', lastError: null, onConnect, getURL: (p) => `chrome-extension://me/${p}`, getManifest: () => ({ version: '1.0.0.1', version_name: '1.0.0a' }),
+      id: 'me', lastError: null, onConnect, getURL: (p) => `chrome-extension://me/${p}`, getManifest: () => ({ version: '1.0.0.1', version_name: '1.0.0a', ...(store ? { update_url: 'https://store' } : {}) }), reload: () => { w.reloads++; },
       ...(native ? { connectNative: (name) => { const p = pipe(name); w.hosts.push(p); return p; } } : {}),
     },
     permissions: { contains: async () => granted },
@@ -38,8 +38,8 @@ function browser({ companion, native = true, granted = true } = {}) {
     for (let i = 0; i < 100; i++) { const m = host.sent.find((x) => x.m?.id === id)?.m; if (m) return m; await tick(3); }
     return null;
   };
-  const allow = async (name = 'Claude Code', ok = true) => {
-    const got = ask('pair', {}, { name });
+  const allow = async (name = 'Claude Code', ok = true, params = {}) => {
+    const got = ask('pair', params, { name });
     await tick();
     const p = page(`companion-pair:${new URL(w.windows.at(-1).url).searchParams.get('ask')}`, 'chrome-extension://me/pair.html');
     p.onMessage.fire({ ok });
@@ -613,4 +613,26 @@ test('a run’s log is one of its files: scrubbed, and cut shorter before a step
   const short = JSON.parse(logFile(entries, {}, undefined, 10000).content);
   assert.equal(short.log.length, entries.length);
   assert.match(short.log[1].result, /…\[\d+ chars\]$/);
+});
+
+test('reload: only for an agent the user allowed it to, in a copy run from a folder, and never under a run', async () => {
+  const w = browser({ companion: on });
+  await tick();
+  w.hosts[0].onMessage.fire({ hello: { version: '0.4.0', wire: 1, can: [] } });
+  const plain = (await w.allow()).result.token, { token } = (await w.allow('Bench', true, { reload: true })).result;
+  assert.equal((await w.ask('reload', {}, { token: plain })).error.code, 'user');
+  w.session['liveRun:mine'] = { at: Date.now() };
+  assert.equal((await w.ask('reload', {}, { token })).error.code, 'busy');
+  delete w.session['liveRun:mine'];
+  const { id } = (await w.ask('run', { prompt: 'x' }, { token: plain })).result;
+  assert.equal((await w.ask('reload', {}, { token })).error.code, 'busy');
+  await w.ask('stop', { id }, { token: plain });
+  assert.equal((await w.ask('reload', {}, { token })).result.reloading, true);
+  await tick(400);
+  assert.equal(w.reloads, 1);
+  // A store's copy has nothing to reload from, whatever was asked.
+  const s = browser({ companion: on, store: true });
+  await tick();
+  s.hosts[0].onMessage.fire({ hello: { version: '0.4.0', wire: 1, can: [] } });
+  assert.equal((await s.ask('reload', {}, { token: (await s.allow('Bench', true, { reload: true })).result.token })).error.code, 'user');
 });

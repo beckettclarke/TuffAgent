@@ -21,6 +21,8 @@
 // over a port and takes orders on it.
 (() => {
   const HOST = 'ca.beckettclarke.tuffagent', KEY = 'companion', RUNS = 'companionRuns', FILES = 'companionFiles:', FILE_PART = 400000, ALARM = 'companion';
+  // Run from a folder, as someone working on TuffAgent does: a store's copy has an update_url.
+  const UNPACKED = !chrome.runtime.getManifest().update_url;
   const WIRE = 1, MAX_RUNS = 3, KEEP = 20, PROMPT_CHARS = 20000, PAIR_MS = 120000, DENIED_MS = 60000, LOGIN_MS = 180000, SERVER_MS = 330000;
   const session = chrome.storage?.session || chrome.storage?.local;
   // A connection's numbers start again with the next one: nobody waiting on this one is answered there.
@@ -135,7 +137,7 @@
       const m = chrome.runtime.getManifest();
       return { browser: browserName(), version: m.version_name || m.version, instance: conf.instance };
     }
-    if (method === 'pair') return pair(c, name);
+    if (method === 'pair') return pair(c, name, params.reload === true && UNPACKED);
     const hash = t ? await hashOf(t) : '';
     const agent = hash && (await read()).agents.find((a) => a.hash === hash);
     if (!agent) throw new Refusal('This agent isn’t allowed in this browser.', 'unpaired');
@@ -204,14 +206,14 @@
   // ── Pairing: the user says yes or no in a window of the extension's ──
   let asking = null; // { id, c, name, done, win }
   const denied = new Map();
-  async function pair(c, name) {
+  async function pair(c, name, reload) {
     name = String(name ?? '').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 60) || 'Unnamed agent';
     if (asking) throw new Refusal(`The user is being asked about “${asking.name}”. Try again once they have answered.`, 'busy');
     if (Date.now() - (denied.get(name) || 0) < DENIED_MS) throw new Refusal(`The user didn’t allow “${name}”. Don’t ask again unless they tell you to.`, 'denied');
     const id = token().slice(0, 12);
     let timer;
     const ok = await new Promise((done) => {
-      asking = { id, c, name, done, win: null };
+      asking = { id, c, name, reload, done, win: null };
       timer = setTimeout(() => done(false), PAIR_MS);
       const url = chrome.runtime.getURL(`pair.html?ask=${id}`);
       chrome.windows.create({ url, type: 'popup', width: 420, height: 300, focused: true })
@@ -225,7 +227,7 @@
     if (ok !== true) { if (ok === false) denied.set(name, Date.now()); throw new Refusal(`The user didn’t allow “${name}”. Don’t ask again unless they tell you to.`, 'denied'); }
     denied.delete(name);
     const t = token(), hash = await hashOf(t);
-    await edit((x) => { x.agents = [...x.agents, { id: token().slice(0, 12), name, hash, at: Date.now() }].slice(-50); });
+    await edit((x) => { x.agents = [...x.agents, { id: token().slice(0, 12), name, hash, at: Date.now(), ...(reload ? { reload: true } : {}) }].slice(-50); });
     setLink(link);
     return { token: t };
   }
@@ -362,6 +364,15 @@
     },
     async pause(agent, p) { const r = mine(agent, p.id); await order(r, { op: 'pause' }); return tell(r); },
     async resume(agent, p) { const r = mine(agent, p.id); await order(r, { op: 'resume' }); return shown(r); },
+    // Starts the extension again, for an agent that changes its source and tries the change. Only
+    // where the user allowed it when pairing, and never under a run: anyone's.
+    async reload(agent) {
+      if (!agent.reload || !UNPACKED) throw new Refusal('The user hasn’t allowed this agent to reload TuffAgent.', 'user');
+      const live = (await session?.get(null)) || {}, now = Date.now();
+      if ([...runs.values()].some(isLive) || Object.entries(live).some(([k, v]) => k.startsWith('liveRun:') && now - v?.at < 75000)) throw new Refusal('TuffAgent is working on something. Try again once it has finished.', 'busy');
+      setTimeout(() => chrome.runtime.reload(), 300);
+      return { reloading: true };
+    },
     async stop(agent, p) {
       const r = mine(agent, p.id);
       await end(r);
@@ -430,7 +441,7 @@
     if (port.name.startsWith('companion-pair:')) {
       const id = port.name.slice('companion-pair:'.length);
       if (asking?.id !== id) { port.postMessage({ gone: true }); return; }
-      port.postMessage({ name: asking.name });
+      port.postMessage({ name: asking.name, reload: asking.reload });
       port.onMessage.addListener((m) => { if (asking?.id === id) asking.done(m.ok === true); });
       return;
     }

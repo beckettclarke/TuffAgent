@@ -26,6 +26,7 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - The socket is a file, not a network port, in a folder only the user can open, and the host refuses a peer that belongs to another user. All three systems have such sockets and can say whose the peer is.
    - Each agent is paired once, in a window of the extension's own (`pair.html`). The browser keeps a hash of its token. An unpaired agent can only ask to pair and read which browser this is.
    - An agent sees and controls only the runs it started.
+   - An agent that works on TuffAgent's own source can ask, when pairing, to reload it too (`reload`). The window says so in words of its own, and the yes is kept with that pairing: one made without it never gets it. Only a copy run from a folder has it, never one from a store, and it is refused while any run is going, the user's own included.
    - This keeps out other users, web pages and programs the user didn't agree to. It does not protect against malware already running as the user, which could read the token file.
 
 3. **Whose word counts.**
