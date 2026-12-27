@@ -56,7 +56,7 @@ func connectedBrowsers() []browser {
 	return out
 }
 
-const noBrowser = "No browser is connected. Open the browser TuffAgent is in, and turn on TuffAgent › Settings › Companion."
+const noBrowser = "No browser is connected. Open the browser TuffAgent is in, and turn on the companion with the Companion button at the top of TuffAgent."
 
 // The one to use: `wanted` by name where given, else the one connected last.
 func pickBrowser(wanted string) (browser, error) {

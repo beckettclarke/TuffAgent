@@ -198,6 +198,14 @@ func libraryPaths() (all []string) {
 	return all
 }
 
+func accountStores() []string {
+	const file = "1password.sqlite"
+	return []string{filepath.Join(localData(), "1Password", "data", file), filepath.Join(localData(), "1Password", file)}
+}
+
+// Part of Windows 10 and later.
+var sqliteLibraries = []string{"winsqlite3.dll"}
+
 const notOnePasswords = "The 1Password app here isn’t signed by 1Password, so it wasn’t used."
 
 // Whether it is signed by 1Password (AgileBits), with a certificate Windows trusts.

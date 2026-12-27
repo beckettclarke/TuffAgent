@@ -69,7 +69,7 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 		_, err = output.Write(packFrame(data))
 		return err == nil
 	}
-	if !tell(object{"hello": object{"version": version, "wire": wire, "can": []string{"1password"}}}) {
+	if !tell(object{"hello": object{"version": version, "wire": wire, "can": []string{"1password", "accounts"}, "onepassword": onePasswordHere()}}) {
 		return nil
 	}
 

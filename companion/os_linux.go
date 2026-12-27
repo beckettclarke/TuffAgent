@@ -57,6 +57,12 @@ func libraryPaths() []string {
 	return []string{"/opt/1Password/libop_sdk_ipc_client.so", "/usr/bin/1password/libop_sdk_ipc_client.so", "/snap/bin/1password/libop_sdk_ipc_client.so"}
 }
 
+func accountStores() []string {
+	return []string{filepath.Join(xdg("XDG_CONFIG_HOME", ".config"), "1Password", "1password.sqlite")}
+}
+
+var sqliteLibraries = []string{"libsqlite3.so.0", "libsqlite3.so"}
+
 // Nothing on Linux says who signed a library. What can be told is that only root could have put
 // it there: the file and every folder above it are root's, and nobody else can write to them.
 func isOnePasswords(path string) bool {

@@ -378,6 +378,11 @@ type opLibrary struct {
 // them (-tags standin).
 var standInLibrary = func() string { return "" }
 
+// Whether the app is on this computer.
+func onePasswordHere() bool {
+	return standInLibrary() != "" || slices.ContainsFunc(libraryPaths(), exists)
+}
+
 func loadOnePassword() (*opLibrary, error) {
 	path := standInLibrary()
 	if path == "" {
@@ -459,6 +464,10 @@ func stringsIn(v any) (out []string) {
 }
 
 func (l *logins) do(m object) (object, error) {
+	if text(m, "method") == "accounts" {
+		all, err := onePasswordAccounts()
+		return object{"accounts": all}, err
+	}
 	account := strings.TrimSpace(text(m, "account"))
 	if account == "" {
 		return nil, fail("Say which 1Password account to use.")

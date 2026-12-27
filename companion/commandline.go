@@ -182,10 +182,11 @@ func command(name string, a arguments) (int, error) {
 		}
 		say(fmt.Sprintf(`Ready in: %s
 
-1. In TuffAgent, turn on Settings › Companion.
-2. Add it to an agent. For Claude Code:
+Go back to TuffAgent. It connects by itself in a few seconds.
 
-   claude mcp add --scope user tuffagent -- "%s" mcp`, strings.Join(done, ", "), programPath()))
+To let Claude Code give it tasks:
+
+  claude mcp add --scope user tuffagent -- "%s" mcp`, strings.Join(done, ", "), programPath()))
 	case "uninstall":
 		if err := a.only(); err != nil {
 			return 0, err

@@ -48,6 +48,13 @@ func libraryPaths() []string {
 	return []string{filepath.Join("/Applications", inside), filepath.Join(userHome(), "Applications", inside)}
 }
 
+// Its list of accounts, in a folder macOS asks the user about before anyone else opens it.
+func accountStores() []string {
+	return []string{filepath.Join(userHome(), "Library/Group Containers/2BUA8C4S2C.com.1password/Library/Application Support/1Password/Data/1password.sqlite")}
+}
+
+var sqliteLibraries = []string{"/usr/lib/libsqlite3.dylib"}
+
 // 1Password's team at Apple.
 const onePasswordTeam = "2BUA8C4S2C"
 
