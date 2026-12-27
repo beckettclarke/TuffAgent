@@ -173,6 +173,26 @@ test('companion: waiting answers once for each thing to know, and an approval ca
   assert.equal((await w.ask('wait', { id: r.id }, { token })).result.status, 'done', 'over is over');
 });
 
+test('companion: a wait whose connection goes ends there, and what it waited for is still to be told', async () => {
+  const w = browser({ companion: on });
+  await tick();
+  const { token } = (await w.allow()).result;
+  const { result: r } = await w.ask('run', { prompt: 'Pay' }, { token });
+  const page = w.page(`companion-run:${r.id}`);
+  await tick();
+  const first = w.hosts[0];
+  first.onMessage.fire({ c: 1, m: { id: 'w', method: 'wait', params: { id: r.id, seconds: 50 }, token } });
+  await tick();
+  first.onDisconnect.fire({});
+  w.onAlarm.fire({ name: 'companion' });
+  await tick();
+  assert.equal(w.hosts.length, 2);
+  page.onMessage.fire({ state: { status: 'question', ask: { kind: 'question', key: 'q1', text: 'Which?' } } });
+  await tick(30);
+  assert.ok(![...first.sent, ...w.hosts[1].sent].some((m) => m.m?.id === 'w' && m.m.result), 'nobody on the new connection gets the old answer');
+  assert.equal((await w.ask('wait', { id: r.id, seconds: 9 }, { token })).result.ask.key, 'q1');
+});
+
 test('companion: an agent’s limits only ever lower the user’s', () => {
   const s = { capRunCost: 0.5, capRunMinutes: 30 };
   assert.deepEqual(tighten(s, {}), { capRunCost: 0.5, capRunMinutes: 30 });

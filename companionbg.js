@@ -17,6 +17,8 @@
   const HOST = 'ca.beckettclarke.tuffagent', KEY = 'companion', RUNS = 'companionRuns', ALARM = 'companion';
   const WIRE = 1, MAX_RUNS = 3, KEEP = 20, PROMPT_CHARS = 20000, PAIR_MS = 120000, DENIED_MS = 60000, LOGIN_MS = 180000;
   const session = chrome.storage?.session || chrome.storage?.local;
+  // A connection's numbers start again with the next one: nobody waiting on this one is answered there.
+  const leaveWaits = (c) => { for (const w of [...waits]) if (c == null || w.c === c) w.go(true); };
   const LIVE = new Set(['starting', 'running', 'paused', 'approval', 'question', 'help']);
   const isLive = (r) => LIVE.has(r.status);
   class Refusal extends Error { constructor(message, code = 'failed') { super(message); this.code = code; } }
@@ -63,7 +65,7 @@
       const error = String(chrome.runtime.lastError?.message || p?.error?.message || '');
       if (host !== port) return;
       host = null;
-      waits.clear();
+      leaveWaits();
       dropLogins();
       if (missing(error)) { chrome.alarms.clear(ALARM); setLink({ state: 'missing', error }); return; }
       // It crashed or was replaced by a newer one: back in a moment, or by the alarm.
@@ -76,7 +78,7 @@
     chrome.alarms.clear(ALARM);
     const port = host;
     host = null;
-    waits.clear();
+    leaveWaits();
     dropLogins();
     await loaded;
     for (const r of runs.values()) end(r).catch(() => {});
@@ -90,7 +92,7 @@
   }
 
   // ── Requests ──
-  const send = (c, m) => { try { host?.postMessage({ c, m }); } catch {} };
+  const send = (port, c, m) => { if (port && port === host) try { port.postMessage({ c, m }); } catch {} };
   function fromHost(m) {
     if (m?.hello) {
       if (m.hello.wire !== WIRE) {
@@ -113,10 +115,10 @@
     if (m?.op) { const q = questions.get(m.op.id); questions.delete(m.op.id); q?.(m.op); return; }
     if (m?.closed) { hungUp(m.c); return; }
     if (!m?.m || m.c == null) return;
-    const { id, method } = m.m;
+    const { id, method } = m.m, port = host;
     answer(m.c, m.m).then(
-      (result) => send(m.c, { id, result }),
-      (e) => { if (!(e instanceof Refusal)) console.warn('TuffAgent companion:', method, e); send(m.c, { id, error: { code: e.code || 'failed', message: String(e?.message || e) } }); },
+      (result) => send(port, m.c, { id, result }),
+      (e) => { if (!(e instanceof Refusal)) console.warn('TuffAgent companion:', method, e); send(port, m.c, { id, error: { code: e.code || 'failed', message: String(e?.message || e) } }); },
     );
   }
   async function answer(c, { method, params, name, token: t }) {
@@ -215,7 +217,7 @@
   const worthTelling = (r) => !isLive(r) || (!!r.ask && r.ask.key !== r.told);
   const tell = (r) => { r.told = r.ask?.key || ''; return shown(r); };
   function hungUp(c) {
-    for (const w of [...waits]) if (w.c === c) { waits.delete(w); w.go(); }
+    leaveWaits(c);
     if (asking?.c === c) asking.done(null);
   }
   function mine(agent, id) {
@@ -276,11 +278,13 @@
     async wait(agent, p, c) {
       const r = mine(agent, p.id), ms = Math.min(55, Math.max(0, +p.seconds || 0)) * 1000;
       if (ms && !worthTelling(r)) {
-        await new Promise((done) => {
-          const w = { c, run: r.id, go: () => { clearTimeout(timer); waits.delete(w); done(); } };
-          const timer = setTimeout(w.go, ms);
+        const left = await new Promise((done) => {
+          const w = { c, run: r.id, go: (gone = false) => { clearTimeout(timer); waits.delete(w); done(gone); } };
+          const timer = setTimeout(() => w.go(), ms);
           waits.add(w);
         });
+        // It wasn't told, so the next one to ask is.
+        if (left) throw new Refusal('The connection was closed.', 'gone');
       }
       return tell(r);
     },
