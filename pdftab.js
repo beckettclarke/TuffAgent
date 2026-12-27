@@ -68,7 +68,23 @@ async function download(url, signal) {
   if (!resp.ok && resp.status !== 0) throw new PdfError('FETCH', `Downloading this PDF to read it failed (HTTP ${resp.status}). Take a screenshot to read what is on screen.`);
   const len = +resp.headers.get('content-length') || 0;
   if (len > PDF_LIMITS.bytes) throw new PdfError('TOO_LARGE', `This PDF is ${(len / 1048576).toFixed(1)} MB, over the ${PDF_LIMITS.bytes / 1048576} MB that can be read. Take a screenshot to read what is on screen.`);
-  return new Uint8Array(await resp.arrayBuffer());
+  // Not every server says how long it is, so what arrives is counted.
+  if (!resp.body) return new Uint8Array(await resp.arrayBuffer());
+  const reader = resp.body.getReader(), parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if ((size += value.length) > PDF_LIMITS.bytes) {
+      reader.cancel().catch(() => {});
+      throw new PdfError('TOO_LARGE', `This PDF is over the ${PDF_LIMITS.bytes / 1048576} MB that can be read. Take a screenshot to read what is on screen.`);
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { all.set(p, at); at += p.length; }
+  return all;
 }
 
 async function docOf(url, signal) {

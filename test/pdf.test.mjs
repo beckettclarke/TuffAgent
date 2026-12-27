@@ -117,6 +117,9 @@ test('scans: the largest picture on each page comes out as a JPEG or as grey/RGB
   const [p1, p2, p3, p4] = await pdfScans(bytes, { pages: [1, 2, 3, 4, 9] });
   assert.deepEqual({ page: p1.page, width: p1.width, height: p1.height, jpeg: [...p1.jpeg] }, { page: 1, width: 1700, height: 2200, jpeg: [...JPEG] });
   assert.deepEqual({ samples: [...p2.samples], comps: p2.comps }, { samples: [10, 20, 30, 40], comps: 1 });
+  const cmyk = stream('/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace [/ICCBased 5 0 R] /BitsPerComponent 8', Buffer.from([0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 255, 0, 255, 255, 0]));
+  const [ink] = await pdfScans(pagesPdf(['q 612 0 0 792 0 0 cm /Ink Do Q'], { resources: '/XObject << /Ink 4 0 R >>', extra: { 4: cmyk, 5: stream('/N 4', 'x') } }), { pages: [1] });
+  assert.deepEqual({ samples: [...ink.samples], comps: ink.comps }, { samples: [255, 255, 255, 0, 255, 255, 0, 0, 0, 255, 0, 0], comps: 3 });
   assert.match(p3.error, /JPXDecode/);
   assert.equal(p4.error, 'no picture on this page');
 });
@@ -261,4 +264,13 @@ test('an /ActualText span that is never closed does not hide the rest of the pag
   assert.deepEqual(t.split('\n').filter(Boolean), ['Real', 'Second line', 'Third line']);
   const ok = await one(pagesPdf(['BT /F1 12 Tf 72 700 Td /Span << /ActualText (Real) >> BDC (Gl) Tj (yf) Tj EMC 0 -20 Td (Second line) Tj ET']));
   assert.deepEqual(ok.split('\n').filter(Boolean), ['Real', 'Second line']);
+});
+
+test('a PDF sent without its length is not read past the limit', async () => {
+  fakeBrowser();
+  resetPdfCache();
+  let sent = 0;
+  globalThis.fetch = async () => new Response(new ReadableStream({ pull(c) { sent++; c.enqueue(new Uint8Array(16 << 20)); } }));
+  await assert.rejects(pdfGetText({ id: 77, url: 'https://x.test/endless.pdf', status: 'complete' }, {}), /over the \d+ MB/);
+  assert.ok(sent < 40, `${sent} chunks`);
 });
