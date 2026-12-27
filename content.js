@@ -3666,6 +3666,10 @@
   const SIGN_IN_WORDS = /\b(?:sign|log)(?:ging|ing)?[ -]?(?:in|on)\b/i;
   const SIGN_UP_WORDS = /\b(?:sign[ -]?up|register|create|join|subscribe|enrol+|get started)\b/i;
   const GO_ON_WORDS = /^(?:next|continue|submit|verify|confirm|go)\b/i;
+  // "Sign in", "Next" and "Continue" as buttons say them in other languages.
+  const ELSEWHERE = /^(?:anmelden|einloggen|weiter|se connecter|connexion|continuer|suivant|iniciar sesi[oó]n|acceder|entrar|ingresar|siguiente|continuar|seguinte|avan[cç]ar|iniciar sess[aã]o|accedi|avanti|continua|inloggen|aanmelden|volgende|doorgaan|logga in|n[aä]sta|forts[aä]tt|log ind|n[aæ]ste|forts[aæ]t|logg inn|neste|kirjaudu|seuraava|jatka|zaloguj|dalej|kontynuuj|p[rř]ihl[aá]sit|dal[sš][ií]|pokra[cč]ovat|bejelentkez[eé]s|tov[aá]bb|conectare|continu[aă]|giri[sş]|oturum a[cç]|ileri|devam|σύνδεση|επόμενο|войти|вход|далее|продолжить|увійти|далі|ログイン|サインイン|次へ|続ける|登录|登入|下一步|继续|繼續|로그인|다음|계속|đăng nhập|tiếp|masuk|berikutnya|lanjut|เข้าสู่ระบบ|ถัดไป|تسجيل الدخول|التالي|متابعة|כניסה|התחבר|הבא|המשך|लॉग ?इन|आगे)/i;
+  const OTHER_SITE = /google|apple|facebook|microsoft|github|linkedin|amazon|twitter|\bsso\b/i;
+  const goesOnElsewhere = (n) => ELSEWHERE.test(n) && !OTHER_SITE.test(n);
   const OTHER_WAY = /\b(?:with|using|via|show|hide|forgot|reset|passkey|resend|cancel|back)\b/i;
   const CODE_WORDS = /(?:verification|authenticat\w*|one.?time|two.?(?:factor|step)|2.?fa|mfa|totp|otp|\b\d.?digit|log.?in|sign.?in).{0,24}(?:code|token|pin)|\botp\b|\btotp\b/i;
   const USER_WORDS = /user|log.?in|e.?mail|account|identifier|member|customer|phone/i;
@@ -3677,9 +3681,16 @@
   // The button that goes on. An eye or a "Sign in with…" inside the form is a submit button too.
   function signInButton(form, last) {
     const good = (root) => [...elements(root)].filter((b) => b.matches('button, input[type=submit], input[type=image], [role=button]') && visible(b))
-      .find((b) => { const n = buttonName(b); return !OTHER_WAY.test(n) && (SIGN_IN_WORDS.test(n) || GO_ON_WORDS.test(n)); });
+      .find((b) => { const n = buttonName(b); return !OTHER_WAY.test(n) && (SIGN_IN_WORDS.test(n) || GO_ON_WORDS.test(n) || goesOnElsewhere(n)); });
     if (form) return good(form) || defaultButton(form);
     for (let p = above(last), k = 0; p && k < 8; p = above(p), k++) { const b = good(p); if (b) return b; }
+    // Words nobody here knows: the one wide button with a name below the field. An eye sits beside it.
+    const r = last.getBoundingClientRect();
+    for (let p = above(last), k = 0; p && k < 8; p = above(p), k++) {
+      const below = [...elements(p)].filter((b) => b.matches('button, input[type=submit], [role=button]') && visible(b) && !OTHER_WAY.test(buttonName(b)) && !OTHER_SITE.test(buttonName(b)) && clean(b.value || b.innerText || '')
+        && b.getBoundingClientRect().top >= r.bottom - 2 && b.getBoundingClientRect().width >= r.width / 2);
+      if (below.length) return below.length === 1 ? below[0] : null;
+    }
     return null;
   }
   function signInPart(form, fields) {
@@ -3699,7 +3710,7 @@
     if (codes.length) return { ...found, kind: 'code' };
     if (SIGN_UP_WORDS.test(says)) return null;
     const doc = fields[0].ownerDocument, here = `${spaced(doc.title)} ${clean([...doc.querySelectorAll('h1, h2')].map((h) => h.innerText).join(' ')).slice(0, 300)} ${spaced(location.pathname)}`;
-    const signsIn = SIGN_IN_WORDS.test(says) || (SIGN_IN_WORDS.test(here) && GO_ON_WORDS.test(says));
+    const signsIn = SIGN_IN_WORDS.test(says) || goesOnElsewhere(says) || (SIGN_IN_WORDS.test(here) && GO_ON_WORDS.test(says));
     found.user = fields.find((f) => /^(?:text|email|tel)$/.test(f.type) && (autofills(f).includes('username') || (signsIn && USER_WORDS.test(`${f.type} ${signInHint(f)}`))));
     return found.user ? { ...found, kind: 'username' } : null;
   }
