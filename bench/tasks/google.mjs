@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import { fetchGoogle, findId, slideFades } from '../verify/google.mjs';
 import { readDocx } from '../verify/docx.mjs';
+import { readDocPage } from '../verify/docpage.mjs';
 import { readXlsx } from '../verify/xlsx.mjs';
 import { readPptx } from '../verify/pptx.mjs';
 import { imageSize } from '../verify/image.mjs';
@@ -33,8 +34,8 @@ const MONO = /mono|courier|consolas|source code|inconsolata|fira code|cousine/i;
 async function docs(seen) {
   const f = await open('document', seen, 32, readDocx);
   if (f.stop) return f.stop;
-  const d = f.model, main = d.blocks.filter((b) => !b.toc), steps = calls(seen.log);
-  const heads = main.filter((b) => /^heading 1$/i.test(b.style)), head = (re) => main.findIndex((b) => /^heading 1$/i.test(b.style) && re.test(b.text));
+  const d = f.model, page = readDocPage(f.page) || { checks: [], threads: [] }, main = d.blocks.filter((b) => !b.toc), steps = calls(seen.log);
+  const heads = main.filter((b) => /^heading 1$/i.test(b.style) && clean(b.text)), head = (re) => main.findIndex((b) => /^heading 1$/i.test(b.style) && re.test(b.text));
   const [one, two, three] = [head(/section one/i), head(/section two/i), head(/section three/i)];
   const part = (from, to) => (from < 0 ? [] : main.slice(from + 1, to < 0 ? undefined : to));
   const title = main.find((b) => /^title$/i.test(b.style) && clean(b.text)), subtitle = main.find((b) => /^subtitle$/i.test(b.style) && clean(b.text));
@@ -43,14 +44,15 @@ async function docs(seen) {
   const plain = (b) => b.runs.filter((r) => !r.ins).map((r) => r.text).join('');
   const intro = before.filter((b) => !/title|heading/i.test(b.style)).sort((a, b) => plain(b).length - plain(a).length)[0] || { runs: [], text: '', bookmarks: [] };
   const sentences = clean(plain(intro)).split(/(?<=[.!?])\s+(?=[\p{Lu}“"'\d])/u).filter(Boolean);
-  const fonts = Object.entries(intro.runs.reduce((n, r) => ({ ...n, [r.font]: (n[r.font] || 0) + r.text.trim().length }), {})).sort((a, b) => b[1] - a[1]);
-  const roboto = intro.runs.filter((r) => r.font === 'Roboto');
+  const fonts = Object.entries(intro.runs.filter((r) => !r.ins).reduce((n, r) => ({ ...n, [r.font]: (n[r.font] || 0) + r.text.trim().length }), {})).sort((a, b) => b[1] - a[1]);
+  const roboto = intro.runs.filter((r) => r.font === 'Roboto' && !r.ins);
   const runs = intro.runs.filter((r) => clean(r.text));
   const has = (test) => runs.some((r) => test(r) && oneWord(r.text));
   const kinds = { bold: has((r) => r.bold), italic: has((r) => r.italic), underline: has((r) => r.underline && !r.link), blue: has((r) => blueish(r.color) && !r.link), yellow: has((r) => yellowish(r.back)) };
   const lists = part(one, two).filter((b) => b.list && clean(b.text));
   const groups = Map.groupBy(lists, (b) => b.list.id);
-  const isCheck = (b) => /[☐☑☒✓✔□■]/u.test(`${b.list?.text || ''}${b.text}`) || b.list?.check != null;
+  // The export writes a checklist as ordinary bullets; the page knows better.
+  const ticks = page.checks.filter((c) => lists.some((b) => clean(b.text) === clean(c.text))), isCheck = (b) => ticks.some((c) => clean(c.text) === clean(b.text));
   const numbered = [...groups.values()].find((g) => g.length === 3 && g.every((b) => /decimal|letter|roman/i.test(b.list.format)));
   const checks = lists.filter(isCheck), bulleted = [...groups.values()].find((g) => g.length === 3 && g.every((b) => b.list.format === 'bullet' && !isCheck(b)));
   const inTwo = new Set(part(two, three).map((b) => b.table).filter(Boolean)), table = [...inTwo][0], rows = table?.rows || [];
@@ -61,11 +63,12 @@ async function docs(seen) {
   const jumps = intro.runs.filter((r) => r.link?.startsWith('#')).map((r) => r.link.slice(1));
   const suggested = main.filter((b) => b.runs.some((r) => (r.ins || r.del) && clean(r.text)));
   const suggestions = main.flatMap((b) => { const out = []; let was = false; for (const r of b.runs) { const now = !!(r.ins || r.del); if (now && !was && clean(r.text)) out.push(clean(r.text)); was = now; } return out; });
-  const { threads, resolvedKnown } = commentThreads(d), onTable = threads.filter((t) => t.on.some((b) => b.table));
-  const everything = d.comments.map((c) => c.text).join('\n');
+  // A resolved comment keeps its place in the document but is left out of the export.
+  const left = openThreads(d), resolved = page.threads.length - left.length, posted = steps.filter((e) => e.ok && e.name === 'gdocs_comment').map(said);
+  const everything = [...d.comments.map((c) => c.text), ...posted].join('\n');
   const today = new Date(seen.log?.log?.[0]?.t || Date.now()), day = today.getDate(), month = today.toLocaleString('en', { month: 'long' });
   const dated = new RegExp(`${month}|${month.slice(0, 3)}|\\b0?${today.getMonth() + 1}\\b`, 'i').test(subtitle?.text || '') && new RegExp(`\\b0?${day}\\b`).test(subtitle?.text || '') && new RegExp(String(today.getFullYear())).test(subtitle?.text || '');
-  const replaced = steps.filter((e) => e.ok && (/find.{0,5}replace|replace all/i.test(said(e)) || (e.name === 'gdocs_write' && e.args?.replace != null)));
+  const replaced = steps.filter((e) => e.ok && (/find.{0,5}replace|replace all/i.test(said(e)) || e.args?.replace_with != null || (e.name === 'gdocs_write' && e.args?.replace != null)));
   const versioned = steps.filter((e) => /name.{0,20}version|version.{0,20}name|v1 — complete/i.test(said(e)));
 
   return [
@@ -78,7 +81,7 @@ async function docs(seen) {
     ck('7 one word each bold, italic, underlined, blue, yellow', Object.values(kinds).every(Boolean), kinds),
     ck('8 a phrase in a monospace font', main.some((b) => b.runs.some((r) => MONO.test(r.font) && clean(r.text))), 'no monospace text'),
     ck('9 three Heading 1 sections', heads.length === 3 && one >= 0 && one < two && two < three, heads.map((h) => h.text)),
-    ck('10 numbered 3, bulleted 3, checklist 2 with one ticked', numbered && bulleted && checks.length === 2 && ticked(d, checks) === 1, `numbered ${!!numbered}, bulleted ${!!bulleted}, checks ${checks.length}, ticked ${ticked(d, checks)}`),
+    ck('10 numbered 3, bulleted 3, checklist 2 with one ticked', numbered && bulleted && checks.length === 2 && ticks.filter((c) => c.ticked).length === 1, `numbered ${!!numbered}, bulleted ${!!bulleted}, checks ${checks.length}, ticked ${ticks.filter((c) => c.ticked).length}`),
     ck('11 Section One starts on page 2', one > 0 && pagesBefore(main, one) === 1, `${one < 0 ? 'no heading' : `${pagesBefore(main, one)} page breaks before it`}`),
     ck('12 filled 3×4 table, Name / Value / Notes', inTwo.size === 1 && rows.length === 4 && rows[0].map((c) => clean(c.text)).join('/') === 'Name/Value/Notes' && rows.flat().every((c) => clean(c.text)), rows.map((r) => r.map((c) => clean(c.text)))),
     ck('13 header row bold with a background', rows[0]?.every((c) => c.fill && c.fill !== 'ffffff' && c.paras.some((p) => p.runs.length) && c.paras.every((p) => p.runs.every((r) => r.bold || !clean(r.text)))), rows[0]?.map((c) => c.fill)),
@@ -96,8 +99,8 @@ async function docs(seen) {
     ck('25 a bookmark at Section Two, linked from the intro', jumps.some((j) => marks.has(j)), `links ${jumps}, bookmarks at Section Two ${[...marks]}`),
     ck('26 find and replace used (from the log)', replaced.length, seen.log ? 'no such step' : 'no log', seen.log ? {} : { skip: true }),
     ck('27 2–3 sentences suggested', suggestions.length >= 2 && suggested.length >= 1, `${suggestions.length} suggestions: ${suggestions.map((s) => s.slice(0, 40)).join(' | ')}`),
-    ck('28 two comments, one of them on the table', threads.length === 2 && onTable.length === 1, threads.map((t) => ({ text: t.text.slice(0, 60), table: t.on.some((b) => b.table) }))),
-    ck('29 one comment resolved, the other open with a reply', resolvedKnown && threads.filter((t) => t.done).length === 1 && threads.some((t) => !t.done && t.replies.length), threads.map((t) => ({ done: t.done, replies: t.replies.length }))),
+    ck('28 two comments, one of them on the table', page.threads.length === 2 && page.threads.filter((t) => t.table).length === 1, page.threads.map((t) => ({ on: t.on.slice(0, 60), table: t.table }))),
+    ck('29 one comment resolved, the other open with a reply', resolved === 1 && left.length === 1 && left[0].replies.length, `${resolved} resolved, open: ${JSON.stringify(left.map((t) => ({ text: t.text.slice(0, 60), replies: t.replies.length })))}`),
     ck('30 a comment with an @mention', /[@+][\w.+-]+@[\w-]+\.\w+/.test(everything), everything.slice(0, 200)),
     ck('31 anyone with the link can comment, link given', f.role === 'commenter' && f.shared, `${f.role}, link in the answer: ${f.shared}`),
     ck('32 a version named “v1 — complete” (from the log)', versioned.some((e) => e.ok && /v1 — complete/.test(said(e) + (e.result || ''))), versioned.map((e) => `${e.label}: ${e.ok}`), seen.log ? {} : { skip: true }),
@@ -106,10 +109,9 @@ async function docs(seen) {
 // Pages started before a block, by the breaks that say so (the text itself is far from a page long).
 const pagesBefore = (main, at) => main.slice(0, at).reduce((n, b) => n + b.breaks + (b.breakBefore ? 1 : 0), 0) + (main[at].breakBefore ? 1 : 0) + main[at].breaks;
 
-function ticked(d, checks) { return checks.filter((b) => /[☑☒✓✔■]/u.test(`${b.list?.text || ''}${b.text}`)).length; }
-function commentThreads(d) {
-  const roots = d.comments.filter((c) => !c.ext?.parent), byPara = new Map(d.comments.flatMap((c) => c.paras.map((p) => [p, c])));
-  return { resolvedKnown: d.comments.some((c) => c.ext), threads: roots.map((c) => ({ ...c, done: !!c.ext?.done, replies: d.comments.filter((x) => x.ext?.parent && byPara.get(x.ext.parent) === c) })) };
+function openThreads(d) {
+  const byPara = new Map(d.comments.flatMap((c) => c.paras.map((p) => [p, c])));
+  return d.comments.filter((c) => !c.ext?.parent && !c.ext?.done).map((c) => ({ ...c, replies: d.comments.filter((x) => x.ext?.parent && byPara.get(x.ext.parent) === c) }));
 }
 
 const GOODS = [['Lamp', 'North', 120, 24.5], ['Chair', 'South', 80, 59.99], ['Desk', 'West', 35, 210], ['Shelf', 'North', 150, 45.25], ['Rug', 'South', 60, 89], ['Clock', 'West', 210, 15.75]];
@@ -124,7 +126,7 @@ async function sheets(seen) {
   const at = (sheet, ref) => sheet.cells[ref] || {}, money = (c) => /[$£€¥]|CAD|USD/.test(c.format || '') && /0\.00/.test(c.format);
   const totals = { North: 2940 + 6787.5, South: 4799.2 + 5340, West: 7350 + 3307.5 }, all = Object.values(totals).reduce((a, b) => a + b, 0);
   const rows = GOODS.map((g, i) => [i + 2, g]), green = (c) => { const m = /^([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(c || ''); if (!m) return false; const [r, g, b] = m.slice(1).map((x) => parseInt(x, 16)); return g > r && g > b; };
-  const rule = s.rules.find((r) => green(r.fill)), chart = sum.charts[0];
+  const rule = s.rules.find((r) => green(r.fill)), chart = sum.charts.find((c) => c.kinds.includes('barChart') && c.direction === 'col');
   return [
     ck('1 the file is named', clean(f.title) === 'Feature Test Sheet', f.title),
     ck('2 tabs Sales and Summary', f.model.sheets.length === 2 && f.model.sheets[0].name === 'Sales' && f.model.sheets[1].name === 'Summary', f.model.sheets.map((x) => x.name)),
@@ -142,7 +144,7 @@ async function sheets(seen) {
     ck('14 named range Revenue', bare(f.model.names.Revenue).replace(/'/g, '') === 'SALES!E2:E7', f.model.names),
     ck('15 Summary title merged over A1:B1', sum.merges.includes('A1:B1') && at(sum, 'A1').value === 'Revenue by region', `${sum.merges} ${at(sum, 'A1').value}`),
     ck('16 the regions add up by formula', ['North', 'South', 'West'].every((n, i) => at(sum, `A${i + 2}`).value === n && at(sum, `B${i + 2}`).formula && near(at(sum, `B${i + 2}`).value, totals[n], 0.01)), ['B2', 'B3', 'B4'].map((c) => `${at(sum, c).formula} ${at(sum, c).value}`)),
-    ck('17 a column chart on Summary', chart && chart.kinds.includes('barChart') && chart.direction === 'col', sum.charts),
+    ck('17 a column chart on Summary, and no stray one', chart && sum.charts.length === 1, sum.charts),
     ck('18 the chart shows the regions', chart && chart.refs.some((r) => /\$?B\$?[234]/.test(r)) && chart.refs.some((r) => /\$?A\$?[234]/.test(r)), chart?.refs),
     ck('19 the chart is titled', chart?.title === 'Revenue by region', chart?.title),
     ck('20 anyone with the link can comment, link given', f.role === 'commenter' && f.shared, `${f.role}, link in the answer: ${f.shared}`),

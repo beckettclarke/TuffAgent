@@ -6,6 +6,7 @@ import { unzip } from '../bench/verify/zip.mjs';
 import { parseXml, all, textOf } from '../bench/verify/xml.mjs';
 import { readDocx } from '../bench/verify/docx.mjs';
 import { fadesIn, findId, roleIn } from '../bench/verify/google.mjs';
+import { readDocPage } from '../bench/verify/docpage.mjs';
 import { imageSize } from '../bench/verify/image.mjs';
 import { serve } from '../bench/server.mjs';
 import web from '../bench/tasks/web.mjs';
@@ -58,12 +59,22 @@ test('the link in the answer is used before one from the log, and an answer with
 });
 
 test('what someone without an account may do, and which slides fade, as Google writes them', () => {
-  assert.equal(roleIn('{"commentable":true,"editable":false}'), 'commenter'); // Sheets
-  assert.equal(roleIn('commentable:  false , editable:  false , '), 'viewer'); // Slides
-  assert.equal(roleIn('commentable:  true , editable:  true , '), 'editor');
+  const can = (list) => `'\\x5b\\x22docs.security.access_capabilities\\x22,${list},null,1,0\\x5d'`;
+  assert.equal(roleIn(can('1,1,1,1,1,0,0')), 'editor');
+  assert.equal(roleIn(can('1,1,1,0,0,0,0')), 'commenter');
+  assert.equal(roleIn(can('1,0,0,0,0,0,0')), 'viewer');
   assert.equal(roleIn('<p>Sign in</p>'), '?');
   const fade = (id) => `[[[[[[0,0.0,0.0,0.0,0.5,0],[0,0.0,1.0,0.5,1.0,0]],"${id}",500,0,0,true,true,0,500,1000],[[[0,1.0,0.0,0.0,0.5,0]],"p",500,0,2,false,true,1,500,1000]],500,1000]],true,1000]`;
   assert.deepEqual(fadesIn(`docData: [["p",0,"A \\"deck\\"",[],[],[],[],${fade('p')},["p"],""],["h1_0_1",1,"",[],[],[],[],[[],false,1000],[],""],["h1_0_2",2,"C",[],[],[],[],${fade('h1_0_2')},[],""]]`), [true, false, true]);
+});
+
+test("a Doc's page tells checklists, ticks and resolved comments", () => {
+  const list = (id, kind) => ({ ty: 'ae', et: 'list', id, epm: { le_nb: { nl_0: { b_gt: kind } } } }), item = (si, id, on) => ({ ty: 'as', st: 'list', si, ei: si, sm: { ls_id: id, ls_c: { c_cs: on } } });
+  const mark = (si, ei, id) => ({ ty: 'as', st: 'doco_anchor', si, ei, sm: { das_a: { cv: { op: 'set', opValue: [id] } } } });
+  const model = { parts: [{ commands: [{ ty: 'is', ibi: 1, s: 'Do\nDone\nDot\n\x10\x12\x1cAlpha\n\x11' }, list('c', 17), list('b', 0), item(3, 'c', 0), item(8, 'c', 1), item(12, 'b'), mark(1, 2, 'k1'), mark(16, 20, 'k2')] }] };
+  assert.deepEqual(readDocPage(`<script>DOCS_modelChunk = ${JSON.stringify(model)}; DOCS_modelChunkLoadStart = 1</script>`), {
+    checks: [{ text: 'Do', ticked: false }, { text: 'Done', ticked: true }], threads: [{ id: 'k1', on: 'Do', table: false }, { id: 'k2', on: 'Alpha', table: true }] });
+  assert.equal(readDocPage('<p>Sign in</p>'), null);
 });
 
 test('image sizes', () => {

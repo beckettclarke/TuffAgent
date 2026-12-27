@@ -36,13 +36,11 @@ export async function fetchGoogle(kind, id) {
   return { title: title.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&'), file, role: roleIn(page), status: res.status, page };
 }
 
-// What the page lets someone who isn't signed in do.
+// What the page lets someone who isn't signed in do: a list of what is allowed, in which the
+// first is seeing it, the next two commenting, and the fourth editing.
 export function roleIn(page) {
-  // Sheets writes "editable":true, Slides writes editable:  true.
-  const says = (k) => new RegExp(`\\b${k}"?:\\s*(true|false)\\b`).exec(page)?.[1];
-  if (says('editable') === 'true') return 'editor';
-  if (says('commentable') != null) return says('commentable') === 'true' ? 'commenter' : 'viewer';
-  return '?';
+  const can = /access_capabilities(?:\\x22|\\?")((?:,(?:\d|null))+)/.exec(page)?.[1].split(',').slice(1).map((v) => v === '1');
+  return !can ? '?' : can[3] ? 'editor' : can[1] ? 'commenter' : can[0] ? 'viewer' : 'none';
 }
 
 // Whether each slide fades in, in order. Google leaves transitions out of the .pptx, but the

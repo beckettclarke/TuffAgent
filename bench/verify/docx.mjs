@@ -8,6 +8,9 @@ const on = (node) => !!node && !['0', 'false', 'none'].includes(val(node) ?? '1'
 
 function runProps(rPr) {
   if (!rPr) return {};
+  // A suggested change of formatting keeps the old one inside it: that is what the text still has.
+  const was = kid(kid(rPr, 'w:rPrChange'), 'w:rPr');
+  if (was) return runProps(was);
   const out = {}, k = (t) => kid(rPr, t);
   const fonts = k('w:rFonts'), shade = k('w:shd'), mark = k('w:highlight');
   if (fonts) out.font = val(fonts, 'w:ascii') || val(fonts, 'w:hAnsi') || val(fonts, 'w:cs');
@@ -115,7 +118,7 @@ export function readDocx(buf) {
   const done = new Map(all(xml('word/commentsExtended.xml') || { kids: [] }, 'w15:commentEx').map((c) => [c.attrs['w15:paraId'], { parent: c.attrs['w15:paraIdParent'], done: c.attrs['w15:done'] === '1' }]));
   const comments = all(xml('word/comments.xml') || { kids: [] }, 'w:comment').map((c) => {
     const id = c.attrs['w:id'], paras = all(c, 'w:p').map((p) => p.attrs['w14:paraId']).filter(Boolean);
-    return { id, author: c.attrs['w:author'], text: all(c, 'w:p').map(textOf).join('\n').trim(), paras, ext: paras.map((x) => done.get(x)).find(Boolean) || null, on: blocks.filter((b) => b.comments.includes(id)) };
+    return { id, author: c.attrs['w:author'], text: all(c, 'w:p').map((p) => all(p, 'w:t').map(textOf).join('')).join('\n').trim(), paras, ext: paras.map((x) => done.get(x)).find(Boolean) || null, on: blocks.filter((b) => b.comments.includes(id)) };
   });
 
   return {
