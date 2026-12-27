@@ -5857,7 +5857,7 @@ function closeAdds() { document.querySelectorAll('#settings [data-add]').forEach
 const flipItem = (name) => { const it = name.closest('.set-item'); openItem(it, !it.classList.contains('open')); };
 setBody.addEventListener('click', (e) => {
   const nav = e.target.closest('.set-nav');
-  if (nav?.dataset.cat) { showSetPage(nav.dataset.cat, 'push'); $('#setBack').focus(); return; }
+  if (nav?.dataset.cat) { showSetPage(nav.dataset.cat, 'push'); $('#setBack').focus({ preventScroll: true }); return; }
   if (nav) { if (nav.dataset.open === 'picker') openPicker('main'); else openProviders(); return; }
   const name = e.target.closest('.set-name'), add = e.target.closest('[data-add]'), close = e.target.closest('[data-add-close]');
   if (name) flipItem(name);
