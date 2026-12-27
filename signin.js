@@ -14,7 +14,7 @@ export const signInTool = (tabId) => ({
     parameters: {
       type: 'object',
       properties: {
-        account: { type: 'string', description: 'Which login, by username or title, if the user said' },
+        account: { type: 'string', description: 'Which login, by username or title: the one the user said, or one sign_in listed' },
         tab_id: tabId,
       },
     },
@@ -48,8 +48,27 @@ export function offered(logins, account) {
   return near.length ? near : logins;
 }
 
-// Full Access: nobody is asked which. The first login tried least, and none a third time on a
-// site: more wrong passwords could lock the account. tries: a Map kept for the run.
+// A login as the model is shown it, and may name it: one line, however it was saved.
+const tidy = (s, max = 120) => String(s ?? '').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, max);
+export const loginName = (l) => { const u = tidy(l.username), t = tidy(l.title); return u && t && u !== t ? `${u} (${t})` : u || t; };
+
+// Full Access: the logins `account` settles on, or null when the model has to say which.
+// Copies of one login, which no name tells apart, count as settled.
+export function settled(logins, account) {
+  const want = tidy(account, 300).toLowerCase(), name = (l) => loginName(l).toLowerCase();
+  const alike = (list) => (list.length && list.every((l) => name(l) === name(list[0])) ? list : null);
+  if (!want) return alike(logins);
+  const parts = (l) => [name(l), tidy(l.username).toLowerCase(), tidy(l.title).toLowerCase()];
+  for (const test of [(l) => name(l) === want, (l) => parts(l).includes(want), (l) => parts(l).some((x) => x.includes(want))]) {
+    const found = logins.filter(test);
+    if (found.length) return alike(found);
+  }
+  return null;
+}
+
+// Full Access: nobody is asked. Of the logins settled on (more than one only when they are
+// copies), the first tried least, and none a third time on a site: more wrong passwords could
+// lock the account. tries: a Map kept for the run.
 export function pickLogin(logins, site, tries) {
   const n = (l) => tries.get(`${l.id} ${site}`) || 0;
   const l = logins.reduce((best, x) => (!best || n(x) < n(best) ? x : best), null);
@@ -107,11 +126,25 @@ export async function signIn(a, api) {
         site = here;
         const all = await logins.find(urls);
         if (!all.length) throw new Error(`1Password has no login saved for ${site}${urls.length > 1 ? ` inside ${hostOf(urls[0])}` : ''}. ${HELP}`);
-        const list = offered(all, a.account), agreed = list.filter((l) => allowed.has(`${l.id} ${site}`));
+        const ok = (l) => allowed.has(`${l.id} ${site}`);
+        let list = offered(all, a.account);
+        if (unattended) {
+          // Named, or the one already used here in this run. Otherwise the model picks, from names alone.
+          const before = all.filter(ok);
+          list = settled(all, a.account) || (!tidy(a.account) && before.length === 1 ? before : null);
+          if (!list) {
+            const names = [...new Set(all.map(loginName))];
+            return {
+              text: `Nothing was filled in yet. ${tidy(a.account) ? `“${tidy(a.account)}” doesn't settle on one login. ` : ''}1Password has ${names.length === 1 ? 'this login' : 'these logins'} for ${site}:\n${names.map((n) => `- ${n}`).join('\n')}\nCall sign_in again with account set to the one that fits the task, written as above. If nothing says which, make the most sensible choice and tell the user at the end.`,
+              label: `Found ${names.length} login${names.length === 1 ? '' : 's'} for ${site}`, done: false,
+            };
+          }
+        }
+        const agreed = list.filter(ok);
         const id = agreed.length === 1 ? agreed[0].id : await logins.choose(list, { site, inside: urls.length > 1 ? hostOf(urls[0]) : '' });
         login = list.find((l) => l.id === id);
-        among = list.length;
-        if (!login && unattended) throw new Error(`The site has refused every login 1Password has for ${site}, so none was tried again. ${HELP}`);
+        among = all.length;
+        if (!login && unattended) throw new Error(`${loginName(list[0])} was already tried twice on ${site}, so it wasn't tried again.${all.length > list.length ? ' Pass another account if one fits the task.' : ''} ${HELP}`);
         if (!login) throw new Error('The user didn\'t allow signing in, so nothing was filled in. Don\'t do it another way: move on, or ask what they want instead.');
         key = `${id} ${site}`;
         allowed.add(key);
@@ -147,7 +180,7 @@ export async function signIn(a, api) {
       }
       if (r.gone) {
         if (form.kind === 'username' && !sentPassword) return { text: 'The username was entered, and the page then showed no password field. See what it asks for now.', label: 'Entered the username', done: false };
-        return { text: `Submitted the sign-in on ${site}, and its form is gone. Check that the page shows the account.${unattended && among > 1 ? ` Used “${login.username || login.title}”, one of ${among} logins: if the task needs another, sign out and pass account.` : ''}`, label: `Signed in on ${site}`, done: true };
+        return { text: `Submitted the sign-in on ${site}, and its form is gone. Check that the page shows the account.${unattended && among > 1 ? ` Used “${loginName(login)}”, one of ${among} logins: if the task needs another, sign out and pass account.` : ''}`, label: `Signed in on ${site}`, done: true };
       }
       form = r.next;
     }

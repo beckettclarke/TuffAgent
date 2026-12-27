@@ -3,7 +3,7 @@
 import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { signIn, scrub, forgetSecrets, offered, pickLogin } from '../signin.js';
+import { signIn, scrub, forgetSecrets, offered, pickLogin, settled, loginName } from '../signin.js';
 import { mutates } from '../safety.js';
 
 const { toolsFor, agent, exec } = await import('../tools.js');
@@ -114,15 +114,43 @@ test('sign_in: a named account narrows the choice, and never makes it', () => {
   assert.deepEqual(offered([ADA, BOB], ''), [ADA, BOB]);
 });
 
-test('Full Access: sign_in picks the login itself, moves on from a refused one, and gives up before a lockout', async () => {
+test('Full Access: every login listed can be named', () => {
+  const three = [ADA, { id: 'v/c', title: 'Mail', username: 'ada' }, BOB];
+  assert.equal(settled(three, ''), null);
+  assert.equal(settled(three, 'ada'), null, 'two of them');
+  assert.deepEqual(settled(three, 'ADA (shop)'), [ADA]);
+  assert.deepEqual(settled(three, 'mail'), [three[1]]);
+  assert.deepEqual(settled(three, 'bo'), [BOB]);
+  assert.equal(settled([ADA], 'bob'), null, 'the only login isn’t the one named');
+  const long = [1, 2].map((n) => ({ id: `v/${n}`, title: `${'t'.repeat(100)}${n}`, username: 'u'.repeat(100) }));
+  assert.deepEqual(settled(long, loginName(long[1])), [long[1]]);
+  const copies = [ADA, { ...ADA, id: 'v/z' }];
+  assert.deepEqual(settled(copies, ''), copies);
+});
+
+test('Full Access: the model picks from the names, and a refused login isn’t tried into a lockout', async () => {
   const auto = (screens, o) => { const w = site(screens, o), tries = new Map(); w.api.unattended = true; w.api.logins.choose = async (l, where) => pickLogin(l, where.site, tries); return w; };
   const w = auto(['password'], { logins: [ADA, BOB] });
-  const r = await signIn({}, w.api);
+  const list = await signIn({}, w.api);
+  assert.ok(!list.done);
+  assert.match(list.text, /- ada \(Shop\)\n- bob \(Shop\)/);
+  assert.ok(!w.got.length && !w.calls.includes('signInFill') && !w.allowed.size, 'nothing read or filled in to list them');
+  assert.match((await signIn({ account: 'nobody' }, w.api)).text, /“nobody” doesn't settle.*\n- ada/);
+  const r = await signIn({ account: 'bob (Shop)' }, w.api);
   assert.ok(r.done);
-  assert.match(r.text, /Used “ada”, one of 2 logins/);
+  assert.match(r.text, /Used “bob \(Shop\)”, one of 2 logins/);
+  assert.equal(w.got[0].id, 'v/b');
+  // Asked to sign in here again: the same login, unless another is named.
+  w.at = 0;
+  assert.ok((await signIn({}, w.api)).done);
+  w.at = 0;
+  await signIn({ account: 'ada' }, w.api);
+  assert.deepEqual(w.got.map((g) => g.id), ['v/b', 'v/b', 'v/a']);
+  assert.ok((await signIn({}, auto(['password']).api)).done, 'one login needs no choice');
   const no = auto([{ kind: 'password', stay: true }], { logins: [ADA, BOB] });
-  for (let i = 0; i < 6; i++) await assert.rejects(signIn({}, no.api), i < 4 ? /didn't accept/ : /refused every login/);
-  assert.deepEqual(no.got.map((g) => g.id), ['v/a', 'v/b', 'v/a', 'v/b']);
+  for (let i = 0; i < 3; i++) await assert.rejects(signIn({ account: 'ada' }, no.api), i < 2 ? /didn't accept/ : /already tried twice.*another account/);
+  await assert.rejects(signIn({ account: 'bob' }, no.api), /didn't accept/);
+  assert.deepEqual(no.got.map((g) => g.id), ['v/a', 'v/a', 'v/b']);
   const sent = await signIn({}, auto(['password', { kind: 'code', sent: true }]).api);
   assert.match(sent.text, /mailbox/);
   assert.doesNotMatch(sent.text, /ask_user/);
