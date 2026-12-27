@@ -4514,7 +4514,7 @@ async function run(name, a, api) {
           await saved(api, id);
           await exported().catch(() => null);
           const after = cellLooks(lastHtml, t);
-          const wantBg = a.background ? (/^(none|clear|transparent|off)$/i.test(String(a.background).trim()) ? '' : toHex(a.background)) : null;
+          const wantBg = a.background ? (/^(none|clear|transparent|off)$/i.test(String(a.background).trim()) ? '' : toHex(a.background).replace(/^#ffffff$/i, '')) : null; // white reads as no background
           const keys = ['bold', 'italic', 'underline'].filter((k) => a[k] != null);
           const wrong = [], spill = [];
           after?.forEach((row, ri) => row.forEach((cell, ci) => {
