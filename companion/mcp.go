@@ -80,13 +80,35 @@ func newMCP(out io.Writer, name string) *mcpServer {
 }
 
 func (s *mcpServer) reply(id json.RawMessage, key string, value any) {
-	line, err := encode(object{"jsonrpc": "2.0", "id": id, key: value})
+	s.send(object{"id": id, key: value})
+}
+
+func (s *mcpServer) send(message object) {
+	message["jsonrpc"] = "2.0"
+	line, err := encode(message)
 	if err != nil {
 		return
 	}
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	_, _ = s.out.Write(append(line, '\n'))
+}
+
+// How to report progress on a call that asked for it (_meta.progressToken), else nil.
+func (s *mcpServer) progress(params object) teller {
+	meta, _ := params["_meta"].(object)
+	token := meta["progressToken"]
+	if token == nil {
+		return nil
+	}
+	last := 0.0
+	return func(run object) {
+		// It may only ever go up.
+		if n, _ := run["steps"].(float64); n > last {
+			last = n
+			s.send(object{"method": "notifications/progress", "params": object{"progressToken": token, "progress": n, "message": facts(run)}})
+		}
+	}
 }
 
 func (s *mcpServer) named(name string) *agent {
@@ -174,7 +196,7 @@ func (s *mcpServer) take(line []byte) {
 				s.state.Unlock()
 				stop()
 			}()
-			said, err := useTool(ctx, name, arguments, a)
+			said, err := useTool(ctx, name, arguments, a, s.progress(params))
 			if ctx.Err() != nil {
 				// Whoever called it off expects no answer.
 				return
@@ -221,11 +243,31 @@ func waitSeconds(a object, usual float64) float64 {
 	}
 	return math.Min(longestWait, math.Max(0, usual))
 }
-func waitFor(ctx context.Context, a *agent, id string, seconds float64) (object, error) {
-	return a.call(ctx, "wait", object{"id": id, "seconds": seconds}, time.Duration((seconds+10)*float64(time.Second)))
+
+// Tells whoever asked how far it is, if they asked for that: the numbers only, as what a step
+// is called can come from the page.
+type teller func(run object)
+
+func waitFor(ctx context.Context, a *agent, id string, seconds float64, tell teller) (object, error) {
+	ends := time.Now().Add(time.Duration(seconds * float64(time.Second)))
+	params := object{"id": id, "seconds": seconds}
+	for {
+		run, err := a.call(ctx, "wait", params, time.Duration((seconds+10)*float64(time.Second)))
+		if err != nil || tell == nil {
+			return run, err
+		}
+		tell(run)
+		seconds = time.Until(ends).Seconds()
+		// Back for another reason than a step, or out of time.
+		if status := runStatus(run); seconds < 0.5 || (status != "running" && status != "starting") || run["steps"] == params["step"] {
+			return run, nil
+		}
+		steps, _ := run["steps"].(float64)
+		params = object{"id": id, "seconds": seconds, "step": steps}
+	}
 }
 
-func useTool(ctx context.Context, tool string, a object, by *agent) (string, error) {
+func useTool(ctx context.Context, tool string, a object, by *agent, tell teller) (string, error) {
 	said := func(run object, err error) (string, error) {
 		if err != nil {
 			return "", err
@@ -250,7 +292,7 @@ func useTool(ctx context.Context, tool string, a object, by *agent) (string, err
 		}
 		if seconds, id := waitSeconds(a, 45), text(run, "id"); seconds > 0 && id != "" {
 			// Started is what matters: if the wait goes wrong, the run_id still gets back.
-			if later, err := waitFor(ctx, by, id, seconds); err == nil {
+			if later, err := waitFor(ctx, by, id, seconds, tell); err == nil {
 				run = later
 			}
 		}
@@ -280,7 +322,7 @@ func useTool(ctx context.Context, tool string, a object, by *agent) (string, err
 	}
 	switch tool {
 	case "browser_wait":
-		return said(waitFor(ctx, by, id, waitSeconds(a, longestWait)))
+		return said(waitFor(ctx, by, id, waitSeconds(a, longestWait), tell))
 	case "browser_steer":
 		message, err := needed(a, "message")
 		if err != nil {

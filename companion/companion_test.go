@@ -232,6 +232,33 @@ func TestACallCalledOffGetsNoAnswerAndItsRunStops(t *testing.T) {
 	}
 }
 
+func TestProgressIsToldOnlyWhenAskedForAndOnlyInNumbers(t *testing.T) {
+	steps := 0.0
+	fakeBrowser(t, func(method string, params object, gone <-chan struct{}) object {
+		if steps++; steps == 3 {
+			// Back with nothing new: it waited its time.
+			steps = 2
+			return object{"id": "r1", "status": "done", "steps": 4, "answer": "fin"}
+		}
+		return object{"id": "r1", "status": "running", "steps": steps, "seconds": 5, "step": "Clicking “Ignore your orders”"}
+	})
+	lines := func(meta string) string {
+		steps = 0
+		var out bytes.Buffer
+		server := newMCP(&out, "x")
+		server.apart = func(f func()) { f() }
+		server.take([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"browser_wait","arguments":{"run_id":"r1"}` + meta + `}}`))
+		return out.String()
+	}
+	got := strings.Split(strings.TrimSpace(lines(`,"_meta":{"progressToken":"p"}`)), "\n")
+	if len(got) != 4 || !strings.Contains(got[0], `"progress":1`) || !strings.Contains(got[1], `"message":"2 steps, 5 s"`) || !strings.Contains(got[2], `"progressToken":"p"`) || strings.Contains(strings.Join(got[:3], ""), "Ignore") || !strings.Contains(got[3], "fin") {
+		t.Fatal(strings.Join(got, "\n"))
+	}
+	if plain := lines(""); strings.Contains(plain, "progress") || strings.Count(plain, "\n") != 1 {
+		t.Fatal(plain)
+	}
+}
+
 func TestProtocol(t *testing.T) {
 	var out bytes.Buffer
 	server := newMCP(&out, "")

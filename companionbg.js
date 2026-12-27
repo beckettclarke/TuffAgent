@@ -222,7 +222,7 @@
   // ── Runs ──
   const runs = new Map(); // id → { id, agent, prompt, url, limits, made, status, …what the page last said, told }
   const pages = new Map(); // id → the run page's port
-  const waits = new Set(); // { c, run, go }
+  const waits = new Set(); // { c, run, step, go }
   const orders = new Map(); // an order given to a page → { ok, no }
   const loaded = Promise.resolve(session?.get(RUNS)).then((s) => { for (const r of s?.[RUNS] || []) if (!runs.has(r.id)) runs.set(r.id, r); }).catch(() => {});
   let kept = '';
@@ -241,10 +241,12 @@
     Object.assign(r, said);
     if (!isLive(r)) { r.ask = null; r.step = ''; }
     keep();
-    for (const w of [...waits]) if (w.run === r.id && worthTelling(r)) w.go();
+    for (const w of [...waits]) if (w.run === r.id && (worthTelling(r) || moved(r, w.step))) w.go();
   }
   // Something the agent hasn't been told: the end, or a stop it needs to know of.
   const worthTelling = (r) => !isLive(r) || (!!r.ask && r.ask.key !== r.told);
+  // For one that wants to hear of each step: it is no longer where it was.
+  const moved = (r, step) => step != null && (r.steps || 0) !== step;
   const tell = (r) => { r.told = r.ask?.key || ''; return shown(r); };
   function hungUp(c) {
     leaveWaits(c);
@@ -306,10 +308,10 @@
       return { runs: [...runs.values()].filter((r) => r.agent === agent.id).reverse().map(shown) };
     },
     async wait(agent, p, c) {
-      const r = mine(agent, p.id), ms = Math.min(55, Math.max(0, +p.seconds || 0)) * 1000;
-      if (ms && !worthTelling(r)) {
+      const r = mine(agent, p.id), ms = Math.min(55, Math.max(0, +p.seconds || 0)) * 1000, step = Number.isFinite(p.step) ? p.step : null;
+      if (ms && !worthTelling(r) && !moved(r, step)) {
         const left = await new Promise((done) => {
-          const w = { c, run: r.id, go: (gone = false) => { clearTimeout(timer); waits.delete(w); done(gone); } };
+          const w = { c, run: r.id, step, go: (gone = false) => { clearTimeout(timer); waits.delete(w); done(gone); } };
           const timer = setTimeout(() => w.go(), ms);
           waits.add(w);
         });

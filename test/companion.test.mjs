@@ -174,6 +174,27 @@ test('companion: waiting answers once for each thing to know, and an approval ca
   assert.equal((await w.ask('wait', { id: r.id }, { token })).result.status, 'done', 'over is over');
 });
 
+test('companion: a wait can end at the next step, for an agent that shows progress', async () => {
+  const w = browser({ companion: { ...on } });
+  await tick();
+  w.hosts[0].onMessage.fire({ hello: { version: '0.4.0', wire: 1, can: [] } });
+  const { token } = (await w.allow()).result;
+  const { id } = (await w.ask('run', { prompt: 'x' }, { token })).result;
+  const p = w.page(`companion-run:${id}`);
+  await tick();
+  p.onMessage.fire({ state: { status: 'running', steps: 1 } });
+  assert.equal((await w.ask('wait', { id, seconds: 5, step: 0 }, { token })).result.steps, 1, 'it moved on meanwhile');
+  let there = null;
+  const next = w.ask('wait', { id, seconds: 5, step: 1 }, { token }).then((r) => { there = r; });
+  await tick();
+  p.onMessage.fire({ state: { status: 'running', steps: 1, step: 'Same' } });
+  await tick();
+  assert.equal(there, null);
+  p.onMessage.fire({ state: { status: 'running', steps: 2 } });
+  await next;
+  assert.equal(there.result.steps, 2);
+});
+
 test('companion: a wait whose connection goes ends there, and what it waited for is still to be told', async () => {
   const w = browser({ companion: on });
   await tick();
