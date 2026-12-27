@@ -414,6 +414,66 @@ async function editTarget(api, tabId, sheetId, url, raw, what) {
   return { a1: b.a1, note: ` (${p.a1} as far as the sheet has data)` };
 }
 
+// Whether the sheet's values moved the way inserting or deleting lines moves them: null when
+// there is nothing at or past the line to tell by. Formulas may work out differently, so
+// half of the lines agreeing is enough.
+export function linesMoved(before, after, { cols = false, at, count, insert }) {
+  const lines = (rows) => {
+    const flip = !cols ? rows : Array.from({ length: rows.reduce((m, r) => Math.max(m, r.length), 0) }, (_, c) => rows.map((r) => r[c] ?? ''));
+    const out = flip.map((l) => l.join('\t').replace(/\t+$/, ''));
+    while (out.length && !out.at(-1).trim()) out.pop();
+    return out;
+  };
+  const a = lines(before), b = lines(after);
+  if (a.length < at) return null;
+  const moved = insert ? a.slice(at - 1) : a.slice(at - 1 + count), now = b.slice(insert ? at - 1 + count : at - 1);
+  if (!moved.length) return b.length < a.length;
+  if (b.length !== a.length + (insert ? count : -count)) return false;
+  return moved.filter((l, i) => l === (now[i] ?? '')).length * 2 >= moved.length;
+}
+
+// Inserts or deletes whole rows or columns, and checks on the export that the rest moved.
+async function changeLines(api, id, sid, url, a, action) {
+  const insert = action.startsWith('insert'), cols = action.endsWith('cols');
+  const kind = cols ? 'column' : 'row', count = a.count == null ? 1 : Math.floor(+a.count);
+  if (!(count >= 1 && count <= 500)) throw new Error(`gsheets_sheet ${action} count must be 1 to 500. Nothing was changed.`);
+  const at = cols ? (/^[A-Za-z]{1,3}$/.test(String(a.at ?? '').trim()) ? parseCol(String(a.at).trim()) : 0) : /^\d+$/.test(String(a.at ?? '').trim()) ? +a.at : 0;
+  if (!at) throw new Error(`gsheets_sheet ${action} needs at, the first ${kind}: ${cols ? 'a letter like "C"' : 'a number like 5'}. Nothing was changed.`);
+  const name = (n) => (cols ? colToLetters(n) : String(n));
+  const lines = `${name(at)}:${name(at + count - 1)}`, said = `${kind}${count === 1 ? ` ${name(at)}` : `s ${lines}`}`;
+  if (a.name) await switchToSheet(api, id, a.name);
+  let st = await api.page(id, pageSheetState);
+  if (!st?.nameBox) throw new Error('Could not find the Google Sheets Name Box (#t-name-box).');
+  const gid = (st.tabs || []).find((t) => t.active)?.gid ?? gidOf(url) ?? '0';
+  const before = (await readSheetRows(api, id, sid, gid)).rows;
+  if (!insert && api.askMode?.() && api.askMode() !== 'off' && api.askUser) await api.askUser(id, `Delete ${said} from this sheet`, 'The user denied it, so nothing was deleted.');
+  await api.click(id, st.nameBox.x, st.nameBox.y);
+  await api.sleep(60);
+  await api.keys(id, `${api.MAC ? 'Meta' : 'Control'}+a`);
+  await api.insertText(id, lines);
+  await api.keys(id, 'Enter');
+  await api.sleep(200);
+  st = await api.page(id, pageSheetState);
+  // Whole lines have to be selected, or the shortcut opens a menu or moves cells instead.
+  const got = parseA1Range(st?.activeCell || '');
+  const wide = before.reduce((m, r) => Math.max(m, r.length), 2);
+  const whole = got && !got.sheet && (cols
+    ? got.c1 === at && got.c2 === at + count - 1 && got.r1 === 1 && (got.open || got.r2 >= Math.max(2, before.length))
+    : got.r1 === at && got.r2 === at + count - 1 && got.c1 === 1 && (got.open || got.c2 >= wide));
+  if (!whole) throw new Error(`Sheets selected "${st?.activeCell || '?'}" instead of ${said}. Nothing was changed.`);
+  await api.keys(id, `${api.MAC ? 'Meta' : 'Control'}+Alt+${insert ? '=' : '-'}`);
+  await api.sleep(300);
+  let ok = false;
+  for (let i = 0; i < 3 && ok === false; i++) {
+    if (i) await api.sleep(700);
+    await waitSaved(api, id, 4000);
+    ok = linesMoved(before, (await readSheetRows(api, id, sid, gid)).rows, { cols, at, count, insert });
+  }
+  if (ok === false) throw new Error(`Asked Sheets to ${insert ? `insert ${count} ${kind}${count === 1 ? '' : 's'} at ${name(at)}` : `delete ${said}`}, but the sheet's export does not show it. Call gsheets_read before trying again.`);
+  const past = insert ? `Inserted ${count} empty ${kind}${count === 1 ? '' : 's'} before ${name(at)}` : `Deleted ${said}`;
+  return { text: `${past}.${ok ? ' Read back from the export.' : ` There is no data there, so the export cannot show it.`}`, label: insert ? `Inserted ${count} ${kind}${count === 1 ? '' : 's'}` : `Deleted ${said}` };
+}
+
 async function readWorkbook(api, tabId, sheetId, sheetName) {
   const r = await api.page(tabId, pageExportSheetBytes, [sheetId]);
   if (!r?.ok) throw new Error(r?.status === 413 ? 'the .xlsx export is too large' : `the .xlsx export returned HTTP ${r?.status || '?'}`);
@@ -709,6 +769,7 @@ async function run(name, a, api) {
         const after = await waitSaved(api, id, 3000);
         return { text: `Renamed spreadsheet to "${after?.title || title}".`, label: `Renamed to “${api.clip(after?.title || title, 28)}”` };
       }
+      if (/^(?:insert|delete)_(?:rows|cols)$/.test(action)) return changeLines(api, id, sid, tab.url, a, action);
       if (action === 'freeze') {
         const done = [];
         if (a.rows != null) {
@@ -728,7 +789,7 @@ async function run(name, a, api) {
         if (!done.length) throw new Error('gsheets_sheet freeze needs rows and/or cols (0 to unfreeze).');
         return { text: `Froze ${done.join(', ')}.`, label: `Froze ${done.join(', ')}` };
       }
-      throw new Error('gsheets_sheet action must be "switch", "add", "rename_spreadsheet", or "freeze".');
+      throw new Error('gsheets_sheet action must be "switch", "add", "rename_spreadsheet", "freeze", "insert_rows", "insert_cols", "delete_rows", or "delete_cols".');
     }
 
     default:
@@ -755,13 +816,13 @@ export default {
 - Read data with gsheets_read (reads the whole sheet or a range via export, lists all tabs, and shows the active cell/formula; formulas:true lists the range's formulas). Never take screenshots or run_js to read cell values.
 - Write tables in ONE call with gsheets_write(rows:[["A","B"],["1","2"]], start:"A1") (pastes TSV cleanly and verifies against export). Use gsheets_write(cells:[{cell:"B2",value:"=SUM(B3:B10)"}]) for scattered cells or formulas, and clear_range to clear a range.
 - Format ranges with gsheets_format(align:"center", bold:true, number_format:"Currency", range:"A1:D1").
-- Switch/add sheet tabs, rename the spreadsheet, or freeze header rows/columns with gsheets_sheet.`,
+- Switch/add sheet tabs, rename the spreadsheet, freeze header rows/columns, or insert/delete whole rows and columns with gsheets_sheet(action:"insert_rows", at:"5", count:2).`,
   icon(name, a = {}) {
     switch (name) {
       case 'gsheets_read': return 'file-spreadsheet';
       case 'gsheets_write': return a.clear_range ? 'trash-2' : 'table';
       case 'gsheets_format': return 'bold';
-      case 'gsheets_sheet': return a.action === 'add' ? 'plus' : a.action === 'rename_spreadsheet' ? 'type' : 'layers';
+      case 'gsheets_sheet': return a.action === 'add' ? 'plus' : a.action === 'rename_spreadsheet' ? 'type' : /^delete_/.test(a.action) ? 'trash-2' : /^insert_/.test(a.action) ? 'plus' : 'layers';
       default: return 'file-spreadsheet';
     }
   },
@@ -819,10 +880,12 @@ export default {
       ...tabProp,
       wrap: { type: 'string', enum: ['overflow', 'wrap', 'clip'], description: 'Text wrapping mode' },
     }, ['range']),
-    fn('gsheets_sheet', 'Manage Google Sheets tabs and sheet-level layout: switch tabs, add (and optionally rename) a sheet tab, rename the spreadsheet, or freeze header rows/columns.', {
-      action: { type: 'string', enum: ['switch', 'add', 'rename_spreadsheet', 'freeze'], description: 'Operation to perform' },
+    fn('gsheets_sheet', 'Manage Google Sheets tabs and sheet-level layout: switch tabs, add (and optionally rename) a sheet tab, rename the spreadsheet, freeze header rows/columns, or insert/delete whole rows or columns.', {
+      action: { type: 'string', enum: ['switch', 'add', 'rename_spreadsheet', 'freeze', 'insert_rows', 'insert_cols', 'delete_rows', 'delete_cols'], description: 'Operation to perform' },
+      at: { type: 'string', description: 'For insert_*/delete_*: the first row number ("5") or column letter ("C"); inserted ones go before it' },
       cols: { type: 'integer', description: 'Number of columns to freeze (0 to unfreeze) for action:"freeze"' },
-      name: { type: 'string', description: 'Sheet tab name for action:"switch" or optional name for action:"add"' },
+      count: { type: 'integer', minimum: 1, description: 'How many rows or columns to insert or delete (default 1)' },
+      name: { type: 'string', description: 'Sheet tab name for action:"switch", optional for "add", or the tab to insert in or delete from' },
       rows: { type: 'integer', description: 'Number of rows to freeze (0 to unfreeze) for action:"freeze"' },
       ...tabProp,
       title: { type: 'string', description: 'New spreadsheet title for action:"rename_spreadsheet"' },

@@ -2,9 +2,10 @@
 import './stub-chrome.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import gsheets, { sheetIdOf, gidOf, colToLetters, parseCol, parseA1Range, sliceGrid, rowsToTsv, formatGrid } from '../sites/gsheets.js';
+import gsheets, { linesMoved, sheetIdOf, gidOf, colToLetters, parseCol, parseA1Range, sliceGrid, rowsToTsv, formatGrid } from '../sites/gsheets.js';
 import { isReadOnlyCall } from '../guard.js';
 import { mutates } from '../safety.js';
+import { sheetsEnv } from './sheets-env.mjs';
 
 test('gsheets URL and A1 helpers parse IDs, gids, columns and ranges', () => {
   assert.equal(sheetIdOf('https://docs.google.com/spreadsheets/d/1AbC_dEf-99/edit#gid=42'), '1AbC_dEf-99');
@@ -22,6 +23,42 @@ test('gsheets URL and A1 helpers parse IDs, gids, columns and ranges', () => {
   assert.deepEqual(parseA1Range('d5:a1'), { sheet: null, r1: 1, c1: 1, r2: 5, c2: 4, single: false, a1: 'A1:D5' });
   assert.deepEqual(parseA1Range("'Q1 Sales'!$B$2:$E$10"), { sheet: 'Q1 Sales', r1: 2, c1: 2, r2: 10, c2: 5, single: false, a1: 'B2:E10' });
   assert.equal(parseA1Range('not-a-cell'), null);
+});
+
+test('gsheets_sheet inserts and deletes whole lines, and checks the rest moved', async () => {
+  const start = [['Item', 'Qty'], ['Pear', '1'], ['Fig', '2'], ['Kiwi', '3']];
+  const make = (reach) => {
+    let grid = start.map((r) => [...r]);
+    const env = sheetsEnv({ exportsByGid: { 0: () => rowsToTsv(grid) } }), { keys, insertText } = env.api;
+    env.api.askMode = () => 'risky';
+    env.api.askUser = async (_id, what) => { env.log.push({ op: 'ask', what }); };
+    env.api.insertText = async (id, t) => { await insertText(id, t); if (reach) env.state.activeCell = reach; };
+    env.api.keys = async (id, k) => {
+      await keys(id, k);
+      const m = /Alt\+([=-])$/.exec(k), p = parseA1Range(env.state.activeCell);
+      if (!m) return;
+      const cols = /^[A-Z]/.test(env.state.activeCell), at = (cols ? p.c1 : p.r1) - 1, n = cols ? p.c2 - p.c1 + 1 : p.r2 - p.r1 + 1;
+      if (cols) grid.forEach((r) => (m[1] === '=' ? r.splice(at, 0, ...Array(n).fill('')) : r.splice(at, n)));
+      else if (m[1] === '=') grid.splice(at, 0, ...Array(n).fill(['', ''])); else grid.splice(at, n);
+    };
+    return { env, grid: () => grid };
+  };
+  const a = make();
+  assert.match((await gsheets.exec('gsheets_sheet', { action: 'insert_rows', at: 3, count: 2 }, a.env.api)).text, /Inserted 2 empty rows before 3\. Read back/);
+  assert.deepEqual(a.grid().map((r) => r[0]), ['Item', 'Pear', '', '', 'Fig', 'Kiwi']);
+  assert.match((await gsheets.exec('gsheets_sheet', { action: 'delete_rows', at: '2' }, a.env.api)).text, /Deleted row 2\. Read back/);
+  assert.ok(a.env.log.some((l) => l.op === 'ask' && /Delete row 2/.test(l.what)));
+  const b = make();
+  assert.match((await gsheets.exec('gsheets_sheet', { action: 'insert_cols', at: 'B' }, b.env.api)).text, /Read back/);
+  assert.match((await gsheets.exec('gsheets_sheet', { action: 'delete_cols', at: 'b' }, b.env.api)).text, /Deleted column B/);
+  assert.deepEqual(b.grid(), start);
+  // The selection landed on one cell: the shortcut is never pressed.
+  const c = make('A3');
+  await assert.rejects(gsheets.exec('gsheets_sheet', { action: 'delete_rows', at: 3 }, c.env.api), /selected "A3" instead of row 3\. Nothing was changed/);
+  assert.deepEqual(c.grid(), start);
+  await assert.rejects(gsheets.exec('gsheets_sheet', { action: 'delete_rows' }, c.env.api), /needs at/);
+  assert.equal(linesMoved(start, start, { at: 9, count: 1, insert: true }), null);
+  assert.equal(linesMoved(start, start, { at: 2, count: 1, insert: true }), false);
 });
 
 test('sliceGrid, rowsToTsv and formatGrid handle ranges, escaping and queries', () => {
