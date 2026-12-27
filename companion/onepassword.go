@@ -34,6 +34,9 @@ type onePassword struct {
 	offered map[string]bool
 }
 
+// How many logins of one site are read. Each one's username is a question of its own to the app.
+const maxLogins = 100
+
 type website struct{ url, behavior string }
 
 type login struct {
@@ -64,14 +67,16 @@ func (o *onePassword) find(urls []string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	found := []object{}
+	fitting := []login{}
 	for _, item := range all {
-		if len(found) == 20 {
-			break
+		if item.fits(urls) {
+			fitting = append(fitting, item)
 		}
-		if !item.fits(urls) {
-			continue
-		}
+	}
+	// Those saved for this very host first: a company's domain can hold a login for every part of it.
+	slices.SortStableFunc(fitting, func(a, b login) int { return a.distance(urls) - b.distance(urls) })
+	found := []object{}
+	for _, item := range fitting[:min(len(fitting), maxLogins)] {
 		// The list has no usernames, and the user needs them to choose.
 		fields, err := o.fields(item)
 		if err != nil {
@@ -163,6 +168,21 @@ func (l login) fits(urls []string) bool {
 		}
 	}
 	return len(urls) > 0
+}
+
+// 0 for a login saved for the form's own host, 1 for one it fits otherwise.
+func (l login) distance(urls []string) int {
+	_, at, _, _ := hostOf(urls[len(urls)-1])
+	for _, w := range l.websites {
+		saved := strings.TrimSpace(w.url)
+		if !strings.Contains(saved, "://") {
+			saved = "https://" + saved
+		}
+		if _, home, _, ok := hostOf(saved); ok && strings.TrimPrefix(home, "www.") == strings.TrimPrefix(at, "www.") {
+			return 0
+		}
+	}
+	return 1
 }
 
 // Whether a page is on one of an item's websites, by the rule set for that website. Never

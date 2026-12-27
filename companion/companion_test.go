@@ -425,6 +425,22 @@ func TestLoginsAreOfferedWithoutSecretsAndGivenOnlyWhereTheyBelong(t *testing.T)
 	}
 }
 
+func TestASiteWithManyLoginsShowsItsOwnFirst(t *testing.T) {
+	app, _ := fakeApp(t, false, false)
+	app.list, app.listed = []login{}, time.Now()
+	for i := range 150 {
+		site := "https://a.test"
+		if i > 120 {
+			site = "https://www.pay.a.test/login"
+		}
+		app.list = append(app.list, login{vault: "v", id: fmt.Sprint(i), title: fmt.Sprint(i), websites: []website{{site, "AnywhereOnWebsite"}}})
+	}
+	got := must(app.find([]string{"https://pay.a.test/"}))["logins"].([]object)
+	if len(got) != maxLogins || got[0]["id"] != "v/121" || got[28]["id"] != "v/149" || got[29]["id"] != "v/0" {
+		t.Error(len(got), got[0], got[29])
+	}
+}
+
 func TestAnExpiredSessionIsAskedForAgainOnce(t *testing.T) {
 	app, sent := fakeApp(t, false, true)
 	if got := must(app.check()); got["vaults"] != 1 {
