@@ -4811,10 +4811,16 @@ function openSheet(id) {
   if (!s.hasAttribute('tabindex')) s.tabIndex = -1;
   setTimeout(() => { if (s.classList.contains('show') && !s.contains(document.activeElement)) s.focus({ preventScroll: true }); }, 80);
 }
+// Setup covers the panel, so what is under it can't be reached while it is up.
+function shadeUnderOnboard() {
+  const box = $('#onboard');
+  for (const n of $('#app').children) if (n !== box) n.inert = !box.hidden;
+}
 function closeSheets(silent) {
   const fromProviders = $('#providers').classList.contains('show');
   document.querySelectorAll('.sheet.show').forEach((s) => { s.classList.remove('show'); s.setAttribute('aria-hidden', 'true'); });
   for (const n of $('#app').children) n.inert = false;
+  shadeUnderOnboard();
   if (!silent) {
     scrim.classList.remove('show');
     const back = sheetOpener?.isConnected && !sheetOpener.closest('.sheet') && !sheetOpener.closest('[hidden]') ? sheetOpener : input;
@@ -7612,6 +7618,7 @@ function paintProviderSummary() {
 }
 function openProviders() {
   $('#onboard').hidden = true;
+  shadeUnderOnboard();
   expandedProv = null;
   renderProviders();
   openSheet('#providers');
@@ -7878,6 +7885,7 @@ function showOnboard(step = 0) {
   closeSheets(true);
   scrim.classList.remove('show');
   $('#onboard').hidden = false;
+  shadeUnderOnboard();
   ob.backend = isConnected(S.backend) ? S.backend : OPENROUTER;
   ob.pick = ''; ob.other = '';
   if (isConnected(S.backend) && S.model) {
@@ -8277,6 +8285,7 @@ function obFinish() {
   box.style.opacity = '0'; box.style.transform = 'scale(1.02)';
   setTimeout(() => {
     box.hidden = true; box.style.cssText = '';
+    shadeUnderOnboard();
     $('#obKey').value = ''; $('#obKey').type = 'password'; $('#obExpertKey').value = '';
     input.focus();
   }, 320);
