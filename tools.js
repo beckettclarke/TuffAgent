@@ -5597,7 +5597,13 @@ async function run(name, a, hooks = {}) {
       await approveDialog(d);
       const kind = KIND[d.type] || d.type;
       const answer = accept && d.type === 'prompt' ? String(a.text ?? d.defaultPrompt ?? '') : undefined;
-      await chrome.debugger.sendCommand({ tabId: id }, 'Page.handleJavaScriptDialog', { accept, ...(answer != null ? { promptText: answer } : {}) });
+      try { await chrome.debugger.sendCommand({ tabId: id }, 'Page.handleJavaScriptDialog', { accept, ...(answer != null ? { promptText: answer } : {}) }); }
+      catch (e) {
+        // It closed on its own: remembered as open, it would refuse every later call on this tab.
+        if (!/no dialog is showing/i.test(String(e?.message || e))) throw e;
+        dialogs.delete(id);
+        return { text: await afterAction(id, t0, `The ${kind} dialog had already closed by itself, so it was not answered. The page can be used again.`), label: 'Dialog already closed' };
+      }
       dialogs.delete(id);
       let text = `${accept ? 'Accepted' : 'Dismissed'} the ${kind} dialog “${clip(String(d.message || '').trim(), 120)}”${answer != null ? ` with “${clip(answer, 80)}”` : ''}.`;
       text += await settleAfter(id, t0).catch(() => '');
