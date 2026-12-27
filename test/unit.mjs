@@ -3239,6 +3239,7 @@ await test('buildHistory: _keepCap preserves structured gdocs_read results up to
   const r0 = b0.out.find((m) => m.tool_call_id === 'c0');
   const r1 = b0.out.find((m) => m.tool_call_id === 'c1');
   assert.equal(r0.content.length, 6500, 'gdocs_read with _keepCap:8000 is not trimmed at squeeze=0');
+  assert.equal(b0.cut, 19, 'every shortened result is counted');
   assert.ok(r1.content.endsWith('…[trimmed]') && r1.content.length < 1300, 'ordinary old tool results still trim at midCap');
   // Follow-up user turn still keeps the latest prior _keepCap read at squeeze=0, but trims under squeeze=1/2.
   const msgs2 = [...msgs, { role: 'user', content: 'Post-mortem?' }];
@@ -3248,6 +3249,18 @@ await test('buildHistory: _keepCap preserves structured gdocs_read results up to
   assert.ok(bSqueeze1.out.find((m) => m.tool_call_id === 'c0').content.length <= 4020, 'squeeze=1 halves _keepCap to 4000');
   const bSqueeze2 = buildHistory(msgs2, { squeeze: 2 });
   assert.ok(bSqueeze2.out.find((m) => m.tool_call_id === 'c0').content.length <= 320, 'squeeze=2 drops _keepCap floor');
+});
+
+await test('contextUse: share of the window, what is left out, unknown windows', async () => {
+  const { contextUse } = await import('../visual.js');
+  assert.equal(contextUse(null, 1000), null);
+  assert.equal(contextUse({ usage: {} }, 1000), null);
+  assert.deepEqual(contextUse({ usage: { prompt_tokens: 250 } }, 1000), { used: 250, window: 1000, share: 0.25, level: '', lines: [] });
+  assert.equal(contextUse({ usage: { prompt_tokens: 750 } }, 1000).level, 'high');
+  const full = contextUse({ usage: { prompt_tokens: 500 }, squeeze: 1, trimmed: 1 }, 1000);
+  assert.equal(full.level, 'full');
+  assert.match(full.lines.join(' '), /1 older result shortened.*window ran out/);
+  assert.deepEqual([contextUse({ usage: { prompt_tokens: 5 } }).share, contextUse({ usage: { prompt_tokens: 5 } }).level], [null, '']);
 });
 
 await test('expect: validates strictly and requires absent-to-present transitions', async () => {

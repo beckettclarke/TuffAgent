@@ -27,7 +27,7 @@ import { validateFile, activeFiles, filesBlock, fileSummary, normalizeFile, file
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from './outputs.js';
 import { confirmMode, plainAction, approvalQuestion, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from './safety.js';
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from './memory.js';
-import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, imageInView, buildHistory, deltaFloor, trimBlock, MAX_SQUEEZE, isContinuation } from './visual.js';
+import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, imageInView, buildHistory, contextUse, deltaFloor, trimBlock, MAX_SQUEEZE, isContinuation } from './visual.js';
 import { wantedUrls } from './reader.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, changeList, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, startsTogether, PARALLEL, mergeSteers, steerExtras } from './runlife.js';
 import { explainLog } from './explain.js';
@@ -165,6 +165,7 @@ let llmCallSeq = 0;
 // next one rewrites it is where a cache breakpoint is worth having.
 let sentShape = null;
 let sentReused = false;
+let sentCut = 0; // results and images the last request shortened
 // Set for the rest of a run once a reply came back cut off with nothing in it:
 // the output limit went on reasoning, and the same request would end the same way.
 let moreOutput = false;
@@ -832,7 +833,23 @@ function paintTotals() {
   setTip($('#totPerfTip'), perfTip(perf));
   $('#totTokWrap').classList.toggle('has-tip', !!perf);
   $('#totCost').textContent = fmtCost(cost + ccost, est || cest);
+  paintContext();
   setTip($('#totTip'), costTip({ cost, tokens, est }, { cost: ccost, tokens: ctokens, est: cest, calls: ccalls }, via));
+}
+// How much of the model's window the last request took, beside the cost.
+function paintContext() {
+  const e = chatLog.findLast((x) => x.type === 'llm' && x.usage?.prompt_tokens);
+  const use = e && contextUse(e, infoFor(e.backend || S.backend, e.requested_model || S.model)?.ctx);
+  const box = $('#totCtx');
+  box.hidden = !use;
+  if (!use) return;
+  const pct = use.share == null ? '' : use.share < 0.01 ? '<1%' : `${Math.round(use.share * 100)}%`;
+  $('#totCtxN').textContent = pct || fmtTok(use.used);
+  box.dataset.level = use.level;
+  box.style.setProperty('--ctx', use.share ?? 0);
+  box.classList.toggle('unknown', use.share == null);
+  setTip($('#totCtxTip'), tipRow('Context', `${fmtTok(use.used)}${use.window ? ` of ${fmtTok(use.window)}` : ''}`, use.window ? 'tokens in the last request' : 'tokens in the last request; this model’s window isn’t known')
+    + use.lines.map((l) => `<div class="tip-foot">${esc(l)}</div>`).join(''));
 }
 function liveTotals(on) {
   clearInterval(liveTick);
@@ -1844,6 +1861,7 @@ function buildMessages() {
   const built = buildHistory(messages, { squeeze, imgFloor, block, marks, tail: cacheTail, last: sentShape });
   // Whether this request repeats the last one's messages unchanged (the host router's cache check).
   sentReused = !!sentShape && built.first < 0;
+  sentCut = built.cut;
   sentShape = built.state;
   const sys = marks
     ? { role: 'system', content: [{ type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral' } }] }
@@ -2863,7 +2881,7 @@ async function run({ resume = false } = {}) {
       msg._callId = callId;
       cutOff = finish === 'length';
       log('llm', {
-        round: i, call_id: callId, msg_count: messages.length, backend: curBackend(), requested_model: curModel(), model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze, img_floor: imgFloor, trim_block: block,
+        round: i, call_id: callId, msg_count: messages.length, backend: curBackend(), requested_model: curModel(), model: resolvedModel || null, reasoning: effort, provider, id: genId, finish, ms: Math.round(llmMs), ttft: Math.round(ttft), usage, squeeze, trimmed: sentCut || undefined, img_floor: imgFloor, trim_block: block,
         images: lastImages, failed_attempts: failedAttempts || undefined, slow_resends: slowResends || undefined, adjusted: res.adjusted,
         text: msg.content || '', toolCalls: (msg.tool_calls || []).map((tc) => tc.function.name),
       });

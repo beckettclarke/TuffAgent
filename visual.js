@@ -609,6 +609,7 @@ export function buildHistory(messages, { squeeze = 0, imgFloor = 0, block = FULL
   // tool results so the cache breaks at the same moment; signed or encrypted
   // reasoning (Anthropic, Gemini, OpenAI) is kept because providers need it back.
   const reasonFrom = fullFrom ? [...toolOrd].find(([, n]) => n === fullFrom)[0] : 0;
+  let cut = 0; // tool results and images this request shortens or leaves out
   const signed = (d) => d.signature || d.data || d.type === 'reasoning.encrypted';
   const out = messages.map((m, i) => {
     const c = {};
@@ -636,10 +637,10 @@ export function buildHistory(messages, { squeeze = 0, imgFloor = 0, block = FULL
         ? (squeeze === 0 ? m._keepCap : squeeze === 1 ? Math.round(m._keepCap / 2) : 0)
         : 0;
       const cap = Math.max(baseCap, keepFloor);
-      if (c.content.length > cap) c.content = c.content.slice(0, cap) + TRIMMED;
+      if (c.content.length > cap) { c.content = c.content.slice(0, cap) + TRIMMED; cut++; }
     }
     // Images the user attached stay for the run they came with; after it they go as screenshots do.
-    if (m._img && imgOrd.get(i) < imgFrom && !(m._userImg && i > lastUser)) c.content = m._userImg ? '[earlier image from the user omitted]' : '[earlier screenshot omitted]';
+    if (m._img && imgOrd.get(i) < imgFrom && !(m._userImg && i > lastUser)) { c.content = m._userImg ? '[earlier image from the user omitted]' : '[earlier screenshot omitted]'; cut++; }
     return c;
   });
   const shape = out.map(shapeOf);
@@ -675,7 +676,20 @@ export function buildHistory(messages, { squeeze = 0, imgFloor = 0, block = FULL
     if (tail && anchor > 0) mark(anchor);
     if (tail && out.length - 1 !== lastUser) mark(out.length - 1);
   }
-  return { out, state: { shape, len: messages.length, anchor }, first, anchor };
+  return { out, state: { shape, len: messages.length, anchor }, first, anchor, cut };
+}
+
+// The panel's context meter, from a round's log entry (the prompt it sent, as the
+// provider counted it) and the model's window: { used, window, share, level, lines }, or
+// null before the first answer. lines say what is being left out of the request.
+export function contextUse(entry, window = 0) {
+  const used = entry?.usage?.prompt_tokens || 0;
+  if (!used) return null;
+  const share = window > 0 ? Math.min(1, used / window) : null;
+  const lines = [];
+  if (entry.trimmed) lines.push(`${entry.trimmed} older result${entry.trimmed === 1 ? '' : 's'} shortened to save space`);
+  if (entry.squeeze) lines.push('The model’s window ran out, so more was cut');
+  return { used, window: window || null, share, level: entry.squeeze || share >= 0.9 ? 'full' : share >= 0.7 ? 'high' : '', lines };
 }
 
 export const FULL_PAGE_MAX_DIMENSION = 16384;

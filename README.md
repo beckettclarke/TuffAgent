@@ -333,7 +333,7 @@ Every tool, and most of their variants (scroll up vs down, Enter vs Escape, Canv
 
 ## History and logs
 
-The line under the composer shows totals for the whole chat: time the agent spent working (time waiting on you doesn't count), tokens and cost. The numbers update live during a run.
+The line under the composer shows totals for the whole chat: time the agent spent working (time waiting on you doesn't count), tokens and cost, and how much of the model's context window the last request took. Hover for details, such as older results being shortened to save space. The numbers update live during a run.
 
 The clock button opens your chat history. Search chats and their messages, click a chat to reopen it, export one from its ⋯ menu (a JSON log, or Markdown), or use **Export all**. **Import** reads exported JSON logs back as new chats. Editing a sent message, or running it again, keeps the earlier version: switch between them with ‹ 2/3 › under the message. Only the version shown goes to the model. **Settings › Usage and data › Chat history** shows how much is saved and can delete everything at once. An export is a JSON file with every message and tool call (input and result), the page URL after each action, model timings (time to first token and total), token use and cost, and errors. Each run ends with per-task aggregates for model rounds/time, tool time, captures, failures, tokens and cost. It also includes the settings and system prompt in effect. **API keys are never included.**
 

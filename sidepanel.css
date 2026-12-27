@@ -1404,6 +1404,14 @@ body[data-loader="line"] .act-meter { display: none; }
 .totals > span:not(:first-child)::before { content: "·"; margin-right: 10px; opacity: .55; }
 .totals .tt-time { display: inline-flex; align-items: center; gap: 5px; }
 .totals i { font-size: 10px; }
+.totals .ctx-ring {
+  display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 50%; vertical-align: -1px;
+  background: conic-gradient(currentColor calc(var(--ctx, 0) * 1turn), var(--line-2) 0);
+  -webkit-mask: radial-gradient(closest-side, transparent 55%, #000 58%); mask: radial-gradient(closest-side, transparent 55%, #000 58%);
+}
+#totCtx.unknown .ctx-ring { display: none; }
+#totCtx[data-level="high"], #totCtx[data-level="high"] b { color: var(--warn-fg, var(--fg)); }
+#totCtx[data-level="full"], #totCtx[data-level="full"] b { color: var(--err-fg); }
 body.running .totals .tt-time, body.running .totals .tt-time b { color: var(--focus-fg); }
 
 .send {
