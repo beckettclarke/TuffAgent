@@ -1895,8 +1895,8 @@ function clipboardWithin(p, what, tip = '') {
 
 // Real clipboard + ⌘V/Ctrl+V: a trusted paste for pages that ignore synthetic
 // ones. Focus emulation lets the page write the clipboard while the panel has focus.
-async function clipboardPaste(tabId, html, text) {
-  if (!CAN_DEBUG) return clipboardPasteFirefox(tabId, html, text);
+async function clipboardPaste(tabId, html, text, at = tabId) {
+  if (!CAN_DEBUG) return clipboardPasteFirefox(at, html, text);
   return withFocus(tabId, async () => {
     const items = { 'text/plain': text, ...(html ? { 'text/html': html } : {}) };
     const out = await clipboardWithin(cdp(tabId, 'Runtime.evaluate', {
@@ -1911,12 +1911,12 @@ async function clipboardPaste(tabId, html, text) {
 // Firefox: write the clipboard from the panel, then paste with the page's own
 // paste command, which the page sees as a real paste. Needs the optional
 // clipboard permissions, asked for when a message is sent (sidepanel.js).
-async function clipboardPasteFirefox(tabId, html, text) {
+async function clipboardPasteFirefox(at, html, text) {
   if (!(await chrome.permissions.contains({ permissions: ['clipboardRead', 'clipboardWrite'] })))
     throw new Error('The page ignored the paste, and the clipboard fallback needs clipboard access. Ask the user to allow it (it is asked for when they send a message), or use type instead.');
   const items = { 'text/plain': new Blob([text], { type: 'text/plain' }), ...(html ? { 'text/html': new Blob([html], { type: 'text/html' }) } : {}) };
   await clipboardWithin(navigator.clipboard.write([new ClipboardItem(items)]).catch((e) => { throw new Error('Clipboard write failed: ' + e.message); }), 'Writing the clipboard for a paste', 'Use type instead.');
-  if (!(await cs(tabId, 'execPaste'))) throw new Error('The page refused the paste. Use type instead.');
+  if (!(await cs(at, 'execPaste'))) throw new Error('The page refused the paste. Use type instead.');
 }
 
 // system:true also writes the user's clipboard. The panel may not be allowed to (no
@@ -1932,7 +1932,7 @@ let agentClipboard = { kind: null, text: '', html: null, imageDataUrl: null, ima
 export function getClipboard() { return { ...agentClipboard }; }
 export function resetClipboard() { agentClipboard = { kind: null, text: '', html: null, imageDataUrl: null, imageWidth: 0, imageHeight: 0, source: '', updatedAt: 0 }; }
 
-async function clipboardPasteImage(tabId, dataUrl) {
+async function clipboardPasteImage(tabId, dataUrl, at = tabId) {
   const m = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
   if (!m) throw new Error('Clipboard image is missing or invalid.');
   const mime = m[1] === 'image/png' ? 'image/png' : 'image/png';
@@ -1942,7 +1942,7 @@ async function clipboardPasteImage(tabId, dataUrl) {
     }
     const blob = await (await fetch(dataUrl)).blob();
     await clipboardWithin(navigator.clipboard.write([new ClipboardItem({ [mime]: blob })]).catch((e) => { throw new Error('Clipboard image write failed: ' + e.message); }), 'Writing the image to the clipboard');
-    if (!(await cs(tabId, 'execPaste'))) throw new Error('The page refused the image paste.');
+    if (!(await cs(at, 'execPaste'))) throw new Error('The page refused the image paste.');
     return;
   }
   return withFocus(tabId, async () => {
@@ -1969,7 +1969,7 @@ async function pasteContent(id, a = {}) {
       if (!r.unhandled) return r.text;
     }
     await cs(at, 'keyPrep', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, editable: true });
-    await clipboardPasteImage(id, agentClipboard.imageDataUrl);
+    await clipboardPasteImage(id, agentClipboard.imageDataUrl, at);
     return `Pasted clipboard image (${agentClipboard.imageWidth || '?'}×${agentClipboard.imageHeight || '?'}) through the clipboard` + ((await cs(at, 'settle', 100, 900)) || '');
   }
   const html = a.html != null ? String(a.html)
@@ -1985,7 +1985,7 @@ async function pasteContent(id, a = {}) {
     if (!r.unhandled) return r.text;
   }
   await cs(at, 'keyPrep', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, editable: true });
-  await clipboardPaste(id, html, text);
+  await clipboardPaste(id, html, text, at);
   return `Pasted ${html ? 'formatted ' : ''}text (${text.length} chars) through the clipboard` + ((await cs(at, 'settle', 80, 900)) || '');
 }
 
