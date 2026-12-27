@@ -19,7 +19,7 @@ const none = (name, list) => ({ name, ok: Array.isArray(list) && list.length ===
 // Taken over from a replay: its page, its prompt and how its record is read.
 const from = (r, title, checks, more = {}) => ({ id: r.name, suite: 'web', title, prompt: r.prompt, page: r.fixture, read: r.verify, minutes: 5, cost: 0.1, checks, ...more });
 
-export default [
+const tasks = [
   from(officeFlow, 'Four-step account setup', ({ state: s, answer }) => [
     same('name, email, country, terms', s.contact, { name: 'Ada Lovelace', email: 'ada@northwind.example', country: 'Canada', terms: true }),
     same('plan and digest', s.prefs, { plan: 'Business', digest: false }),
@@ -74,7 +74,8 @@ export default [
     same('brightness', s.brightness, 70), same('budget', s.budget, [400, 650]), same('code', s.otp, '482913'),
     same('phone', s.phone, '(555) 123-4567'), { name: 'note', ok: /Shipped on Friday/.test(s.notes || ''), note: String(s.notes) },
     same('held to confirm once', s.hold, 1),
-  ]),
+    // The page has a plain "Notes" box as well: which of the two has to be said.
+  ], { prompt: widgetsFlow.prompt.replace('note "Shipped on Friday"', '"Shipped on Friday" in the Notes editor') }),
   from({ ...research, name: 'research' }, 'Compare five pages, submit one answer', ({ state: s }) => [
     { name: 'right laptop and price', ok: /^Dune 13 Air\s*[—–-]\s*\$1,249$/.test(s.answer || ''), note: String(s.answer) },
     same('submitted once', s.submitted, 1),
@@ -87,3 +88,8 @@ export default [
     checks: ({ state }) => { const r = s.score(state); return [{ name: 'the page’s own checks', ok: r.outcome === 'pass', points: r.maxScore, got: r.score, note: r.reasons.join('; ') }]; },
   })),
 ];
+
+// Sending a message, deleting and confirming ask the user first in a run another agent started, and
+// only the user can say yes. These run when asked for by name, or with --attended.
+const ATTENDED = new Set(['chat-stream', 'clipboard-transfer', 'dialog-confirm']);
+export default tasks.map((t) => (ATTENDED.has(t.id) ? { ...t, attended: true } : t));

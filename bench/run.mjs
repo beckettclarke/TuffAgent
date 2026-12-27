@@ -7,6 +7,7 @@
 //   node bench/run.mjs gdocs-32 wiring --runs 3  tasks by name
 //     --reload      load the extension from its folder first (after changing it)
 //     --at-once N   runs at the same time, up to 3 (default 3)
+//     --attended    also the tasks that ask the user something, to be answered in the browser
 //     --label TEXT  a word on what is being tried, kept with the results
 //   node bench/run.mjs --compare A B             two results folders, side by side
 //   node bench/run.mjs --recheck DIR             check a results folder again, without running
@@ -133,7 +134,7 @@ async function recheck(name) {
 }
 
 async function runAll() {
-  const chosen = TASKS.filter((t) => words.some((w) => w === 'all' || w === t.suite || w === t.id));
+  const chosen = TASKS.filter((t) => words.some((w) => w === t.id || ((w === 'all' || w === t.suite) && (!t.attended || opts.attended))));
   const unknown = words.filter((w) => w !== 'all' && !TASKS.some((t) => t.suite === w || t.id === w));
   if (unknown.length || !chosen.length) {
     console.error(unknown.length ? `No such task or suite: ${unknown.join(', ')}. See --list.` : 'Say what to run. See --list.');
@@ -161,7 +162,7 @@ async function runAll() {
   console.log(`\n${line(all)}\n${dir}`);
 }
 
-if (opts.list) for (const t of TASKS) console.log(`${t.suite.padEnd(7)} ${t.id.padEnd(20)} ${t.title}`);
+if (opts.list) for (const t of TASKS) console.log(`${t.suite.padEnd(7)} ${t.id.padEnd(20)} ${t.title}${t.attended ? ' (asks you)' : ''}`);
 else if (opts.compare) compare(words);
 else if (opts.recheck) await recheck(opts.recheck);
 else await runAll();

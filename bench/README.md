@@ -35,7 +35,7 @@ A check that can't be made is shown as “not checked” and left out of the sco
 ## Things to know
 
 - Each Google run leaves a file in the account it ran in. Files whose task asks for it are readable by anyone with the link. The @mention goes to `test@example.com`, which reaches nobody. Don't change it to a real address.
-- Runs started this way ask the user before paying, sending or deleting, whatever **Permission** is set to. One that waits for that for two minutes is stopped and scored as it is.
+- Runs started this way ask the user before paying, sending or deleting, whatever **Permission** is set to. One that waits for that for two minutes is stopped and scored as it is. Three `web` tasks always get there (a chat message, a delete and a confirmation), so they are left out unless named or run with `--attended`.
 - Questions from the agent are answered with “nobody is available”.
 - `--reload` is refused while anything is running, the user's own chats included.
 - Results, with each run's full log, are in `bench/.local/results`, which git ignores. Logs can hold text from pages. The pairing token is in `bench/.local` too.
