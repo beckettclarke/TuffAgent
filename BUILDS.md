@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ay (2026-12-27)
+
+Nothing that affects a run. Unit tests pass. Looked at with a saved chat in Tuff (dark, with and without a background) and Chrome (dark; light with a background). Not tried in Firefox.
+
+### Changed
+- Copy, Edit and Run again under a message are plain icon and text, with no box behind them; the arrows between versions of a message have no box on hover either. They are 18px high so they fit between messages without covering any text. Text followed by more steps has 7px more under it for the same reason.
+
+### Fixed
+- The last message's Copy button was dimmed by the fade above the composer. The fade is now off when the chat is scrolled to the end.
+
 ## 1.39.0ax (2026-12-27)
 
 Nothing that affects a run. Unit tests, all browser suites and `check-companion.mjs` (with the companion built earlier) pass. The pages were clicked through in Chrome, and looked at in Chrome (dark, light, narrow) and Tuff (dark). Not tried in Firefox.
