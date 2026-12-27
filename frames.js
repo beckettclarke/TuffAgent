@@ -432,7 +432,7 @@ export function createFrames({ cs, sleep, move, onFrame, rule = () => null, gate
     const from = await place(tabId, a);
     if (a.to_ref == null && a.to_target == null) return from;
     const pre = refPrefix(a.to_ref);
-    const to = pre ? handle(tabId, pre, String(a.to_ref).trim()) : typeof from === 'object' ? from : tabId;
+    const to = pre ? handle(tabId, pre, String(a.to_ref).trim()) : isTopRef(a.to_ref) ? tabId : typeof from === 'object' ? from : tabId;
     if (typeof to === 'object') gate(to, a);
     if (to !== from) throw new Error('A drag has to start and end in the same document: one end is in an embedded frame and the other is not. Nothing was done.');
     return from;
