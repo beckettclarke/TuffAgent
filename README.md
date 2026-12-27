@@ -185,6 +185,7 @@ Some sites get extra tools (in Firefox, those for Google Docs, Sheets, Slides an
 | `canva_set` | Rewrites a text box, sets w/h/x/y through Position › Arrange, fill and text color through the color search (hex), opacity, font, size, bold and alignment, reading each one back. |
 | `canva_arrange` | Moves an element to the front or back, or one step forward or backward, and reports the new order. |
 | `canva_add` | Adds a text box (with its text), a square or a circle from Elements, and returns the new id. |
+| `canva_delete` | Deletes one element and checks that only it went. Asks first unless Permission is on Full Access. |
 | `canva_create` · `canva_rename` · `canva_download` | Cover the rest. `canva_download` won't download the same design twice unless asked, and it confirms the file in Chrome's downloads. |
 
 After a click in a Canva design, the result says what got selected, for example `Selected: c2 shape 980×230 at (50, 113); fill #ffffff` or `page background`.

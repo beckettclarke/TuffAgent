@@ -103,5 +103,9 @@ window.runCanvaChecks = async () => {
   await check('read: five elements after adding', async () => { const r = await run('canva_read', { fonts: false }); return count(r) === 5 || { detail: r }; });
   await check('set: a text box is rewritten, then styled in the same call', async () =>
     has(await run('canva_set', { id: 'Hello there', text: 'See you soon', color: '#c8d1d9' }), 'text "See you soon"', 'color #c8d1d9'));
+  await check('delete: only the element named goes', async () => {
+    const r = await run('canva_delete', { id: 'See you soon' });
+    return has(r, 'Deleted', '4 elements left') === true ? count(await run('canva_read')) === 4 || { detail: 'still five' } : { detail: r };
+  });
   return out.sort((a, b) => a.pass - b.pass);
 };

@@ -595,7 +595,7 @@ async function run(name, a, api) {
       const isText = el?.text != null;
       if (!el && ['w', 'h', 'x', 'y', 'opacity', 'font', 'size', 'bold', 'color', 'align', 'text'].some((k) => a[k] != null)) throw new Error('The page background only takes fill.');
       if (!isText && ['font', 'size', 'bold', 'color', 'align', 'text'].some((k) => a[k] != null)) throw new Error(`${el.id} is not a text box: text, font, size, bold, color and align are for text.`);
-      if (a.text != null && !String(a.text).trim()) throw new Error('text can\'t be empty.');
+      if (a.text != null && !String(a.text).trim()) throw new Error('text can\'t be empty; canva_delete removes the text box.');
       const done = [];
       const step = async (f) => {
         try { done.push(await f()); }
@@ -642,6 +642,17 @@ async function run(name, a, api) {
       if (off.length) throw new Error(`After ${done.join(', ')}: ${off.join(', ')}.`);
       const note = unverified.length ? `\n(Note: ${unverified.join('; ')} — verify visually if needed.)` : '';
       return { text: `Done: ${done.join(', ')}.\nNow: ${fmtEl(now)}${note}`, label: `Set ${el.id}` };
+    }
+
+    case 'canva_delete': {
+      const { el, d } = await selectEl(api, id, a.id);
+      if (!el) throw new Error('The page background can\'t be deleted; canva_set gives it another fill.');
+      if (api.askMode?.() && api.askMode() !== 'off' && api.askUser) await api.askUser(id, `Delete ${el.text ? `the text “${clip(el.text, 50)}”` : `the ${el.shape || el.kind} ${el.layer ? `“${clip(el.layer, 30)}”` : el.id}`} from this design`, 'The user denied deleting it.');
+      await press(api, id, { name: 'Delete', roles: ['button'] }, 'The Delete button of the selected element');
+      const after = await until(api, id, pageDesign, (v) => v?.elements && !v.elements.some((e) => e.id === el.id), 2000);
+      if (!after) throw new Error(`Pressed Delete, but ${el.id} is still on the page.`);
+      if (after.elements.length !== d.elements.length - 1) throw new Error(`Deleted ${el.id}, but the page went from ${d.elements.length} elements to ${after.elements.length}: canva_read it, and undo with ${M}+z if others went too.`);
+      return { text: `Deleted ${fmtEl(el)}. ${after.elements.length} element${after.elements.length === 1 ? '' : 's'} left on this page.`, label: `Deleted ${el.id}` };
     }
 
     case 'canva_arrange': {
@@ -733,6 +744,7 @@ export default {
 - Size and place with canva_set w/h/x/y (Position › Arrange number fields). Never drag handles or tap arrow keys to move or size anything.
 - canva_set also sets fill and opacity, and for text: text (replaces what it says), font, size, bold, color and align, each read back. Put independent canva_set calls in ONE response.
 - The Layers list runs front to back. When the task says what must be on top or behind, set it with canva_arrange; don't infer it.
+- canva_delete removes one element.
 - Colors go in as hex through Canva's color search. Never click "Change all" (it recolors every element of that color on the page).
 - Canva keeps a hidden copy of every text for screen readers. TuffAgent's tools skip it; ignore duplicate text if you meet it elsewhere.
 - Typical task: canva_create(width, height) → canva_set id "background" fill → canva_add each element (text with its text, shape:rect, shape:circle) → canva_set each → canva_arrange → canva_rename → canva_download once (then downloads confirms it) → canva_read once to check everything.`,
@@ -751,6 +763,7 @@ export default {
         if (a.w != null || a.h != null) return 'expand';
         if (a.x != null || a.y != null) return 'up-down-left-right';
         return 'sliders';
+      case 'canva_delete': return 'trash-2';
       case 'canva_arrange': return { front: 'bring-front', back: 'send-back', forward: 'bring-forward', backward: 'send-backward' }[a.where] || 'layer-group';
       case 'canva_rename': return 'tag';
       case 'canva_download': return { pdf: 'file-pdf', mp4: 'file-video', svg: 'file-code' }[a.format] || 'file-image';
@@ -776,6 +789,7 @@ export default {
     fn('canva_arrange', 'Change stacking order: front, back, forward or backward. Reports the new Layers order.', {
       id: where, where: { type: 'string', enum: ['front', 'back', 'forward', 'backward'] },
     }, ['id', 'where']),
+    fn('canva_delete', 'Delete one element, picked through Position › Layers, and check that only it went.', { id: where }, ['id']),
     fn('canva_rename', 'Rename the design (checked against the title).', { title: { type: 'string' } }, ['title']),
     fn('canva_download', 'Download the design once (File › Download) and confirm the file in Chrome\'s downloads. Refuses a second download of the same design unless again is true.', {
       format: { type: 'string', enum: ['png', 'jpg', 'pdf', 'svg', 'mp4', 'gif'] }, again: { type: 'boolean', description: 'Only when the user asked for another download' },
@@ -789,6 +803,7 @@ export default {
       case 'canva_select': return `Selecting ${q(a.id)}`;
       case 'canva_add': return `Adding ${a.kind || 'element'}`;
       case 'canva_set': return `Setting ${q(a.id)}`;
+      case 'canva_delete': return `Deleting ${q(a.id)}`;
       case 'canva_arrange': return `Moving ${q(a.id)} ${a.where || ''}`;
       case 'canva_rename': return `Renaming to ${q(a.title)}`;
       case 'canva_download': return `Downloading ${String(a.format || 'png').toUpperCase()}`;
