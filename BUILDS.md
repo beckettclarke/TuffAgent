@@ -2,6 +2,18 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0as (2026-12-27)
+
+No benchmark was run. Unit tests, all browser suites, `check-ask.mjs` and `check-companion.mjs` (with the companion built earlier) pass. Tried in Chrome, dark and light, and in Tuff, dark: themes, accents, a photo, a link, an upload, removing them. Text contrast is at least 4.5:1 in every theme and accent. Not tried in Firefox. `check-two-panels.mjs` was updated for the new controls but not run: Playwright isn't installed on this computer.
+
+### Added
+- Settings › Appearance: six themes, each with a dark and a light side (Obsidian is the look so far, and the default), six accents (Mono is the default), and text size.
+- Backgrounds behind the chat: four Unsplash photos, a link to a picture, or an upload. No picture is in the package: photos and links load from their site, and an upload is kept in this browser's local storage, never synced or backed up. `looks.js` `wallDim` works out from the picture's darkest and brightest parts how much of the canvas goes over it.
+
+### Changed
+- The Appearance page has no dropdowns: themes and backgrounds are small pictures, accents are circles, and mode, text size and step detail are rows of buttons.
+- The page highlight (glow, pill rim, click ring) takes the accent colour.
+
 ## 1.39.0ar (2026-12-27)
 
 No benchmark was run. Unit tests and `check-ask.mjs` pass. Checked in Chrome, dark and light, at 280, 363 and 480 px wide, with pressing and closing it. Not tried in Tuff or Firefox.
