@@ -3,7 +3,7 @@ import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel
 import { cleanServers, serverSlug, localName, localUrl, parseHeaders, MAX_TOOLS as MCP_MAX } from './mcp.js';
 import { signIn } from './mcpauth.js';
 import { pickLogin, findIn, whose } from './signin.js';
-import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, localServers, addServerCommand, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS, adAfterLaunch } from './companion.js';
+import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, localServers, addServerCommand, downloadsFor, installCommand, systemOf, companionUpdate, sourceCommand, COMPANION_VERSION, HELP_MS, adAfterLaunch } from './companion.js';
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, gapParts, sameTimes, pastRuns, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
@@ -6128,7 +6128,11 @@ async function runTask() {
 }
 // ── Companion: a sheet of its own (companionbg.js holds the connection and what is stored) ──
 let companionPort = null, companionShown = '', companionLate = 0, companionNow = null, asksDone = false;
-chrome.storage.local.get('companion').then(({ companion }) => setSignIcon(managersIn(companion))).catch(() => {});
+chrome.storage.local.get('companion').then(({ companion }) => {
+  setSignIcon(managersIn(companion));
+  // For the dot on its button: from then on the background script says when anything changes.
+  if (companion?.on && !BRIDGED) tellCompanion({ op: 'status' });
+}).catch(() => {});
 // Until when what the copied command installs is waited for.
 let companionDue = 0;
 const companionAsked = [];
@@ -6171,6 +6175,8 @@ const COMPANION_STATES = {
 // The same in a word or two, at the right of a line.
 const COMPANION_WORDS = { connecting: 'Connecting…', connected: 'Connected', missing: 'Not installed', lost: 'Reconnecting…', ungranted: 'Needs permission', blocked: 'Connecting…', version: 'Out of date' };
 const SYSTEM = systemOf(navigator.userAgent);
+// A build between public releases (four numbers).
+const BETWEEN = chrome.runtime.getManifest().version.split('.').length > 3;
 const TERMINALS = {
   mac: ['Terminal', 'To open Terminal, press ⌘ Space, type Terminal and press Return. Then paste the command and press Return.'],
   windows: ['PowerShell', 'To open PowerShell, press the Windows key, type PowerShell and press Enter. Then paste the command and press Enter.'],
@@ -6180,7 +6186,14 @@ function paintCompanion(s) {
   const was = companionNow;
   companionNow = s;
   const here = s.on && s.state === 'connected';
-  const old = (here && isOlder(s.version, COMPANION_VERSION)) || (s.on && s.state === 'version' && s.older);
+  const old = companionUpdate(s, SYSTEM);
+  // A connection that was lost for a moment says nothing new.
+  if (!s.on || !['connecting', 'lost'].includes(s.state)) {
+    $('#companionDot').hidden = !old;
+    const name = old ? 'Companion: update available' : 'Companion';
+    $('#companionBtn').title = name;
+    $('#companionBtn').setAttribute('aria-label', name);
+  }
   if (here && !old && companionDue) { companionDue = 0; toast('The companion is connected'); welcomeCompanion(s); }
   const due = companionDue > Date.now();
   const now = JSON.stringify([s, due]);
@@ -6188,14 +6201,20 @@ function paintCompanion(s) {
   companionShown = now;
   $('#setCompanion').checked = s.on;
   if (s.on) $('#compAd').hidden = true;
-  $('#companionStateN').textContent = s.on ? (old && here ? 'Update ready' : COMPANION_WORDS[s.state] || '') : '';
-  setValue('#setCompanionBtn', '#setCompanionName', s.on ? COMPANION_WORDS[s.state] || 'On' : 'Off', 'Companion', 'Open the companion');
+  const word = old && here ? 'Update ready' : COMPANION_WORDS[s.state] || '';
+  $('#companionStateN').textContent = s.on ? word : '';
+  setValue('#setCompanionBtn', '#setCompanionName', s.on ? word || 'On' : 'Off', 'Companion', 'Open the companion');
   setValue('#setBitwardenBtn', '#setBitwardenName', s.bw?.on ? 'On' : 'Off', 'Bitwarden', 'Open the companion');
   setValue('#setLoginsBtn', '#setLoginsName', s.op.on ? s.op.name || s.op.account || 'On' : 'Off', '1Password', 'Open the companion');
   paintSetNav();
   // The command: to install it, or for a newer one than is here.
   $('#companionSetup').hidden = s.on && !due && !old && !['missing', 'blocked'].includes(s.state);
-  $('#companionHead').textContent = `To ${old ? 'update' : 'install'} it, paste this into ${TERMINALS[SYSTEM][0]}`;
+  $('#companionSetup').classList.toggle('update', !!old);
+  $('#companionHead').textContent = old ? 'Companion update available' : `To install it, paste this into ${TERMINALS[SYSTEM][0]}`;
+  $('#companionWhat').hidden = !old;
+  if (old) $('#companionWhat').textContent = `${old.adds ? `Adds ${old.adds}.` : `You have ${s.version}, and this TuffAgent comes with ${COMPANION_VERSION}.`} To update it, paste this into ${TERMINALS[SYSTEM][0]}${BETWEEN ? ', in the folder TuffAgent is in' : ''}.`;
+  $('#companionCmd').textContent = old && BETWEEN ? sourceCommand(chrome.runtime.id) : installCommand(SYSTEM, chrome.runtime.id, downloadsFor(chrome.runtime.getManifest().version));
+  $('#companionHow').textContent = `${old && BETWEEN ? 'This TuffAgent is a build between releases, so its companion is built from source. That needs Go. ' : ''}${TERMINALS[SYSTEM][1]}`;
   const line = $('#companionState');
   line.hidden = !s.on || (here && !due);
   line.classList.toggle('busy', due);
@@ -6214,7 +6233,7 @@ function paintCompanion(s) {
   paintBitwarden();
   $('#raycastRow').hidden = !s.can?.includes('raycast');
   // Asked once it can answer: as the sheet opens, or when the companion connects under it.
-  if (!here) asksDone = false;
+  if (!here || !$('#companion').classList.contains('show')) asksDone = false;
   else if (!asksDone) { asksDone = true; checkBitwarden(); checkRaycast(); }
   paintLocal();
   const box = $('#companionList');
@@ -6240,8 +6259,6 @@ $('#companionClose').onclick = () => closeSheets();
 $('#companion .set-body').addEventListener('click', (e) => { const name = e.target.closest('.set-name'); if (name) flipItem(name); });
 // macOS, Windows and Linux: elsewhere there is nothing to install.
 $('#companionBtn').hidden = $('#setCompanionRow').hidden = $('#setLoginsRow').hidden = $('#setBitwardenRow').hidden = !COMPANION;
-$('#companionCmd').textContent = installCommand(SYSTEM, chrome.runtime.id, downloadsFor(chrome.runtime.getManifest().version));
-$('#companionHow').textContent = TERMINALS[SYSTEM][1];
 const askNative = () => chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false);
 const NOT_ALLOWED = 'The browser wasn’t allowed to talk to the companion';
 $('#companionAllow').onclick = async () => {

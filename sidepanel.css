@@ -71,6 +71,7 @@
   --warn: oklch(0.820286 0.15236 73.25);
   --warn-fg: oklch(0.860221 0.124029 76.707);
   --warn-soft: oklch(0.241646 0.03912 77.102);
+  --upd: #facc15;
   --search-bg: oklch(0.457877 0.081591 87.024);
   --search-fg: oklch(0.968527 0.038431 89.093);
 
@@ -153,6 +154,7 @@
   --warn: #d97706;
   --warn-fg: #92400e;
   --warn-soft: #fffbeb;
+  --upd: #eab308;
   --search-bg: #fde68a;
   --search-fg: #451a03;
 
@@ -227,6 +229,7 @@
     --warn: #d97706;
     --warn-fg: #92400e;
     --warn-soft: #fffbeb;
+    --upd: #eab308;
     --search-bg: #fde68a;
     --search-fg: #451a03;
 
@@ -447,6 +450,11 @@ svg { flex: none; }
 }
 .icon-btn:active { background: var(--raise-2); color: var(--fg-strong); }
 .icon-btn i { font-size: 13px; }
+/* An update for the companion. Not while a sheet is over the header. */
+.upd-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--upd); }
+#companionBtn { position: relative; }
+#companionBtn .upd-dot { position: absolute; top: 4px; right: 3px; box-shadow: 0 0 0 2px var(--canvas); }
+#companionBtn .upd-dot[hidden], [inert] .upd-dot { display: none; }
 
 /* ── Scroll area ── */
 main#scroll {
@@ -2770,6 +2778,10 @@ button.sched-run:hover { background: var(--hover); color: var(--fg); }
 .comp-setup b { font-weight: 550; font-size: 13px; line-height: 1.35; color: var(--fg-strong); }
 .comp-setup code { padding: 10px 12px; border-radius: 10px; background: var(--code-inline-bg); color: var(--code-inline); font: 11px/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; }
 .comp-setup .btn.primary { margin: 0; }
+/* For an update it is a banner, above all else. */
+.comp-setup.update { order: -1; padding: 12px; border: 1px solid color-mix(in srgb, var(--upd) 38%, transparent); border-radius: 14px; background: color-mix(in srgb, var(--upd) 9%, var(--surface)); }
+.comp-setup.update b { display: flex; align-items: center; gap: 8px; }
+.comp-setup.update b::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--upd); }
 .comp-state { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; line-height: 1.45; color: var(--fg-2); }
 .comp-state:not(.busy) .spin { display: none; }
 .comp-state .spin { flex: none; width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .6s linear infinite; }

@@ -30,7 +30,7 @@
           <i class="ic" aria-hidden="true"><svg><use href="#i-history"/></svg></i>
         </button>
         <button id="companionBtn" class="icon-btn" title="Companion" aria-label="Companion">
-          <i class="ic" aria-hidden="true"><svg><use href="#i-terminal"/></svg></i>
+          <i class="ic" aria-hidden="true"><svg><use href="#i-terminal"/></svg></i><span class="upd-dot" id="companionDot" hidden></span>
         </button>
         <button id="settingsBtn" class="icon-btn" title="Settings" aria-label="Settings">
           <i class="ic" aria-hidden="true"><svg><use href="#i-sliders-horizontal"/></svg></i>
@@ -357,6 +357,7 @@
         <small class="set-note">An optional program that lets TuffAgent sign in with 1Password or Bitwarden, and lets Raycast and other agents on this computer, like Claude Code, give it tasks.</small>
         <div id="companionSetup" class="comp-setup">
           <b id="companionHead"></b>
+          <small class="set-note" id="companionWhat" hidden></small>
           <code id="companionCmd"></code>
           <button type="button" class="btn primary" id="companionCopy">Copy command</button>
           <small class="set-note" id="companionHow"></small>

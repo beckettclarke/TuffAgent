@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import { McpClient } from '../mcp.js';
-import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, adAfterLaunch, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
+import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, companionUpdate, sourceCommand, COMPANION_CAN, adAfterLaunch, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
 
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fire: (...a) => fs.forEach((f) => f(...a)) }; };
@@ -392,6 +392,21 @@ test('companion: the command is one line for each system, and takes the companio
   assert.equal(systemOf('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'windows');
   assert.equal(systemOf('Mozilla/5.0 (X11; Linux x86_64)'), 'linux');
   assert.deepEqual([['0.2.1', '0.4.0'], ['0.4.0', '0.4.0'], ['0.10.0', '0.4.0'], ['0.4', '0.4.1'], ['1.0.0', '0.9.9']].map(([a, b]) => isOlder(a, b)), [true, false, false, true, false]);
+});
+
+test('companion: an update is offered for an older version, and for one of the same version that can do less', () => {
+  const can = Object.keys(COMPANION_CAN), at = (x) => ({ on: true, state: 'connected', version: COMPANION_VERSION, can, ...x });
+  const go = fs.readFileSync(new URL('../companion/host.go', import.meta.url), 'utf8');
+  const said = [.../can := \[\]string\{([^}]*)\}/.exec(go)[1].matchAll(/"(\w+)"/g), .../append\(can, "(\w+)"\)/g[Symbol.matchAll](go)].map((m) => m[1]);
+  assert.deepEqual(said.sort(), [...can].sort(), 'COMPANION_CAN and companion/host.go differ');
+  assert.equal(companionUpdate(at(), 'mac'), null);
+  assert.deepEqual(companionUpdate(at({ version: '0.2.1' }), 'mac'), { adds: '' });
+  assert.deepEqual(companionUpdate(at({ can: ['1password', 'accounts', 'vaults', 'mcp'] }), 'mac'), { adds: 'Bitwarden and Raycast' });
+  assert.equal(companionUpdate(at({ can: can.filter((x) => x !== 'raycast') }), 'linux'), null, 'Linux has no Raycast');
+  assert.equal(companionUpdate(at({ version: '99.0.0', can: [] }), 'mac'), null, 'a newer one isn’t replaced by an older one');
+  assert.deepEqual(companionUpdate({ on: true, state: 'version', older: true, version: '0.1.0' }, 'mac'), { adds: '' });
+  for (const s of [undefined, at({ on: false }), at({ state: 'lost' }), { on: true, state: 'version', older: false }]) assert.equal(companionUpdate(s, 'mac'), null);
+  assert.equal(sourceCommand('{a-1}'), "go run -C companion . install --extension '{a-1}'");
 });
 
 test('companion: 1Password’s accounts can be asked for before one is chosen, logins can’t', async () => {
