@@ -156,7 +156,8 @@
     const timer = setTimeout(() => { questions.delete(id); done({ error: { message: '1Password wasn’t unlocked in time.' } }); }, LOGIN_MS);
     questions.set(id, (r) => { clearTimeout(timer); done(r); });
     port.onDisconnect.addListener(() => { clearTimeout(timer); questions.delete(id); });
-    host.postMessage({ op: { id, method: m.method, account: op.account, urls: m.urls, login: m.login, want: m.want } });
+    try { host.postMessage({ op: { id, method: m.method, account: op.account, urls: m.urls, login: m.login, want: m.want } }); }
+    catch { questions.delete(id); clearTimeout(timer); done({ error: { message: 'The companion went away.' } }); }
   }
 
   // ── Pairing: the user says yes or no in a window of the extension's ──

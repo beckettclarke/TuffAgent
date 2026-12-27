@@ -261,6 +261,14 @@ test('companion: logins are asked for by the extension’s own pages only, and o
   const { token } = (await w.allow()).result;
   for (const m of ['find', 'get', 'check', 'op', 'logins', '1password']) assert.ok((await w.ask(m, { urls: ['https://a.test'] }, { token })).error, m);
   assert.equal(w.hosts[0].sent.filter((x) => x.op).length, 1);
+  // The connection is dead but nobody has said so yet.
+  const say = w.hosts[0].postMessage;
+  w.hosts[0].postMessage = () => { throw new Error('Attempting to use a disconnected port object'); };
+  const dead = w.page('companion-logins');
+  dead.onMessage.fire({ method: 'get' });
+  await tick();
+  assert.match(dead.sent[0].error.message, /went away/);
+  w.hosts[0].postMessage = say;
   // The program goes: whoever waits is told.
   const q = w.page('companion-logins');
   q.onMessage.fire({ method: 'get' });
