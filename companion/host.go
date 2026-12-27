@@ -62,6 +62,7 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 			return err
 		}
 	}
+	clearAside()
 	path := filepath.Join(socketsPath(), fmt.Sprintf("%d.sock", os.Getpid()))
 	door, err := listenAt(path)
 	if err != nil {

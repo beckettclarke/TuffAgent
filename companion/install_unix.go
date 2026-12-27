@@ -44,4 +44,5 @@ func unregister() (done []string) {
 }
 
 // A running program can be replaced here.
-func moveAside() {}
+func moveAside()  {}
+func clearAside() {}

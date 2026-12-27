@@ -170,13 +170,20 @@ func unregister() []string {
 	return browsersHere()
 }
 
+// Deletes the programs moved aside earlier, those that have ended since.
+func clearAside() {
+	for _, pattern := range []string{programPath() + ".*.old", filepath.Join(os.TempDir(), "tuffagent.*.old")} {
+		old, _ := filepath.Glob(pattern)
+		for _, f := range old {
+			_ = os.Remove(f)
+		}
+	}
+}
+
 // Windows doesn't let a running program be replaced or deleted, only renamed. It goes with the
 // temporary files, or next to the new one until the next time.
 func moveAside() {
-	old, _ := filepath.Glob(programPath() + ".*.old")
-	for _, f := range old {
-		_ = os.Remove(f)
-	}
+	clearAside()
 	if !exists(programPath()) || os.Remove(programPath()) == nil {
 		return
 	}

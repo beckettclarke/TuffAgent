@@ -40,6 +40,19 @@ func TestInstallsInTheRegistryAndLeavesNothing(t *testing.T) {
 	}
 }
 
+func TestOldProgramsAreClearedAway(t *testing.T) {
+	ownHome(t)
+	t.Setenv("TMP", t.TempDir())
+	old := filepath.Join(os.TempDir(), "tuffagent.1.old")
+	if err := os.WriteFile(old, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clearAside()
+	if exists(old) {
+		t.Error("still there")
+	}
+}
+
 func TestReadsWhoSignedAFile(t *testing.T) {
 	edge, _ := filepath.Glob(filepath.Join(os.Getenv("ProgramFiles(x86)"), `Microsoft\Edge\Application\msedge.exe`))
 	if len(edge) == 0 {
