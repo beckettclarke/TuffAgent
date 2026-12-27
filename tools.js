@@ -812,7 +812,9 @@ export function pauseTools() {
   haltGen++;
   haltCtrl.abort();
   killJs().catch(() => {});
-  pausing = settled(3000).then(() => detachAll()).catch(() => {});
+  // Not once the pause is over: the debugger may be a new run's by then.
+  const gen = haltGen;
+  pausing = settled(3000).then(() => (paused && gen === haltGen ? detachAll() : null)).catch(() => {});
   return pausing;
 }
 // The run ended while paused: the next run starts clean (bindRun) either way.
