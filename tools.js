@@ -3798,7 +3798,7 @@ export async function exec(name, a = {}, hooks = {}) {
     if (tr) r.metrics = { ...(r.metrics || {}), trace: traceText(tr, performance.now() - since) };
   } catch (e) {
     if (guarded) callGuard.endCall(name, a, e?.code === 'DIALOG_OPEN');
-    if (guarded) await screenAfterMiss(e, a, hooks.view);
+    if (guarded) await screenAfterMiss(e, a, hooks.view, tabBefore);
     if (e instanceof Error && scrub(e.message) !== e.message) e = Object.assign(new Error(scrub(e.message)), { code: e.code });
     if (tr && e && typeof e === 'object') e.metrics = { ...(e.metrics || {}), trace: traceText(tr, performance.now() - since) };
     throw clean(e);
@@ -3846,10 +3846,18 @@ async function withheldIfBlocked(name, a, r, tabBefore) {
 // carries what is on screen, as a scroll result does, and drops that advice.
 const MISSED_TARGET = /is stale or unknown|Read the page for the exact label|is no longer shown on the page|not on the page right now|^Batch stopped at step \d/;
 const READ_ADVICE = / Use target \(its label\) or read_page again\.| Read the page for the exact label\.| read_page again, or aim with target \(the field's label\)\.|\nRead the page before redoing anything\./g;
-async function screenAfterMiss(e, a, view = null) {
-  if (!e || typeof e.message !== 'string' || !MISSED_TARGET.test(e.message) || e.image || halted()) return;
+async function screenAfterMiss(e, a, view = null, tabBefore = agent.tabId) {
+  if (!e || typeof e.message !== 'string' || !MISSED_TARGET.test(e.message)) return;
+  // An earlier step of a batch may have ended on a Blocked site: nothing of it goes with the error.
+  const rule = await blockedRule(agent.lockedTabId ?? resultTab(a, tabBefore));
+  if (rule) {
+    e.message = `${firstLine(e.message)}\nThe tab is now on ${rule.host}: its content is withheld. ${blockedText(rule.host)}`;
+    delete e.image; delete e.imageText;
+    return;
+  }
+  if (e.image || halted()) return;
   try {
-    const id = agent.lockedTabId ?? (a?.tab_id != null ? +a.tab_id : agent.tabId);
+    const id = agent.lockedTabId ?? resultTab(a, tabBefore);
     if (id == null || dialogs.has(id)) return;
     const snap = await cs(id, 'snapshot', { mode: 'all', viewportOnly: true, maxChars: 5000 });
     if (!snap) return;
