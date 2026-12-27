@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ak (2026-12-27)
+
+Looks only; nothing that affects a run. Unit tests and the `logins` part of `check-companion.mjs` (with the companion built earlier) pass, and the list was checked in Chrome, dark and light. Not tried in Tuff or Firefox.
+
+### Fixed
+- The 1Password vault list had wide gaps, because its checkboxes took the height of the form's text fields.
+
+### Changed
+- The vault list is one box that opens under the account, without a scroll area of its own. Its checkboxes, and those of an MCP server's tools, match the panel's switches.
+- The 1Password row in the Companion panel has the app's icon.
+
 ## 1.39.0aj (2026-12-27)
 
 Looks only; nothing that affects a run. Unit tests pass, and the panel was checked in Chrome with demo data, dark and light, 280 to 414 px wide. Not tried in Tuff or Firefox.
