@@ -1612,9 +1612,19 @@ async function scanImage(doc, xo) {
   const bpc = int(await doc.get(d.get('BitsPerComponent')), 8), mask = (await doc.get(d.get('ImageMask'))) === true;
   if (out.bits || bpc === 1 || mask) return { ...(await twoTone(doc, d, out, width, height, mask)), comps: 1 };
   let cs = await doc.get(d.get('ColorSpace'));
-  if (Array.isArray(cs) && nameOf(cs[0]) === 'ICCBased') { const icc = await doc.get(cs[1]); cs = icc instanceof Stream && int(await doc.get(icc.dict.get('N'))) === 1 ? new Name('DeviceGray') : new Name('DeviceRGB'); }
-  const comps = { DeviceGray: 1, G: 1, DeviceRGB: 3, RGB: 3 }[nameOf(cs)];
+  if (Array.isArray(cs) && nameOf(cs[0]) === 'ICCBased') { const icc = await doc.get(cs[1]); cs = new Name({ 1: 'DeviceGray', 4: 'DeviceCMYK' }[icc instanceof Stream ? int(await doc.get(icc.dict.get('N'))) : 0] || 'DeviceRGB'); }
+  const comps = { DeviceGray: 1, G: 1, DeviceRGB: 3, RGB: 3, DeviceCMYK: 4, CMYK: 4 }[nameOf(cs)];
   if (!comps || bpc !== 8 || out.samples.length < width * height * comps) throw new PdfError('UNSUPPORTED', 'the page image is in a colour format that can\'t be drawn here');
+  if (comps === 4) {
+    // Ink to light: near enough to read by, without the colour profile.
+    const decode = await doc.get(d.get('Decode')), flip = Array.isArray(decode) && num(await doc.get(decode[0])) > num(await doc.get(decode[1])) ? 255 : 0;
+    const s = out.samples, rgb = new Uint8Array(width * height * 3);
+    for (let i = 0, o = 0; o < rgb.length; i += 4) {
+      const light = 255 - (s[i + 3] ^ flip);
+      for (let k = 0; k < 3; k++) rgb[o++] = Math.round((255 - (s[i + k] ^ flip)) * light / 255);
+    }
+    return { samples: rgb, width, height, comps: 3 };
+  }
   return { samples: out.samples, width, height, comps };
 }
 
