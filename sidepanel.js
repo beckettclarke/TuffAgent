@@ -5892,14 +5892,11 @@ function filterSettings(raw) {
   for (const sec of setSecs) {
     const title = sec.querySelector('.set-head').textContent;
     let hits = 0;
-    for (const dt of sec.querySelectorAll('#keyList dt')) {
-      const dd = dt.nextElementSibling;
-      if (matches(`${title} ${dt.textContent} ${dd.textContent}`)) hits++; else { hide(dt); hide(dd); }
-    }
+    for (const row of sec.querySelectorAll('.keys > div')) if (matches(`${title} ${row.textContent}`)) hits++; else hide(row);
     for (const it of sec.querySelectorAll('.set-item')) {
       if (!it.hidden && matches(`${title} ${it.textContent} ${it.dataset.words || ''}`)) hits++; else hide(it);
     }
-    for (const card of sec.querySelectorAll('.set-card')) if (!card.querySelector('.set-item:not([hidden], [data-search-hide]), dt:not([data-search-hide])')) hide(card);
+    for (const card of sec.querySelectorAll('.set-card')) if (!card.querySelector('.set-item:not([hidden], [data-search-hide]), .keys > div:not([data-search-hide])')) hide(card);
     if (hits) any = true; else hide(sec);
   }
   $('#setEmpty').hidden = any;
@@ -8446,23 +8443,32 @@ clearBtn.onclick = async () => {
 // Shortcut list, using the browser's own binding for opening the panel (people can change it).
 async function paintKeys() {
   const open = await panelShortcut();
-  const rows = [
-    [open, FIREFOX ? 'Show or hide the sidebar' : 'Open the panel'],
-    ['⏎', 'Send'], [MAC ? '⇧⏎' : 'Shift+⏎', 'New line'], ['↑ ↓', 'Earlier prompts'],
-    ['Esc', 'Clear the draft, then stop the agent; or close a sheet'], [keyCombo('Mod', 'Shift', 'O'), 'New chat'],
-    ['/', 'Commands: new chat, model, permission and tab access, history, export, settings'],
-    ['@', 'Reference an open tab in your message'],
-    ['/pin', 'Pin a rule for this chat'], ['/unpin', 'Remove one (number, words, or all)'], ['/rules', 'Show the pinned rules'],
-    ['/attach', 'Attach a file (style guide, notes) to this chat'],
-  ];
-  // "⌘⇧O" → one key cap per symbol; "Ctrl+Shift+O", "↑ ↓" → one per part.
+  // What it does, the keys or the text, and what else there is to say.
+  const groups = {
+    'Anywhere': [
+      [FIREFOX ? 'Show or hide the sidebar' : 'Open the panel', open], ['New chat', keyCombo('Mod', 'Shift', 'O')],
+      ['Close or stop', 'Esc', 'A sheet, the draft, then the agent'],
+    ],
+    'In the message box': [
+      ['Send', '⏎'], ['New line', MAC ? '⇧⏎' : 'Shift+⏎'], ['Earlier prompts', '↑ ↓'],
+      ['Mention an open tab', '@'], ['All commands', '/', 'Model, permission, history and more'],
+    ],
+    'Commands': [
+      ['Attach a file', '/attach', 'Like a style guide or notes, for this chat'], ['Pin a rule', '/pin', 'The agent keeps to it in this chat'],
+      ['Show pinned rules', '/rules'], ['Remove a pinned rule', '/unpin', 'By number or words, or all of them'],
+    ],
+  };
+  // "⌘⇧O" → one key cap per symbol, in the Mac's own order; "Ctrl+Shift+O", "↑ ↓" → one per part.
+  const MODS = '⌃⌥⇧⌘';
   const kbd = (k) => {
     if (k === 'Not set') return `<span>${k}</span>`;
-    if (k.startsWith('/')) return `<kbd>${esc(k)}</kbd>`;
+    if (/^\/./.test(k)) return `<kbd class="cmd">${esc(k)}</kbd>`;
     const caps = /[+ ]/.test(k) || /^[A-Za-z]{2,}$/.test(k) ? k.split(/\+| /) : [...k];
-    return caps.map((c) => `<kbd>${esc(c)}</kbd>`).join('');
+    const at = (c) => (MODS.includes(c) ? MODS.indexOf(c) : MODS.length);
+    return caps.sort((x, y) => at(x) - at(y)).map((c) => `<kbd>${esc(c)}</kbd>`).join('');
   };
-  $('#keyList').innerHTML = rows.map(([k, what]) => `<dt>${kbd(k)}</dt><dd>${esc(what)}</dd>`).join('');
+  $('#keyList').innerHTML = Object.entries(groups).map(([name, rows]) => `<p class="set-cap">${name}</p><dl class="set-card keys">${rows.map(([what, k, more]) =>
+    `<div><dt class="set-two"><b>${esc(what)}</b>${more ? `<small>${esc(more)}</small>` : ''}</dt><dd>${kbd(k)}</dd></div>`).join('')}</dl>`).join('');
 }
 // ── Onboarding ──
 // Six screens (onboard.js lists them): connect a provider and pick a model, the
