@@ -6460,9 +6460,15 @@ function paintPlan() {
 
 async function proposeMemoryNotes({ task, summary, hosts, be, turn }) {
   const msgs = buildMemorySuggestionMessages({ task, summary, hosts, existing: memory });
+  const info = infoFor(be.id, S.model);
+  const level = canReason(be, S.model, info) ? fitEffort('off', info || {}) : null;
   const r = await complete({
     backend: be,
-    body: { model: applyRoutingSuffix(be.id, S.model, S.routing), messages: msgs, max_tokens: 400 },
+    body: {
+      model: applyRoutingSuffix(be.id, S.model, S.routing), messages: msgs,
+      // Without thinking, where it can be turned off; else with room for it before the few lines wanted.
+      max_tokens: level === 'off' || !level ? 400 : 3000, ...(level ? { reasoning: { effort: level === 'off' ? 'none' : level } } : {}),
+    },
   });
   const suggestions = parseMemorySuggestions(r?.msg?.content || '', { allowedHosts: hosts, existing: memory });
   if (!suggestions.length) return;
