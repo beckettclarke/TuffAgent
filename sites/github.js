@@ -358,7 +358,8 @@ function pageNewIssueControls(reveal = 'title') {
   if (!title) return null;
   const btns = [...document.querySelectorAll('button[type="submit"], button[data-testid="create-issue-button"], button')];
   const sub = btns.find((b) => /^(?:create|submit new issue)$/i.test((b.textContent || '').replace(/\s+/g, ' ').trim()));
-  ({ title, body, submit: sub }[reveal] || title).scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  const aim = { title, body, submit: sub }[reveal] || title;
+  aim.scrollIntoView({ block: aim.getBoundingClientRect().height > innerHeight * 0.8 ? 'start' : 'center', inline: 'nearest', behavior: 'instant' });
   const tr = title.getBoundingClientRect();
   const br = body ? body.getBoundingClientRect() : null;
   const sr = sub ? sub.getBoundingClientRect() : null;
