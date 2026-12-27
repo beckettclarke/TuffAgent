@@ -3139,7 +3139,8 @@ async function run({ resume = false } = {}) {
         const [active] = await chrome.tabs.query({ active: true, windowId: agent.windowId ?? undefined }).catch(() => []);
         await setLockedTab(active?.id ?? null);
       }
-    } else if (activeTabId != null) {
+    } else if (activeTabId != null && !TASK) {
+      // A page that runs one task keeps to the tab it worked in: the one in front is the user's.
       agent.tabId = activeTabId;
     }
     paintMode();
@@ -4897,7 +4898,7 @@ async function refreshTab() {
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   if (windowId !== agent.windowId) return;
   activeTabId = tabId;
-  if (!running && !isSingleTab()) agent.tabId = tabId;
+  if (!running && !TASK && !isSingleTab()) agent.tabId = tabId;
   paintMode();
   refreshTab();
 });
