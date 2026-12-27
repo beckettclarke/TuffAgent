@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0au (2026-12-27)
+
+No benchmark was run. Unit tests pass. Looked at in Tuff, dark, on the empty chat and in a scrolled conversation.
+
+### Changed
+- With a background picture set, the header has no bar or line of its own: the picture runs on behind it, and messages fade out as they scroll under it. Without a picture nothing changes.
+
 ## 1.39.0at (2026-12-27)
 
 No benchmark was run. Unit tests pass. The four photos were looked at in Chrome, dark and light, in Obsidian.
