@@ -74,10 +74,19 @@
   // frames, or from the document a frame held before it navigated, never collide.
   let PREFIX = '';
 
+  // A page that lives for hours names tens of thousands of elements. The oldest refs
+  // whose element no longer exists go; the newer ones keep what they were, to be found again.
+  const REFS_KEPT = 5000;
+  let refsMax = REFS_KEPT * 2;
+  function pruneRefs() {
+    let old = refs.size - REFS_KEPT;
+    for (const [id, e] of refs) { if (old-- <= 0) break; if (!e.w.deref()) refs.delete(id); }
+    refsMax = refs.size + REFS_KEPT;
+  }
   // role + name are kept so a ref whose element was re-rendered can be found again.
   const refOf = (el, role, name) => {
     let r = ids.get(el);
-    if (!r) { r = PREFIX + 'e' + (++seq); ids.set(el, r); refs.set(r, { w: new WeakRef(el) }); }
+    if (!r) { r = PREFIX + 'e' + (++seq); ids.set(el, r); refs.set(r, { w: new WeakRef(el) }); if (refs.size > refsMax) pruneRefs(); }
     if (role && name) Object.assign(refs.get(r), { role, name });
     return r;
   };
