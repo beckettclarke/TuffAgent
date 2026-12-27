@@ -224,7 +224,7 @@ After a click in a Canva design, the result says what got selected, for example 
 | --- | --- |
 | `gmail_read` | Reads visible thread lists (numbered rows, unread/starred/attachment state) or full expanded email threads and open compose drafts. |
 | `gmail_search` · `gmail_open` | Jumps to a Gmail query, folder or label, or opens a thread by index/words and returns the expanded conversation in one call. |
-| `gmail_compose` · `gmail_action` | Composes drafts, replies or forwards (draft by default; asks before sending when Ask-before-acting is on), and archives, deletes, stars or marks threads read/unread. |
+| `gmail_compose` · `gmail_action` | Composes drafts, replies or forwards (draft by default; asks before sending when Ask-before-acting is on), and archives, deletes, stars, labels or marks threads read/unread. |
 
 </details>
 

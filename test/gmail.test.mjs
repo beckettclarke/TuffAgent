@@ -166,6 +166,39 @@ test('gmail_action stars the row it was given', async () => {
   await assert.rejects(gmail.exec('gmail_action', { action: 'star' }, env.api), /pass index/);
 });
 
+test('gmail_action labels a thread through the Labels menu, and reads it back', async () => {
+  const labelled = (names, start = []) => {
+    const env = makeGmailEnv({ mode: 'thread' }), on = new Set(start);
+    let open = false, ticked = null;
+    const { page, click } = env.api;
+    env.api.page = async (id, fn, args = []) => {
+      if (fn.name === 'pageGmailLabels') return [...on];
+      if (fn.name !== 'pageFind') return page(id, fn, args);
+      const q = args[0], at = (x, name, extra = {}) => ({ x, y: 1, name, head: name, on: false, disabled: false, ...extra });
+      if (q.name === '^labels$') return [at(1, 'Labels')];
+      if (!open) return [];
+      if (q.name === '^apply$') return ticked ? [at(2, 'Apply')] : [];
+      if (q.roles.includes('textbox')) return [at(3, 'Label-as menu open')];
+      return names.map((n, i) => at(100 + i, n, { on: on.has(n) })).filter((h) => new RegExp(q.name, 'i').test(h.name));
+    };
+    env.api.click = async (id, x, y) => {
+      if (x === 1) open = true;
+      else if (x === 2) { if (on.has(ticked)) on.delete(ticked); else on.add(ticked); open = false; }
+      else if (x >= 100 && y === 1) ticked = names[x - 100];
+      else await click(id, x, y);
+    };
+    return { env, on };
+  };
+  const a = labelled(['Bills', 'Bills old']);
+  assert.match((await gmail.exec('gmail_action', { action: 'label', label: 'bills' }, a.env.api)).text, /Added the label "bills" to the open thread/);
+  assert.deepEqual([...a.on], ['Bills']);
+  assert.match((await gmail.exec('gmail_action', { action: 'label', label: 'Bills' }, a.env.api)).text, /already on/);
+  await gmail.exec('gmail_action', { action: 'unlabel', label: 'Bills' }, a.env.api);
+  assert.deepEqual([...a.on], []);
+  await assert.rejects(gmail.exec('gmail_action', { action: 'label', label: 'Trips' }, a.env.api), /no label "Trips".*Nothing was changed/);
+  await assert.rejects(gmail.exec('gmail_action', { action: 'label' }, a.env.api), /needs label/);
+});
+
 test('gmail pack contracts: read-only guards, matching, and alphabetical tool schemas', () => {
   assert.equal(gmail.match('https://mail.google.com/mail/u/0/#inbox'), true);
   assert.equal(gmail.match('https://docs.google.com/document/d/1/edit'), false);

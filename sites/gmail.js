@@ -4,6 +4,8 @@
 // conversations, jumps directly to searches/folders/labels, opens threads in
 // one call, and composes drafts (or asks before sending/deleting).
 
+import { control, pageFind, escapeRe } from './controls.js';
+
 const GMAIL_RE = /^https:\/\/mail\.google\.com\/mail\/(?:u\/\d+\/)?/i;
 
 export function parseGmailUrl(raw) {
@@ -214,6 +216,19 @@ function pageGmailExpandThread() {
   return null;
 }
 
+// The labels on the open thread, or on one row of the list (null: no such row).
+function pageGmailLabels(index) {
+  const txt = (el) => (el?.innerText || el?.textContent || '').trim();
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+  let from = [...document.querySelectorAll('.hN')].filter(visible);
+  if (index != null) {
+    const tr = [...document.querySelectorAll('div[role="main"] tr.zA, tr.zA')].filter(visible)[index - 1];
+    if (!tr) return null;
+    from = [...tr.querySelectorAll('.at[title], .ar .av')];
+  }
+  return [...new Set(from.map((el) => el.getAttribute('title') || txt(el)).filter(Boolean))];
+}
+
 // Where to press a row of the list now: the read's own places are as old as the read.
 function pageGmailRowPoint(index) {
   // Off the screen or under something else: bring it into view, or the press lands elsewhere.
@@ -363,6 +378,47 @@ function pageGmailRowStar(index) {
 }
 
 // ── Pack orchestration ──
+
+// Ticks or clears one label in the toolbar's Labels menu, then reads the labels back.
+async function setLabel(api, id, { label, on, index }) {
+  const read = () => api.page(id, pageGmailLabels, [index ?? null]);
+  const where = index != null ? `thread #${index}` : 'the open thread';
+  const same = (l) => l.toLowerCase() === label.toLowerCase();
+  const btn = await control(api, id, { name: '^labels$' });
+  if (!btn) throw new Error('Could not find the "Labels" button in the Gmail toolbar. Nothing was changed.');
+  await api.click(id, btn.x, btn.y);
+  const menu = { roles: ['menuitemcheckbox', 'option', 'checkbox'], scope: '[role=menu]' };
+  const box = await control(api, id, { roles: ['textbox', 'combobox', 'searchbox'], scope: '[role=menu]' });
+  const shut = async (msg) => { await api.keys(id, 'Escape'); throw new Error(`${msg} Nothing was changed.`); };
+  if (!box) await shut('The Labels menu did not open.');
+  await api.click(id, box.x, box.y);
+  // A label inside another ("Work/Bills") is listed by its last part.
+  const leaf = label.split('/').at(-1).trim();
+  await api.insertText(id, leaf);
+  await api.sleep(300);
+  const item = { ...menu, name: `^(?:.*/)?\\s*${escapeRe(leaf)}$` };
+  await control(api, id, item, 1500);
+  const hits = await api.page(id, pageFind, [{ ...item, limit: 5 }]) || [];
+  const hit = hits.find((h) => same(h.name)) || (hits.length === 1 ? hits[0] : null);
+  if (!hit) await shut(hits.length ? `Several labels are called "${leaf}".` : `There is no label "${label}" in Gmail's list.`);
+  if (hit.on === on) {
+    await api.keys(id, 'Escape');
+    return { text: `"${label}" was already ${on ? 'on' : 'off'} ${where}.`, label: 'Label already set' };
+  }
+  await api.click(id, hit.x, hit.y);
+  await api.sleep(200);
+  const apply = await control(api, id, { name: '^apply$', roles: ['menuitem', 'button'], scope: '[role=menu]' }, 1000);
+  if (apply) await api.click(id, apply.x, apply.y);
+  let now = [];
+  for (let i = 0; i < 8; i++) {
+    await api.sleep(300);
+    now = await read() || [];
+    if (now.some((l) => same(l) || same(`${label.split('/').slice(0, -1).join('/')}/${l}`)) === on) {
+      return { text: `${on ? 'Added' : 'Removed'} the label "${label}" ${on ? 'to' : 'from'} ${where}.${now.length ? ` Labels shown now: ${now.join(', ')}.` : ''}`, label: `${on ? 'Labelled' : 'Unlabelled'} “${api.clip(label, 24)}”` };
+    }
+  }
+  return { text: `Chose "${label}" in the Labels menu${apply ? ' and pressed Apply' : ''}, but ${where} ${on ? 'does not show it' : 'still shows it'} (Gmail can hide a label from the list): check with gmail_search(label:"${label}").`, label: `Label “${api.clip(label, 24)}”: check it` };
+}
 
 async function expandIfRequested(api, id, expand) {
   if (!expand) return;
@@ -545,8 +601,13 @@ async function run(name, a, api) {
 
     case 'gmail_action': {
       const action = String(a.action || '').toLowerCase();
-      if (!['archive', 'delete', 'mark_read', 'mark_unread', 'star', 'unstar'].includes(action)) {
-        throw new Error('gmail_action action must be "archive", "delete", "mark_read", "mark_unread", "star", or "unstar".');
+      if (!['archive', 'delete', 'label', 'mark_read', 'mark_unread', 'star', 'unlabel', 'unstar'].includes(action)) {
+        throw new Error('gmail_action action must be "archive", "delete", "label", "mark_read", "mark_unread", "star", "unlabel", or "unstar".');
+      }
+      const labels = /label$/.test(action), label = String(a.label || '').trim();
+      if (labels && !label) throw new Error(`gmail_action action:"${action}" needs label, the label's name.`);
+      if (labels && api.askMode?.() === 'all' && api.askUser) {
+        await api.askUser(id, `Gmail: ${action} “${clip(label, 40)}”${a.index ? ` on thread #${a.index}` : ''}`, 'The user denied it, so nothing was changed.');
       }
       if ((action === 'delete' || (action === 'archive' && api.askMode?.() === 'all')) && api.askMode?.() !== 'off' && api.askUser) {
         await api.askUser(id, `Gmail: ${action.replace('_', ' ')}${a.index ? ` thread #${a.index}` : ' current thread'}`, `The user denied ${action.replace('_', ' ')}, so nothing was changed.`);
@@ -572,6 +633,16 @@ async function run(name, a, api) {
         if (!cb.checked) {
           await api.click(id, cb.x, cb.y);
           await api.sleep(200);
+        }
+      }
+      if (labels) {
+        if (a.index == null && (await api.page(id, pageGmailRead))?.kind !== 'thread') throw new Error(`No thread is open: pass index, the row to ${action}.`);
+        const row = a.index != null ? Math.floor(+a.index) : null;
+        try { return await setLabel(api, id, { label, on: action === 'label', index: row }); }
+        finally {
+          // A row left ticked would be taken along by the next action.
+          const cb = row != null && await api.page(id, pageGmailRowCheckbox, [row]).catch(() => null);
+          if (cb?.checked) await api.click(id, cb.x, cb.y).catch(() => {});
         }
       }
       const btn = await api.page(id, pageGmailActionButton, [action]);
@@ -605,7 +676,7 @@ export default {
 - Jump to a folder, label or Gmail search in one call with gmail_search(query:"from:alice has:attachment") or gmail_search(folder:"sent").
 - Open and read a thread from the list in one call with gmail_open(index:1) or gmail_open(match:"Invoice").
 - Compose a draft, reply or forward with gmail_compose(body:"...", subject:"...", to:"a@b.com") (saves as a draft by default; set send:true only when asked to send).
-- Archive, delete, star or mark read/unread with gmail_action(action:"archive").`,
+- Archive, delete, star, label or mark read/unread with gmail_action(action:"archive").`,
   icon(name, a = {}) {
     switch (name) {
       case 'gmail_read': return 'message-square-text';
@@ -657,9 +728,10 @@ export default {
       ...tabProp,
       to: { type: 'string', description: 'Comma-separated To addresses' },
     }),
-    fn('gmail_action', 'Archive, delete, star/unstar, or mark read/unread the open Gmail thread or a numbered row in the list.', {
-      action: { type: 'string', enum: ['archive', 'delete', 'mark_read', 'mark_unread', 'star', 'unstar'], description: 'Action to perform' },
+    fn('gmail_action', 'Archive, delete, star/unstar, add or remove a label, or mark read/unread the open Gmail thread or a numbered row in the list.', {
+      action: { type: 'string', enum: ['archive', 'delete', 'label', 'mark_read', 'mark_unread', 'star', 'unlabel', 'unstar'], description: 'Action to perform' },
       index: { type: 'integer', minimum: 1, description: 'Optional 1-based thread row in list view (omit for open thread)' },
+      label: { type: 'string', description: 'For label/unlabel: the name of an existing label' },
       ...tabProp,
     }, ['action']),
   ],
