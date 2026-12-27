@@ -3292,7 +3292,7 @@ async function run(name, a, api) {
         throw new Error('gdocs_page_setup needs at least one of orientation, paper_size, or margin_top/margin_bottom/margin_left/margin_right. Nothing was changed.');
       }
       await closeMenus(api, id);
-      await run('gdocs_command', { query: 'Page setup', pick: 'Page setup', quiet: true }, api);
+      await run('gdocs_command', { tab_id: id, query: 'Page setup', pick: 'Page setup', quiet: true }, api);
       let dlg = await until(api, id, pageSetupDialog, (d) => d?.open, 2000);
       if (!dlg?.open) throw new Error('The Page setup dialog did not open. Nothing was changed.');
       const changed = [], verified = [];
@@ -4108,7 +4108,7 @@ async function run(name, a, api) {
           await api.exec('menu', { path: ['File', 'Version history', 'Name current version'], tab_id: id });
         } catch {
           await closeMenus(api, id).catch(() => {});
-          await run('gdocs_command', { query: 'Name current version', pick: 'Name current version', quiet: true }, api);
+          await run('gdocs_command', { tab_id: id, query: 'Name current version', pick: 'Name current version', quiet: true }, api);
         }
         const dlg = await until(api, id, pageNameVersionDialog, (d) => d?.open, 2000);
         if (!dlg?.open || !dlg.input) {
@@ -4323,7 +4323,7 @@ async function run(name, a, api) {
         const cmd = action === 'merge' ? 'Merge cells' : 'Unmerge cells';
         const runTableCmd = async () => {
           try {
-            await run('gdocs_command', { query: cmd, pick: cmd, quiet: true }, api);
+            await run('gdocs_command', { tab_id: id, query: cmd, pick: cmd, quiet: true }, api);
           } catch (cmdErr) {
             try {
               await api.exec('menu', { path: ['Format', 'Table', cmd], tab_id: id });
@@ -4473,7 +4473,7 @@ async function run(name, a, api) {
             try { await api.exec('menu', { path: ['Format', 'Table', 'Table options'], tab_id: id }); }
             catch (e) {
               await closeMenus(api, id);
-              try { await run('gdocs_command', { query: 'Table properties', pick: 'Table properties', quiet: true }, api); }
+              try { await run('gdocs_command', { tab_id: id, query: 'Table properties', pick: 'Table properties', quiet: true }, api); }
               catch { throw new Error(`Could not open Format › Table › Table options: ${e.message}`); }
             }
             sheet = true;
@@ -4547,7 +4547,7 @@ async function run(name, a, api) {
       await goTo(model, row, col);
       let ran;
       for (let i = 0; i < count; i++) {
-        ran = await run('gdocs_command', { query: command, quiet: true }, api);
+        ran = await run('gdocs_command', { tab_id: id, query: command, quiet: true }, api);
         if (i < count - 1) await sleep(150);
       }
       await sleep(400);
