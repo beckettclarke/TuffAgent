@@ -2,6 +2,19 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0an (2026-12-27)
+
+The Settings menu, redesigned from the user's sketch. No benchmark was run. Unit tests, all browser suites, `check-ask.mjs` and `check-companion.mjs` (with the companion built earlier) pass. Clicked through with demo data in Chrome, dark and light, 280 to 414 px wide, and in Tuff at 360 px, dark. Not tried in Firefox. The companion's Go code has one changed message and wasn't rebuilt: Go wasn't found on this computer.
+
+### Agent behaviour
+- Only wording: what the agent is told about blocked and read-only sites and about `run_js` being off names the settings' new place, Settings › Browsing.
+
+### Changed
+- The menu starts with the main model and the expert, each with its reasoning level, and a thinner row for routing and fallback. Tab access and Permission are two buttons whose menus explain each option; Permission is orange on Full Access and green otherwise. The other pages are a grid of tiles, one column in a panel 316 px wide or less.
+- The Model page is gone. The main model opens the picker, the expert has its own page, and Routing and fallback has the fallback model and the OpenRouter host settings, shown only while a chosen model runs on OpenRouter. Nothing is under Advanced any more.
+- Money, time and step limits and prices are under Spending; site rules and Run JavaScript are under Browsing. Connections is now Connectors, Look and alerts is Appearance, Instructions and library is Instructions, and Providers opens from the menu.
+- Tab access "Everything" is called "Whole Browser".
+
 ## 1.39.0am (2026-12-27)
 
 The companion can use Bitwarden and Raycast, so the warning in 1.39.0aj about their icons no longer holds. Both are off until turned on, and need a companion built from this version: it is still called 0.4.0, and an earlier 0.4.0 has neither. No benchmark was run. Unit tests, the companion's own tests, `check-companion.mjs` (now seven parts, with stand-ins for both password managers) and `check-companion-install.mjs` pass on macOS in Chrome. Bitwarden's real `bw` 2026.11.2 was tried against a stand-in server: unlock with a master password, find, fill values, lock. Not tried: unlocking through the Bitwarden app, a real Bitwarden account, the Raycast app, Tuff, Firefox, and Windows or Linux beyond `go vet`.
