@@ -176,7 +176,7 @@ try {
     check(put.code === 0 && put.out.includes(`"${path.join(home, 'bin', path.basename(built))}" mcp`), 'install puts the program in place and says how to add it', put.err + put.out);
     await waitFor(async () => (await status()).state === 'connected', { what: 'the companion to connect', timeout: 30000 });
     // ── 1Password sets itself up ──
-    await waitFor(() => panel.evaluate('return document.querySelector("#loginsState").textContent === "Works: 1 vault.";'), { what: '1Password to be set up', timeout: 15000 });
+    await waitFor(() => panel.evaluate('return document.querySelector("#loginsState").textContent === "Works: 2 vaults.";'), { what: '1Password to be set up', timeout: 15000 });
     const op = (await stored()).op;
     check(op.on && op.account === 'TESTACCOUNT' && op.name === 'Ada Lovelace' && await panel.evaluate('return document.querySelector("#companionSetup").hidden && document.querySelector("#loginsAccount").value === "Ada Lovelace";'), 'installed, it connects by itself, finds the 1Password account and fills in its name', JSON.stringify(op));
     check(!JSON.stringify(await panel.evaluate('return await chrome.storage.local.get(null);')).includes('KEEP-THIS-IN'), 'and takes nothing else from 1Password’s list');
@@ -367,14 +367,14 @@ try {
     check(offered.length === 4 && offered.includes('Ada Lovelace') && offered.includes('Engines Ltd (my.1password.com)') && !(await stored()).op.account, 'with several accounts the user is asked which', JSON.stringify(offered));
     await shot(panel, 'companion-accounts');
     await panel.evaluate(`const p = document.querySelector('#loginsPick'); p.value = [...p.options].find((o) => o.label === 'Ada Lovelace').value; p.dispatchEvent(new Event('change')); return true;`);
-    await waitFor(() => panel.evaluate('return document.querySelector("#loginsState").textContent === "Works: 1 vault.";'), { what: 'the chosen account to work' });
+    await waitFor(() => panel.evaluate('return document.querySelector("#loginsState").textContent === "Works: 2 vaults.";'), { what: 'the chosen account to work' });
     check((await stored()).op.account === 'TESTACCOUNT', 'and the one picked is used');
     // A name typed by hand.
     await panel.evaluate(`const a = document.querySelector('#loginsAccount'); a.value = 'Nobody'; a.dispatchEvent(new Event('change')); return true;`);
     await waitFor(async () => (await stored()).op?.account === 'Nobody', { what: 'the account to be kept' });
     const test = async (name) => { await panel.evaluate(`const a = document.querySelector('#loginsAccount'); a.value = ${JSON.stringify(name)}; a.dispatchEvent(new Event('change')); document.querySelector('#loginsTest').click(); return true;`); await sleep(1200); return panel.evaluate('return document.querySelector("#loginsState").textContent;'); };
     const bad = await test('Nobody'), good = await test('Test account');
-    check(/no account by that name/.test(bad) && good === 'Works: 1 vault.', 'a typed name is tried too', `${bad} / ${good}`);
+    check(/no account by that name/.test(bad) && good === 'Works: 2 vaults.', 'a typed name is tried too', `${bad} / ${good}`);
 
     // ── One form ──
     const one = await signIn(at('one') + '&echo', { account: 'ada', look: 'login-one' });
@@ -437,6 +437,17 @@ try {
     await panel.evaluate(`const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, confirm: 'off' }, schedules: [] }); return true;`);
     const still = await signIn(at('one'), { account: 'ada', choose: 'Deny' });
     check(/Sign in with 1Password/.test(still.asked), 'and a run another agent started still asks', still.said);
+
+    // ── Only some vaults ──
+    const only = (name) => panel.evaluate(`document.querySelector('#companionBtn').click(); await new Promise((r) => setTimeout(r, 400)); if (!document.querySelector('#loginsVaults label')) { document.querySelector('#loginsTest').click(); await new Promise((r) => setTimeout(r, 1200)); }
+      for (const w of ['Personal', 'Family']) { const box = [...document.querySelectorAll('#loginsVaults label')].find((l) => l.textContent === w)?.querySelector('input'); if (box && box.checked !== ${JSON.stringify(name)}.includes(w)) { box.click(); await new Promise((r) => setTimeout(r, 500)); } }
+      return document.querySelector('#loginsVaults summary').textContent;`);
+    const said = await only('Family');
+    if (shots) { await panel.evaluate(`document.querySelector('#loginsRow .set-more').hidden = false; document.querySelector('#loginsVaults').open = true; return true;`); await sleep(300); await shot(panel, 'vaults'); }
+    const family = await signIn(at('one'));
+    check(said === 'Uses only Family' && /no login saved for [^ ]+ in the vaults the user lets/.test(family.said) && !family.asked && !family.left.tries.length, 'kept to one vault, logins in another aren’t used', said + family.said);
+    const both = await only('Personal Family'), again = await signIn(at('one'), { account: 'ada' });
+    check(both === 'Uses every vault' && /form is gone/.test(again.said), 'and with both they are', both + again.said);
 
     // ── Nowhere else ──
     const kept = await panel.evaluate(`const s = await chrome.storage.local.get(null), t = await chrome.storage.session.get(null); let db = '';

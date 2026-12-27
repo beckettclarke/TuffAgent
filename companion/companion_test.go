@@ -460,6 +460,34 @@ func TestAUsernameInAFieldOfTheUsersOwnIsFound(t *testing.T) {
 	}
 }
 
+func TestOnlyTheVaultsTheUserPickedAreUsed(t *testing.T) {
+	app, sent := fakeApp(t, false, false)
+	l := logins{app: app}
+	ask := func(method string, vaults any) object {
+		return l.answer(object{"method": method, "account": "Me", "urls": []any{"https://a.test"}, "login": "v/a", "want": []any{"password"}, "vaults": vaults})
+	}
+	count := func(r object) int { return len(r["result"].(object)["logins"].([]object)) }
+	if n := count(ask("find", nil)); n != 1 {
+		t.Fatal(n)
+	}
+	// Offered a moment ago, but no longer to be used.
+	for _, none := range []any{[]any{}, []any{"other"}, []any{1.0}, "v"} {
+		*sent = nil
+		if r := ask("get", none); r["error"] == nil {
+			t.Error(none, r)
+		}
+		if count(ask("find", none)) != 0 || slices.Contains(*sent, "ItemsList") || slices.Contains(*sent, "ItemsGet") {
+			t.Error(none, *sent)
+		}
+	}
+	if count(ask("find", []any{"v"})) != 1 || ask("get", []any{"v"})["error"] != nil {
+		t.Error("the one picked")
+	}
+	if r := ask("check", []any{"other"})["result"].(object); r["vaults"] != 1 {
+		t.Error("the user picks from all of them", r)
+	}
+}
+
 func TestAnExpiredSessionIsAskedForAgainOnce(t *testing.T) {
 	app, sent := fakeApp(t, false, true)
 	if got := must(app.check()); got["vaults"] != 1 {

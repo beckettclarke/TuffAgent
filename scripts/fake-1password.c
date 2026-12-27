@@ -16,7 +16,7 @@
 #define SITE(url) "\"category\":\"Login\",\"vaultId\":\"v1\",\"state\":\"active\",\"websites\":[{\"url\":\"" url "\",\"label\":\"website\",\"autofillBehavior\":\"AnywhereOnWebsite\"}]"
 #define FIELD(id, type, value) "{\"id\":\"" id "\",\"title\":\"" id "\",\"fieldType\":\"" type "\",\"value\":\"" value "\"}"
 
-static const char *VAULTS = "[{\"id\":\"v1\",\"title\":\"Personal\"}]";
+static const char *VAULTS = "[{\"id\":\"v1\",\"title\":\"Personal\"},{\"id\":\"v2\",\"title\":\"Family\"}]";
 static const char *ITEMS =
     "[{\"id\":\"ada\",\"title\":\"Shop\"," SITE("http://127.0.0.1") "},"
     "{\"id\":\"work\",\"title\":\"Shop at work\"," SITE("http://127.0.0.1") "},"
@@ -49,7 +49,7 @@ static const char *answer(const char *request, const char *body, int *ok) {
     if (!strstr(request, "\"account_name\":\"Test account\"") && !strstr(request, "\"account_name\":\"TESTACCOUNT\"")) { *ok = 0; return "{\"name\":\"Other\",\"message\":\"no account by that name\"}"; }
     if (strstr(request, "\"kind\":\"init_client\"")) return "1";
     if (strstr(body, "\"name\":\"VaultsList\"")) return VAULTS;
-    if (strstr(body, "\"name\":\"ItemsList\"")) return ITEMS;
+    if (strstr(body, "\"name\":\"ItemsList\"")) return strstr(body, "\"vault_id\":\"v1\"") ? ITEMS : "[]";
     if (strstr(body, "\"name\":\"ItemsGet\"")) return strstr(body, "\"item_id\":\"ada\"") ? ADA : WORK;
     *ok = 0;
     return "{\"name\":\"Other\",\"message\":\"unknown call\"}";

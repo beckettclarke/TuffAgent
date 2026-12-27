@@ -7,8 +7,9 @@
 // And it runs MCP servers that are programs on this computer (mcp.js), which the user adds twice:
 // to the companion, with the command, and in Settings, by name.
 //
-// storage.local "companion": { on, instance, agents: [{ id, name, hash, at }], op: { on, account, name } }
-// (account is what 1Password is given: an account's ID, or the name the user typed; name is shown).
+// storage.local "companion": { on, instance, agents: [{ id, name, hash, at }], op: { on, account, name, vaults? } }
+// (account is what 1Password is given: an account's ID, or the name the user typed; name is shown.
+// op.vaults: [{ id, name }], the only vaults to use; absent for all).
 // storage.session "companionRuns": what is known of the runs, for a restarted worker.
 // The native host sends { hello }, { c, m } (a message from connection c), { c, closed } and
 // { op } (an answer about logins or from an MCP server); it is sent { c, m } and { op }. It also sends { beat },
@@ -170,7 +171,8 @@
     const { on, op } = await turn.catch(() => {}).then(read);
     // The accounts can be asked for before one is chosen: that is how it is.
     if (!on || !op.on || !(op.account || m.method === 'accounts')) return done({ error: { message: '1Password is off. The Companion button at the top of TuffAgent turns it on.' } });
-    await askHost(port, m.method === 'accounts' ? 'accounts' : '1password', { method: m.method, account: op.account, urls: m.urls, login: m.login, want: m.want }, LOGIN_MS, '1Password wasn’t unlocked in time.', done);
+    // A companion that doesn't know of vaults would use them all.
+    await askHost(port, m.method === 'accounts' ? 'accounts' : op.vaults ? 'vaults' : '1password', { method: m.method, ...(op.vaults ? { vaults: op.vaults.map((v) => v.id) } : {}), account: op.account, urls: m.urls, login: m.login, want: m.want }, LOGIN_MS, '1Password wasn’t unlocked in time.', done);
   }
 
   // ── MCP servers on this computer (mcp.js): asked by the extension's own pages, never by agents ──
@@ -367,7 +369,10 @@
     } else if (m.op === '1password') {
       await edit((c) => {
         const account = String(m.account ?? '').trim().slice(0, 100);
-        c.op = { on: m.on === true, account, name: String(m.name ?? '').trim().slice(0, 100) || account };
+        // Kept until they are changed, or the account is.
+        const given = m.vaults === undefined ? (c.op.account === account ? c.op.vaults : null) : m.vaults;
+        const vaults = Array.isArray(given) && given.map((v) => ({ id: String(v?.id ?? ''), name: String(v?.name ?? '').slice(0, 100) })).filter((v) => v.id);
+        c.op = { on: m.on === true, account, name: String(m.name ?? '').trim().slice(0, 100) || account, ...(vaults ? { vaults } : {}) };
       });
     } else if (m.op === 'forget') {
       await edit((c) => { c.agents = c.agents.filter((a) => a.id !== m.id); });

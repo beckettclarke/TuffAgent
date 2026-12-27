@@ -32,6 +32,8 @@ type onePassword struct {
 	list    []login
 	listed  time.Time
 	offered map[string]bool
+	// The vaults the user lets TuffAgent use; nil for all of them.
+	only []string
 }
 
 // How many logins of one site are read. Each one's username is a question of its own to the app.
@@ -55,7 +57,18 @@ func newOnePassword(account string, send func([]byte) ([]byte, error)) *onePassw
 // How many vaults it can see: that everything works.
 func (o *onePassword) check() (object, error) {
 	all, err := o.vaults()
-	return object{"vaults": len(all)}, err
+	names := []object{}
+	for _, v := range all {
+		names = append(names, object{"id": text(v, "id"), "name": text(v, "title")})
+	}
+	return object{"vaults": len(all), "names": names}, err
+}
+
+// Keeps to these vaults from now on: the others aren't so much as listed.
+func (o *onePassword) keepTo(vaults []string) {
+	if (vaults == nil) != (o.only == nil) || !slices.Equal(vaults, o.only) {
+		o.only, o.list = vaults, nil
+	}
 }
 
 // The logins saved for the page: `urls` is its address and, for a form in a frame, the frame's too.
@@ -245,14 +258,14 @@ func (o *onePassword) objects(name string, parameters object) ([]object, error) 
 	return out, nil
 }
 
-func (o *onePassword) vaults() (ids []string, err error) {
+func (o *onePassword) vaults() (out []object, err error) {
 	all, err := o.objects("VaultsList", object{"params": nil})
 	for _, v := range all {
-		if id := text(v, "id"); id != "" {
-			ids = append(ids, id)
+		if text(v, "id") != "" {
+			out = append(out, v)
 		}
 	}
-	return ids, err
+	return out, err
 }
 
 // The logins' names and websites, no secrets; kept for a minute, as a sign-in asks several times.
@@ -265,7 +278,11 @@ func (o *onePassword) items() ([]login, error) {
 		return nil, err
 	}
 	out := []login{}
-	for _, vault := range vaults {
+	for _, v := range vaults {
+		vault := text(v, "id")
+		if o.only != nil && !slices.Contains(o.only, vault) {
+			continue
+		}
 		all, err := o.objects("ItemsList", object{"vault_id": vault, "filters": []any{}})
 		if err != nil {
 			return nil, err
@@ -542,6 +559,12 @@ func (l *logins) do(m object) (object, error) {
 		}
 		l.app = newOnePassword(account, l.library.send)
 	}
+	var only []string
+	if m["vaults"] != nil {
+		// Whatever it is, it isn't leave to use them all.
+		only = append([]string{}, stringsIn(m["vaults"])...)
+	}
+	l.app.keepTo(only)
 	urls := stringsIn(m["urls"])
 	switch text(m, "method") {
 	case "check":

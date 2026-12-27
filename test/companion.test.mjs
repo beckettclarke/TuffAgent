@@ -464,3 +464,27 @@ test('companion: a local MCP server is greeted again when it is gone, and not as
   assert.equal(addServerCommand('mac', '/a b/tuffagent'), '"/a b/tuffagent" server add NAME -- COMMAND');
   assert.match(addServerCommand('windows', 'C:\\t.exe'), /^& "C:/);
 });
+
+test('companion: the vaults the user picked go with every question about logins, and stay with the account', async () => {
+  const w = browser({ companion: { ...on, op: { on: true, account: 'A', name: 'Ada' } } });
+  await tick();
+  w.hosts[0].onMessage.fire({ hello: { version: '0.4.0', wire: 1, can: ['1password', 'accounts', 'vaults'] } });
+  const s = w.page('companion'), p = w.page('companion-logins');
+  const asked = async (m = {}) => { p.onMessage.fire({ method: 'find', urls: ['https://a.test'], ...m }); await tick(); return w.hosts[0].sent.filter((x) => x.op).at(-1).op; };
+  const set = async (m) => { s.onMessage.fire({ op: '1password', on: true, account: 'A', name: 'Ada', ...m }); await tick(); return w.local.companion.op.vaults; };
+  assert.ok(!('vaults' in await asked({ vaults: ['x'] })), 'a page can’t say which');
+  await set({ vaults: [{ id: 'v', name: 'Work' }, { name: 'no id' }] });
+  assert.deepEqual((await asked()).vaults, ['v']);
+  assert.deepEqual(await set({ on: false }), [{ id: 'v', name: 'Work' }], 'off and on again keeps them');
+  assert.equal(await set({ vaults: null }), undefined);
+  assert.deepEqual(await set({ vaults: [] }), [], 'none is none, not all');
+  assert.equal(await set({ account: 'B' }), undefined, 'another account has other vaults');
+  // A companion too old to know of them isn't asked at all.
+  await set({ vaults: [{ id: 'v', name: 'Work' }] });
+  w.hosts[0].onMessage.fire({ hello: { version: '0.3.0', wire: 1, can: ['1password', 'accounts'] } });
+  const n = w.hosts[0].sent.filter((x) => x.op).length;
+  p.onMessage.fire({ method: 'find', urls: ['https://a.test'] });
+  await tick();
+  assert.equal(w.hosts[0].sent.filter((x) => x.op).length, n);
+  assert.match(p.sent.at(-1).error.message, /too old/);
+});

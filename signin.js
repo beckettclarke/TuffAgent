@@ -133,7 +133,7 @@ export async function signIn(a, api) {
       if (!login) {
         site = here;
         const all = await logins.find(urls);
-        if (!all.length) throw new Error(`1Password has no login saved for ${site}${urls.length > 1 ? ` inside ${hostOf(urls[0])}` : ''}. ${HELP}`);
+        if (!all.length) throw new Error(`1Password has no login saved for ${site}${urls.length > 1 ? ` inside ${hostOf(urls[0])}` : ''}${logins.some ? ' in the vaults the user lets TuffAgent use' : ''}. ${HELP}`);
         const ok = (l) => allowed.has(`${l.id} ${site}`);
         let list = offered(all, a.account);
         if (unattended) {

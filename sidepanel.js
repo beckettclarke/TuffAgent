@@ -2197,6 +2197,7 @@ async function run({ resume = false } = {}) {
       try { return await fn(); } finally { endHold(h0); activity.set('act', 'Signing in', ONEPASSWORD); }
     };
     agent.logins = {
+      some: !!companion.op.vaults,
       find: async (urls) => (await held('Waiting for 1Password', () => vault('find', { urls }))).logins || [],
       get: (login, urls, want) => held('Waiting for 1Password', () => vault('get', { login, urls, want })),
       choose: async (logins, where) => {
@@ -6109,6 +6110,7 @@ function paintCompanion(s) {
   $('#loginsMore').hidden = !s.op.on;
   if (document.activeElement !== $('#loginsAccount') && (!was || was.op.name !== s.op.name || !$('#loginsAccount').value)) $('#loginsAccount').value = s.op.name || s.op.account;
   paintLoginsTest();
+  paintVaults();
   paintLocal();
   const box = $('#companionList');
   box.innerHTML = '';
@@ -6168,10 +6170,34 @@ function paintLoginsTest() {
   $('#loginsTest').textContent = typed || !canFind() ? 'Test' : 'Find it';
   $('#loginsTest').disabled = !companionNow?.can?.includes('1password') || !(typed || canFind());
 }
-function saveLogins(on, { id = '', name = '' } = {}) {
+function saveLogins(on, { id = '', name = '' } = {}, vaults) {
   clearTimeout(loginsAgain);
   $('#loginsState').textContent = '';
-  tellCompanion({ op: '1password', on, account: id, name });
+  tellCompanion({ op: '1password', on, account: id, name, ...(vaults !== undefined ? { vaults } : {}) });
+}
+// Which vaults it may use. Known once 1Password has answered; until then, the ones picked before.
+let vaultsKnown = null; // { account, names: [{ id, name }] }
+function paintVaults() {
+  const box = $('#loginsVaults'), op = companionNow?.op || {}, picked = op.vaults;
+  const names = vaultsKnown?.account === op.account ? vaultsKnown.names : picked || [];
+  const can = companionNow?.can?.includes('vaults');
+  $('#loginsOther').hidden = !op.account || !canFind();
+  box.hidden = !can || !op.account || !(picked || names.length > 1);
+  if (box.hidden) return;
+  box.querySelector('summary').textContent = picked ? `Uses only ${picked.map((v) => v.name).join(', ')}` : 'Uses every vault';
+  const list = box.querySelector('div');
+  list.innerHTML = '';
+  for (const v of names) {
+    const line = list.appendChild(el('label', 'mcp-tool')), tick = line.appendChild(el('input'));
+    tick.type = 'checkbox'; tick.checked = !picked || picked.some((p) => p.id === v.id);
+    line.append(v.name || v.id);
+    tick.onchange = () => {
+      const now = names.filter((_, i) => list.querySelectorAll('input')[i].checked);
+      if (!now.length) { tick.checked = true; toast('Leave at least one vault, or turn 1Password off'); return; }
+      // Every one ticked is no limit, so a vault made later counts too.
+      saveLogins(op.on, { id: op.account, name: op.name }, now.length === names.length && names === vaultsKnown?.names ? null : now);
+    };
+  }
 }
 // What is in the field: an account that was found, or a name the user typed.
 function typedLogin() {
@@ -6179,6 +6205,7 @@ function typedLogin() {
   return loginsFound.find((a) => a.label === name) || (op?.name === name ? { id: op.account, name } : { id: name, name });
 }
 function useLogin(a) {
+  $('#loginsPick').hidden = true;
   $('#loginsNamed').hidden = false;
   $('#loginsAccount').value = a.label;
   saveLogins(true, { id: a.id, name: a.label });
@@ -6186,8 +6213,9 @@ function useLogin(a) {
 }
 // Reads the account's name from the 1Password app, so that nobody has to type it.
 async function findLogins() {
-  const say = $('#loginsState'), pick = $('#loginsPick');
-  saveLogins(true);
+  const say = $('#loginsState'), pick = $('#loginsPick'), op = companionNow?.op;
+  // Looking for another, the one in use stays until one is picked.
+  saveLogins(true, op?.account ? { id: op.account, name: op.name } : {});
   openItem($('#loginsRow'));
   $('#loginsMore').hidden = false;
   pick.hidden = true;
@@ -6213,7 +6241,7 @@ async function testLogins() {
   clearTimeout(loginsAgain);
   btn.disabled = true;
   if (!/^In 1Password/.test(say.textContent)) say.textContent = 'Waiting for 1Password…';
-  try { const { vaults } = await askLogins('check'); say.textContent = `Works: ${vaults} vault${vaults === 1 ? '' : 's'}.`; }
+  try { const { vaults, names } = await askLogins('check'); vaultsKnown = { account: companionNow?.op.account, names: names || [] }; paintVaults(); say.textContent = `Works: ${vaults} vault${vaults === 1 ? '' : 's'}.`; }
   catch (e) {
     // Turned on over there, it goes on by itself.
     const off = e.code === 'off' && $('#setLogins').checked && $('#companion').classList.contains('show');
@@ -6233,6 +6261,7 @@ $('#setLogins').onchange = (e) => {
 };
 $('#loginsAccount').onchange = () => saveLogins($('#setLogins').checked, typedLogin());
 $('#loginsAccount').oninput = paintLoginsTest;
+$('#loginsOther').onclick = findLogins;
 $('#loginsPick').onchange = (e) => { const a = loginsFound[e.target.value]; if (a) useLogin(a); };
 $('#loginsTest').onclick = () => {
   const a = typedLogin();
