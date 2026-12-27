@@ -124,7 +124,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 // app does: /__stream?think=ms&n=words&gap=ms&pauseAt=word&pause=ms&end=text.
 // Nothing is sent for `think` (the request just stays open), then one word per
 // `gap`, a silence before word `pauseAt`, and `end` last.
-function streamReply(req, res) {
+export function streamReply(req, res) {
   const q = new URL(req.url, 'http://x').searchParams;
   const num = (k, d) => Math.max(0, Math.min(60000, +q.get(k) || d));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

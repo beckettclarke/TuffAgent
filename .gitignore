@@ -3,3 +3,4 @@ dist/
 node_modules/
 /.zen-test-profile
 site/.taste-skill/
+bench/.local/
