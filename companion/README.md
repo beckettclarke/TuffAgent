@@ -1,6 +1,6 @@
 # TuffAgent companion
 
-Optional, for macOS, Windows and Linux. Lets other agents on your computer, such as Claude Code, give TuffAgent tasks in your own browser, follow them, and answer its questions. It can also let TuffAgent sign in with your 1Password logins. TuffAgent works the same without it.
+Optional, for macOS, Windows and Linux. Lets other agents on your computer, such as Claude Code, give TuffAgent tasks in your own browser, follow them, and answer its questions. It can also let TuffAgent sign in with your 1Password logins, and use MCP servers that run on your computer. TuffAgent works the same without it.
 
 ## Set up
 
@@ -53,6 +53,19 @@ When a task needs you signed in, TuffAgent asks which login to use, fills it in,
 A login is used only on the websites saved in it, and it follows each website's autofill setting in 1Password. It doesn't create accounts, change passwords or use passkeys, and it can't read codes sent by text or email.
 
 The 1Password app has to be installed the usual way. On Linux that means under `/opt/1Password`, from 1Password's package or archive, not as a Snap or Flatpak.
+
+## MCP servers on this computer
+
+TuffAgent can use MCP servers that are programs, like the ones other agents start. Tell the companion what to run, in a terminal:
+
+```bash
+tuffagent server add files -- npx -y @modelcontextprotocol/server-filesystem ~/Documents
+tuffagent server add notes --env API_KEY=… -- uvx some-mcp-server
+```
+
+Then add it in TuffAgent, under **Settings › Connections › MCP servers**, which shows the command with the companion's full path. `server list` and `server remove NAME` do what they say.
+
+The command stays in the companion's own folder, in a file only you can read. TuffAgent asks for a server by name and can't change or see what it runs, and other agents can't use this at all. A server runs as you, with everything your account can do, so add only ones you trust. It starts when a task needs it and ends when TuffAgent's page closes.
 
 ## In scripts
 

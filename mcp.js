@@ -1,7 +1,9 @@
 // MCP client (E5): tools from remote MCP servers the user adds in Settings ›
 // Connections › MCP servers, over the Streamable HTTP transport (JSON-RPC 2.0 by POST;
 // the answer comes back as JSON or as a server-sent event stream). It runs in
-// the panel: no companion app, no local process. A server takes a bearer token
+// the panel, with no companion app and no local process. The exception is a server that is a program
+// on this computer, kept as companion:<name>: the optional companion runs it and
+// passes its messages on (localTransport in companion.js). A server takes a bearer token
 // the user gives, or a sign-in with OAuth (mcpauth.js), renewed here when it runs out.
 //
 // Each server's tools join the agent's list as mcp_<server>__<tool>, fetched
@@ -12,6 +14,8 @@ import { renew, cleanAuth } from './mcpauth.js';
 
 export const MCP_PROTOCOL = '2025-06-18';
 const TIMEOUT_MS = 30000;
+// A program on this computer: its tools can be long commands, and starting it can download it first.
+export const LOCAL_CALL_MS = 120000, LOCAL_FIRST_MS = 240000;
 // Tools of one server the agent is offered: each one's description goes out with every request.
 export const MAX_TOOLS = 40;
 // And how many are listed, to choose those from.
@@ -52,18 +56,28 @@ export function parseHeaders(text) {
 }
 const cleanHeaders = (h) => parseHeaders(Object.entries(h && typeof h === 'object' ? h : {}).map(([k, v]) => `${k}: ${v}`).join('\n')).headers || {};
 
+// The name of a server the companion runs, or null. The address says nothing else: what it
+// starts is only in the companion's own list.
+export const localName = (url) => { const m = /^companion:(.+)$/.exec(String(url ?? '')); if (!m) return null; try { return decodeURIComponent(m[1]); } catch { return null; } };
+export const localUrl = (name) => `companion:${encodeURIComponent(name)}`;
+
 // Servers as the settings keep them, checked: a name, an http(s) URL, an
 // optional token or OAuth sign-in, extra headers, on or off, and the tools the user switched off. Names are unique by their slug.
 export function cleanServers(list) {
   const out = [];
   for (const r of Array.isArray(list) ? list : []) {
     const name = String(r?.name ?? '').trim().slice(0, 40);
+    const off = [...new Set((Array.isArray(r?.off) ? r.off : []).filter((x) => typeof x === 'string' && x))].slice(0, MAX_LISTED);
+    const local = localName(r?.url);
+    if (local) {
+      if (name && !out.some((x) => serverSlug(x.name) === serverSlug(name))) out.push({ name, url: localUrl(local), token: '', enabled: r?.enabled !== false, ...(off.length ? { off } : {}) });
+      continue;
+    }
     let url;
     try { url = new URL(String(r?.url ?? '').trim()); } catch { continue; }
     if (!name || !/^https?:$/.test(url.protocol) || out.some((x) => serverSlug(x.name) === serverSlug(name))) continue;
     const oauth = cleanAuth(r?.oauth);
     const headers = cleanHeaders(r?.headers);
-    const off = [...new Set((Array.isArray(r?.off) ? r.off : []).filter((x) => typeof x === 'string' && x))].slice(0, MAX_LISTED);
     out.push({ name, url: url.href, token: String(r?.token ?? '').trim(), enabled: r?.enabled !== false, ...(oauth ? { oauth } : {}), ...(Object.keys(headers).length ? { headers } : {}), ...(off.length ? { off } : {}) });
   }
   return out;
@@ -86,8 +100,9 @@ export function rpcAnswer(body, contentType, id) {
 
 export class McpClient {
   // oauth: a sign-in (mcpauth.js) used instead of a token; onOauth gets it when it is renewed.
-  constructor({ url, token = '', headers = {}, oauth = null, onOauth = null, fetch: f = globalThis.fetch?.bind(globalThis), timeoutMs = TIMEOUT_MS } = {}) {
-    this.url = url; this.token = token; this.headers = headers; this.oauth = oauth; this.onOauth = onOauth; this.renewing = null; this.fetch = f; this.timeoutMs = timeoutMs;
+  // local: how to reach a program on this computer instead ({ send, close }, companion.js).
+  constructor({ local = null, url, token = '', headers = {}, oauth = null, onOauth = null, fetch: f = globalThis.fetch?.bind(globalThis), timeoutMs = TIMEOUT_MS } = {}) {
+    this.local = local; this.url = url; this.token = token; this.headers = headers; this.oauth = oauth; this.onOauth = onOauth; this.renewing = null; this.fetch = f; this.timeoutMs = timeoutMs;
     this.session = ''; this.seq = 0; this.ready = null; this.info = null;
   }
   // Renews the sign-in, once for every call waiting on it. False: the user has to sign in again.
@@ -97,7 +112,25 @@ export class McpClient {
       .then((o) => { this.oauth = o; this.onOauth?.(o); return true; }, (e) => { if (e.refused) return false; throw e; })
       .finally(() => { this.renewing = null; }));
   }
+  // To a program on this computer. One that isn't running any more got nothing, so it can be
+  // started again and asked again; one that ended while it was asked may have done it.
+  async tell(msg, signal) {
+    const ctl = new AbortController(), stop = () => ctl.abort();
+    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) stop();
+    const t = setTimeout(stop, this.timeoutMs);
+    try { return { body: await this.local.send(JSON.stringify(msg), ctl.signal), type: 'application/json' }; }
+    catch (e) {
+      if (ctl.signal.aborted) {
+        if (msg.id != null && msg.method !== 'initialize') this.local.send(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: msg.id, reason: signal?.aborted ? 'Stopped by the user' : 'Took too long' } })).catch(() => {});
+        if (!signal?.aborted) throw new Error(`The server did not answer within ${Math.round(this.timeoutMs / 1000)}s.`);
+      } else if (['gone', 'lost', 'ended'].includes(e.code)) { this.ready = null; if (e.code === 'gone') e.retry = true; }
+      throw e;
+    } finally { clearTimeout(t); signal?.removeEventListener('abort', stop); }
+  }
+  close() { this.local?.close(); }
   async post(msg, signal, again = false) {
+    if (this.local) return this.tell(msg, signal);
     if (this.oauth?.expires && this.oauth.expires - Date.now() < 60000) await this.renew();
     const bearer = this.oauth?.access || this.token;
     const headers = { ...this.headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': MCP_PROTOCOL };

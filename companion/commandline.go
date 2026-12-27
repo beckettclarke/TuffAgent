@@ -85,6 +85,11 @@ const help = `tuffagent ` + version + `: lets other agents use TuffAgent in your
   tuffagent status                     Which browsers are connected
   tuffagent mcp                        The MCP server, for agents to start
 
+  tuffagent server add NAME [--env KEY=VALUE] [--folder PATH] -- COMMAND …
+                                       Let TuffAgent use an MCP server that runs on this computer
+  tuffagent server remove NAME
+  tuffagent server list
+
   tuffagent run "task" [--url URL] [--max-cost USD] [--max-minutes N] [--keep-tab] [--no-wait]
   tuffagent wait ID                    Until it finishes or needs something
   tuffagent runs                       The runs started here
@@ -92,7 +97,7 @@ const help = `tuffagent ` + version + `: lets other agents use TuffAgent in your
   tuffagent answer ID "answer" ["answer" …]
   tuffagent pause | resume | stop ID
 
-Every one of the second group takes --browser NAME, --as NAME (whose pairing to use) and --json.
+Every one of the last group takes --browser NAME, --as NAME (whose pairing to use) and --json.
 run and wait exit with 0 when it finished, 1 when it didn’t, and 2 when it needs something.
 `
 
@@ -215,6 +220,51 @@ To let Claude Code give it tasks:
 		}
 		for _, b := range all {
 			say("Connected: " + b.name + ", TuffAgent " + b.version)
+		}
+	case "server":
+		what, err := a.word(0, "add, remove or list")
+		if err != nil {
+			return 0, err
+		}
+		if what == "list" {
+			if err := a.only(); err != nil {
+				return 0, err
+			}
+			names, err := serverNames()
+			if err != nil {
+				return 0, err
+			}
+			if len(names) == 0 {
+				say("None yet. See tuffagent help.")
+			}
+			for _, n := range names {
+				say(n)
+			}
+			break
+		}
+		name, err := a.word(1, "the server’s name")
+		if err != nil {
+			return 0, err
+		}
+		switch what {
+		case "add":
+			if err := a.only("env", "folder"); err != nil {
+				return 0, err
+			}
+			if err := addServer(name, a.words[2:], a.options["env"], a.get("folder")); err != nil {
+				return 0, err
+			}
+			say("Added " + name + ". Turn it on in TuffAgent: Settings › Connections › MCP servers.")
+		case "remove":
+			if err := a.only(); err != nil {
+				return 0, err
+			}
+			if err := removeServer(name); err != nil {
+				return 0, err
+			}
+			say("Removed " + name + ".")
+		default:
+			return 0, fail("Say add, remove or list. See tuffagent help.")
 		}
 	case "mcp":
 		if err := a.only("as"); err != nil {

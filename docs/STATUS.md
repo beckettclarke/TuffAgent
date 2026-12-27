@@ -39,7 +39,7 @@
 
 - `node test/unit.mjs` — unit + contract + reasoning classifier tests.
 - `node scripts/run-browser-checks.mjs [--chrome /path/to/chrome]` — headless Chrome fixture gate (`/test/fixture.html` + `/test/canva.html`).
-- `node scripts/check-companion.mjs` — the optional companion end to end: the real `tuffagent` program, MCP, pairing and signing in against headless Chrome with a stand-in model and a stand-in 1Password, in five parallel parts (macOS, Windows and Linux; needs Go and a C compiler; about 40 s; `--part logins` runs one). The Tests workflow runs it on all three.
+- `node scripts/check-companion.mjs` — the optional companion end to end: the real `tuffagent` program, MCP, pairing, signing in and local MCP servers against headless Chrome with a stand-in model and a stand-in 1Password, in six parallel parts (macOS, Windows and Linux; needs Go and a C compiler; about 40 s; `--part logins` runs one). The Tests workflow runs it on all three.
 - `node scripts/check-companion-install.mjs` — the command on the Companion page, pasted into this system's own shells with the downloads served locally (needs Go; a few seconds; `--published` takes the real ones). Same workflow.
 - `go test -C companion .` — the companion's own unit tests.
 - `node scripts/model-eval.mjs --list` — independent scenario evaluation harness.

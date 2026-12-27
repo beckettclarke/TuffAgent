@@ -30,7 +30,8 @@ import { createFrames, refPrefix, chainRule } from './frames.js';
 import { TableCollector, rowSpans } from './tables.js';
 import { debuggerClaims } from './shared.js';
 import { recallChats } from './chats.js';
-import { McpClient, namedTools, offeredTools, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
+import { localTransport } from './companion.js';
+import { McpClient, localName, LOCAL_CALL_MS, LOCAL_FIRST_MS, namedTools, offeredTools, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
 import { NO_CHANGE, PanLog, SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
 import { cleanQuestions, answerText } from './ask.js';
 import { signInTool, signIn, scrub, forgetSecrets } from './signin.js';
@@ -5721,7 +5722,10 @@ const mcpOk = new Set();
 const mcpKey = (s) => `${s.url}\n${s.token}\n${s.oauth?.client || ''}\n${JSON.stringify(s.headers || {})}`;
 const clientFor = (server, onOauth) => {
   const key = mcpKey(server);
-  if (!mcpClients.has(key)) mcpClients.set(key, new McpClient({ url: server.url, token: server.token, headers: server.headers }));
+  if (!mcpClients.has(key)) {
+    const local = localName(server.url);
+    mcpClients.set(key, new McpClient({ url: server.url, token: server.token, headers: server.headers, ...(local ? { local: localTransport(local) } : {}) }));
+  }
   // The settings have the newest sign-in: another window may have renewed it.
   return Object.assign(mcpClients.get(key), { oauth: server.oauth || null, onOauth: onOauth ? (o) => onOauth(server, o) : null });
 };
@@ -5731,13 +5735,18 @@ const clientFor = (server, onOauth) => {
 // check: only connect and list (Settings trying one server): the tools a run has stay as they are.
 export async function loadMcp(servers = [], { fresh = false, signal, onOauth, check = false } = {}) {
   const on = servers.filter((s) => s.enabled !== false);
-  if (fresh) for (const s of on) mcpClients.delete(mcpKey(s));
+  const before = new Set(mcpClients.values());
+  // A run keeps only the servers it uses: the rest end, if they are programs on this computer.
+  const wanted = new Set(on.map(mcpKey));
+  for (const key of [...mcpClients.keys()]) if (wanted.has(key) ? fresh : !check) mcpClients.delete(key);
   const results = await Promise.all(on.map(async (server) => {
     const client = clientFor(server, onOauth);
+    // Trying one out may have to download it first; a run doesn't wait for that.
+    if (client.local) client.timeoutMs = check ? LOCAL_FIRST_MS : 30000;
     try {
       if (fresh || !client.tools) client.tools = await client.listTools(signal);
       return { server, client, tools: client.tools };
-    } catch (e) { return { server, error: e.message, auth: e.auth }; }
+    } catch (e) { return { server, error: e.message, auth: e.auth }; } finally { if (client.local) client.timeoutMs = LOCAL_CALL_MS; }
   }));
   if (!check) { mcpTools.clear(); mcpDefs = []; }
   const taken = new Set();
@@ -5746,6 +5755,8 @@ export async function loadMcp(servers = [], { fresh = false, signal, onOauth, ch
     const named = offeredTools(r.server, r.tools);
     mcpToolDefs(r.server, named, taken).forEach((d, i) => { mcpTools.set(d.function.name, { server: r.server, client: r.client, tool: named[i] }); mcpDefs.push(d); });
   }
+  const used = new Set([...mcpClients.values(), ...[...mcpTools.values()].map((t) => t.client)]);
+  for (const c of before) if (!used.has(c)) c.close();
   return results.map((r) => (r.error ? { name: r.server.name, error: r.error, ...(r.auth ? { auth: r.auth } : {}) } : listed(r)));
 }
 // left: tools the server has that the agent isn't offered, switched off or over the limit.

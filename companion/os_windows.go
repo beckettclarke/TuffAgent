@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -55,6 +58,21 @@ func lockFile(f *os.File) error {
 }
 
 // The folder it is in is private, and connecting takes the right to write to the file.
+// Without a window of its own.
+func asGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+}
+
+// npx and its like are scripts that start the server proper: taskkill ends those too.
+func endGroup(cmd *exec.Cmd) {
+	if cmd.Process != nil {
+		kill := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "taskkill.exe"), "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
+		asGroup(kill)
+		_ = kill.Run()
+		_ = cmd.Process.Kill()
+	}
+}
+
 func listenPrivately(path string) (net.Listener, error) { return net.Listen("unix", path) }
 
 // Whether the program at the other end belongs to this user.

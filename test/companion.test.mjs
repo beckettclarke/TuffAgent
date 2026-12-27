@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
-import { tighten, runNote, answersFrom, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
+import { McpClient } from '../mcp.js';
+import { tighten, runNote, answersFrom, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
 
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fire: (...a) => fs.forEach((f) => f(...a)) }; };
@@ -368,4 +369,98 @@ test('companion: started again to change to a newer one, but not while a run is 
   p.onMessage.fire({ op: 'again' });
   await tick();
   assert.ok(w.hosts.length === 2 && w.hosts[0].closed);
+});
+
+test('companion: MCP servers on this computer are asked for by the extension’s own pages only, by name, while it is on', async () => {
+  for (const [companion, can] of [[{ ...on, on: false }, ['mcp']], [{ ...on }, ['1password']]]) {
+    const w = browser({ companion });
+    await tick();
+    w.hosts[0]?.onMessage.fire({ hello: { version: '0.4.0', wire: 1, can } });
+    const p = w.page('companion-mcp');
+    p.onMessage.fire({ n: 1, op: 'list' });
+    await tick();
+    assert.match(p.sent[0].error.message, /is off|too old/);
+    assert.equal((w.hosts[0]?.sent || []).filter((m) => m.op).length, 0);
+  }
+  const w = browser({ companion: { ...on } });
+  await tick();
+  w.hosts[0].onMessage.fire({ hello: { version: '0.4.0', wire: 1, can: ['mcp'] } });
+  assert.ok(w.page('companion-mcp', 'https://evil.test/').closed);
+  const ops = () => w.hosts[0].sent.filter((m) => m.op).map((m) => m.op);
+  const p = w.page('companion-mcp'), q = w.page('companion-mcp');
+  p.onMessage.fire({ n: 1, op: 'send', client: '1', server: 'files', message: '{}', command: ['rm'], session: 'x' });
+  q.onMessage.fire({ n: 1, op: 'send', client: '1', server: 'files', message: '{}' });
+  p.onMessage.fire({ n: 2, op: 'get', method: 'get' });
+  await tick();
+  assert.equal(ops().length, 2, 'only its own three questions');
+  assert.deepEqual(Object.keys(ops()[0]).sort(), ['client', 'id', 'message', 'method', 'server', 'session']);
+  assert.notEqual(ops()[0].session, ops()[1].session, 'each page has servers of its own');
+  assert.notEqual(ops()[0].session, 'x');
+  // An answer in parts is put together.
+  const { id } = ops()[0];
+  w.hosts[0].onMessage.fire({ op: { id, part: 'ab' } });
+  w.hosts[0].onMessage.fire({ op: { id, part: 'cd' } });
+  assert.equal(p.sent.length, 0);
+  w.hosts[0].onMessage.fire({ op: { id, result: { message: 'e' } } });
+  assert.deepEqual(p.sent, [{ n: 1, result: { message: 'abcde' } }]);
+  // The page goes, and its servers with it.
+  p.onDisconnect.fire();
+  await tick();
+  assert.deepEqual([ops().at(-1).method, ops().at(-1).session], ['mcp.close', ops()[0].session]);
+  // No agent has a method for it.
+  const { token } = (await w.allow()).result;
+  for (const m of ['mcp.send', 'mcp.list', 'server', 'send', 'list']) assert.ok((await w.ask(m, {}, { token })).error, m);
+});
+
+test('companion: a local MCP server is greeted again when it is gone, and not asked twice for what it may have done', async () => {
+  const said = [], ports = [];
+  let fate = '';
+  const connect = () => {
+    const p = pipe('companion-mcp');
+    ports.push(p);
+    p.postMessage = ({ n, op, message }) => {
+      const m = message && JSON.parse(message);
+      said.push(op === 'send' ? m.method : op);
+      const say = (r) => setTimeout(() => p.onMessage.fire({ n, ...r }), 1);
+      if (op !== 'send') return say({ result: { servers: ['files'], program: '/x/tuffagent' } });
+      if (m.id == null) return say({ result: { message: '' } });
+      if (m.method === 'tools/call' && fate) { const code = fate; if (code === 'silent') return; fate = ''; return say({ error: { code, message: 'It stopped.' } }); }
+      say({ result: { message: JSON.stringify({ jsonrpc: '2.0', id: m.id, result: m.method === 'tools/list' ? { tools: [{ name: 'read' }] } : { content: [{ type: 'text', text: 'ok' }], capabilities: { tools: {} } } }) } });
+    };
+    return p;
+  };
+  assert.deepEqual((await localServers(connect)).servers, ['files']);
+  const c = new McpClient({ local: localTransport('files', connect), url: 'companion:files', timeoutMs: 60 });
+  assert.equal((await c.listTools())[0].name, 'read');
+  said.length = 0;
+  fate = 'gone';
+  assert.equal((await c.callTool('read')).content[0].text, 'ok');
+  assert.deepEqual(said, ['tools/call', 'initialize', 'notifications/initialized', 'tools/call']);
+  said.length = 0;
+  fate = 'ended';
+  await assert.rejects(c.callTool('read'), /It stopped/);
+  assert.deepEqual(said, ['tools/call']);
+  await c.callTool('read');
+  assert.deepEqual(said.slice(1), ['initialize', 'notifications/initialized', 'tools/call']);
+  // Too slow, or stopped: it is told, so it can stop as well.
+  said.length = 0;
+  fate = 'silent';
+  await assert.rejects(c.callTool('read'), /did not answer within/);
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 10);
+  await assert.rejects(c.callTool('read', {}, stop.signal), { name: 'AbortError' });
+  assert.deepEqual(said, ['tools/call', 'notifications/cancelled', 'tools/call', 'notifications/cancelled']);
+  // The background script goes: whoever waits hears, and the next one opens a new port.
+  const waiting = c.callTool('read');
+  waiting.catch(() => {});
+  await tick(5);
+  ports[0].onDisconnect.fire();
+  await assert.rejects(waiting, /went away/);
+  fate = '';
+  await c.callTool('read');
+  assert.equal(ports.length, 2);
+  c.close();
+  assert.equal(said.at(-1), 'close');
+  assert.equal(addServerCommand('mac', '/a b/tuffagent'), '"/a b/tuffagent" server add NAME -- COMMAND');
+  assert.match(addServerCommand('windows', 'C:\\t.exe'), /^& "C:/);
 });

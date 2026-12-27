@@ -1,6 +1,6 @@
 # Invariants: Companion
 
-The companion is a small program for macOS, Windows and Linux (`companion/`, Go) that lets other agents on the same computer, such as Claude Code, start and watch TuffAgent runs, and lets TuffAgent sign in with logins from 1Password. Both are optional.
+The companion is a small program for macOS, Windows and Linux (`companion/`, Go) that lets other agents on the same computer, such as Claude Code, start and watch TuffAgent runs, lets TuffAgent sign in with logins from 1Password, and runs local MCP servers for it. All are optional.
 
 ```
 Claude Code ─MCP─ tuffagent mcp ─┐
@@ -54,7 +54,15 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - Only 1Password's own library is loaded. macOS and Windows check who signed it. Linux has no such signature, so there it must be a file only root could have put in place. The stand-in used by the checks is taken only by a build made with `-tags standin`.
    - Left alone: forms that create an account or set a new password, codes the site sent by message, passkeys.
 
-7. **Installing.**
+7. **MCP servers on this computer** (`servers.go`).
+   - The user adds each one twice: to the companion, in a terminal, with the command; and in Settings, by name. The extension can't add one, change one or see its command: it sends a name, so a bug or a stolen page can only start what the user already chose.
+   - The commands are in `servers.json`, readable by this user alone, as they can hold keys.
+   - The extension's own pages alone can ask. The socket has no method for it.
+   - In Settings the list shows only while the companion is connected. A run never mentions it; a server that was added but isn't there is reported like any other MCP server that doesn't answer.
+   - Each client has a process of its own, started by `initialize` and nothing else, so no message reaches a server that hasn't been greeted. A message that never arrived is sent again; one that may have been carried out isn't.
+   - A server ends with the page that started it, and with the companion: its input is closed, and after two seconds it and what it started are killed.
+
+8. **Installing.**
    - One pasted line, with nothing to install first: no Go, compiler or command line tools. `installCommand` (`companion.js`) makes it, for the shells each system comes with. It has to stay one that works in all of them (`scripts/check-companion-install.mjs`).
    - The ready-made programs and scripts are part of TuffAgent's own GitHub release, and the line names that release (`downloadsFor`), so an extension installs the companion that came with it. The stores get a version only after the line has worked on all three systems. `COMPANION_VERSION` is the same as in `support.go` and goes up when the program changes.
    - The script carries the checksums of its release's programs and installs nothing that doesn't match.

@@ -6,11 +6,11 @@
 // native hosts in the registry: there the entries of an installed companion are replaced, then
 // removed, so install yours again afterwards.
 //
-//   node scripts/check-companion.mjs [--chrome /path] [--skip-build] [--shots /dir] [--part pairing|asking|control|survive|logins]
+//   node scripts/check-companion.mjs [--chrome /path] [--skip-build] [--shots /dir] [--part pairing|asking|control|survive|logins|local]
 //
 // 1Password is played by scripts/fake-1password.c: the app itself is never touched.
 //
-// Five parts, each with a browser and folders of its own, at the same time (one after another on
+// Six parts, each with a browser and folders of its own, at the same time (one after another on
 // Windows, for the one registry they share); --part runs one.
 //
 // The browser gets a copy of the extension that already has `nativeMessaging`: nobody is
@@ -41,7 +41,7 @@ if (!process.argv.includes('--skip-build')) {
   execFileSync(process.env.CC || (WIN ? 'gcc' : 'cc'), ['-shared', ...(WIN ? [] : ['-fPIC']), '-o', vault, path.join(ROOT, 'scripts/fake-1password.c')], loud);
 }
 
-const PARTS = ['pairing', 'asking', 'control', 'survive', 'logins'];
+const PARTS = ['pairing', 'asking', 'control', 'survive', 'logins', 'local'];
 const part = opt('part');
 if (!part) {
   const run = (name) => new Promise((done) => {
@@ -445,6 +445,56 @@ try {
     check(kept.includes('See my orders') && !SECRETS.some((s) => kept.includes(s) || kept.includes(JSON.stringify(s).slice(1, -1))), 'no password or code is in anything the browser keeps', SECRETS.filter((s) => kept.includes(s)).join(' '));
     const sent = mock.state.requests.map((r) => r.raw).join('');
     check(!SECRETS.some((s) => sent.includes(s)) && !/clinic/i.test(sent), 'nor in anything a model was sent', SECRETS.filter((s) => sent.includes(s)).join(' '));
+  }
+  if (part === 'local') {
+    // ── An MCP server that is a program on this computer ──
+    const script = path.join(temp, 'server.mjs'), pids = path.join(temp, 'pids');
+    fs.writeFileSync(script, `import fs from 'node:fs'; import readline from 'node:readline';
+      fs.appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
+      const say = (id, result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+      console.log('Ready.');
+      for await (const line of readline.createInterface({ input: process.stdin })) {
+        const { id, method, params } = JSON.parse(line);
+        if (method === 'initialize') say(id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'notes', version: '1' } });
+        else if (method === 'tools/list') say(id, { tools: [{ name: 'read_note', description: 'Reads a note', annotations: { readOnlyHint: true }, inputSchema: { type: 'object', properties: { name: { type: 'string' } } } }] });
+        else if (method === 'tools/call' && params.arguments.name === 'crash') { console.error('disk on fire'); process.exit(1); }
+        else if (method === 'tools/call') say(id, { content: [{ type: 'text', text: 'Note ' + params.arguments.name + ' for ' + process.env.WHO + ': ' + 'é'.repeat(params.arguments.name === 'long' ? 900000 : 3) }] });
+      }`);
+    const running = () => fs.readFileSync(pids, 'utf8').trim().split('\n').filter((p) => { try { process.kill(+p, 0); return true; } catch { return false; } }).length;
+    await panel.evaluate(`document.querySelector('#settingsBtn').click(); return true;`);
+    await waitFor(() => panel.evaluate('return !document.querySelector("#mcpLocal").hidden;'), { what: 'Settings to show local servers' });
+    const told = await panel.evaluate('return { command: document.querySelector("#mcpLocalCmd").textContent, rows: document.querySelectorAll("#mcpLocalList .mem").length };');
+    check(told.command.includes(path.basename(built)) && /server add NAME -- COMMAND$/.test(told.command) && !told.rows, 'Settings says how to give the companion a server, and lists none yet', JSON.stringify(told));
+    const added = await cli('server', 'add', 'Notes', '--env', 'WHO=Ada', '--', process.execPath, script);
+    check(added.code === 0 && (await cli('server', 'list')).out.trim() === 'Notes', 'it is added in the terminal', added.out + added.err);
+    await panel.evaluate(`window.dispatchEvent(new Event('focus')); return true;`);
+    await waitFor(() => panel.evaluate('return document.querySelectorAll("#mcpLocalList .mem").length === 1;'), { what: 'the new server to be listed' });
+    check(!fs.existsSync(pids), 'listed, it isn’t started');
+    await panel.evaluate(`document.querySelector('section[data-cat="conn"] .set-name').click(); document.querySelector('#mcpLocal').scrollIntoView({ block: 'center' }); return true;`);
+    await sleep(400);
+    await shot(panel, 'local-servers');
+    await panel.evaluate(`document.querySelector('#mcpLocalList button').click(); return true;`);
+    const row = await waitFor(() => panel.evaluate('return document.querySelector("#mcpList .mem-text")?.textContent || document.querySelector("#mcpErr2").textContent;'), { what: 'the server to be added' });
+    const kept = await panel.evaluate('return (await chrome.storage.local.get("settings")).settings.mcp;');
+    check(/1 tool: read_note/.test(row) && kept[0].url === 'companion:Notes' && !JSON.stringify(kept).includes('Ada'), 'one press starts it, shows its tools and keeps its name alone', row + JSON.stringify(kept));
+    await panel.evaluate(`document.querySelector('#mcpList').scrollIntoView({ block: 'center' }); return true;`);
+    await sleep(300);
+    await shot(panel, 'local-server-added');
+    const results = [];
+    const call = (name) => (ctx) => { results.push(ctx.last); return { calls: [{ name: 'mcp_notes__read_note', args: { name } }] }; };
+    steps = [call('a'), call('long'), call('crash'), call('b'), (ctx) => { results.push(ctx.last); return { content: 'Read them.' }; }];
+    const r = await cc.use('browser_run', { task: 'Read my notes', url: shop });
+    const [, a, long, crash, after] = results;
+    check(r.status === 'done' && /Note a for Ada: ééé/.test(a), 'a run uses its tools', JSON.stringify(results.map((x) => x?.slice(0, 200))));
+    check(/Note long for Ada/.test(long) && /860\d\d\d more characters/.test(long), 'an answer bigger than a browser takes at once arrives whole', long?.slice(-200));
+    check(/disk on fire/.test(crash) && /Note b for Ada/.test(after), 'one that crashes says why, and is there again for the next call', `${crash} ${after}`);
+    await waitFor(async () => running() <= 1, { what: 'the run’s server to end with its page', timeout: 15000 });
+    check(true, 'the run’s own server ends with its page');
+    check(running() === 1, 'the panel’s is still there', running());
+    await turn(false);
+    await waitFor(async () => running() === 0, { what: 'every server to end', timeout: 10000 });
+    check(true, 'switched off, every server ends');
+    check(await waitFor(() => panel.evaluate('return document.querySelector("#mcpLocal").hidden;'), { what: 'the list to go' }), 'and Settings no longer mentions them');
   }
   check(!mock.state.error, 'the stand-in model’s script held', mock.state.error);
 } catch (e) {

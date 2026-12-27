@@ -4,7 +4,7 @@ import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { settingSecrets } from '../backup.js';
-import { McpClient, mcpToolName, isMcpTool, parseHeaders, offeredTools, cleanServers, rpcAnswer, mcpToolDefs, mcpResult, mcpAsks } from '../mcp.js';
+import { McpClient, mcpToolName, isMcpTool, parseHeaders, offeredTools, cleanServers, localName, rpcAnswer, mcpToolDefs, mcpResult, mcpAsks } from '../mcp.js';
 
 // A server with two tools. sse: answer as an event stream. Records each request.
 function fakeServer({ sse = false, token = '' } = {}) {
@@ -160,4 +160,11 @@ test('mcp: server tools join the agent’s for a run, ask once per tool, and rep
     await assert.rejects(exec('mcp_tracker__search_issues', { query: 'boom' }), /Tracker › search_issues failed: No issues match\./);
     await assert.rejects(exec('mcp_gone__x', {}), /is not available: its MCP server is off/);
   } finally { globalThis.fetch = realFetch; Object.assign(agent, keep); }
+});
+
+test('mcp: a server on this computer is kept by name alone', () => {
+  assert.deepEqual(cleanServers([{ name: 'My files', url: 'companion:My%20files', token: 'x', headers: { A: 'b' }, command: ['rm'], off: ['t'] }, { name: 'B', url: 'companion:' }]),
+    [{ name: 'My files', url: 'companion:My%20files', token: '', enabled: true, off: ['t'] }]);
+  assert.equal(localName('companion:My%20files'), 'My files');
+  for (const u of ['https://a.test/', 'companion:', 'companion:%', null]) assert.equal(localName(u), null);
 });

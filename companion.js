@@ -1,6 +1,6 @@
 // The panel's side of the optional companion (companionbg.js, docs/invariants/companion.md):
 // a run started by another agent, as its page (sidepanel.html?run=<id>) reports it, and
-// questions to 1Password for the sign_in tool.
+// questions to 1Password for the sign_in tool, and the MCP servers it runs on this computer.
 import { capLimits } from './runlife.js';
 
 // The companion that comes with this version of TuffAgent; the same as `version` in companion/support.go.
@@ -105,4 +105,47 @@ export function askLogins(method, params = {}, signal, connect = () => chrome.ru
     port.onDisconnect.addListener(() => end(reject, new Error('The companion went away.')));
     port.postMessage({ ...params, method });
   });
+}
+
+// ── MCP servers that are programs on this computer (companion/servers.go) ──
+// One port for the page: with it go the servers the page started.
+let serversPort = null, asked = 0, clients = 0;
+const answers = new Map(); // n → { ok, no }
+function askServers(m, signal, connect = () => chrome.runtime.connect({ name: 'companion-mcp' })) {
+  return new Promise((resolve, reject) => {
+    const stop = () => new DOMException('Stopped', 'AbortError');
+    if (signal?.aborted) { reject(stop()); return; }
+    if (!serversPort) {
+      const port = serversPort = connect();
+      port.onMessage.addListener((r) => answers.get(r.n)?.(r));
+      port.onDisconnect.addListener(() => {
+        if (serversPort === port) serversPort = null;
+        for (const a of [...answers.values()]) if (a.port === port) a({ error: { code: 'lost', message: 'The companion went away.' } });
+      });
+    }
+    const n = ++asked;
+    const got = (r) => {
+      answers.delete(n);
+      signal?.removeEventListener('abort', stopped);
+      if (r.stopped) reject(stop());
+      else if (r.error) reject(Object.assign(new Error(String(r.error.message || 'It failed.')), { code: r.error.code }));
+      else resolve(r.result);
+    };
+    const stopped = () => got({ stopped: true });
+    answers.set(n, Object.assign(got, { port: serversPort }));
+    signal?.addEventListener('abort', stopped);
+    try { serversPort.postMessage({ ...m, n }); } catch { serversPort = null; got({ error: { code: 'gone', message: 'The companion went away.' } }); }
+  });
+}
+// { servers: the names of those the user gave the companion, program: where the companion is }.
+export const localServers = (connect) => askServers({ op: 'list' }, undefined, connect);
+// What to type to give it one.
+export const addServerCommand = (system, program) => `${system === 'windows' ? '& ' : ''}"${program || 'tuffagent'}" server add NAME -- COMMAND`;
+// How an McpClient (mcp.js) talks to one of them: send(message text) → the answer's text.
+export function localTransport(server, connect) {
+  const client = String(++clients);
+  return {
+    send: async (message, signal) => (await askServers({ op: 'send', client, server, message }, signal, connect))?.message || '',
+    close: () => { if (serversPort) askServers({ op: 'close', client }, undefined, connect).catch(() => {}); },
+  };
 }

@@ -515,3 +515,123 @@ func TestAnAnswerTooBigForTheBrowserIsSwappedForAnError(t *testing.T) {
 		t.Error(e)
 	}
 }
+
+// Played by this same test program, which is on every system.
+func TestMain(m *testing.M) {
+	if os.Getenv("TUFFAGENT_TEST_SERVER") == "" {
+		os.Exit(m.Run())
+	}
+	in := bufio.NewReader(os.Stdin)
+	fmt.Println("Listening…")
+	for {
+		line, err := longLine(in)
+		if err != nil {
+			return
+		}
+		q := decode(line)
+		switch text(q, "method") {
+		case "die":
+			fmt.Fprintln(os.Stderr, "no such table")
+			os.Exit(3)
+		case "sulk":
+		case "big":
+			fmt.Printf("{\"id\":%v,\"result\":\"%s\"}\n", q["id"], strings.Repeat("é", maxFrame))
+		case "initialize", "echo":
+			fmt.Println(`{"id":77,"method":"ping"}`)
+			fmt.Printf("{\"id\":%v,\"result\":%q}\n", q["id"], os.Getenv("SECRET")+strings.Join(os.Args[1:], ","))
+		}
+	}
+}
+
+func TestServersOnThisComputer(t *testing.T) {
+	t.Setenv("TUFFAGENT_HOME", t.TempDir())
+	me := must(os.Executable())
+	env := []string{"TUFFAGENT_TEST_SERVER=1", "SECRET=a=b"}
+	if addServer("../x", []string{me}, nil, "") == nil || addServer("x", nil, nil, "") == nil || addServer("x", []string{"no-such-program-here"}, nil, "") == nil || addServer("x", []string{me}, []string{"NOVALUE"}, "") == nil {
+		t.Fatal("took it")
+	}
+	if err := addServer("Mine", []string{me, "one", "two words"}, env, ""); err != nil {
+		t.Fatal(err)
+	}
+	if addServer("mine", []string{me}, nil, "") == nil {
+		t.Fatal("two that differ only in case")
+	}
+	if runtime.GOOS != "windows" {
+		if mode := must(os.Stat(serversPath())).Mode().Perm(); mode != 0o600 {
+			t.Fatal(mode)
+		}
+	}
+	var s servers
+	defer s.close("", "", true)
+	send := func(session, client, server, message string) object {
+		return s.answer(object{"method": "mcp.send", "session": session, "client": client, "server": server, "message": message})
+	}
+	said := func(r object) string { return text(r["result"].(object), "message") }
+	code := func(r object) any {
+		if r["error"] == nil {
+			return nil
+		}
+		return r["error"].(object)["code"]
+	}
+	if list := s.answer(object{"method": "mcp.list"}); !strings.Contains(pretty(list), "Mine") || strings.Contains(pretty(list), "SECRET") || strings.Contains(pretty(list), "two words") {
+		t.Fatal(pretty(list))
+	}
+	// Nothing starts one but a greeting, and nothing but a name says which.
+	if r := send("p", "1", "Mine", `{"id":1,"method":"echo"}`); code(r) != "gone" {
+		t.Fatal(r)
+	}
+	if r := send("p", "1", me, `{"id":1,"method":"initialize"}`); code(r) != "unknown" {
+		t.Fatal(r)
+	}
+	for _, client := range []string{"1", "2"} {
+		if got := said(send("p", client, "Mine", "{\"id\":1,\n\"method\":\"initialize\"}")); got != `{"id":1,"result":"a=bone,two words"}` {
+			t.Fatal(got)
+		}
+	}
+	if r := send("p", "1", "Mine", `{"method":"notifications/initialized"}`); code(r) != nil || said(r) != "" {
+		t.Fatal(r)
+	}
+	// Answers find their own question.
+	done := make(chan object)
+	for i := range 20 {
+		go func() { done <- send("p", "1", "Mine", fmt.Sprintf(`{"id":%d,"method":"echo"}`, i+10)) }()
+	}
+	for range 20 {
+		if r := <-done; code(r) != nil {
+			t.Fatal(r)
+		}
+	}
+	big := send("p", "1", "Mine", `{"id":5,"method":"big"}`)
+	big["id"] = "q"
+	parts, whole := inParts(big), ""
+	for i, p := range parts {
+		if data := must(encode(object{"op": p})); len(data) > maxFrame || !json.Valid(data) {
+			t.Fatal("part", i, len(data))
+		}
+		whole += text(p, "part")
+	}
+	whole += said(parts[len(parts)-1])
+	if len(parts) < 3 || !strings.HasSuffix(whole, `é"}`) || strings.Count(whole, "é") != maxFrame {
+		t.Fatal(len(parts), len(whole))
+	}
+	// It stops while asked: that is said, with its last words. After that it is gone until greeted.
+	if r := send("p", "1", "Mine", `{"id":6,"method":"die"}`); code(r) != "ended" || !strings.Contains(pretty(r), "no such table") {
+		t.Fatal(r)
+	}
+	if r := send("p", "1", "Mine", `{"id":7,"method":"echo"}`); code(r) != "gone" {
+		t.Fatal(r)
+	}
+	r := s.open["p\n2\nMine"]
+	if _, err := r.ask([]byte(`{"id":8,"method":"sulk"}`), 50*time.Millisecond); codeOf(err) != "timeout" {
+		t.Fatal(err)
+	}
+	s.answer(object{"method": "mcp.close", "session": "p"})
+	select {
+	case <-r.over:
+	case <-time.After(5 * time.Second):
+		t.Fatal("still running")
+	}
+	if err := removeServer("Mine"); err != nil || removeServer("Mine") == nil {
+		t.Fatal(err)
+	}
+}

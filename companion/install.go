@@ -103,6 +103,7 @@ func uninstall() []string {
 	// Only what is ours, by name: the folder itself may hold something else.
 	_ = os.RemoveAll(socketsPath())
 	_ = os.Remove(tokensPath())
+	_ = os.Remove(serversPath())
 	_ = os.Remove(filepath.Join(home(), "tokens.lock"))
 	if err := os.Remove(programPath()); err != nil && !os.IsNotExist(err) {
 		// Windows doesn't delete a program that is running, which this one may be.

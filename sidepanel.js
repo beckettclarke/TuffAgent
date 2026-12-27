@@ -1,9 +1,9 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
-import { cleanServers, serverSlug, parseHeaders, MAX_TOOLS as MCP_MAX } from './mcp.js';
+import { cleanServers, serverSlug, localName, localUrl, parseHeaders, MAX_TOOLS as MCP_MAX } from './mcp.js';
 import { signIn } from './mcpauth.js';
 import { pickLogin } from './signin.js';
-import { tighten, runNote, answersFrom, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS } from './companion.js';
+import { tighten, runNote, answersFrom, runLink, askLogins, localServers, addServerCommand, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS } from './companion.js';
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, gapParts, sameTimes, pastRuns, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
@@ -6109,6 +6109,7 @@ function paintCompanion(s) {
   $('#loginsMore').hidden = !s.op.on;
   if (document.activeElement !== $('#loginsAccount') && (!was || was.op.name !== s.op.name || !$('#loginsAccount').value)) $('#loginsAccount').value = s.op.name || s.op.account;
   paintLoginsTest();
+  paintLocal();
   const box = $('#companionList');
   box.innerHTML = '';
   for (const a of s.agents) {
@@ -6386,16 +6387,50 @@ async function mcpSignIn(srv, auth) {
   if (status?.error) throw new Error(status.error);
   return { oauth: kept, status };
 }
+// Servers that are programs on this computer, once there is a companion to run them: the ones
+// the user gave it and hasn't added here. Adding one is trying it, as for any other.
+let localKnown = null;
+async function paintLocal(ask = true) {
+  const box = $('#mcpLocal'), can = companionNow?.on && companionNow.state === 'connected' && companionNow.can?.includes('mcp');
+  if (!can) { box.hidden = true; localKnown = null; return; }
+  if (ask) localKnown = await localServers().catch(() => localKnown);
+  box.hidden = !localKnown;
+  if (!localKnown) return;
+  $('#mcpLocalCmd').textContent = addServerCommand(SYSTEM, localKnown.program);
+  const have = new Set(mcpNow().map((x) => localName(x.url))), list = $('#mcpLocalList');
+  list.innerHTML = '';
+  for (const name of (localKnown.servers || []).filter((n) => !have.has(n))) {
+    const row = list.appendChild(el('div', 'mem', '<div class="mem-body"><div class="mem-sites"></div></div><button type="button" class="btn ghost sm">Add</button>'));
+    row.querySelector('.mem-sites').textContent = name;
+    const btn = row.querySelector('button');
+    btn.setAttribute('aria-label', `Add ${name}`);
+    btn.onclick = async () => {
+      const err = $('#mcpErr2'), srv = { name, url: localUrl(name), token: '', enabled: true };
+      err.hidden = true;
+      if (mcpNow().some((x) => serverSlug(x.name) === serverSlug(name))) { err.textContent = 'There is already a server with that name.'; err.hidden = false; return; }
+      btn.disabled = true; btn.textContent = 'Starting…';
+      const [st] = await loadMcp([srv], { fresh: true, check: true }).catch((e) => [{ error: e.message }]);
+      if (st.error) { err.textContent = `Couldn’t start ${name}: ${st.error}`; err.hidden = false; btn.disabled = false; btn.textContent = 'Add'; return; }
+      S.mcp = [...mcpNow(), srv];
+      save();
+      paintMcp({ ...paintMcp.status, [serverSlug(name)]: st });
+      toast(`Connected ${name}: ${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}`);
+    };
+  }
+}
+// Back from the terminal, perhaps with a new one.
+window.addEventListener('focus', () => { if (!$('#mcpLocal').hidden && $('#settings').classList.contains('show')) paintLocal(); });
 function paintMcp(status = paintMcp.status || {}) {
   paintMcp.status = status;
   const box = $('#mcpList');
   if (!box) return;
   setCount('#setMcpN', mcpNow().length);
+  paintLocal(false);
   box.innerHTML = '';
   for (const srv of mcpNow()) {
     const row = el('div', 'mem' + (srv.enabled ? '' : ' off'), `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div></div>
       <input type="checkbox" class="switch" aria-label="Use this server"><button type="button" class="mem-del" title="Remove server" aria-label="Remove server">${fa('trash-can')}</button>`);
-    row.querySelector('.mem-sites').textContent = `${srv.name} · ${srv.url}`;
+    row.querySelector('.mem-sites').textContent = localName(srv.url) ? `${srv.name} · on this computer` : `${srv.name} · ${srv.url}`;
     const st = status[serverSlug(srv.name)];
     row.querySelector('.mem-text').textContent = !st ? (srv.oauth ? 'Signed in' : srv.token ? 'Token set' : srv.headers ? 'Headers set' : '') : st.error ? `Unavailable: ${st.error}` : `${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}: ${st.tools.slice(0, 8).join(', ')}${st.tools.length > 8 ? '…' : ''}${srv.off?.length ? ` (${srv.off.length} switched off)` : ''}`;
     const sw = row.querySelector('.switch');

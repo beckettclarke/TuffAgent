@@ -4,18 +4,20 @@
 // The rules it keeps are in docs/invariants/companion.md.
 //
 // It can also read logins from 1Password for the sign_in tool (signin.js): a switch of its own.
+// And it runs MCP servers that are programs on this computer (mcp.js), which the user adds twice:
+// to the companion, with the command, and in Settings, by name.
 //
 // storage.local "companion": { on, instance, agents: [{ id, name, hash, at }], op: { on, account, name } }
 // (account is what 1Password is given: an account's ID, or the name the user typed; name is shown).
 // storage.session "companionRuns": what is known of the runs, for a restarted worker.
 // The native host sends { hello }, { c, m } (a message from connection c), { c, closed } and
-// { op } (an answer about logins); it is sent { c, m } and { op }. It also sends { beat },
+// { op } (an answer about logins or from an MCP server); it is sent { c, m } and { op }. It also sends { beat },
 // and gets it back: Tuff puts this script to sleep after half a minute without a browser
 // event (a port's message isn't one), and doesn't tell either end of a port. A run is a page of its own (sidepanel.html?run=<id>), which reports
 // over a port and takes orders on it.
 (() => {
   const HOST = 'ca.beckettclarke.tuffagent', KEY = 'companion', RUNS = 'companionRuns', ALARM = 'companion';
-  const WIRE = 1, MAX_RUNS = 3, KEEP = 20, PROMPT_CHARS = 20000, PAIR_MS = 120000, DENIED_MS = 60000, LOGIN_MS = 180000;
+  const WIRE = 1, MAX_RUNS = 3, KEEP = 20, PROMPT_CHARS = 20000, PAIR_MS = 120000, DENIED_MS = 60000, LOGIN_MS = 180000, SERVER_MS = 330000;
   const session = chrome.storage?.session || chrome.storage?.local;
   // A connection's numbers start again with the next one: nobody waiting on this one is answered there.
   const leaveWaits = (c) => { for (const w of [...waits]) if (c == null || w.c === c) w.go(true); };
@@ -112,7 +114,7 @@
       chrome.storage.session?.set({ companionBeat: Date.now() }).catch(() => {});
       return;
     }
-    if (m?.op) { const q = questions.get(m.op.id); questions.delete(m.op.id); q?.(m.op); return; }
+    if (m?.op) { questions.get(m.op.id)?.(m.op); return; }
     if (m?.closed) { hungUp(m.c); return; }
     if (!m?.m || m.c == null) return;
     const { id, method } = m.m, port = host;
@@ -140,24 +142,49 @@
 
   // ── Logins from 1Password (signin.js): asked by the extension's own pages, never by agents ──
   const questions = new Map(); // id → what to do with the answer
-  function dropLogins() { for (const q of questions.values()) q({ error: { message: 'The companion went away.' } }); questions.clear(); }
+  function dropLogins() { for (const q of [...questions.values()]) q({ error: { code: 'lost', message: 'The companion went away.' } }); questions.clear(); }
+  // Asks the program something, once it is there, and hands on { result } or { error }. Ends early with the port.
+  async function askHost(port, needs, op, ms, late, done) {
+    // Just woken: the connection may be on its way back.
+    await connect();
+    for (let i = 0; i < 50 && !['connected', 'missing', 'ungranted'].includes(link.state); i++) await new Promise((r) => setTimeout(r, 100));
+    if (!host || link.state !== 'connected') return done({ error: { message: 'The companion isn’t connected. The Companion button at the top of TuffAgent says why.' } });
+    if (!link.can.includes(needs)) return done({ error: { message: 'The companion is too old for that. Update it with the Companion button at the top of TuffAgent.' } });
+    const id = token().slice(0, 12);
+    let parts = '';
+    const forget = () => { clearTimeout(timer); questions.delete(id); };
+    const end = (r) => { if (questions.has(id)) { forget(); done(r); } };
+    const timer = setTimeout(() => end({ error: { code: 'timeout', message: late } }), ms);
+    questions.set(id, (r) => {
+      // Too long for one message.
+      if (r.part != null) { parts += r.part; return; }
+      if (parts && r.result) r.result.message = parts + r.result.message;
+      end(r);
+    });
+    port.onDisconnect.addListener(forget);
+    try { host.postMessage({ op: { ...op, id } }); } catch { end({ error: { code: 'gone', message: 'The companion went away.' } }); }
+  }
   async function loginsPage(port, m) {
     const done = (r) => { try { port.postMessage(r.error ? { error: r.error } : { result: r.result }); } catch {} };
     // After any change to the settings still being written.
     const { on, op } = await turn.catch(() => {}).then(read);
     // The accounts can be asked for before one is chosen: that is how it is.
     if (!on || !op.on || !(op.account || m.method === 'accounts')) return done({ error: { message: '1Password is off. The Companion button at the top of TuffAgent turns it on.' } });
-    // Just woken: the connection may be on its way back.
-    await connect();
-    for (let i = 0; i < 50 && !['connected', 'missing', 'ungranted'].includes(link.state); i++) await new Promise((r) => setTimeout(r, 100));
-    if (!host || link.state !== 'connected') return done({ error: { message: 'The companion isn’t connected. The Companion button at the top of TuffAgent says why.' } });
-    if (!link.can.includes(m.method === 'accounts' ? 'accounts' : '1password')) return done({ error: { message: 'The companion is too old for that. Update it with the Companion button at the top of TuffAgent.' } });
-    const id = token().slice(0, 12);
-    const timer = setTimeout(() => { questions.delete(id); done({ error: { message: '1Password wasn’t unlocked in time.' } }); }, LOGIN_MS);
-    questions.set(id, (r) => { clearTimeout(timer); done(r); });
-    port.onDisconnect.addListener(() => { clearTimeout(timer); questions.delete(id); });
-    try { host.postMessage({ op: { id, method: m.method, account: op.account, urls: m.urls, login: m.login, want: m.want } }); }
-    catch { questions.delete(id); clearTimeout(timer); done({ error: { message: 'The companion went away.' } }); }
+    await askHost(port, m.method === 'accounts' ? 'accounts' : '1password', { method: m.method, account: op.account, urls: m.urls, login: m.login, want: m.want }, LOGIN_MS, '1Password wasn’t unlocked in time.', done);
+  }
+
+  // ── MCP servers on this computer (mcp.js): asked by the extension's own pages, never by agents ──
+  function serversPage(port) {
+    const page = token().slice(0, 12);
+    let used = false;
+    port.onMessage.addListener(async ({ n, op, client, server, message }) => {
+      const done = (r) => { try { port.postMessage(r.error ? { n, error: r.error } : { n, result: r.result }); } catch {} };
+      if (!['list', 'send', 'close'].includes(op)) return;
+      if (!(await turn.catch(() => {}).then(read)).on) return done({ error: { message: 'The companion is off. The Companion button at the top of TuffAgent turns it on.' } });
+      used ||= op === 'send';
+      askHost(port, 'mcp', { method: `mcp.${op}`, session: page, client: String(client ?? ''), server, message }, SERVER_MS, 'It didn’t answer in time.', done).catch((e) => done({ error: { message: String(e?.message || e) } }));
+    });
+    port.onDisconnect.addListener(() => { if (used) try { host?.postMessage({ op: { id: '', method: 'mcp.close', session: page } }); } catch {} });
   }
 
   // ── Pairing: the user says yes or no in a window of the extension's ──
@@ -370,6 +397,7 @@
       return;
     }
     if (port.name === 'companion-logins') { port.onMessage.addListener((m) => { loginsPage(port, m).catch(() => port.disconnect()); }); return; }
+    if (port.name === 'companion-mcp') { serversPage(port); return; }
     if (port.name !== 'companion') return;
     port.onMessage.addListener((m) => { settingsPage(port, m).catch((e) => { try { port.postMessage({ error: String(e?.message || e) }); } catch {} }); });
     port.onDisconnect.addListener(() => panels.delete(port));

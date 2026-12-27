@@ -19,10 +19,10 @@ import (
 // TuffAgent's settings and ends it by closing its input. It passes messages between the
 // extension and the agents connected to its socket, and decides nothing there: who may ask,
 // and what they get, is the extension's business. It also asks 1Password for logins, for the
-// extension alone (onepassword.go).
+// extension alone (onepassword.go), and runs the MCP servers the user added (servers.go).
 //
 // To the extension: { hello }, { c, m } (a message from connection c), { c, closed }, { op },
-// { beat }. From it: { c, m }, { op } (a question about logins, answered with the same id), { beat }.
+// { beat }. From it: { c, m }, { op } (a question about logins or for an MCP server, answered with the same id), { beat }.
 
 // Whether the browser started us, going by what each one passes: Chrome and Tuff the
 // extension's address, Firefox our manifest's path and the extension's id.
@@ -51,7 +51,7 @@ const (
 // What goes to the extension in place of a message over the limit.
 func tooLong(message object) object {
 	if op, ok := message["op"].(object); ok {
-		return object{"op": object{"id": op["id"], "error": object{"code": "failed", "message": "1Password’s answer is too long to pass on."}}}
+		return object{"op": object{"id": op["id"], "error": object{"code": "failed", "message": "The answer is too long to pass on."}}}
 	}
 	return object{"c": message["c"], "closed": true}
 }
@@ -87,7 +87,7 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 		_, err = output.Write(packFrame(data))
 		return err == nil
 	}
-	if !tell(object{"hello": object{"version": version, "wire": wire, "can": []string{"1password", "accounts"}, "onepassword": onePasswordHere()}}) {
+	if !tell(object{"hello": object{"version": version, "wire": wire, "can": []string{"1password", "accounts", "mcp"}, "onepassword": onePasswordHere()}}) {
 		return nil
 	}
 
@@ -166,6 +166,9 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 	}
 	// 1Password answers only once the user has said yes, so its questions wait apart from the rest.
 	var logins logins
+	// So do the MCP servers on this computer. They end with us.
+	var local servers
+	defer local.close("", "", true)
 
 	// Only an extension that answers beats is held to it.
 	unanswered, answers := 0, false
@@ -201,9 +204,16 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 				answers = true
 			} else if m.Op != nil {
 				go func() {
-					reply := logins.answer(m.Op)
+					var reply object
+					if strings.HasPrefix(text(m.Op, "method"), "mcp.") {
+						reply = local.answer(m.Op)
+					} else {
+						reply = logins.answer(m.Op)
+					}
 					reply["id"] = m.Op["id"]
-					tell(object{"op": reply})
+					for _, part := range inParts(reply) {
+						tell(object{"op": part})
+					}
 				}()
 			} else if c := clients[m.C]; c != nil && m.M != nil {
 				var line bytes.Buffer
@@ -269,4 +279,25 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 			}
 		}
 	}
+}
+
+// A server's answer can hold a picture, which is more than a browser takes at once: the text of
+// it goes in parts, the last one with the rest of the reply.
+func inParts(reply object) []object {
+	const most = maxFrame / 4 // JSON text can double when it is put in JSON
+	result, _ := reply["result"].(object)
+	message, _ := result["message"].(string)
+	var out []object
+	for len(message) > most {
+		n := most
+		for n > 0 && !utf8.RuneStart(message[n]) {
+			n--
+		}
+		out = append(out, object{"id": reply["id"], "part": message[:n]})
+		message = message[n:]
+	}
+	if len(out) > 0 {
+		result["message"] = message
+	}
+	return append(out, reply)
 }
