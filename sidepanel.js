@@ -4274,6 +4274,7 @@ function startVoice() {
     else if (e.error !== 'no-speech' && e.error !== 'aborted') toast(`Voice input stopped (${e.error})`, 2600);
   };
   rec.onend = () => {
+    if (voice && voice !== rec) return; // a newer one is listening
     if (voice === rec) { voice = null; voiceDraft = null; paintVoice(); }
     micBtn.classList.remove('listening');
     micBtn.setAttribute('aria-pressed', 'false');
