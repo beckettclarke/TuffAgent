@@ -11,6 +11,7 @@
 // the browser gate.
 
 import { youtubeVideoId, fetchYouTubeTranscript } from './youtube.js';
+import { OFFICE_NAMES, officeKind } from './office.js';
 
 export const READ = {
   MAX_URLS: 6,
@@ -43,8 +44,11 @@ export const READ = {
 // The text then goes through the same budget, offset and query as any page.
 // With none connected a PDF's body is not downloaded and the read says
 // "is a PDF: open it in a tab".
-let pdfExtractor = null;
+let pdfExtractor = null, officeExtractor = null;
 export function setPdfExtractor(fn) { pdfExtractor = typeof fn === 'function' ? fn : null; }
+// The same for Word, Excel, PowerPoint and EPUB files (office.js officeText):
+//   setOfficeExtractor(async (bytes, kind, { signal }) => ({ text, title, warnings }))
+export function setOfficeExtractor(fn) { officeExtractor = typeof fn === 'function' ? fn : null; }
 // ─────────────────────────────────────────────────────────────────────────────
 
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -123,6 +127,15 @@ export function decodeBytes(bytes, label) {
   // stream: a body cut at the size cap may end inside a character.
   try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: true }), charset: 'utf-8' }; }
   catch { return { text: new TextDecoder('windows-1252').decode(bytes), charset: 'windows-1252' }; }
+}
+
+// The file name a response gives (Content-Disposition), else its address's.
+function fileNameOf(disposition, url) {
+  const m = /filename\*\s*=\s*[\w-]*'[^']*'([^;]+)|filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(disposition || '');
+  let n = m && (m[1] || m[2] || m[3]);
+  if (!n) { try { n = new URL(url).pathname.split('/').pop(); } catch { n = ''; } }
+  try { n = decodeURIComponent(n); } catch {}
+  return n.trim();
 }
 
 // What a Content-Type means for reading: html, json, xml, text, pdf, binary,
@@ -452,7 +465,7 @@ async function fetchOne(url, { signal, fetchFn, wantBody, credentials = 'include
   const timer = setTimeout(() => { late = true; ctl.abort(); }, READ.TIMEOUT_MS);
   const chunks = [];
   const t0 = performance.now();
-  let got = 0, res = null, truncated = null, capBytes = READ.MAX_BYTES, kind = null;
+  let got = 0, res = null, truncated = null, capBytes = READ.MAX_BYTES, kind = null, office = null;
   try {
     res = await fetchFn(url, {
       method: 'GET', credentials, redirect, referrerPolicy: 'no-referrer', signal: ctl.signal,
@@ -467,7 +480,9 @@ async function fetchOne(url, { signal, fetchFn, wantBody, credentials = 'include
       return { redirect: to, status: res.status };
     }
     const type = res.headers.get('content-type') || '';
-    kind = kindOf(type);
+    // An Office file by its type, or by its name when the type is a generic one.
+    office = officeKind({ name: fileNameOf(res.headers.get('content-disposition'), res.url || url), type });
+    kind = office ? 'office' : kindOf(type);
     const want = wantBody(kind);
     if (want) {
       capBytes = want;
@@ -507,7 +522,7 @@ async function fetchOne(url, { signal, fetchFn, wantBody, credentials = 'include
     status: res.status, statusText: res.statusText || '', type: (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase(),
     contentType: res.headers.get('content-type') || '', finalUrl: res.url || url, redirected: !!res.redirected,
     challenge: /challenge/i.test(res.headers.get('cf-mitigated') || ''), length: +res.headers.get('content-length') || 0,
-    kind, bytes, truncated, capBytes,
+    kind, office, bytes, truncated, capBytes,
   };
 }
 
@@ -516,7 +531,7 @@ async function fetchOne(url, { signal, fetchFn, wantBody, credentials = 'include
 async function readOne(raw, url, a, o) {
   const p = { raw, url, finalUrl: url };
   let target = url, redirects = 0, ytNote = '';
-  const wantBody = (k) => (k === 'binary' ? 0 : k === 'pdf' ? (pdfExtractor ? READ.PDF_MAX_BYTES : 0) : READ.MAX_BYTES);
+  const wantBody = (k) => (k === 'binary' ? 0 : k === 'pdf' ? (pdfExtractor ? READ.PDF_MAX_BYTES : 0) : k === 'office' ? (officeExtractor ? READ.PDF_MAX_BYTES : 0) : READ.MAX_BYTES);
   for (let hop = 0; ; hop++) {
     // The user's Site rules: a blocked site is not fetched, and a redirect to one is not read.
     const no = o.allow?.(target);
@@ -548,10 +563,24 @@ async function readOne(raw, url, a, o) {
     const h = { status: r.status, statusText: r.statusText, requested: url, finalUrl: r.finalUrl, redirected: p.redirected, challenge: r.challenge };
     let kind = r.kind === 'unknown' ? sniffKind(r.bytes) : r.kind;
     if (kind !== 'pdf' && r.bytes.length && ascii(r.bytes, 5) === '%PDF-') kind = 'pdf';
+    // A sign-in or error page served in the file's place is read as the page it is.
+    if (kind === 'office' && r.bytes.length && !/^(PK|\xD0\xCF)/.test(ascii(r.bytes, 2))) kind = sniffKind(r.bytes);
     p.kind = kind;
     if (kind === 'binary') {
       p.note = `This is not text (${r.type || 'binary data'}${r.length ? ', ' + size(r.length) : ''}), so there is nothing to read. Use download for the file${o.single ? '' : ', or open it in a tab'}.`;
       p.bytes = r.length; return p;
+    }
+    if (kind === 'office') {
+      const what = OFFICE_NAMES[r.office], save = `Use download for the file.`;
+      if (!officeExtractor) { p.note = `This is a ${what}. ${save}`; return p; }
+      if (r.truncated) { p.note = `This ${what} ${r.truncated === 'time' ? 'did not finish downloading in time' : `is over the ${size(r.capBytes)} that can be read`}. ${save}`; return p; }
+      let doc = null;
+      try { doc = await officeExtractor(r.bytes, r.office, { signal: o.signal }); }
+      catch (e) { if (o.signal?.aborted) throw stopped(); p.note = `This ${what} could not be read: ${e?.message || e}. ${save}`; return p; }
+      if (!doc.text.trim()) { p.note = `This ${what} has no text in it. ${save}`; return p; }
+      p.title = doc.title || ''; p.lines = doc.text.replace(ANY_MARK, '').split('\n'); p.links = 'none';
+      p.note = [r.status >= 400 ? diagnose({ textChars: 1e6 }, h, o.how).note : '', ...(doc.warnings || []).map((w) => `Note: ${w}.`)].filter(Boolean).join(' ');
+      return p;
     }
     if (kind === 'pdf') {
       let doc = null;

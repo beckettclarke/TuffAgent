@@ -95,7 +95,7 @@ test('picked files: PDFs and text files are readable, other files are upload-onl
   assert.equal(readableKind({ name: 'marks.csv', type: '' }), 'text');
   assert.equal(readableKind({ name: 'a', type: 'application/ld+json' }), 'text');
   assert.equal(readableKind({ name: 'notes.txt' }), 'text');
-  assert.equal(readableKind({ name: 'slides.pptx', type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }), null);
+  assert.equal(readableKind({ name: 'slides.pptx', type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }), 'office');
   assert.equal(readableKind({ name: 'photo.zip' }), null);
   const files = [{ name: 'Test Outline.pdf', type: 'application/pdf' }, { name: 'a.zip' }, { name: 'style.md' }, { name: 'data.json' }];
   assert.deepEqual(readableUserFiles(files, [{ name: 'Style.md' }]), [

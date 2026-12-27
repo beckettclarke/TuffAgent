@@ -197,7 +197,7 @@ function sheetXml(rows) {
 }
 
 // Assemble an uncompressed (Stored, method 0) PKZIP archive.
-function buildZip(entries) {
+export function buildZip(entries) {
   const localParts = [];
   const centralParts = [];
   let offset = 0;
@@ -338,7 +338,7 @@ export function xlsxPreviewText(sheets, maxRowsPerSheet = 40) {
 // ── Reading ──
 // The entries of a ZIP whose names pass want(name), inflated. Stored and
 // deflated entries only (what spreadsheet exports use); no ZIP64.
-export async function unzip(bytes, want = () => true, cap = 64 * 1024 * 1024) {
+export async function unzip(bytes, want = () => true, cap = 64 * 1024 * 1024, total = Infinity) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
@@ -347,6 +347,7 @@ export async function unzip(bytes, want = () => true, cap = 64 * 1024 * 1024) {
   let pos = view.getUint32(eocd + 16, true);
   const dec = new TextDecoder();
   const out = new Map();
+  let spent = 0; // what the entries came to, inflated
   for (let k = 0; k < count && pos + 46 <= bytes.length; k++) {
     if (view.getUint32(pos, true) !== 0x02014b50) throw new Error('damaged ZIP directory');
     const method = view.getUint16(pos + 10, true);
@@ -364,6 +365,7 @@ export async function unzip(bytes, want = () => true, cap = 64 * 1024 * 1024) {
     if (method === 0) out.set(name, data);
     else if (method === 8) out.set(name, await inflateZip(data, cap));
     else throw new Error(`${name} uses an unsupported compression`);
+    if ((spent += out.get(name).length) > total) throw new Error('its contents are too large to read');
   }
   return out;
 }
@@ -390,9 +392,9 @@ async function inflateZip(data, cap) {
 }
 
 const charOf = (n) => (n <= 0x10FFFF ? String.fromCodePoint(n) : '');
-const unXml = (s) => String(s ?? '').replace(/&(?:#x([0-9a-f]+)|#(\d+)|(lt|gt|amp|quot|apos));/gi, (_, h, d, n) =>
+export const unXml = (s) => String(s ?? '').replace(/&(?:#x([0-9a-f]+)|#(\d+)|(lt|gt|amp|quot|apos));/gi, (_, h, d, n) =>
   h || d ? charOf(h ? parseInt(h, 16) : +d) : { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }[n.toLowerCase()]);
-const xmlAttr = (attrs, name) => unXml(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(attrs)?.slice(1).find((v) => v != null) ?? '') || null;
+export const xmlAttr = (attrs, name) => unXml(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(attrs)?.slice(1).find((v) => v != null) ?? '') || null;
 export const cellRC = (ref) => {
   const m = /^\$?([A-Z]{1,3})\$?(\d+)$/i.exec(String(ref || ''));
   if (!m) return null;

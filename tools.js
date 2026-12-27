@@ -13,10 +13,11 @@ import { createCallGuard, isReadOnlyCall } from './guard.js';
 import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor, expectBatchStepSchema } from './expect.js';
 import { PlanStore, PLAN_LIMITS } from './plan.js';
 import { searchUrl } from './prompt.js';
-import { readUrls, wantedUrls, READ, setPdfExtractor, pageBody } from './reader.js';
+import { readUrls, wantedUrls, READ, setPdfExtractor, setOfficeExtractor, pageBody } from './reader.js';
 import { youtubeVideoId, fetchYouTubeTranscript, readTranscriptPanel } from './youtube.js';
 import { pdfText, pdfScans } from './pdftext.js';
 import { readableKind } from './inputs.js';
+import { officeKind, officeText } from './office.js';
 import { isPdfTab, pdfGetText, pdfView, resetPdfCache } from './pdftab.js';
 // get_text urls reads PDFs with the same extractor as PDF tabs, page-marked the same way.
 setPdfExtractor(async (bytes, { signal }) => {
@@ -24,6 +25,7 @@ setPdfExtractor(async (bytes, { signal }) => {
   const text = pages.map((t, i) => `[page ${i + 1} of ${info.pages}]\n${t}`).join('\n\n');
   return { text, title: info.title || undefined, pages: info.pages };
 });
+setOfficeExtractor(officeText);
 import { createFrames, refPrefix, chainRule } from './frames.js';
 import { TableCollector, rowSpans } from './tables.js';
 import { debuggerClaims } from './shared.js';
@@ -306,7 +308,7 @@ export function setUserFiles(files) {
     .map((f) => ({ name: f.name.trim(), type: String(f.type || ''), data: f.data }));
 }
 // The text of a picked file, for read_context: a PDF's pages (marked like a PDF
-// tab's) with any warnings, or a text file decoded as UTF-8.
+// tab's) with any warnings, an Office file's text (office.js), or a text file decoded as UTF-8.
 const USER_PDF_PAGES = 200;
 export async function userFileText(name, signal) {
   const want = String(name || '').toLowerCase();
@@ -320,7 +322,16 @@ export async function userFileText(name, signal) {
     if (text.length > CONTEXT_MAX_CHARS) { notes.push(`Only the first ${CONTEXT_MAX_CHARS.toLocaleString('en-US')} characters are shown (the file has ${text.length.toLocaleString('en-US')}).`); text = text.slice(0, CONTEXT_MAX_CHARS).trimEnd() + '…'; }
     return (notes.length ? `[${notes.join(' ')}]\n\n` : '') + text;
   };
-  if (readableKind(f) !== 'pdf') return capped(new TextDecoder().decode(bytes));
+  const kind = readableKind(f);
+  if (kind === 'office') {
+    let got;
+    try { got = await officeText(bytes, officeKind(f), { signal }); }
+    catch (e) { if (signal?.aborted) throw e; throw new Error(`Couldn't read "${f.name}": ${e.message}. Ask the user to attach it as a PDF or paste its text instead.`); }
+    const notes = got.warnings.map((w) => `${w[0].toUpperCase()}${w.slice(1)}.`);
+    if (!got.text.trim()) notes.push('There is no text in this file: ask the user to paste its text, or attach it as images.');
+    return capped(got.text, notes);
+  }
+  if (kind !== 'pdf') return capped(new TextDecoder().decode(bytes));
   let got;
   try { got = await pdfText(bytes, { maxPages: USER_PDF_PAGES, signal }); }
   catch (e) { if (e?.name === 'AbortError') throw e; throw new Error(`Couldn't read the PDF "${f.name}": ${e.message} Ask the user to paste its text instead.`); }
@@ -3439,7 +3450,7 @@ export const TOOLS = [
     query: { type: 'string', description: 'All terms must be on one line' },
     selector: { type: 'string', description: 'Limit to an element' },
     tab_id: tabId,
-    urls: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: READ.MAX_URLS, description: 'Read these in the background, all at once: URLs or link refs ("e12"). No JavaScript runs, so app-like pages need a tab' },
+    urls: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: READ.MAX_URLS, description: 'Read these in the background, all at once: URLs or link refs ("e12"). PDFs and Office files too. No JavaScript runs, so app-like pages need a tab' },
   }),
   fn('find', 'Find elements by visible text/label. Returns refs. Query with the label\'s own words ("Playfair Display"), not a description.', {
     occurrence: { type: 'integer', minimum: 1, description: 'Only the Nth match' },
@@ -3664,7 +3675,7 @@ function stripTabId(tool) {
 
 // read_context, offered only while files are attached. The names are an enum so
 // constrained decoders can't invent one.
-export const contextTool = (names) => fn('read_context', 'Read a file the user attached (listed in <context_files>, or a PDF or text file in <user_files>). Returns its full text. Read it before work it covers, e.g. a writing style guide before writing anything in the user\'s voice, then follow it.', {
+export const contextTool = (names) => fn('read_context', 'Read a file the user attached (listed in <context_files>, or a PDF, Word, Excel, PowerPoint, EPUB or text file in <user_files>). Returns its full text. Read it before work it covers, e.g. a writing style guide before writing anything in the user\'s voice, then follow it.', {
   name: { type: 'string', enum: [...names], description: 'The file name as listed' },
 }, ['name']);
 

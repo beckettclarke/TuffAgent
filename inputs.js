@@ -4,6 +4,7 @@
 // page's text selection, and what a right-click "Ask TuffAgent" hands over.
 // Pure helpers; the panel reads files, draws thumbnails and stores things.
 import { CONTEXT_EXTENSIONS } from './context.js';
+import { officeKind } from './office.js';
 
 // Images: the longest side is cut to this before sending (Anthropic's own
 // recommended limit; larger costs more and is resized by the provider anyway).
@@ -80,11 +81,13 @@ export function textOnly(m) {
   return { ...m, content };
 }
 
-// Picked files whose text read_context can return: 'pdf', 'text' or null.
+// Picked files whose text read_context can return: 'pdf', 'office' (Word, Excel,
+// PowerPoint, EPUB), 'text' or null.
 const TEXT_EXTENSIONS = new Set(['.csv', '.tsv', '.json', '.xml', '.html', '.htm', '.yaml', '.yml', '.log', '.ics', '.vtt', '.srt', '.tex']);
 export function readableKind({ name, type } = {}) {
   const t = String(type || '').toLowerCase(), ext = extOf(name);
   if (t === 'application/pdf' || ext === '.pdf') return 'pdf';
+  if (officeKind({ name, type: t })) return 'office';
   if (/^text\//.test(t) || /^application\/(json|xml|[\w.+-]*\+(json|xml))$/.test(t) || TEXT_EXTENSIONS.has(ext) || CONTEXT_EXTENSIONS.includes(ext)) return 'text';
   return null;
 }
@@ -111,7 +114,7 @@ export function userFilesBlock(files) {
   const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
   const rows = list.map((f) => `- "${cleanName(f.name)}" (${[f.type, size(f.size || dataUrlBytes(`,${f.data || ''}`))].filter(Boolean).join(', ')})${readableKind(f) ? ': read_context returns its text' : ''}`);
   const any = list.some((f) => readableKind(f));
-  return `\n\n<user_files>The user attached these files in the panel for this chat. ${any ? 'Read a PDF or text file with read_context({name}) before work it covers; its text is not shown here. ' : ''}To put one into a page's file input, call upload with user_file set to its name.\n${rows.join('\n')}\n</user_files>`;
+  return `\n\n<user_files>The user attached these files in the panel for this chat. ${any ? 'Read a PDF, Office or text file with read_context({name}) before work it covers; its text is not shown here. ' : ''}To put one into a page's file input, call upload with user_file set to its name.\n${rows.join('\n')}\n</user_files>`;
 }
 
 // Checks a file picked for upload against what this chat already has.

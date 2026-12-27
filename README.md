@@ -366,7 +366,7 @@ The clock button opens your chat history. Search chats and their messages, click
 | Backup | — | Settings, notes, prompts and files as one JSON file, to export or import. Provider keys are never included. |
 | Lifetime usage | — | Input, cached, output and reasoning tokens, cost and runs since counting began, with the expert's usage apart. Deleting chat history keeps it. |
 
-The microphone button in the composer (Chrome) turns speech into text with the browser's own speech recognition; the first time, a tab opens to allow the microphone. An attached PDF that is a scan comes to the model as page pictures (up to 6) when it reads the file. That covers pages stored as JPEG, fax (CCITT), JBIG2 or plain samples; JPEG 2000 pages can't be read this way.
+The microphone button in the composer (Chrome) turns speech into text with the browser's own speech recognition; the first time, a tab opens to allow the microphone. Word, Excel, PowerPoint and EPUB files can be attached, or read from a link, like PDFs: the agent gets their text, tables, notes and comments, not pictures or charts. Old .doc, .xls and .ppt files and ones with a password can't be read. An attached PDF that is a scan comes to the model as page pictures (up to 6) when it reads the file. That covers pages stored as JPEG, fax (CCITT), JBIG2 or plain samples; JPEG 2000 pages can't be read this way.
 
 Settings is one list in titled sections, with labels down the side that jump between them and a search that also knows the settings’ older names. Click a setting’s name for what it does. It also lists the keyboard shortcuts and links to the source, the privacy policy and the issue tracker.
 

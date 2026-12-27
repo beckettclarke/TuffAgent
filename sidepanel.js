@@ -6719,7 +6719,7 @@ function openAttach(open = attachMenu.hidden, focusId = null) {
     row.append(o, pin);
     attachMenu.appendChild(row);
   }
-  const up = el('button', 'mode-opt', `${fa('arrow-up-from-bracket')}<span><b>Attach a file…</b><small>Notes and PDFs to read, images to look at, or a file the agent can upload</small></span>`);
+  const up = el('button', 'mode-opt', `${fa('arrow-up-from-bracket')}<span><b>Attach a file…</b><small>Notes, PDFs and Office files to read, images to look at, or a file the agent can upload</small></span>`);
   up.type = 'button';
   up.setAttribute('role', 'menuitem');
   up.dataset.upload = '1';
