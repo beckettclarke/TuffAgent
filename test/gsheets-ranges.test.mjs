@@ -71,3 +71,12 @@ test('csv and tsv reads keep to the range and the query', async () => {
   const q = await gsheets.exec('gsheets_read', { format: 'tsv', query: 'ripe' }, api);
   assert.match(q.text, /\n\nPear\t5\t2\tripe$/);
 });
+
+test('a batch over two sheets is checked first, then read back sheet by sheet', async () => {
+  const { api, state, log } = sheetsEnv({ exportsByGid: { 0: 'one\nthree', 123: 'two' } });
+  await assert.rejects(gsheets.exec('gsheets_write', { cells: [{ cell: 'A1', value: 'one' }, { cell: 'nope!!', value: 'x' }] }, api), /Nothing was changed/);
+  assert.ok(!log.some((l) => l.op === 'insertText'));
+  const r = await gsheets.exec('gsheets_write', { cells: [{ cell: 'A1', value: 'one' }, { cell: 'Summary!A1', value: 'two' }, { cell: 'A2', value: 'three' }] }, api);
+  assert.match(r.text, /all 3 cells match/);
+  assert.equal(state.tabs.find((t) => t.active).name, 'Sheet1', 'the last cell went to the sheet that was open');
+});

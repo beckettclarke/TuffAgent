@@ -585,9 +585,14 @@ async function run(name, a, api) {
           if (!p?.single) throw new Error(`Invalid cell "${ref}". Each item needs a single A1 cell like "B2". Nothing was changed.`);
           if (p.sheet && known.length && !known.some((t) => t.name.toLowerCase() === p.sheet.toLowerCase())) throw new Error(`No sheet named "${p.sheet}" (cell "${ref}"). Nothing was changed.`);
         }
+        // A cell with no sheet name means the sheet that was open, also after one that names another.
+        const home = known.find((t) => t.active)?.name || '';
+        const mixed = a.cells.some((c) => parseA1Range(c.cell).sheet);
         const written = [];
         for (const item of a.cells) {
           const ref = String(item.cell).trim();
+          const sheet = parseA1Range(ref).sheet || (mixed ? home : '');
+          if (sheet && mixed) await switchToSheet(api, id, sheet);
           await goToRange(api, id, ref);
           const val = item.value == null ? '' : String(item.value);
           if (!val) {
@@ -597,16 +602,26 @@ async function run(name, a, api) {
             await api.keys(id, 'Enter');
           }
           await api.sleep(80);
-          written.push({ cell: ref.toUpperCase(), value: val });
+          written.push({ cell: ref.toUpperCase(), sheet, value: val });
         }
         const st = await waitSaved(api, id, 4500);
         const activeTab = (st?.tabs || []).find((t) => t.active);
         let note = ' (Export readback unavailable; call gsheets_read to verify.)';
         try {
-          const { rows: afterRows } = await readSheetRows(api, id, sid, activeTab?.gid ?? gidOf(tab.url) ?? '0');
-          // The last value written to a cell is the one it should hold.
-          const last = new Map(written.map((w) => { const p = parseA1Range(w.cell); return [`${p.r1},${p.c1}`, { r: p.r1, c: p.c1, value: w.value }]; }));
-          note = readbackNote(compareWritten([...last.values()], afterRows));
+          // Each cell is compared with the sheet it was written to.
+          const total = { compared: 0, formulas: 0, diffs: [] };
+          for (const name of new Set(written.map((w) => w.sheet.toLowerCase()))) {
+            const on = name ? (st?.tabs || []).find((t) => t.name.toLowerCase() === name) : activeTab;
+            if (name && !on) throw new Error('sheet gone');
+            const { rows: afterRows } = await readSheetRows(api, id, sid, on?.gid ?? gidOf(tab.url) ?? '0');
+            // The last value written to a cell is the one it should hold.
+            const last = new Map(written.filter((w) => w.sheet.toLowerCase() === name).map((w) => { const p = parseA1Range(w.cell); return [`${p.r1},${p.c1}`, { r: p.r1, c: p.c1, value: w.value }]; }));
+            const got = compareWritten([...last.values()], afterRows);
+            total.compared += got.compared;
+            total.formulas += got.formulas;
+            total.diffs.push(...got.diffs.map((d) => (name ? { ...d, ref: `${on.name}!${d.ref}` } : d)));
+          }
+          note = readbackNote(total);
         } catch {}
         return {
           text: `Updated ${written.length} cell${written.length === 1 ? '' : 's'} (${written.map((w) => w.cell).join(', ')}).${note}`,
