@@ -1,6 +1,6 @@
 // What is in a .pptx, as Google Slides exports one.
 import { unzip } from './zip.mjs';
-import { parseXml, walk, all, first, kid, textOf } from './xml.mjs';
+import { parseXml, all, first, kid, textOf } from './xml.mjs';
 
 const NONE = { tag: '', attrs: {}, kids: [] };
 export function readPptx(buf) {
@@ -28,8 +28,6 @@ export function readPptx(buf) {
       shapes, title: shapes.find((q) => /^(ctrT|t)itle$/i.test(q.holder))?.text || '', subtitle: shapes.find((q) => q.holder === 'subTitle')?.text || '',
       tables: all(x, 'a:tbl').map((t) => all(t, 'a:tr').map((r) => r.kids.filter((k) => k.tag === 'a:tc').map((c) => paras(c, rels).map((p) => p.text).join('\n').trim()))),
       images: all(x, 'p:pic').map((p) => ({ alt: first(p, 'p:cNvPr')?.attrs.descr || first(p, 'p:cNvPr')?.attrs.title || '' })),
-      // Newer transitions come wrapped, with an ordinary one beside them.
-      transition: [...walk(x)].filter((n) => n.tag === 'p:transition').flatMap((t) => t.kids.map((k) => k.tag.replace(/^\w+:/, ''))),
       notes: notes ? all(xml(notes.path), 'p:sp').filter((sp) => first(sp, 'p:ph')?.attrs.type === 'body').map((sp) => paras(sp, new Map()).map((p) => p.text).join('\n')).join('\n').trim() : '',
     };
   }) };

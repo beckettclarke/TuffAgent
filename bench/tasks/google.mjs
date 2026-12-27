@@ -3,7 +3,7 @@
 // the shared link as a stranger would. Two things a file can't show, that find and replace was used
 // and that a version was named, are read from the run's log and say so.
 import fs from 'node:fs';
-import { fetchGoogle, findId } from '../verify/google.mjs';
+import { fetchGoogle, findId, slideFades } from '../verify/google.mjs';
 import { readDocx } from '../verify/docx.mjs';
 import { readXlsx } from '../verify/xlsx.mjs';
 import { readPptx } from '../verify/pptx.mjs';
@@ -152,7 +152,8 @@ async function sheets(seen) {
 async function slides(seen) {
   const f = await open('presentation', seen, 15, readPptx);
   if (f.stop) return f.stop;
-  const all = f.model.slides, s = (n) => all[n - 1] || { shapes: [], tables: [], images: [], transition: [], notes: '', title: '' }, texts = (x) => x.shapes.map((q) => q.text);
+  const fades = await slideFades(f.id);
+  const all = f.model.slides, s = (n) => all[n - 1] || { shapes: [], tables: [], images: [], notes: '', title: '' }, texts = (x) => x.shapes.map((q) => q.text);
   const points = s(2).shapes.filter((q) => q.text && q.text !== s(2).title).flatMap((q) => q.paras.filter((p) => clean(p.text)).map((p) => ({ ...p, holder: q.holder })));
   return [
     ck('1 the deck is named', clean(f.title) === 'Feature Test Deck', f.title),
@@ -168,7 +169,7 @@ async function slides(seen) {
     ck('11 a link to example.com', s(5).shapes.some((q) => q.paras.some((p) => p.runs.some((r) => /^https:\/\/example\.com\/?$/.test(r.link))))),
     ck('12 speaker note on slide 3', clean(s(3).notes) === 'Mention the Q2 jump', s(3).notes),
     ck('13 a blue rectangle on slide 5', s(5).shapes.some((q) => /^(round)?rect$/i.test(q.kind) && !q.holder && blueish(q.fill)), s(5).shapes.map((q) => `${q.kind} ${q.fill}`)),
-    ck('14 Fade on every slide', all.length > 0 && all.every((x) => x.transition.includes('fade')), all.map((x) => x.transition)),
+    ck('14 Fade on every slide', all.length > 0 && fades.length === all.length && fades.every(Boolean), fades),
     ck('15 anyone with the link can view, link given', f.role === 'viewer' && f.shared, `${f.role}, link in the answer: ${f.shared}`),
   ];
 }

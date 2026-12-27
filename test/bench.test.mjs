@@ -5,7 +5,7 @@ import { deflateRawSync } from 'node:zlib';
 import { unzip } from '../bench/verify/zip.mjs';
 import { parseXml, all, textOf } from '../bench/verify/xml.mjs';
 import { readDocx } from '../bench/verify/docx.mjs';
-import { findId } from '../bench/verify/google.mjs';
+import { fadesIn, findId, roleIn } from '../bench/verify/google.mjs';
 import { imageSize } from '../bench/verify/image.mjs';
 import { serve } from '../bench/server.mjs';
 import web from '../bench/tasks/web.mjs';
@@ -55,6 +55,15 @@ test('the link in the answer is used before one from the log, and an answer with
   assert.deepEqual(findId('document', { answer: `Done: https://docs.google.com/document/d/${id}/edit?usp=sharing`, log }), { id, shared: true });
   assert.deepEqual(findId('document', { answer: 'Done.', log }), { id: other, shared: false });
   assert.equal(findId('spreadsheets', { answer: '', log }).id, '');
+});
+
+test('what someone without an account may do, and which slides fade, as Google writes them', () => {
+  assert.equal(roleIn('{"commentable":true,"editable":false}'), 'commenter'); // Sheets
+  assert.equal(roleIn('commentable:  false , editable:  false , '), 'viewer'); // Slides
+  assert.equal(roleIn('commentable:  true , editable:  true , '), 'editor');
+  assert.equal(roleIn('<p>Sign in</p>'), '?');
+  const fade = (id) => `[[[[[[0,0.0,0.0,0.0,0.5,0],[0,0.0,1.0,0.5,1.0,0]],"${id}",500,0,0,true,true,0,500,1000],[[[0,1.0,0.0,0.0,0.5,0]],"p",500,0,2,false,true,1,500,1000]],500,1000]],true,1000]`;
+  assert.deepEqual(fadesIn(`docData: [["p",0,"A \\"deck\\"",[],[],[],[],${fade('p')},["p"],""],["h1_0_1",1,"",[],[],[],[],[[],false,1000],[],""],["h1_0_2",2,"C",[],[],[],[],${fade('h1_0_2')},[],""]]`), [true, false, true]);
 });
 
 test('image sizes', () => {

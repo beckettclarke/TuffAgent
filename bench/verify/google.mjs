@@ -38,8 +38,25 @@ export async function fetchGoogle(kind, id) {
 
 // What the page lets someone who isn't signed in do.
 export function roleIn(page) {
-  const says = (k) => new RegExp(`"${k}":(true|false)`).exec(page)?.[1];
+  // Sheets writes "editable":true, Slides writes editable:  true.
+  const says = (k) => new RegExp(`\\b${k}"?:\\s*(true|false)\\b`).exec(page)?.[1];
   if (says('editable') === 'true') return 'editor';
   if (says('commentable') != null) return says('commentable') === 'true' ? 'commenter' : 'viewer';
   return '?';
+}
+
+// Whether each slide fades in, in order. Google leaves transitions out of the .pptx, but the
+// page that plays the deck says how each slide comes in: a list of [property, from, to, start,
+// end, curve], and Fade is property 0 (how solid it is) going from 0 to 1.
+export async function slideFades(id) {
+  return fadesIn(await get(`https://docs.google.com/presentation/d/${id}/mobilepresent`).then((r) => r.text(), () => ''));
+}
+export function fadesIn(page) {
+  const slides = [];
+  for (const m of String(page).matchAll(/\["([\w-]+)",(\d+),"(?:[^"\\]|\\.)*",\[/g)) if (+m[2] === slides.length) slides.push(m);
+  return slides.map((m, i) => {
+    const own = page.slice(m.index, slides[i + 1]?.index ?? m.index + 20000);
+    const steps = new RegExp(`\\[((?:\\[[\\d.,-]+\\],?)+)\\],"${m[1]}",\\d+,`).exec(own)?.[1] || '';
+    return [...steps.matchAll(/\[([\d.,-]+)\]/g)].some((x) => { const [prop, from, to] = x[1].split(',').map(Number); return prop === 0 && from === 0 && to === 1; });
+  });
 }
