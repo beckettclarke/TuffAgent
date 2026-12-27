@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ad (2026-12-26)
+
+No change to agent behaviour. No benchmark was run.
+
+### Changed
+- The ready-made companion for macOS, Windows and Linux is part of TuffAgent's own GitHub release, not one of its own as 1.39.0ac says. The Release workflow builds it, tries the install command on all three systems, and only then sends the extension to the stores.
+- The command on the Companion page takes the companion from the release of the TuffAgent it is shown in. In a lettered build it takes the latest release's, so it gives a 404 until the first release after 1.39.0.
+- The install command passed on GitHub's macOS, Windows and Linux machines in every shell they have, with the downloads served locally.
+
 ## 1.39.0ac (2026-12-26)
 
 No change to agent behaviour: same prompt, tools and defaults. `sign_in` still joins the tools only while 1Password is on, which installing the companion now does by itself where the 1Password app is present. No benchmark was run.
