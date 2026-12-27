@@ -254,6 +254,11 @@ async function siteGate(id, a) {
   if (mutates(name, a)) throw new Error(readOnlyText(r.host, name));
 }
 // navigate / tab_open: never to a blocked site.
+// Only web pages: a file, extension, data: or javascript: address is not one.
+function webGate(url) {
+  if (!/^(?:https?:\/\/|about:blank$)/i.test(url)) throw new Error(`Only http:// and https:// pages can be opened, not ${clip(url, 60)}. Nothing was opened.`);
+  urlGate(url);
+}
 function urlGate(url) {
   const r = siteRuleFor(agent.siteRules, url);
   if (r?.rule === 'blocked') throw new Error(blockedText(r.host));
@@ -2237,7 +2242,8 @@ async function pickTab(a = {}) {
 
 function toUrl(s) {
   s = String(s || '').trim();
-  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
+  // "localhost:3000" and "example.com:8080/x" are a host and a port, not a scheme.
+  if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(s)) return s;
   if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(s)) return 'http://' + s;
   if (/^[^\s/]+\.[a-z]{2,}(:\d+)?([/?#]|$)/i.test(s)) return 'https://' + s;
   return searchUrl(agent.search, s);
@@ -4162,7 +4168,7 @@ async function run(name, a, hooks = {}) {
 
     case 'tab_open': {
       const url = toUrl(a.url);
-      urlGate(url);
+      webGate(url);
       if (askMode() === 'all' && checkoutUrl(url)) await askUser(url, `Open the checkout page ${clip(url, 80)}`, 'The user denied opening that checkout page, so no tab was opened.');
       noteSite(url);
       // Opens can run at the same time; the one started last becomes current.
@@ -4240,7 +4246,7 @@ async function run(name, a, hooks = {}) {
       const special = word === 'back' || word === 'forward' || word === 'reload';
       if (!special) {
         const url = toUrl(a.url);
-        urlGate(url);
+        webGate(url);
         if (askMode() === 'all' && checkoutUrl(url)) await askUser(url, `Go to the checkout page ${clip(url, 80)}`, 'The user denied going to that checkout page, so the tab stayed where it was.');
         noteSite(url);
       }
