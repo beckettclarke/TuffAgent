@@ -65,7 +65,8 @@ export function importSettings(current, imported, defaults) {
   for (const k of CONNECTION) if (k in current) next[k] = current[k];
   for (const k of ['recent', 'v', 'syncSettings']) if (k in current) next[k] = current[k];
   const connected = (id) => !!current.keys?.[id] || (id === 'custom' && !!current.bases?.custom);
-  if (!connected(next.backend)) { next.backend = current.backend; next.model = current.model; }
+  if (!connected(next.backend)) { next.backend = current.backend; next.model = current.model; next.fallback = current.fallback || ''; }
+  if (next.consult?.backend && !connected(next.consult.backend) && current.consult) next.consult = { ...next.consult, backend: current.consult.backend, model: current.consult.model };
   return next;
 }
 

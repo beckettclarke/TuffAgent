@@ -5059,6 +5059,11 @@ function paintEffort() {
   }
 }
 
+// The fallback is a model of the main provider: on another one its id means nothing.
+function setBackend(id) {
+  if (S.backend !== id) S.fallback = '';
+  S.backend = id;
+}
 function chooseModel(backend, id) {
   if (pick.role === 'fallback') {
     if (id && id === S.model) { toast('That’s the main model: pick another one'); return; }
@@ -5070,10 +5075,11 @@ function chooseModel(backend, id) {
   }
   const ref = modelRef(backend, id);
   if (pick.role === 'consult') S.consult = { ...S.consult, backend, model: id };
-  else { S.backend = backend; S.model = id; }
+  else { setBackend(backend); S.model = id; }
   S.recent = [ref, ...S.recent.filter((x) => x !== ref)].slice(0, 8);
   save();
   paintModel();
+  paintFallback();
   closeSheets();
   // A text-only model silently drops screenshots; say so when it is chosen.
   if (infoFor(backend, id)?.vision === false) {
@@ -7741,7 +7747,7 @@ function providerCard(id) {
     // First provider connected: make it the main one.
     let pickMain = false;
     if (!isConnected(S.backend) || S.backend === id && !S.model) {
-      S.backend = id;
+      setBackend(id);
       S.model = b.suggest?.[0] || '';
       pickMain = !S.model;
     }
@@ -8178,7 +8184,7 @@ async function obSaveModel() {
   S.bases = bases;
   delete backendModels[id];
   chrome.storage.local.remove('bm:' + id).catch(() => {});
-  S.backend = id;
+  setBackend(id);
   S.model = model;
   save();
   paintModel(); paintProviderSummary();
