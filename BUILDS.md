@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ao (2026-12-27)
+
+No benchmark was run. Unit tests and `check-ask.mjs` pass; it now clicks the two Access buttons with a real mouse, and fails on 1.39.0an. Also checked in Tuff, with scripted clicks on the label and icons.
+
+### Fixed
+- Settings › Access: clicking Tab access or Permission did nothing. Opening the menu redrew the button under the pointer, so the click counted as one outside the menu and closed it at once. A button is now redrawn only when its value changes.
+
 ## 1.39.0an (2026-12-27)
 
 The Settings menu, redesigned from the user's sketch. No benchmark was run. Unit tests, all browser suites, `check-ask.mjs` and `check-companion.mjs` (with the companion built earlier) pass. Clicked through with demo data in Chrome, dark and light, 280 to 414 px wide, and in Tuff at 360 px, dark. Not tried in Firefox. The companion's Go code has one changed message and wasn't rebuilt: Go wasn't found on this computer.
