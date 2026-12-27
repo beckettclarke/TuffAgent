@@ -808,6 +808,8 @@ function recordStats({ steps = 0, ms = 0, cost = 0, tokens = 0, consult, usage, 
 // entries; the run in progress is added live.
 let live = null;
 let liveTick = 0;
+// The run's working time so far; it stands still while the run waits on the user or the connection.
+const liveMs = () => Math.max(0, (live.holding || performance.now()) - live.t0 - live.held);
 function paintTotals() {
   let ms = 0, cost = 0, tokens = 0, est = false, ccalls = 0, ccost = 0, ctokens = 0, cest = false, perf, via = {};
   for (const e of chatLog) {
@@ -817,7 +819,7 @@ function paintTotals() {
     ccalls += e.consult?.calls || 0; ccost += e.consult?.cost || 0; ctokens += e.consult?.tokens || 0; cest ||= !!e.consult?.estimated;
   }
   if (live) {
-    ms += performance.now() - live.t0; cost += live.cost; tokens += live.tokens;
+    ms += liveMs(); cost += live.cost; tokens += live.tokens;
     perf = mergePerf(perf, live.perf); via = mergeProviders(via, live.providers);
     ccalls += live.consult.calls; ccost += live.consult.cost; ctokens += live.consult.tokens; cest ||= !!live.consult.estimated;
   }
@@ -831,7 +833,7 @@ function paintTotals() {
 }
 function liveTotals(on) {
   clearInterval(liveTick);
-  live = on ? { t0: performance.now(), cost: 0, tokens: 0, perf: undefined, providers: {}, consult: { calls: 0, cost: 0, tokens: 0 } } : null;
+  live = on ? { t0: performance.now(), held: 0, holding: 0, cost: 0, tokens: 0, perf: undefined, providers: {}, consult: { calls: 0, cost: 0, tokens: 0 } } : null;
   if (on) liveTick = setInterval(paintTotals, 1000);
   paintTotals();
 }
@@ -2105,9 +2107,9 @@ async function run({ resume = false } = {}) {
     if (TASK && !BRIDGED) { log('approval', { action: req.action, site: req.site, ok: false, auto: true }); return false; }
     watch.hold();
     activity.set('wait', 'Waiting for your approval', fa('hand'));
-    const h0 = performance.now(), seq0 = holdSeq;
+    const h0 = startHold(), seq0 = holdSeq;
     const ok0 = await asking('approval', { text: `${plainAction(req.action)}${req.site ? ` on ${req.site}` : ''}` }, () => askApproval(turn, req, signal));
-    heldMs += performance.now() - h0;
+    endHold(h0);
     // Asked before the user took over: the page it was about may be another now.
     const ok = ok0 && holdSeq === seq0;
     log('approval', { action: req.action, site: req.site, ok });
@@ -2119,16 +2121,25 @@ async function run({ resume = false } = {}) {
     if (TASK && !BRIDGED) { log('ask', { questions: questions.length, answered: false, auto: true }); return null; }
     watch.hold();
     activity.set('wait', questions.length > 1 ? 'Waiting for your answers' : 'Waiting for your answer');
-    const h0 = performance.now();
+    const h0 = startHold();
     const answers = await asking('question', { questions }, () => askCard(turn, questions, signal, bridge?.answerer));
-    heldMs += performance.now() - h0;
+    endHold(h0);
     log('ask', { questions: questions.length, answered: Array.isArray(answers), ms: Math.round(performance.now() - h0) });
     activity.set('act', answers ? 'Answered' : 'Skipped');
     return answers;
   };
   const t0 = performance.now(), logStart = chatLog.length;
   // Time spent waiting on the user (approval, a cap's pause) or offline: not the run's working time.
-  let heldMs = 0;
+  let heldMs = 0, heldUntil = 0;
+  const startHold = () => { const h0 = performance.now(); if (live) live.holding ||= h0; return h0; };
+  // Waits can overlap (a take over during an approval): no moment counts twice.
+  const endHold = (h0) => {
+    const now = performance.now();
+    heldMs += now - Math.max(h0, heldUntil);
+    heldUntil = now;
+    if (live) { live.held = heldMs; live.holding = hold ? hold.at : 0; }
+  };
+  const workedMs = () => Math.max(0, performance.now() - t0 - heldMs);
   liveTotals(true);
   let steps = 0, cost = 0, tokens = 0, estimated = false, lastAssistant = null, hitLimit = true, stopped = false;
   let turnOutputs = [];
@@ -2156,8 +2167,8 @@ async function run({ resume = false } = {}) {
     const held = async (text, fn) => {
       watch.hold();
       activity.set('wait', text, ONEPASSWORD);
-      const h0 = performance.now();
-      try { return await fn(); } finally { heldMs += performance.now() - h0; activity.set('act', 'Signing in', ONEPASSWORD); }
+      const h0 = startHold();
+      try { return await fn(); } finally { endHold(h0); activity.set('act', 'Signing in', ONEPASSWORD); }
     };
     agent.logins = {
       find: async (urls) => (await held('Waiting for 1Password', () => vault('find', { urls }))).logins || [],
@@ -2198,12 +2209,13 @@ async function run({ resume = false } = {}) {
     chat: runChat,
     begin(h) {
       watch.hold();
+      startHold();
       log('takeover', { via: h.via, round: steps });
       activity.set('wait', 'Paused: you’re in control');
       h.card = holdCard(turn);
     },
     end(h, ms) {
-      heldMs += ms;
+      endHold(h.at);
       const closed = [...h.closed];
       pendingHold = holdNote(closed);
       log('takeover', { continued: true, ms: Math.round(ms), closed: closed.length || undefined });
@@ -2353,18 +2365,18 @@ async function run({ resume = false } = {}) {
   // A spending or time cap reached: the run waits for Continue (that cap goes up
   // for this run) or Stop. Returns false to stop.
   const capCheck = async () => {
-    const hit = capReached({ cost: cost + (consultCfg?.stats.cost || 0), ms: performance.now() - t0 - heldMs, today: spentBefore }, caps);
+    const hit = capReached({ cost: cost + (consultCfg?.stats.cost || 0), ms: workedMs(), today: spentBefore }, caps);
     if (!hit) return true;
     const { title, detail } = capText(hit);
     log('cap', { kind: hit.kind, value: hit.kind === 'time' ? Math.round(hit.value) : +hit.value.toFixed(4), limit: hit.limit });
     if (TASK) { hitLimit = true; return false; }
     activity.set('wait', title);
-    const h0 = performance.now();
+    const h0 = startHold();
     const id = await turn.ask({
       icon: 'hourglass', title, detail, sub: 'Continue raises it for this run. Caps are in Settings › Spending and limits.',
       buttons: [{ id: 'stop', label: 'Stop', done: 'Stopped' }, { id: 'go', label: 'Continue', done: 'Continued', primary: true }],
     }, signal);
-    heldMs += performance.now() - h0;
+    endHold(h0);
     if (id !== 'go') return false;
     caps = liftCap(caps, hit, capBase);
     log('cap', { kind: hit.kind, continued: true });
@@ -2388,7 +2400,7 @@ async function run({ resume = false } = {}) {
   // the provider (no key, no tokens) with a growing gap in case the event never
   // comes. Returns once a probe gets any answer; throws if the run is stopped.
   const waitOnline = async (err) => {
-    const h0 = performance.now();
+    const h0 = startHold();
     let note = null;
     for (let n = 0; ; n++) {
       if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
@@ -2406,7 +2418,7 @@ async function run({ resume = false } = {}) {
       });
     }
     const ms = performance.now() - h0;
-    heldMs += ms;
+    endHold(h0);
     if (note) log('offline', { ms: Math.round(ms), message: String(err?.message || '').slice(0, 160) });
     return !!note;
   };
@@ -3001,10 +3013,12 @@ async function run({ resume = false } = {}) {
     // open: an expert call the run ended in. Its tool entry only says "Cancelled",
     // so how far it got is logged here (a stop during a 4.5-minute call left no
     // trace of whether the expert had started, or was on its third try).
+    // Stopped while the user had the page: that time was theirs.
+    if (hold) endHold(hold.at);
     const { open, ...cstats } = consultCfg?.stats || {};
     const consult = consultCfg && cstats.calls ? { ...cstats, ms: Math.round(cstats.ms), estimated: !!cstats.estimated || undefined } : null;
     const consultOpen = open ? { ms: Date.now() - open.at, effort: open.effort, images: open.images, attempts: open.how.attempts, first_ms: open.how.firstMs } : undefined;
-    log('end', { version: VERSION, steps, ms: Math.round(performance.now() - t0), cost, tokens, estimated: estimated || undefined, perf, providers: Object.keys(providers).length ? providers : undefined, consult, consult_open: consultOpen, stopped, hitLimit, error: errored || undefined, effort,
+    log('end', { version: VERSION, steps, ms: Math.round(workedMs()), cost, tokens, estimated: estimated || undefined, perf, providers: Object.keys(providers).length ? providers : undefined, consult, consult_open: consultOpen, stopped, hitLimit, error: errored || undefined, effort,
       slow_resends: slowStats.resends || undefined, slow_lost_ms: slowStats.lostMs ? Math.round(slowStats.lostMs) : undefined,
       held_ms: heldMs ? Math.round(heldMs) : undefined, fallback: runModel || undefined,
       route: route?.events.length ? { base: Math.round(route.base), avoided: route.avoid.slice(), moves: route.events.length } : undefined, tasks: summarizeRun(chatLog.slice(logStart)) });
@@ -3038,7 +3052,7 @@ async function run({ resume = false } = {}) {
     // Errors announce themselves (the error card is role="alert"); waiting is said where it starts.
     if (stopped) announce('Stopped');
     else if (!errored && !(Date.now() - (announce.last?.at || 0) < 5000 && /^Waiting for you/.test(announce.last.text))) announce(hitLimit ? 'Stopped at the step limit' : 'Finished');
-    const meta = { version: VERSION, steps, ms: performance.now() - t0, cost, tokens, est: estimated || undefined, consult: consult || undefined, perf, providers: Object.keys(providers).length ? providers : undefined };
+    const meta = { version: VERSION, steps, ms: workedMs(), cost, tokens, est: estimated || undefined, consult: consult || undefined, perf, providers: Object.keys(providers).length ? providers : undefined };
     if (turnOutputs.length) {
       turn.outputs(turnOutputs);
       if (lastAssistant) lastAssistant._outputs = turnOutputs;
@@ -6134,7 +6148,7 @@ async function runBridged() {
   // This chat's runs so far: a run that asked for help goes on in a second one.
   const sum = (k) => chatLog.reduce((n, e) => n + (e.type === 'end' ? (k === 'cost' ? (e.cost || 0) + (e.consult?.cost || 0) : e.ms || 0) : 0), 0);
   const spent = () => sum('cost') + (live ? live.cost + live.consult.cost : 0);
-  const worked = () => Math.round((sum('ms') + (live ? performance.now() - live.t0 : 0)) / 1000);
+  const worked = () => Math.round((sum('ms') + (live ? liveMs() : 0)) / 1000);
   const link = runLink(BRIDGED, (o) => {
     if (o.op === 'stop') { stopped = true; reply?.(null); stop(); }
     else if (o.op === 'pause') { if (!hold && !takeOver('agent')) throw new Error('There is nothing to pause right now.'); }
