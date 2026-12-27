@@ -13,7 +13,7 @@ It reads pages, clicks, types, drags and works your tabs, with any tool-calling 
 
 <br>
 
-![Version](https://img.shields.io/badge/version-1.33.0-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Chrome](https://img.shields.io/badge/Chrome-121%2B-0a0a0a?style=flat-square&logo=googlechrome&logoColor=white&labelColor=0a0a0a&color=3a3a3a) ![Firefox](https://img.shields.io/badge/Firefox-128%2B-0a0a0a?style=flat-square&logo=firefoxbrowser&logoColor=white&labelColor=0a0a0a&color=3a3a3a) ![Manifest](https://img.shields.io/badge/Manifest-V3-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Models](https://img.shields.io/badge/models-any%20provider-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Build](https://img.shields.io/badge/build-none-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a)
+![Version](https://img.shields.io/badge/version-1.39.0-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Chrome](https://img.shields.io/badge/Chrome-121%2B-0a0a0a?style=flat-square&logo=googlechrome&logoColor=white&labelColor=0a0a0a&color=3a3a3a) ![Firefox](https://img.shields.io/badge/Firefox-128%2B-0a0a0a?style=flat-square&logo=firefoxbrowser&logoColor=white&labelColor=0a0a0a&color=3a3a3a) ![Manifest](https://img.shields.io/badge/Manifest-V3-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Models](https://img.shields.io/badge/models-any%20provider-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a) ![Build](https://img.shields.io/badge/build-none-0a0a0a?style=flat-square&labelColor=0a0a0a&color=3a3a3a)
 
 [Install](#install) · [Features](#features) · [Site packs](#site-packs) · [How it works](#how-it-works) · [Settings](#settings) · [Development](#development)
 
@@ -88,7 +88,7 @@ git clone https://github.com/beckettclarke/TuffAgent.git
 4. Follow the setup screens, as in Chrome.
 
 > [!IMPORTANT]
-> Firefox gives extensions no DevTools protocol, so TuffAgent does those jobs another way there: page dialogs are answered from inside the page, actions wait on the network through `webRequest`, and the clipboard paste goes through the page's own paste command (Firefox asks for clipboard access once, with your first message). Three things can't be rebuilt without it and stay Chrome-only: **Trusted input** (Firefox always uses in-page events, which a few stubborn sites ignore), the **Google Docs, Sheets and Canva packs**, and `run_js` on pages whose CSP blocks eval. Tab grouping needs Firefox 138 or later. If the shortcut clashes with one of Firefox's own, change it under `about:addons` › ⚙ › **Manage Extension Shortcuts**.
+> Firefox gives extensions no DevTools protocol, so TuffAgent does those jobs another way there: page dialogs are answered from inside the page, actions wait on the network through `webRequest`, and the clipboard paste goes through the page's own paste command (Firefox asks for clipboard access once, with your first message). Three things can't be rebuilt without it and stay Chrome-only: **Trusted input** (Firefox always uses in-page events, which a few stubborn sites ignore), the **site packs** (Google Docs, Sheets and Slides, GitHub, Gmail, Notion and Canva), and `run_js` on pages whose CSP blocks eval. Tab grouping needs Firefox 138 or later. If the shortcut clashes with one of Firefox's own, change it under `about:addons` › ⚙ › **Manage Extension Shortcuts**.
 
 <table>
   <tr>
@@ -301,7 +301,6 @@ After a click in a Canva design, the result says what got selected, for example 
 **Fewer calls per task**
 
 - Screenshots tag every clickable element with its ref, so the model clicks by ref instead of guessing coordinates; anything else is aimed in the image's own pixels (`space:"image"` + `view_id`). `fast` captures are 640px/JPEG-50 for checks, `normal` is 1280px for aiming, and `high` uses up to 2048px for tiny details. Every capture has a `view_id`; image-space coordinates must name it, and stale navigation, viewport, scroll or layout state fails before input.
-- `surface_inspect` returns exact canvas/SVG coordinate mappings, SVG labels/shapes/paths, and bounded canvas color/component/scan measurements without repeated exploratory `run_js`. It can attach a cropped surface image whose `view_id` includes the crop origin, so image-space actions still map to the correct viewport coordinates.
 - Auto reasoning starts Low for direct actions and escalates upward to Medium at analysis/complex visual task boundaries or after repeated perception probes. It never oscillates downward, and explicit Low/Medium/High settings are never overridden.
 - Text goes in with one `type` call. Without a ref it types at the caret, which is what rich editors like Google Docs need. `key` takes repeats (`Shift+ArrowRight*5`) and handles punctuation, shifted characters and macOS editing shortcuts (⌘A/C/V/X/Z).
 - `paste` puts a whole formatted block in with one call. It sends a paste event first, which leaves your clipboard alone; if the page ignores that, it falls back to the real clipboard and ⌘V/Ctrl+V.
