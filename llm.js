@@ -260,13 +260,14 @@ const named = (msg, field) => new RegExp(`(?:^|[^a-z_])${field}(?:[^a-z_]|$)`, '
  * { rename: [from, to] } the output limit's other spelling, or { max } a lower
  * output limit the provider named.
  */
-export function refusalFix(payload, err) {
+export function refusalFix(payload, err, be = null) {
   if (!payload || ![400, 422].includes(err?.status)) return null;
   const msg = String(err.message || '');
   for (const f of OPTIONAL_FIELDS) if (payload[f] !== undefined && named(msg, f)) return { drop: f };
   const limit = OUTPUT_LIMITS.find((f) => payload[f] != null);
   if (!limit) return null;
-  const other = OUTPUT_LIMITS.find((f) => f !== limit);
+  // Claude's API knows one spelling (its error may name the other field all the same).
+  const other = be?.kind === 'anthropic' ? null : OUTPUT_LIMITS.find((f) => f !== limit);
   const sent = +payload[limit];
   const num = (v) => +String(v).replace(/,/g, '');
   // "(1808 in the messages, 8192 in the completion)" against a window of 8192:
@@ -284,7 +285,7 @@ export function refusalFix(payload, err) {
     if (fits.length) return { max: Math.max(...fits) };
   }
   // "Use 'max_completion_tokens' instead", or the limit's own name not known here.
-  if (named(msg, other) || (named(msg, limit) && NOT_TAKEN.test(msg))) return { rename: [limit, other] };
+  if (other && (named(msg, other) || (named(msg, limit) && NOT_TAKEN.test(msg)))) return { rename: [limit, other] };
   return null;
 }
 function applyRefusal(payload, r) {
@@ -634,7 +635,7 @@ export async function complete({ backend, apiKey, body, signal, onText, onReason
       const err = await readError(res, be);
       // Refused over something of the engine's own: once more without it. Nothing has
       // streamed, so the caller sees one request. Three fields at most, each once.
-      const fix = adjusted.length < 3 && !ac.signal.aborted ? refusalFix(payload, err) : null;
+      const fix = adjusted.length < 3 && !ac.signal.aborted ? refusalFix(payload, err, be) : null;
       if (!fix) throw err;
       adjusted.push(rememberRefusal(be, body?.model, fix));
       applyRefusal(payload, refusals.get(refusalKey(be, body?.model)));
