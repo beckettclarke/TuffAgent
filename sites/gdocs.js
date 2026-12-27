@@ -413,8 +413,24 @@ function pageLinkDialog() {
     link: at(link),
     linkFocused: document.activeElement === link,
     apply: apply ? at(apply) : null,
+    // Something else is under the middle of the button: the box is still being laid out.
+    applyCovered: apply ? !apply.contains(document.elementFromPoint(at(apply).x, at(apply).y)) : false,
     applyDisabled: apply ? (apply.disabled || apply.getAttribute('aria-disabled') === 'true') : false,
   };
+}
+// The link box once the part `of` picks has stopped moving ({ …, still: true }), or as it is
+// after 4 s. The box slides in, and moves again as its suggestions load: a click on where a
+// part was closed the box (and left the keyboard in the document) or linked a suggestion.
+async function linkBoxStill(api, id, of) {
+  let at = null, same = 0;
+  for (const end = now() + 4000; ; await sleep(60)) {
+    const d = await api.page(id, pageLinkDialog), p = d?.open ? of(d) : null;
+    const here = p ? `${Math.round(p.x)},${Math.round(p.y)}` : null;
+    same = here && here === at ? same + 1 : 0;
+    at = here;
+    if (!d?.open || same >= 3) return { ...d, still: same >= 3 };
+    if (now() > end) return d;
+  }
 }
 // Open Page setup dialog: reads orientation radios, paper size selector, margins, and OK button.
 function pageSetupDialog() {
@@ -3984,26 +4000,38 @@ async function run(name, a, api) {
       if (a.link) {
         await api.keys(id, `${M}+k`);
         await fieldOpened(api, id, 'The link box');
-        const dlg = await until(api, id, pageLinkDialog, (d) => d?.open, 500);
+        let dlg = await until(api, id, pageLinkDialog, (d) => d?.open, 500);
         if (dlg?.open) {
-          // Editing an existing link focuses "Anchor Text" instead of "Link"; move to the Link box and clear it.
-          if (!dlg.linkFocused) { await api.click(id, dlg.link.x, dlg.link.y); await sleep(60); }
-          await api.keys(id, `${M}+a Backspace`);
+          const cannot = async (why) => {
+            await api.keys(id, 'Escape');
+            throw new Error(`${why}, so the link was not set.${done.length ? ` Already done: ${done.join(', ')}.` : ''}`);
+          };
+          // Editing an existing link focuses "Anchor Text" instead of "Link", and the box moves
+          // while it opens: go on only once the Link box itself has the keyboard.
+          for (let t = 0; dlg?.open && !dlg.linkFocused && t < 3; t++) {
+            dlg = await linkBoxStill(api, id, (d) => d.link);
+            if (dlg?.open) await api.click(id, dlg.link.x, dlg.link.y);
+            dlg = await until(api, id, pageLinkDialog, (d) => !d?.open || d.linkFocused, 400) || await api.page(id, pageLinkDialog);
+          }
+          if (!dlg?.linkFocused) await cannot('The Link box did not take the keyboard');
+          await selectInBox(api, id, 'The Link box', { erase: true });
         }
         await api.insertText(id, String(a.link));
-        await api.keys(id, 'Enter');
-        if (dlg?.open) {
-          let closed = await until(api, id, pageLinkDialog, (d) => !d?.open, 500);
-          if (!closed) {
-            const d = await api.page(id, pageLinkDialog);
-            if (d?.open && d.apply && !d.applyDisabled) {
-              await clickFound(api, id, d.apply);
-              closed = await until(api, id, pageLinkDialog, (d2) => !d2?.open, 800);
-            }
-          }
-          if (!closed) {
+        if (!dlg?.open) await api.keys(id, 'Enter');
+        else {
+          // Apply, not Enter: while the box's own suggestions are up, Enter closes it with
+          // nothing linked.
+          const gone = (ms) => until(api, id, pageLinkDialog, (d) => !d?.open, ms);
+          const d = await linkBoxStill(api, id, (v) => (v.applyDisabled || v.applyCovered ? null : v.apply));
+          if (d?.still) await clickFound(api, id, d.apply);
+          else if (d?.open) await api.keys(id, 'Enter');
+          if (!(await gone(1500))) {
             await api.keys(id, 'Escape');
             throw new Error(`The link dialog did not apply "${clip(a.link, 60)}".${done.length ? ` Already done: ${done.join(', ')}.` : ''}`);
+          }
+          // Docs underlines what it links.
+          if (a.underline !== false && (await api.page(id, pagePressed, ['Underline'])) != null && !(await until(api, id, pagePressed, (v) => v === true, 1200, ['Underline']))) {
+            throw new Error(`The link box closed, but the text did not become a link to "${clip(a.link, 60)}".${done.length ? ` Already done: ${done.join(', ')}.` : ''}`);
           }
         }
         done.push(`link → ${clip(a.link, 60)}`);

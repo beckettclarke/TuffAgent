@@ -848,6 +848,57 @@ test('gdocs_format checked leaves an item alone that is already so', async () =>
   assert.match((await press('Twice', true))[1], /unknown/);
 });
 
+// The link box as Docs draws it: it slides in, moves again after typing, and closes when a
+// click lands outside it, which leaves the keyboard in the document.
+function linkHarness({ value = '', slide = 4, missAlways = false } = {}) {
+  let open = false, onLink = false, reads = 0, url = value, applied = null, wiped = false;
+  const top = () => 300 + Math.max(0, slide - reads) * 60;
+  const h = harness({
+    handlers: {
+      pageLinkDialog: () => {
+        if (!open) return { open: false };
+        reads++;
+        return { open: true, link: { x: 500, y: top() }, linkFocused: onLink, apply: { x: 700, y: top() }, applyDisabled: !url, applyCovered: false };
+      },
+      pagePressed: () => applied != null,
+    },
+  });
+  let focus = 'doc';
+  const set = (f) => { focus = f; h.setFocus(f); };
+  const { keys, insertText } = h.api;
+  h.api.keys = async (id, k) => {
+    await keys(id, k);
+    if (/\+k$/.test(k)) { open = true; reads = 0; onLink = !value; set('field'); }
+    else if (/\+a Backspace$/.test(k)) { if (focus === 'doc') wiped = true; else if (onLink) url = ''; }
+    else if (k === 'Escape') { open = false; set('doc'); }
+  };
+  h.api.insertText = async (id, t) => { await insertText(id, t); if (open && onLink) { url = t; reads = 0; } };
+  h.api.click = async (id, x, y) => {
+    if (missAlways || Math.abs(y - top()) > 5) { open = false; onLink = false; set('doc'); return; }
+    if (x === 500) { onLink = true; set('field'); }
+    if (x === 700) { applied = url; open = false; set('doc'); }
+  };
+  return { h, get applied() { return applied; }, get wiped() { return wiped; } };
+}
+
+test('link: the box is clicked only once it has stopped moving, for a new link and an existing one', async () => {
+  for (const value of ['', 'https://old.example/']) {
+    const l = linkHarness({ value });
+    const r = await gdocs.exec('gdocs_format', { link: 'https://www.example.com/1' }, l.h.api);
+    assert.equal(l.applied, 'https://www.example.com/1');
+    assert.equal(l.wiped, false);
+    assert.match(r.text, /link →/);
+  }
+});
+
+test('link: a box that closes under the click never lets select-all and Backspace reach the document', async () => {
+  const l = linkHarness({ value: 'https://old.example/', missAlways: true });
+  const m = await err(gdocs.exec('gdocs_format', { link: 'https://www.example.com/1' }, l.h.api));
+  assert.match(m, /Link box did not take the keyboard, so the link was not set/);
+  assert.equal(l.wiped, false);
+  assert.deepEqual(l.h.texts, []);
+});
+
 test('header: with the cursor still in the body, nothing is erased or typed', async () => {
   const h = harness({ handlers: { pageInHeader: () => false } });
   const m = await err(gdocs.exec('gdocs_header', { header: 'My header' }, h.api));
