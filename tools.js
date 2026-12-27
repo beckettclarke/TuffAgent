@@ -5729,10 +5729,11 @@ export async function loadMcp(servers = [], { fresh = false, signal, onOauth, ch
     } catch (e) { return { server, error: e.message, auth: e.auth }; }
   }));
   if (!check) { mcpTools.clear(); mcpDefs = []; }
+  const taken = new Set();
   for (const r of check ? [] : results) {
     if (!r.tools) continue;
-    const defs = mcpToolDefs(r.server, r.tools), named = namedTools(r.tools);
-    defs.forEach((d, i) => { if (!mcpTools.has(d.function.name)) { mcpTools.set(d.function.name, { server: r.server, client: r.client, tool: named[i] }); mcpDefs.push(d); } });
+    const named = namedTools(r.tools);
+    mcpToolDefs(r.server, r.tools, taken).forEach((d, i) => { mcpTools.set(d.function.name, { server: r.server, client: r.client, tool: named[i] }); mcpDefs.push(d); });
   }
   return results.map((r) => (r.error ? { name: r.server.name, error: r.error, ...(r.auth ? { auth: r.auth } : {}) } : { name: r.server.name, tools: namedTools(r.tools).map((t) => t.name) }));
 }

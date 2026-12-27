@@ -76,6 +76,14 @@ test('mcp: names, servers, definitions, results and when to ask', () => {
   assert.equal(mcpAsks({}, 'off'), false);
 });
 
+test('mcp: tools whose names come out the same after cutting are all offered', () => {
+  const long = 'z'.repeat(70);
+  const names = mcpToolDefs({ name: 'S' }, [{ name: `${long}a` }, { name: `${long}b` }, { name: 'x.y' }, { name: 'x y' }]).map((d) => d.function.name);
+  assert.equal(new Set(names).size, 4);
+  assert.ok(names.every((n) => n.length <= 64));
+  assert.deepEqual(names.slice(2), ['mcp_s__x_y', 'mcp_s__x_y_2']);
+});
+
 test('mcp: server tools join the agent’s for a run, ask once per tool, and report failures', async () => {
   const { exec, agent, toolsFor, loadMcp, bindRun } = await import('../tools.js');
   const srv = fakeServer();

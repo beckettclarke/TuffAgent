@@ -21,6 +21,15 @@ export function mcpToolName(server, tool) {
   const s = serverSlug(server);
   return `mcp_${s}__${String(tool ?? '').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 64 - s.length - 6) || 'tool'}`;
 }
+// Long names are cut and odd characters replaced, so two tools can come out the same:
+// the later one gets a number (…_2). taken: the names in use, added to.
+export function uniqueToolName(server, tool, taken = new Set()) {
+  const base = mcpToolName(server, tool);
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base.slice(0, 64 - `_${n}`.length)}_${n}`;
+  taken.add(name);
+  return name;
+}
 export const isMcpTool = (name) => /^mcp_[a-z0-9_]+__/.test(String(name || ''));
 
 // Servers as the settings keep them, checked: a name, an http(s) URL, an
@@ -133,14 +142,14 @@ export class McpClient {
 
 // One server's tools as the agent's function definitions.
 export const namedTools = (tools) => (tools || []).filter((t) => t?.name);
-export function mcpToolDefs(server, tools) {
+export function mcpToolDefs(server, tools, taken = new Set()) {
   return namedTools(tools).map((t) => {
     const schema = t.inputSchema && typeof t.inputSchema === 'object' ? { ...t.inputSchema } : {};
     if (schema.type !== 'object') { schema.type = 'object'; schema.properties ||= {}; }
     const desc = String(t.description || t.title || t.annotations?.title || '').replace(/\s+/g, ' ').trim();
     return {
       type: 'function',
-      function: { name: mcpToolName(server.name, t.name), description: `[MCP server "${server.name}"] ${desc.length > 600 ? desc.slice(0, 599) + '…' : desc}`.trim(), parameters: schema },
+      function: { name: uniqueToolName(server.name, t.name, taken), description: `[MCP server "${server.name}"] ${desc.length > 600 ? desc.slice(0, 599) + '…' : desc}`.trim(), parameters: schema },
     };
   });
 }
