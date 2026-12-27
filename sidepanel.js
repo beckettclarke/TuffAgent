@@ -74,7 +74,7 @@ const DEFAULTS = {
   trusted: true, mode: 'full', maxSteps: 300, unlimited: true, instructions: '', loader: 'line', theme: 'system', recent: [], v: 5,
   // Spending and time caps (runlife.js): a run that reaches one pauses with Continue / Stop. 0 is off.
   ...CAP_DEFAULTS,
-  // A model on the main provider the run switches to when its own can't go on ('' for none).
+  // The model, on any connected provider (a modelRef), the run switches to when its own can't go on ('' for none).
   fallback: '',
   // Form-fill profile (profile.js): non-sensitive contact details shared when enabled.
   profile: { ...EMPTY_PROFILE },
