@@ -51,6 +51,7 @@ function makeGmailEnv({ mode = 'list', askMode = 'risky', stuck = false, open = 
   let bodyVal = '';
   let focus = '';
   let draft = '';
+  const stars = [false, false, false];
   if (open) { composeOpen = true; toList = [open.to]; bodyVal = open.body; }
   const log = [];
   globalThis.chrome = { tabs: { get: async (id) => ({ id, url: currentUrl }) } };
@@ -64,6 +65,7 @@ function makeGmailEnv({ mode = 'list', askMode = 'risky', stuck = false, open = 
     click: async (_id, x, y) => {
       log.push({ op: 'click', x, y });
       if (x === 250 && y === 150) { viewKind = 'thread'; currentUrl = 'https://mail.google.com/mail/u/0/#inbox/T1'; return; }
+      if (x === 60) { stars[y / 100 - 1] = !stars[y / 100 - 1]; return; }
       if (x === 40 && y === 90) { if (composeOpen && stuck) return; composeOpen = true; toList = []; subjVal = ''; bodyVal = ''; draft = ''; return; }
       if (x === 600 && y === 400) { folded = false; return; }
       if (x === 600 && y === 420) { focus = 'to'; return; }
@@ -97,12 +99,13 @@ function makeGmailEnv({ mode = 'list', askMode = 'risky', stuck = false, open = 
         return { to: folded ? null : { x: 600, y: 420, value: '' }, recipientsArea: folded === true ? { x: 600, y: 400 } : null, subject: { x: 600, y: 460, value: subjVal }, body: { x: 600, y: 520, text: bodyVal }, send: { x: 620, y: 680 }, recipients: [...toList], draft };
       }
       if (fn.name === 'pageGmailMarkDraft') { draft = args[0]; return true; }
+      if (fn.name === 'pageGmailRowStar') return stars[args[0] - 1] == null ? null : { x: 60, y: args[0] * 100, starred: stars[args[0] - 1] };
       if (fn.name === 'pageGmailActionButton') return { x: 300, y: 80, label: args[0] === 'delete' ? 'Delete' : 'Archive' };
       if (fn.name === 'pageGmailRowCheckbox') return { x: 30, y: 150, checked: false };
       return null;
     },
   };
-  return { api, log };
+  return { api, log, stars };
 }
 
 test('gmail_read, gmail_open, gmail_search, gmail_compose and gmail_action work end-to-end', async () => {
@@ -151,6 +154,16 @@ test('gmail_compose never drops a recipient without saying so', async () => {
 
 test('gmail_compose only reports a message as sent once its box has closed', async () => {
   await assert.rejects(gmail.exec('gmail_compose', { to: 'bob@co.test', body: 'Hi', send: true }, makeGmailEnv({ refuses: true }).api), /still open/);
+});
+
+test('gmail_action stars the row it was given', async () => {
+  const env = makeGmailEnv();
+  await gmail.exec('gmail_action', { action: 'star', index: 3 }, env.api);
+  await gmail.exec('gmail_action', { action: 'star', index: 3 }, env.api);
+  assert.deepEqual(env.stars, [false, false, true]);
+  await gmail.exec('gmail_action', { action: 'unstar', index: 3 }, env.api);
+  assert.deepEqual(env.stars, [false, false, false]);
+  await assert.rejects(gmail.exec('gmail_action', { action: 'star' }, env.api), /pass index/);
 });
 
 test('gmail pack contracts: read-only guards, matching, and alphabetical tool schemas', () => {

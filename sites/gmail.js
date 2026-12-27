@@ -346,6 +346,21 @@ function pageGmailRowCheckbox(index) {
   return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), checked: cb.getAttribute('aria-checked') === 'true' };
 }
 
+// The star of one row of the list, or null when there is no such row.
+function pageGmailRowStar(index) {
+  // Off the screen or under something else: bring it into view, or the press lands elsewhere.
+  const show = (el) => {
+    const r = el.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!at || !(el.contains(at) || at.contains(el))) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  };
+  const tr = [...document.querySelectorAll('div[role="main"] tr.zA, tr.zA')].filter((el) => el.getBoundingClientRect().width > 2 && el.getBoundingClientRect().height > 2)[index - 1];
+  const el = tr?.querySelector('.T-KT, [role="button"][aria-label*="star" i]');
+  if (!el) return null;
+  show(el);
+  const r = el.getBoundingClientRect();
+  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), starred: el.classList.contains('T-KT-Jp') || /^starred$/i.test(el.getAttribute('aria-label') || '') };
+}
+
 // ── Pack orchestration ──
 
 async function expandIfRequested(api, id, expand) {
@@ -534,6 +549,21 @@ async function run(name, a, api) {
       }
       if ((action === 'delete' || (action === 'archive' && api.askMode?.() === 'all')) && api.askMode?.() !== 'off' && api.askUser) {
         await api.askUser(id, `Gmail: ${action.replace('_', ' ')}${a.index ? ` thread #${a.index}` : ' current thread'}`, `The user denied ${action.replace('_', ' ')}, so nothing was changed.`);
+      }
+      if (action === 'star' || action === 'unstar') {
+        const want = action === 'star';
+        if (a.index != null) {
+          const row = Math.floor(+a.index);
+          const star = await api.page(id, pageGmailRowStar, [row]);
+          if (!star) throw new Error(`Could not find the star of thread row ${a.index}.`);
+          if (star.starred !== want) {
+            await api.click(id, star.x, star.y);
+            await api.sleep(300);
+            if ((await api.page(id, pageGmailRowStar, [row]))?.starred !== want) throw new Error(`Pressed the star of thread #${row}, but it did not change.`);
+          }
+          return { text: `Thread #${row} is ${want ? 'starred' : 'not starred'}${star.starred === want ? ' (it already was)' : ''}.`, label: want ? 'Starred the email' : 'Removed the star' };
+        }
+        if ((await api.page(id, pageGmailRead))?.kind !== 'thread') throw new Error(`No thread is open: pass index, the row to ${action}.`);
       }
       if (a.index != null) {
         const cb = await api.page(id, pageGmailRowCheckbox, [Math.floor(+a.index)]);
