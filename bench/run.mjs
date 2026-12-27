@@ -7,6 +7,7 @@
 //   node bench/run.mjs gdocs-32 wiring --runs 3  tasks by name
 //     --reload      load the extension from its folder first (after changing it)
 //     --at-once N   runs at the same time, up to 3 (default 3)
+//     --as NAME     use the pairing of an agent that is allowed already (it can't --reload)
 //     --attended    also the tasks that ask the user something, to be answered in the browser
 //     --label TEXT  a word on what is being tried, kept with the results
 //   node bench/run.mjs --compare A B             two results folders, side by side
@@ -26,7 +27,7 @@ const NOBODY = 'Nobody is available to answer. Decide yourself, going by the tas
 const APPROVAL_MS = 120000;
 
 const words = [], opts = {};
-const TAKES = new Set(['runs', 'at-once', 'label', 'recheck']);
+const TAKES = new Set(['runs', 'at-once', 'label', 'recheck', 'as']);
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
   if (!a.startsWith('--')) { words.push(a); continue; }
@@ -83,7 +84,11 @@ async function runOne(task, n, dir) {
         await call('answer', { id: run.id, answers: run.status === 'question' ? ask.questions.map(() => NOBODY) : [NOBODY] }).catch((e) => asked.push({ kind: 'unanswered', text: e.message }));
       }
     }
-  } catch (e) { run = { ...run, status: 'failed', error: e.message }; }
+  } catch (e) {
+    // Never started: nothing to score.
+    if (!run.id) { page?.close(); throw e; }
+    run = { ...run, status: 'failed', error: e.message };
+  }
   // Its last word is sent as its tab closes.
   await sleep(300);
   let log = null;

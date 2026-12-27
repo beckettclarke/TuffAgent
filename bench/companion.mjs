@@ -2,6 +2,7 @@
 // The first call opens a window in the browser asking whether to allow it, reloading included
 // (docs/invariants/companion.md). The token is kept in bench/.local, readable by this user alone.
 import net from 'node:net';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -51,16 +52,41 @@ export async function browser() {
 
 const tokens = path.join(LOCAL, 'token.json');
 const readTokens = () => { try { return JSON.parse(fs.readFileSync(tokens, 'utf8')); } catch { return {}; } };
-export async function call(method, params = {}, { ms = 30000 } = {}) {
-  const b = await browser(), kept = readTokens();
-  if (kept[b.instance]) {
-    try { return await talk(b.socket, method, params, kept[b.instance], ms); } catch (e) { if (e.code !== 'unpaired') throw e; }
-  }
+// Asked once, however many calls are waiting for it. A no is final, and so is no answer.
+let pairing = null;
+const pair = (b) => (pairing ??= (async () => {
   console.error(`Press Allow for "${NAME}" in the window that opened in the browser.`);
   const { token } = await talk(b.socket, 'pair', { reload: true }, '', 150000);
   fs.mkdirSync(LOCAL, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(tokens, JSON.stringify({ ...kept, [b.instance]: token }), { mode: 0o600 });
-  return talk(b.socket, method, params, token, ms);
+  fs.writeFileSync(tokens, JSON.stringify({ ...readTokens(), [b.instance]: token }), { mode: 0o600 });
+  return token;
+})().finally(() => { pairing = null; }));
+
+// --as NAME: the pairing of an agent that is allowed already, through the companion's own command
+// line, which keeps its token. It can do everything here but reload.
+const as = process.argv.includes('--as') ? process.argv[process.argv.indexOf('--as') + 1] : '';
+const PROGRAM = path.join(HOME, 'bin', process.platform === 'win32' ? 'tuffagent.exe' : 'tuffagent');
+const cli = (args, ms) => new Promise((resolve, reject) => {
+  execFile(PROGRAM, [...args, '--as', as], { timeout: ms, maxBuffer: 64 * 1024 * 1024, encoding: 'buffer' }, (e, out, err) => {
+    // It exits with 1 or 2 for a run that failed or waits, and still says which.
+    if (out.length) resolve(out); else reject(fail(String(err).trim() || e?.message || 'No answer.', e?.killed ? 'timeout' : 'failed'));
+  });
+});
+const viaCli = {
+  run: (p) => ['run', p.prompt, ...(p.url ? ['--url', p.url] : []), '--max-cost', String(p.max_cost), '--max-minutes', String(p.max_minutes), '--no-wait', '--json'],
+  wait: (p) => ['wait', p.id, '--json'],
+  stop: (p) => ['stop', p.id, '--json'],
+  answer: (p) => ['answer', p.id, ...p.answers, '--json'],
+};
+
+export async function call(method, params = {}, { ms = 30000 } = {}) {
+  if (as) {
+    if (!viaCli[method]) throw fail(`--as can't ${method}.`);
+    return JSON.parse(String(await cli(viaCli[method](params), method === 'wait' ? 45 * 60000 : ms)));
+  }
+  const b = await browser(), token = readTokens()[b.instance];
+  if (token) try { return await talk(b.socket, method, params, token, ms); } catch (e) { if (e.code !== 'unpaired') throw e; }
+  return talk(b.socket, method, params, await pair(b), ms);
 }
 
 // Loads the extension again from its folder, and waits until it is back.
@@ -76,6 +102,7 @@ export async function reload() {
 }
 
 export async function file(id, name) {
+  if (as) return cli(['file', id, name], 60000);
   let data = '';
   for (;;) {
     const part = await call('file', { id, name, at: data.length });
