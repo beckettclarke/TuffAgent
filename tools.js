@@ -3791,7 +3791,7 @@ export async function exec(name, a = {}, hooks = {}) {
     work.catch(() => {}).finally(() => working.delete(work));
     r = await Promise.race([work, whenStopped(haltCtrl?.signal || runSignal)]);
     // An explicit view:"none"/"compact" asked for no image.
-    if (AUTO_SHOT_TOOLS.has(name) && a.view !== 'none' && a.view !== 'compact') await surfaceShot(r);
+    if (AUTO_SHOT_TOOLS.has(name) && a.view !== 'none' && a.view !== 'compact') await surfaceShot(r, resultTab(a, tabBefore));
     r = clean(r);
     for (const k of ['text', 'label']) if (r?.[k]) r[k] = scrub(r[k]);
     if (guarded) callGuard.endCall(name, a, true, typeof r?.text === 'string' ? r.text : null);
@@ -3824,12 +3824,18 @@ export async function exec(name, a = {}, hooks = {}) {
 // An action that ended on a blocked site (a link, a redirect, a new tab) shows
 // nothing of it. Tools that touch no page are left as they are.
 const NO_PAGE = new Set(['checklist', 'output_file', 'read_context', 'request_help', 'ask_user', 'tabs_list', 'downloads', 'history_search', 'bookmarks', 'consult', 'tab_close', 'tab_group']);
+// The tab a call's result is about: the one it moved to, the one it named, or the current one.
+const resultTab = (a, tabBefore) => (agent.tabId !== tabBefore ? agent.tabId : a?.tab_id != null ? +a.tab_id : agent.tabId);
+// The Blocked rule a tab's page falls under, or null.
+async function blockedRule(id) {
+  if (id == null || !agent.siteRules?.some((x) => x.rule === 'blocked')) return null;
+  const rule = siteRuleFor(agent.siteRules, (await chrome.tabs.get(id).catch(() => null))?.url);
+  return rule?.rule === 'blocked' ? rule : null;
+}
 async function withheldIfBlocked(name, a, r, tabBefore) {
   if (NO_PAGE.has(name) || !r || !agent.siteRules?.some((x) => x.rule === 'blocked')) return r;
-  const id = agent.tabId !== tabBefore ? agent.tabId : a.tab_id != null ? +a.tab_id : agent.tabId;
-  if (id == null) return r;
-  const rule = siteRuleFor(agent.siteRules, (await chrome.tabs.get(id).catch(() => null))?.url);
-  if (rule?.rule !== 'blocked') return r;
+  const rule = await blockedRule(resultTab(a, tabBefore));
+  if (!rule) return r;
   return { text: `${firstLine(r.label || 'Done')}\nThe tab is now on ${rule.host}: its content is withheld. ${blockedText(rule.host)}`, label: `Withheld ${rule.host}` };
 }
 
@@ -3860,10 +3866,9 @@ const SURFACE_LINE = /\] (?:canvas|svg)\b/;
 // Share of the viewport under which the surface is shown alone, at its own size.
 const SURFACE_CROP_BELOW = 0.5;
 const autoShots = new Set();
-async function surfaceShot(r) {
+async function surfaceShot(r, id) {
   if (!agent.vision || !r || r.image || !SURFACE_LINE.test(r.text || '') || halted()) return;
-  const id = agent.tabId;
-  if (id == null || dialogs.has(id)) return;
+  if (id == null || dialogs.has(id) || await blockedRule(id)) return;
   try {
     const s = await cs(id, 'surfaceAppeared');
     if (!s || autoShots.has(`${id} ${s.key}`)) return;
