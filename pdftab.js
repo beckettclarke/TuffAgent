@@ -24,10 +24,10 @@ const PROBE_LATE = new Error('timeout');
 // once per tab and URL; where no script may run (Firefox's viewer, a locked
 // file:// tab) the URL decides.
 export async function isPdfTab(tab) {
-  if (!tab?.url || !/^(https?|file|data):/i.test(tab.url)) return false;
+  if (!tab?.url || !/^(https?|file|data|blob):/i.test(tab.url)) return false;
   const k = kinds.get(tab.id);
   if (k && k.url === tab.url) return k.pdf;
-  let pdf = null, answered = false;
+  let pdf = null, answered = false, typed = false;
   // A frozen, busy or discarded page never answers: after PROBE_MS the URL decides
   // (and nothing is cached), so the tool that asked can report the page itself.
   if (!tab.discarded) {
@@ -39,17 +39,60 @@ export async function isPdfTab(tab) {
       ]);
       answered = true;
       const ct = r?.[0]?.result;
-      if (typeof ct === 'string') pdf = ct === 'application/pdf';
+      if (typeof ct === 'string') { typed = true; pdf = ct === 'application/pdf'; }
     } catch (e) { answered = e !== PROBE_LATE; } finally { clearTimeout(t); }
   }
   if (pdf == null) pdf = PDF_URL.test(tab.url) || /^data:application\/pdf[;,]/i.test(tab.url);
+  // A blob: address says nothing about what it holds, so its first bytes do.
+  if (pdf === false && /^blob:/i.test(tab.url) && !typed) { try { pdf = isPdfBytes(await blobBytes(tab)); } catch {} }
   if (tab.status !== 'loading' && answered) kinds.set(tab.id, { url: tab.url, pdf });
   return pdf;
 }
 
 const signalFor = (ms, outer) => (outer ? AbortSignal.any([outer, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
 
-async function download(url, signal) {
+// A PDF an app made in the page (blob:) exists only in the browser, for its own
+// site: the panel asks for it, then the tab itself, then the site's other tabs
+// (the one that opened it first), whichever the browser lets read it.
+const isPdfBytes = (b) => String.fromCharCode(...b.subarray(0, 1024)).includes('%PDF-');
+async function blobBytes(tab, signal) {
+  const url = tab.url.split('#')[0];
+  try {
+    const r = await fetch(url, { signal: signalFor(FETCH_MS, signal) });
+    const b = new Uint8Array(await r.arrayBuffer());
+    if (b.length) return b;
+  } catch (e) { if (signal?.aborted) throw e; }
+  let origin = '';
+  try { origin = new URL(url).origin; } catch {}
+  const others = (await chrome.tabs.query({}).catch(() => []))
+    .filter((t) => t.id !== tab.id && !t.discarded && originOf(t.url) === origin)
+    .sort((a, b) => (b.id === tab.openerTabId) - (a.id === tab.openerTabId));
+  for (const t of [tab, ...others.slice(0, 4)]) {
+    if (signal?.aborted) throw signal.reason;
+    let timer;
+    const got = await Promise.race([
+      chrome.scripting.executeScript({ target: { tabId: t.id }, func: readBlobInPage, args: [url, PDF_LIMITS.bytes] }).then((r) => r?.[0]?.result, () => null),
+      new Promise((r) => { timer = setTimeout(r, FETCH_MS, null); }),
+    ]).finally(() => clearTimeout(timer));
+    if (got?.big) throw new PdfError('TOO_LARGE', `This PDF is over the ${PDF_LIMITS.bytes / 1048576} MB that can be read. Take a screenshot to read what is on screen.`);
+    if (got?.b64) return Uint8Array.from(atob(got.b64), (c) => c.charCodeAt(0));
+  }
+  throw new PdfError('FETCH', 'This PDF was made inside the page that opened it, and that page no longer offers it. Take a screenshot to read what is on screen.');
+}
+const originOf = (u) => { try { return new URL(u).origin; } catch { return null; } };
+// Runs in the page.
+async function readBlobInPage(url, max) {
+  try {
+    const blob = await (await fetch(url)).blob();
+    if (blob.size > max) return { big: true };
+    const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+    return { b64: data.slice(data.indexOf(',') + 1) };
+  } catch { return null; }
+}
+
+async function download(tab, signal) {
+  const { url } = tab;
+  if (/^blob:/i.test(url)) return blobBytes(tab, signal);
   if (/^file:/i.test(url)) {
     let allowed = true;
     try { allowed = await chrome.extension?.isAllowedFileSchemeAccess?.() ?? true; } catch {}
@@ -87,10 +130,11 @@ async function download(url, signal) {
   return all;
 }
 
-async function docOf(url, signal) {
+async function docOf(tab, signal) {
+  const { url } = tab;
   let p = docs.get(url);
   if (!p) {
-    p = (async () => ({ pdf: await openPdf(await download(url, signal), { signal }), pages: [] }))();
+    p = (async () => ({ pdf: await openPdf(await download(tab, signal), { signal }), pages: [] }))();
     docs.set(url, p);
     p.catch(() => docs.delete(url));
     while (docs.size > KEEP) docs.delete(docs.keys().next().value);
@@ -142,7 +186,7 @@ function head(tab, d, read) {
 // on a web page, with page markers in the text.
 export async function pdfGetText(tab, { maxChars = 15000, offset = 0, query, any = false, selector } = {}, outer) {
   const signal = signalFor(READ_MS, outer);
-  const d = await docOf(tab.url, signal);
+  const d = await docOf(tab, signal);
   const sel = selector ? '\n(selector ignored: a PDF has no elements.)' : '';
   if (query) {
     const all = await textUpTo(d, Infinity, signal);
@@ -170,7 +214,7 @@ export async function pdfGetText(tab, { maxChars = 15000, offset = 0, query, any
 // What read_page, the opening view and navigation show on a PDF tab.
 export async function pdfView(tab, { maxChars = 10000 } = {}, outer) {
   const signal = signalFor(READ_MS, outer);
-  const d = await docOf(tab.url, signal);
+  const d = await docOf(tab, signal);
   const got = await textUpTo(d, maxChars + 1, signal);
   const cut = got.text.length > maxChars || !got.done;
   const body = got.text.slice(0, maxChars);

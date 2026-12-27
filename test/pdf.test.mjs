@@ -274,3 +274,28 @@ test('a PDF sent without its length is not read past the limit', async () => {
   await assert.rejects(pdfGetText({ id: 77, url: 'https://x.test/endless.pdf', status: 'complete' }, {}), /over the \d+ MB/);
   assert.ok(sent < 40, `${sent} chunks`);
 });
+
+test('pdftab: a PDF made in the page (blob:) is read through the panel, the tab, or the tab that opened it', async () => {
+  const B = { id: 9, url: 'blob:https://app.test/1b2c', title: '', status: 'complete', openerTabId: 3 };
+  const b64 = Buffer.from(invoice).toString('base64');
+  fakeBrowser();
+  globalThis.fetch = async () => new Response(invoice);
+  assert.equal(await isPdfTab(B), true);
+  assert.match(await pdfGetText(B, {}), /Northwind Traders/);
+  // The panel may not read it and the viewer takes no scripts (Firefox): the opener reads it.
+  const asked = [];
+  const setup = () => {
+    fakeBrowser();
+    globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    chrome.scripting.executeScript = async ({ target, args }) => { asked.push(target.tabId); if (target.tabId === 9) throw new Error('Cannot access'); return [{ result: args ? { b64 } : 'text/html' }]; };
+    chrome.tabs = { query: async () => [{ id: 9, url: B.url }, { id: 2, url: 'https://app.test/a' }, { id: 3, url: 'https://app.test/b' }, { id: 4, url: 'https://other.test/' }] };
+  };
+  setup();
+  assert.equal(await isPdfTab(B), true, 'known by its bytes');
+  assert.match(await pdfGetText(B, {}), /Northwind Traders/);
+  assert.equal(asked.includes(4) || asked.includes(2), false);
+  // The page took it back (revokeObjectURL).
+  setup();
+  chrome.scripting.executeScript = async ({ args }) => [{ result: args ? null : 'application/pdf' }];
+  await assert.rejects(pdfGetText(B, {}), /no longer offers it\. Take a screenshot/);
+});

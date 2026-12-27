@@ -134,7 +134,8 @@ export function cleanSiteRules(list) {
 }
 // The strictest rule for a URL: Blocked over Read-only. null when none applies.
 export function siteRuleFor(rules, url) {
-  const host = hostOfUrl(url);
+  // A blob: document (a PDF an app made in its page) belongs to the site that made it.
+  const host = hostOfUrl(String(url ?? '').replace(/^blob:/i, ''));
   if (!host || !rules?.length) return null;
   let found = null;
   for (const r of rules) {

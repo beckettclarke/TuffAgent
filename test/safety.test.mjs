@@ -86,6 +86,7 @@ test('site rules: cleaned, matched on subdomains, Blocked over Read-only; reads 
   assert.equal(S.siteRuleFor(rules, 'https://secure.mybank.com/a')?.rule, 'blocked');
   assert.equal(S.siteRuleFor(rules, 'https://mail.google.com/mail/u/0')?.rule, 'readonly');
   assert.equal(S.siteRuleFor(rules, 'https://docs.google.com/'), null);
+  assert.equal(S.siteRuleFor(rules, 'blob:https://secure.mybank.com/1b2c')?.rule, 'blocked', 'a document its page made');
   assert.equal(S.siteRuleFor([], 'https://mybank.com'), null);
   assert.ok(!S.mutates('read_page') && !S.mutates('navigate') && !S.mutates('scroll') && !S.mutates('gdocs_read'));
   assert.ok(S.mutates('click') && S.mutates('type') && S.mutates('run_js') && S.mutates('gdocs_write'));
