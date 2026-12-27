@@ -4,7 +4,7 @@ One entry per lettered build between public releases, newest first; see [`AGENTS
 
 ## 1.39.0ar (2026-12-27)
 
-No benchmark was run. Unit tests pass. Checked in Chrome, dark and light, at 280, 363 and 480 px wide, with pressing and closing it. Not tried in Tuff or Firefox.
+No benchmark was run. Unit tests and `check-ask.mjs` pass. Checked in Chrome, dark and light, at 280, 363 and 480 px wide, with pressing and closing it. Not tried in Tuff or Firefox.
 
 ### Changed
 - The companion's banner on the empty chat is a strip of one line, 48 px tall instead of 108: three app icons and "Connect your apps". When it shows and what it opens are as they were.
