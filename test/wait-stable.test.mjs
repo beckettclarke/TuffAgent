@@ -104,7 +104,7 @@ test('text still arriving at the timeout is a timeout, with what came so far', a
 
 test('a page that is navigating is an error, not an empty answer', async () => {
   page([null]);
-  try { await assert.rejects(exec('wait', { stable: true }), /Page is navigating; nothing was read/); } finally { await done(); }
+  try { await assert.rejects(exec('wait', { stable: true, timeout_ms: 1500 }), /Page is navigating; nothing was read/); } finally { await done(); }
 });
 
 test('the tool, a batch step and the step label all know stable', () => {
