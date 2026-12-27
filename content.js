@@ -3728,10 +3728,12 @@
       .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))[0] || null;
     if (!signInNow) return { kind: '' };
     const { kind, user, pass, codes, form } = signInNow;
-    const near = codes[0] ? clean((form || codes[0].ownerDocument.body).innerText || '').slice(0, 2000) : '';
+    // What the page says, without its links and buttons: "Text me a code instead" is an offer, not news.
+    const box = codes[0] ? form || codes[0].ownerDocument.body : null, offers = box ? [...elements(box)].filter((e) => e.matches('a, button, [role=button], [role=link], select')).map((e) => clean(e.innerText)).filter(Boolean) : [];
+    const near = box ? offers.reduce((t, o) => t.replace(o, ' '), clean(box.innerText || '').slice(0, 4000)).slice(0, 2000) : '';
     return {
       kind, user: !!user, pass: !!pass, code: !!codes.length,
-      sent: /\b(?:sent|texted|e-?mailed)\b|text message|\bSMS\b|check your (?:e-?mail|phone|inbox)/i.test(near) && !/authenticat(?:or|ion) app/i.test(near),
+      sent: /(?<!\bbe )\b(?:sent|texted|e-?mailed)\b|check your (?:e-?mail|phone|inbox|messages)|(?:in|from) (?:the|your|our|a|an) (?:text message|text|SMS|e-?mail)\b/i.test(near) && !/authenticat(?:or|ion) (?:app|code)|\bauthenticator\b/i.test(near),
       held: signInPut.some(signInLeft),
       alert: clean(deepAll('[role=alert], [aria-live=assertive]').filter(visible).map((e) => e.innerText).join(' ')).slice(0, 300),
     };
