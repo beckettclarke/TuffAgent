@@ -6992,6 +6992,8 @@ document.addEventListener('click', (e) => {
     offT = setTimeout(hide, 350);
   };
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  // A dragged picture counts as a file: the panel's own icons aren't for attaching. Pictures in the chat still drag.
+  document.addEventListener('dragstart', (e) => { if (e.target.closest?.('.sheet img, #tabIcon')) e.preventDefault(); });
   document.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); show(e); });
   document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) hide(); });
   document.addEventListener('dragend', hide);
