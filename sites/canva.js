@@ -828,6 +828,19 @@ export default {
 - Canva keeps a hidden copy of every text for screen readers. TuffAgent's tools skip it; ignore duplicate text if you meet it elsewhere.
 - Typical task: canva_create(width, height) → canva_set id "background" fill → canva_add each element (text with its text, shape:rect, shape:circle) → canva_set each → canva_arrange → canva_rename → canva_download once (then downloads confirms it) → canva_read once to check everything.`,
   finalCheck: 'canva_read',
+  // Offered only when the chat's messages point at them; the others run through canva_more
+  // (index.js packTools). `all`: a whole design, or work described somewhere else.
+  parts: {
+    all: /\b(?:instructions?|directions|follow\w*|requirements?|assignment|tasks?|steps?|everything|anything|features?|checklist|template|brief|posters?|flyers?|banners?|invitations?|cards?|presentations?|slides?|logos?|thumbnails?|creat\w*|mak(?:e|ing)|build\w*|new)\b/i,
+    tools: {
+      canva_create: { does: 'start a new custom-size design', when: /\b(?:designs?|blank|canvas|size|\d+\s*[x×]\s*\d+)\b/i },
+      canva_arrange: { does: 'stacking order', when: /\b(?:front|back(?:ward)?s?|behind|above|below|under\w*|over|on top|layers?|order|stack\w*|cover\w*|hid(?:e|den))\b/i },
+      canva_delete: { does: 'delete an element', when: /\b(?:delet\w*|remov\w*|get rid|clear|without|drop|clean\w*|replac\w*|only)\b/i },
+      canva_page: { does: 'go to, add, duplicate or delete a page', when: /\b(?:pages?|next|previous|last|first|second|third|duplicat\w*|cop(?:y|ies)|each|every|all)\b/i },
+      canva_rename: { does: 'rename the design', when: /\b(?:renam\w*|title\w*|nam(?:e|ed|ing)|call(?:ed)?|sav\w*)\b/i },
+      canva_download: { does: 'download it as a file', when: /\b(?:download\w*|export\w*|sav\w*|files?|png|jpe?g|pdf|svg|mp4|gif|print\w*|send|upload\w*)\b/i },
+    },
+  },
   icon(name, a) {
     switch (name) {
       case 'canva_create': return 'file-plus';

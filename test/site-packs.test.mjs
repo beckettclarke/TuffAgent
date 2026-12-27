@@ -10,7 +10,7 @@ import gmail from '../sites/gmail.js';
 import notion from '../sites/notion.js';
 import canva from '../sites/canva.js';
 import { openingRead, OPENING_READ } from '../tools.js';
-import { PACKS } from '../sites/index.js';
+import { PACKS, packTools, unwrapMore } from '../sites/index.js';
 import { sheetsEnv } from './sheets-env.mjs';
 
 const packs = [gdocs, gsheets, gslides, github, gmail, notion, canva];
@@ -42,6 +42,18 @@ test('every pack tool can be aimed at a tab, with its arguments in alphabetical 
       assert.deepEqual(keys, [...keys].sort(), t.function.name);
     }
   }
+});
+
+test('Canva offers the tools a request points at, and keeps the rest behind canva_more', () => {
+  const pack = PACKS.find((p) => p.id === 'canva');
+  const offered = (ask) => packTools(pack, ask).map((t) => t.function.name.replace('canva_', ''));
+  assert.deepEqual(offered('change the heading to blue').sort(), ['add', 'more', 'read', 'select', 'set']);
+  assert.ok(offered('put the logo behind the text and export a png').includes('arrange'), 'a named tool is listed');
+  assert.equal(packTools(pack, 'make a poster for the fair').length, pack.tools.length, 'a whole design gets them all');
+  assert.equal(packTools(pack, null).length, pack.tools.length);
+  assert.deepEqual(unwrapMore('canva_more', { args: '{"id":"c2"}', tool: 'canva_delete' }), ['canva_delete', { id: 'c2' }]);
+  const size = (ask) => JSON.stringify(packTools(pack, ask)).length;
+  assert.ok(size('change the heading to blue') < size(null) * 0.75, `${size('change the heading to blue')} of ${size(null)} characters`);
 });
 
 test('the Sheets final check runs with no arguments and stays bounded', async () => {
