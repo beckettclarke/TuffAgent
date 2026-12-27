@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0aa (2026-12-26)
+
+### Agent behaviour
+- With Full Access, `sign_in` no longer takes the first login when a site has several. It fills in nothing, gives the model their usernames and titles, and the model calls it again with `account`: one extra step, only when the choice is open. A name that matches no login, or several, gets the list too. One login, a clear name, or the login already used on that site in the run goes straight through.
+- A refused login is no longer swapped for another by itself: the model has to name one. Each is still tried at most twice on a site.
+- `sign_in`'s `account` description mentions the listed logins (every permission, only when 1Password is on). Ask-first runs still show the user the card, and the model gets no list.
+- Checked with the unit tests and `scripts/check-companion.mjs` (stand-in 1Password and model). No live model, no real 1Password account, no benchmark.
+
 ## 1.39.0z (2026-12-26)
 
 ### Agent behaviour
