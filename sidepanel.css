@@ -2494,6 +2494,27 @@ button.sched-run:hover { background: var(--hover); color: var(--fg); }
 #companion .set-body { display: flex; flex-direction: column; gap: 14px; padding: 0 16px 20px; }
 #companion .set-card { flex: none; }
 #companionAllow { align-self: flex-start; }
+/* The apps the companion links: agents, TuffAgent, 1Password. The banner has no box:
+   the icons' own colours wash the top of the sheet and fade into it. */
+#companion::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 190px;
+  border-radius: 21px 21px 0 0;
+  pointer-events: none;
+  background:
+    radial-gradient(58% 100% at 12% 0, rgb(217 119 87 / var(--wash)), transparent),
+    radial-gradient(58% 100% at 88% 0, rgb(10 108 255 / var(--wash)), transparent);
+  --wash: .3;
+}
+#companion > * { position: relative; }
+#companion .grab { background: var(--fg-3); opacity: .6; }
+.comp-apps + .set-note { color: var(--fg-2); }
+.comp-apps { flex: none; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 4px 0 6px; }
+.comp-apps img { flex: none; width: 36px; height: 36px; border-radius: 23%; box-shadow: 0 0 0 1px rgb(128 128 128 / .28), 0 6px 14px -6px rgb(0 0 0 / .5); }
+.comp-apps .us { width: 46px; height: 46px; }
+.comp-apps i { flex: 0 1 38px; height: 0; border-top: 2px dotted var(--fg-3); opacity: .7; }
 .comp-setup { display: flex; flex-direction: column; gap: 8px; }
 .comp-setup b { font-weight: 550; font-size: 13px; line-height: 1.35; color: var(--fg-strong); }
 .comp-setup code { padding: 10px 12px; border-radius: 10px; background: var(--code-inline-bg); color: var(--code-inline); font: 11px/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; }
