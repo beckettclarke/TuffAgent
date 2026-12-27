@@ -6658,17 +6658,17 @@
         const el = targetAt(e.clientX, e.clientY);
         current = el;
         if (!el) { box.style.display = 'none'; tip.style.display = 'none'; return; }
-        const r = el.getBoundingClientRect();
+        const r = rectOf(el);
         box.style.display = 'block';
-        box.style.left = `${r.left}px`; box.style.top = `${r.top}px`;
-        box.style.width = `${r.width}px`; box.style.height = `${r.height}px`;
+        box.style.left = `${r.x}px`; box.style.top = `${r.y}px`;
+        box.style.width = `${r.w}px`; box.style.height = `${r.h}px`;
         const role = roleOf(el);
         const name = (nameOf(el) || '').slice(0, 60);
         const tag = el.tagName.toLowerCase();
         tip.textContent = [role && role !== tag ? `${tag}[${role}]` : tag, name ? `“${name}”` : ''].filter(Boolean).join(' ');
         tip.style.display = 'block';
-        tip.style.left = `${Math.max(8, Math.min(window.innerWidth - 260, r.left))}px`;
-        tip.style.top = `${r.top >= 28 ? r.top - 24 : Math.min(window.innerHeight - 28, r.bottom + 4)}px`;
+        tip.style.left = `${Math.max(8, Math.min(window.innerWidth - 260, r.x))}px`;
+        tip.style.top = `${r.y >= 28 ? r.y - 24 : Math.min(window.innerHeight - 28, r.y + r.h + 4)}px`;
       };
       const stopEv = (e) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); };
       const onClick = (e) => {
@@ -6676,7 +6676,7 @@
         const el = targetAt(e.clientX, e.clientY) || current;
         cleanup();
         if (!el) { resolve(null); return; }
-        const r = el.getBoundingClientRect();
+        const r = rectOf(el);
         const rawText = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 400);
         resolve({
           tag: el.tagName.toLowerCase(),
@@ -6684,7 +6684,7 @@
           name: (nameOf(el) || '').slice(0, 140),
           text: rawText,
           selector: shortSelector(el),
-          rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
+          rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) },
           url: location.href,
         });
       };
