@@ -135,6 +135,13 @@ window.runDynamicChecks = async (only = '') => {
   });
 
   // ── Virtualized lists ──
+  await scene('vrecycle', ['virtual (slow list):'], async () => {
+    await check('virtual (slow list): a search that runs out of time says how far it got, not that the text isn’t there', async () => {
+      document.querySelector('#inv').addEventListener('scroll', () => { for (const t = performance.now(); performance.now() - t < 150;); });
+      const r = txt(await T.scroll({ find: 'INV-4900' }));
+      return all(has(r, 'Ran out of time', 'only the first'), lacks(r, 'did not find'));
+    });
+  });
   for (const [sceneName, label] of [['vkeyed', 'keyed rows'], ['vrecycle', 'recycled rows']]) {
     await scene(sceneName, [`virtual (${label}):`], async (st) => {
       const s = await snap();

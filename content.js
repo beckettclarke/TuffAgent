@@ -4752,6 +4752,8 @@
     const q0 = performance.now(), hardEnd = q0 + SCAN_MAX_MS;
     let deadline = q0 + SCAN_MS;
     const home = new Map();
+    // How far a search got that stopped for lack of time, down or across.
+    const cut = new Map();
     // One scroller along one axis, from its start. True: the text is on the page now.
     const scan = async (sc, across) => {
       const page = isPage(sc), deep = hasHiddenText(page ? document.body : sc);
@@ -4768,8 +4770,9 @@
       if (max <= 0) return false;
       if (!home.has(sc)) home.set(sc, [sc.scrollLeft, sc.scrollTop]);
       const step = Math.max(100, Math.floor((across ? sc.clientWidth : page ? innerHeight : sc.clientHeight) * 0.75));
-      let late = false;
-      for (let pos = 0, k = 0; k < 400 && performance.now() < deadline; k++) {
+      let late = false, ended = false, pos = 0;
+      // One that draws a frame later takes as long as the frames do, which a busy computer makes slow.
+      for (let k = 0; k < 400 && performance.now() < (late ? hardEnd : deadline); k++) {
         go(pos);
         let cur = textOf();
         if (late || cur === prev) {
@@ -4791,12 +4794,13 @@
           const until = Math.min(hardEnd, performance.now() + 2500);
           while (range() <= max + 4 && performance.now() < until && loadingEl()) await settle(150, 400);
           if (textOf().includes(needle)) return true;
-          if (range() <= max + 4) break;
+          if (range() <= max + 4) { ended = true; break; }
           max = range();
           deadline = Math.min(hardEnd, deadline + 1500);
         }
         pos = Math.min(max, pos + step);
       }
+      if (!ended && !cut.has(sc)) cut.set(sc, across ? 'all the way down, but not all the way across,' : `only the first ${Math.round(pos)}px of ${Math.round(max)}px`);
       return false;
     };
     let hit = null, across = false;
@@ -4831,7 +4835,9 @@
       }
       const max = Math.max(0, sc.scrollHeight - sc.clientHeight);
       const also = tried.length > 1 ? ` (also looked in ${tried.slice(1).map(whereOf).join(' and ')})` : '';
-      const text = `Scrolled through ${whereOf(sc)} (0–${Math.round(max)}px)${also} and did not find "${t.find}".${note}${more}`;
+      const text = cut.has(sc)
+        ? `Ran out of time looking for "${t.find}": searched ${cut.get(sc)} of ${whereOf(sc)}${also}. It may be further on: use the page's own search or filter, or scroll further and read.${note}${more}`
+        : `Scrolled through ${whereOf(sc)} (0–${Math.round(max)}px)${also} and did not find "${t.find}".${note}${more}`;
       return t.wheelProbe ? { text, moved: false, surface: false, settleMs: Math.round(performance.now() - q0) } : text;
     }
     // Centre the smallest element that says it.

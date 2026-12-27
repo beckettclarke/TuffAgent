@@ -4823,7 +4823,7 @@ async function run(name, a, hooks = {}) {
         throw visualError('UNSUPPORTED_DOCS_SCROLL', 'Scrolling the Google Docs "Document pages" container directly is unreliable. Use gdocs_select(page: N) (or page:"top"/"bottom") to move between pages, or gdocs_read(format:"pages") to inspect pages.');
       }
       // Text the page itself doesn't have may be in one of its frames.
-      if (at === id && a.find != null && s.moved === false && /did not find/.test(s.text || '') && FR.any(id)) {
+      if (at === id && a.find != null && s.moved === false && /did not find|^Ran out of time/.test(s.text || '') && FR.any(id)) {
         for (const f of FR.live(id)) {
           const t = await cs(f, 'scroll', { ...a, wheelProbe: true, ...wheel(f), settle_ms: prepared.options.settle_ms }).catch(() => null);
           if (t?.moved) { s = t; at = f; break; }
