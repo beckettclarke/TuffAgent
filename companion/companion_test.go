@@ -441,6 +441,25 @@ func TestASiteWithManyLoginsShowsItsOwnFirst(t *testing.T) {
 	}
 }
 
+func TestAUsernameInAFieldOfTheUsersOwnIsFound(t *testing.T) {
+	field := func(id, title, kind, value string) object {
+		return object{"id": id, "title": title, "sectionId": "s", "fieldType": kind, "value": value}
+	}
+	for _, x := range []struct {
+		fields           []object
+		username, secret string
+	}{
+		{[]object{field("x1", "Contact", "Email", "help@a.test"), field("x2", "E-mail:", "Text", "me@a.test"), field("x3", "Password", "Concealed", " p w ")}, "me@a.test", " p w "},
+		{[]object{field("x1", "Contact", "Email", "me@a.test"), field("x2", "Note", "Text", "blue")}, "me@a.test", ""},
+		{[]object{field("x1", "User", "Concealed", "hidden"), field("x2", "Password", "Text", "seen"), field("x3", "Recovery key", "Concealed", "k")}, "", ""},
+		{[]object{field("x1", "Email", "Email", "other@a.test"), field("username", "username", "Text", "me")}, "me", ""},
+	} {
+		if u, p := fieldValue(x.fields, "username"), fieldValue(x.fields, "password"); u != x.username || p != x.secret {
+			t.Errorf("%q %q, not %q %q", u, p, x.username, x.secret)
+		}
+	}
+}
+
 func TestAnExpiredSessionIsAskedForAgainOnce(t *testing.T) {
 	app, sent := fakeApp(t, false, true)
 	if got := must(app.check()); got["vaults"] != 1 {

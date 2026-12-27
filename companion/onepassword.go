@@ -323,7 +323,31 @@ func fieldValue(fields []object, kind string) string {
 			}
 		}
 	}
+	// A login typed in by hand or brought from elsewhere can have it in a field of the user's
+	// own, with an id that says nothing: its name does. An email address is the last guess.
+	for _, sure := range []bool{true, false} {
+		for _, f := range fields {
+			v := strings.TrimSpace(text(f, "value"))
+			if v == "" || text(f, "fieldType") == "Totp" {
+				continue
+			}
+			named := slices.Contains(fieldNames[kind], strings.ToLower(strings.Trim(text(f, "title"), " :*")))
+			hidden := text(f, "fieldType") == "Concealed"
+			if kind == "password" && sure && named && hidden {
+				return text(f, "value")
+			}
+			if kind == "username" && !hidden && (sure && named || !sure && text(f, "fieldType") == "Email") {
+				return v
+			}
+		}
+	}
 	return ""
+}
+
+var fieldNames = map[string][]string{
+	"username": {"username", "user name", "user", "user id", "userid", "login", "login name", "login id", "sign-in", "email", "e-mail", "email address", "e-mail address", "account", "account name", "member id", "customer number", "phone", "phone number",
+		"benutzername", "utilisateur", "nom d’utilisateur", "nom d'utilisateur", "identifiant", "usuario", "utente", "nome utente", "gebruikersnaam", "courriel", "correo"},
+	"password": {"password", "passcode", "pass", "pwd", "passwort", "kennwort", "mot de passe", "contraseña", "wachtwoord", "senha"},
 }
 
 // ── The app ──
