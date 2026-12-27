@@ -526,29 +526,17 @@
         <section class="set-sec" data-cat="look" aria-labelledby="setH-look">
           <h3 class="set-head" id="setH-look"><i class="ic" aria-hidden="true"><svg><use href="#i-palette"/></svg></i>Appearance</h3>
           <div class="set-card">
-            <div class="set-item" data-words="dark mode appearance color">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Theme</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setTheme" aria-label="Theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Match the system, or pick one.</small>
-              </div>
+            <div class="set-item plain" data-words="dark mode appearance color">
+              <label class="set-line"><span class="set-two"><b>Theme</b><small>Match the system, or pick one</small></span><select id="setTheme" aria-label="Theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
             </div>
-            <div class="set-item" data-words="notifications alert done finished misc">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Notify when a run ends</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setNotify" aria-label="Notify when a run ends"></div>
-              <div class="set-more" hidden>
-                <small class="set-note">A desktop notification when it finishes, fails or needs you, if the panel isn’t in view. Asks for permission once.</small>
-              </div>
+            <div class="set-item plain" data-words="activity rows technical details density debug appearance">
+              <label class="set-line"><span class="set-two"><b>Step detail</b><small data-sum="steps"></small></span><select id="setDensity" aria-label="Step detail"><option value="compact">Compact</option><option value="verbose">Verbose</option><option value="technical">Technical</option></select></label>
             </div>
-            <div class="set-item" data-words="overlay appearance">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Page highlight</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setOverlay" aria-label="Page highlight"></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Glow, cursor and the Stop and Take over buttons on pages the agent controls.</small>
-              </div>
+            <div class="set-item plain" data-words="overlay appearance">
+              <label class="set-line"><span class="set-two"><b>Page highlight</b><small>Glow, cursor and the Stop and Take over buttons on pages the agent controls</small></span><input type="checkbox" class="switch" id="setOverlay" aria-label="Page highlight"></label>
             </div>
-            <div class="set-item" data-words="activity rows technical details density debug appearance">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Step detail</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setDensity" aria-label="Step detail"><option value="compact">Compact</option><option value="verbose">Verbose</option><option value="technical">Technical</option></select></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Verbose expands each step’s details. Technical also shows element refs and roles.</small>
-              </div>
+            <div class="set-item plain" data-words="notifications alert done finished misc">
+              <label class="set-line"><span class="set-two"><b>Notify when a run ends</b><small>Also if it fails or needs you, while the panel is out of view</small></span><input type="checkbox" class="switch" id="setNotify" aria-label="Notify when a run ends"></label>
             </div>
           </div>
         </section>

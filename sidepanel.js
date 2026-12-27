@@ -5779,6 +5779,7 @@ function paintSetNav() {
     route: hosted ? { fastest: 'Fastest', nitro: 'Nitro', floor: 'Lowest price', default: 'OpenRouter’s pick' }[hostChoice()] : fallback ? modelName(fallback.model, fallback.backend) : 'No fallback',
     hosts: { fastest: 'Soonest done with a whole step', nitro: `Quickest at writing${S.capPrice ? '. Its fastest hosts need Block pricey hosts off' : ', whatever it costs'}`, floor: 'Cheapest first', default: 'OpenRouter decides' }[hostChoice()],
     look: picked('#setTheme'),
+    steps: { compact: 'One line a step', verbose: 'Each step’s details are open', technical: 'Open details, with element refs and roles' }[$('#setDensity').value],
     spend: money('#setCapRun', 'run') || money('#setCapDay', 'day') || 'No limit',
     web: list(picked('#setSearch'), $('#setProfileOn').checked && 'Autofill'),
     conn: list(COMPANION && linked('#setLoginsName') && '1Password', COMPANION && linked('#setBitwardenName') && 'Bitwarden', COMPANION && linked('#setCompanionName') && 'Companion', count('#setMcpN', 'MCP server')) || 'No MCP servers',
@@ -5897,6 +5898,7 @@ $('#setDensity').onchange = (e) => {
   S.density = e.target.value === 'compact' ? 'compact' : 'verbose';
   paintDensity();
   save();
+  paintSetNav();
 };
 $('#setMemSuggest').onchange = (e) => { S.memSuggest = e.target.checked; save(); };
 // Notifications are an optional permission, asked for when the switch goes on
