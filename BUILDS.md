@@ -2,6 +2,18 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ba (2026-12-27)
+
+Nothing that affects a run. Unit tests and `check-companion.mjs` (with the companion built earlier) pass. The sync fix was tried in Chrome by closing the panel straight after a change, by stopping it from sending at all, and with changes coming from another browser. Shortcuts was looked at in Chrome (dark, light, narrow) and Tuff (dark). Not tried in Firefox.
+
+### Changed
+- Shortcuts are in three groups, anywhere, in the message box and commands, with what each does at the left and its keys at the right.
+
+### Fixed
+- A synced setting changed just before the panel closed, such as a new site rule, went back to its old value at the next launch. What sync last had is now kept (`settingsSent` in local storage), so at launch a change that wasn't sent wins over sync, and is then sent; everything else still comes from sync. Closing the panel also sends what is waiting. The first launch of this build has nothing kept yet, so sync still wins that once.
+- Settings rows that do nothing themselves, like the one above Instructions for every run, no longer light up on hover.
+- Opening a settings page while the sheet was still sliding in could scroll the panel out of place.
+
 ## 1.39.0az (2026-12-27)
 
 Nothing that affects a run. Unit tests pass. Looked at with a saved chat in Tuff (dark, with a background) and Chrome (dark; light with a background). Not tried in Firefox.
