@@ -613,7 +613,7 @@ async function run(name, a, api) {
       }
       if (a.bold) { await api.keys(id, `${mod}+b`); done.push('bold'); }
       if (a.italic) { await api.keys(id, `${mod}+i`); done.push('italic'); }
-      if (a.strikethrough) { await api.keys(id, 'Alt+Shift+5'); done.push('strikethrough'); }
+      if (a.strikethrough) { await api.keys(id, api.MAC ? 'Meta+Shift+x' : 'Alt+Shift+5'); done.push('strikethrough'); }
       if (a.align) {
         const map = { left: 'Left', center: 'Center', right: 'Right' };
         const lbl = map[String(a.align).toLowerCase()];
