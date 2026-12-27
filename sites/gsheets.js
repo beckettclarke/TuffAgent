@@ -145,6 +145,8 @@ export function rowsToTsv(rows) {
   return (rows || []).map((r) => (Array.isArray(r) ? r : [r]).map(cleanCell).join('\t')).join('\n');
 }
 
+const rowsToCsv = (rows) => rows.map((r) => r.map((v) => { const s = String(v ?? ''); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\n');
+
 export function formatGrid(rows, { r1 = 1, c1 = 1, query = '', maxChars = 12000 } = {}) {
   const grid = Array.isArray(rows) ? rows : [];
   const totalRows = grid.length;
@@ -488,7 +490,7 @@ async function run(name, a, api) {
       }
       const gid = targetTab?.gid ?? gidOf(tab.url) ?? '0';
       const fmt = a.format === 'csv' || a.format === 'tsv' || a.format === 'summary' ? a.format : 'table';
-      const { rows, raw } = await readSheetRows(api, id, sid, gid);
+      const { rows, raw, fmt: got } = await readSheetRows(api, id, sid, gid);
       // Whole columns/rows ("A:C", "2:5", "A2:C") are read as far as the sheet has data.
       const range = parsedRange && boundRange(parsedRange, rows);
       const sliced = !parsedRange || range ? sliceGrid(rows, range) : null;
@@ -507,26 +509,33 @@ async function run(name, a, api) {
         const preview = formatGrid(rows.slice(0, 12), { maxChars: Math.min(cap, 3500) });
         return { text: `${header}\n\nFirst rows:\n${preview}`, label: `Read “${api.clip(st?.title || 'Sheet', 32)}”` };
       }
+      const rangeLine = !parsedRange ? '' : `\nRange: ${parsedRange.name ? `${parsedRange.name} = ${parsedRange.ref}` : range?.asked || parsedRange.a1}${range?.asked ? ` (${range.a1}, as far as the sheet has data)` : ''}`;
+      const formulasOf = async () => {
+        if (!a.formulas || !sliced) return '';
+        try {
+          const wb = await readWorkbook(api, id, sid, targetTab?.name ?? null);
+          return wb.formulas ? `\n\n${formulaList(wb.formulas, rows, range || null, Math.min(cap, 6000))}`
+            : `\n\nFormulas unavailable: no sheet "${targetTab?.name}" in the .xlsx export.`;
+        } catch (e) {
+          return `\n\nFormulas unavailable (${e.message}); the values above are what the cells show.`;
+        }
+      };
       if (fmt === 'csv' || fmt === 'tsv') {
-        const outText = fmt === 'tsv' ? raw : await exportSheet(api, id, sid, gid, 'csv');
+        const terms = String(a.query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+        let outText = '';
+        if (!parsedRange && !terms.length) outText = fmt === got ? raw : await exportSheet(api, id, sid, gid, fmt);
+        else if (sliced) {
+          const picked = sliced.rows.filter((r) => { const hay = r.join(' ').toLowerCase(); return terms.every((t) => hay.includes(t)); });
+          outText = fmt === 'tsv' ? rowsToTsv(picked) : rowsToCsv(picked);
+          if (!picked.length) outText = `(no rows matched "${a.query}" in ${sliced.rows.length} rows)`;
+        } else outText = `(no data in ${parsedRange.a1}: the used area is ${extent})`;
         const body = outText.length > cap ? outText.slice(0, cap) + `\n… (${outText.length - cap} more chars)` : outText;
-        return { text: `${header}\n\n${body}`, label: `Read “${api.clip(st?.title || 'Sheet', 32)}” (${fmt})` };
+        return { text: `${header}${rangeLine}\n\n${body}${await formulasOf()}`, label: `Read “${api.clip(st?.title || 'Sheet', 32)}” (${fmt})` };
       }
       const body = sliced ? formatGrid(sliced.rows, { r1: sliced.r1, c1: sliced.c1, query: a.query, maxChars: cap })
         : `(no data in ${parsedRange.a1}: the used area is ${extent})`;
-      const rangeLine = !parsedRange ? '' : `\nRange: ${parsedRange.name ? `${parsedRange.name} = ${parsedRange.ref}` : range?.asked || parsedRange.a1}${range?.asked ? ` (${range.a1}, as far as the sheet has data)` : ''}`;
-      let formulaText = '';
-      if (a.formulas && sliced) {
-        try {
-          const wb = await readWorkbook(api, id, sid, targetTab?.name ?? null);
-          formulaText = wb.formulas ? `\n\n${formulaList(wb.formulas, rows, range || null, Math.min(cap, 6000))}`
-            : `\n\nFormulas unavailable: no sheet "${targetTab?.name}" in the .xlsx export.`;
-        } catch (e) {
-          formulaText = `\n\nFormulas unavailable (${e.message}); the values above are what the cells show.`;
-        }
-      }
       return {
-        text: `${header}${rangeLine}\n\n${body}${formulaText}`,
+        text: `${header}${rangeLine}\n\n${body}${await formulasOf()}`,
         label: `Read “${api.clip(targetTab?.name || st?.title || 'Sheet', 32)}”${parsedRange ? ` ${parsedRange.a1}` : ''}`,
       };
     }

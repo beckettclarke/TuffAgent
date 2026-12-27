@@ -62,3 +62,12 @@ test('edits: clear_range and format cut an open range to the data; start must be
   assert.ok(!env.log.slice(n).some((l) => l.op === 'paste'));
   assert.equal(rangeHelp('Sheet1!Totals').startsWith('"Sheet1!Totals" looks like a named range'), true);
 });
+
+test('csv and tsv reads keep to the range and the query', async () => {
+  const tsv = ROWS.map((r) => r.join('\t')).join('\n');
+  const { api } = sheetsEnv({ exportsByGid: { 0: (fmt) => (fmt === 'csv' ? ROWS.map((r) => r.join(',')).join('\n') : tsv) } });
+  const r = await gsheets.exec('gsheets_read', { format: 'csv', range: 'A2:B3' }, api);
+  assert.match(r.text, /Range: A2:B3\n\nApple,3\nPear,5$/);
+  const q = await gsheets.exec('gsheets_read', { format: 'tsv', query: 'ripe' }, api);
+  assert.match(q.text, /\n\nPear\t5\t2\tripe$/);
+});
