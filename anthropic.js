@@ -96,7 +96,7 @@ export function anthropicParser(h = {}, fail = (m) => new Error(m)) {
   const open = new Map();
   // Thinking blocks that streamed to their end (their signature is whole).
   const whole = new WeakSet();
-  let reasoning = '', finish = null, id = null, model = null, refusal = false;
+  let ended = false, reasoning = '', finish = null, id = null, model = null, refusal = false;
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
   const take = (u) => {
     if (!u) return;
@@ -151,6 +151,7 @@ export function anthropicParser(h = {}, fail = (m) => new Error(m)) {
           if (j.delta?.stop_reason) { finish = STOP[j.delta.stop_reason] || j.delta.stop_reason; refusal = j.delta.stop_reason === 'refusal'; }
           take(j.usage);
           break;
+        case 'message_stop': ended = true; break;
         case 'error':
           throw fail(`Provider error: ${j.error?.message || 'unknown'}`.slice(0, 400), ERROR_STATUS[j.error?.type] || 0);
         default: break;
@@ -165,11 +166,14 @@ export function anthropicParser(h = {}, fail = (m) => new Error(m)) {
       return out;
     },
     result() {
+      // Cut off before its end: a tool call or thinking block may be half there, and
+      // unsigned thinking is refused when it is sent back.
+      if (!ended && !finish) throw fail('The connection ended before the reply did', 0);
       if (refusal) throw fail('The model declined this request (safety refusal).', 400);
       const calls = msg.tool_calls.filter(Boolean);
       const out = { role: 'assistant', content: msg.content };
       if (calls.length) out.tool_calls = calls;
-      const clean = details.filter(Boolean);
+      const clean = details.filter((d) => d && whole.has(d));
       if (clean.length) out.reasoning_details = clean;
       const prompt = usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens;
       return {

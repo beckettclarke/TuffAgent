@@ -233,7 +233,14 @@ test('session: OpenRouter requests name the chat, other backends never see the f
   await complete({ apiKey: 'k', body });
   await complete({ backend: openai, body });
   await complete({ backend: custom, body });
-  await complete({ backend: claude, body });
+  // Claude's own stream; one that ends before its message does is a dropped connection, to be sent again.
+  const said = [{ type: 'message_start', message: { id: 'm', model: 'claude-x' } }, { type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'fine' } }];
+  const mine = fakeFetch((url, init, b, n) => stream(sse(...said, ...(n === 1 ? [{ type: 'message_delta', delta: { stop_reason: 'end_turn' } }] : []))));
+  assert.equal((await complete({ backend: claude, body })).msg.content, 'fine');
+  await assert.rejects(complete({ backend: claude, body }), (e) => e.retriable && e.partial.content === 'fine');
+  fakeFetch(() => stream(sse({ type: 'error', error: { type: 'invalid_request_error', message: 'bad block' } })));
+  await assert.rejects(complete({ backend: claude, body }), (e) => e.status === 400 && !e.retriable);
+  seen.push(...mine);
   assert.equal(seen[0].body.session_id, 'tuff-abc');
   assert.ok(seen.slice(1).every((r) => !('session_id' in r.body)));
 });
