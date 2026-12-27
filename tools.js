@@ -4592,7 +4592,7 @@ async function run(name, a, hooks = {}) {
       if (!plan.operations.length) return { text: `List already matches the requested order.${plan.before}`, label: 'List order already correct' };
       let done = 0;
       for (const op of plan.operations) {
-        try { await run('drag', { ...op, view: 'none', _reorder: true }); done++; }
+        try { await run('drag', { ...op, ...(a.tab_id != null ? { tab_id: id } : {}), view: 'none', _reorder: true }); done++; }
         catch (e) {
           const current = await cs(at, 'reorderStatus', plan.first_ref, a.order).catch(() => '');
           throw new Error(`Reorder stopped after ${done} of ${plan.operations.length} planned drags; completed work was not repeated. ${e.message}${current}`);
