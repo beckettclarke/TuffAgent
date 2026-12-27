@@ -2,6 +2,18 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bc (2026-12-27)
+
+A live benchmark (`bench/`) and what the companion needed for it. Unit tests pass. No model run has been made on this build yet. A first run of the 32-point Google Docs task on 1.39.0ba was stopped at 110 steps, 6:37 and $0.046: `gdocs_table` merge failed again and again, and the agent then asked to delete the table, which waits for the user.
+
+### Added
+- `bench/run.mjs`: 18 tasks (Google Docs, Sheets and Slides, and 15 on this repo's pages), run through the companion and checked from the exported files or the page's own record.
+- Companion: each run lists `run-log.json`, its steps with their results, for the agent that started it.
+- Companion: an agent can ask, when pairing, to reload TuffAgent. Only in a copy run from a folder, and never while anything is running.
+
+### Fixed
+- A run started by another agent, or a scheduled task, could move to the tab the user had in front: when the user changed tabs just before it began, or when it went on after asking for help. Its report also named that tab's title and address.
+
 ## 1.39.0bb (2026-12-27)
 
 The companion banner only. No benchmark was run. Unit tests and `check-ask.mjs` pass. Looked at in Chrome (dark and light, 280, 363 and 480 px wide), with pressing and closing it, and in Tuff (dark). Not tried in Firefox.
