@@ -455,6 +455,28 @@ async function setCellColor(api, id, button, value, mod) {
   return `${button.toLowerCase()} ${hex}`;
 }
 
+// Whether the toolbar shows bold (italic, strikethrough) on for the selection's first cell; null without the button.
+function pageToggleOn(what) {
+  const on = document.getElementById(`t-${what}`)?.getAttribute('aria-pressed');
+  return on == null ? null : on === 'true';
+}
+// The shortcut turns the whole range to the opposite of its first cell, so bold on a header that
+// was bold already took it off. Pressed until the toolbar shows what was asked; twice when it
+// already does, for the range's other cells.
+async function setToggle(api, id, what, want, keys) {
+  const said = want ? what : `no ${what}`;
+  const shows = async (v) => {
+    for (let k = 0; k < 12; k++) { if ((await api.page(id, pageToggleOn, [what])) === v) return true; await api.sleep(60); }
+    return false;
+  };
+  const was = await api.page(id, pageToggleOn, [what]);
+  await api.keys(id, keys);
+  if (was == null) return said;
+  if (was === want) { await shows(!want); await api.keys(id, keys); }
+  if (!(await shows(want))) throw new Error(`The toolbar does not show ${said} for this range after the shortcut. Look at the cells before trying again.`);
+  return said;
+}
+
 const MERGES = { all: 'Merge all', horizontally: 'Merge horizontally', vertically: 'Merge vertically', unmerge: 'Unmerge' };
 // A merge keeps only the first value of each merged group. The values it would drop.
 export function mergeDrops(rows, how) {
@@ -757,9 +779,9 @@ async function run(name, a, api) {
         await api.keys(id, `${mod}+\\`);
         done.push('cleared formatting');
       }
-      if (a.bold) { await api.keys(id, `${mod}+b`); done.push('bold'); }
-      if (a.italic) { await api.keys(id, `${mod}+i`); done.push('italic'); }
-      if (a.strikethrough) { await api.keys(id, api.MAC ? 'Meta+Shift+x' : 'Alt+Shift+5'); done.push('strikethrough'); }
+      if (a.bold != null) done.push(await setToggle(api, id, 'bold', !!a.bold, `${mod}+b`));
+      if (a.italic != null) done.push(await setToggle(api, id, 'italic', !!a.italic, `${mod}+i`));
+      if (a.strikethrough != null) done.push(await setToggle(api, id, 'strikethrough', !!a.strikethrough, api.MAC ? 'Meta+Shift+x' : 'Alt+Shift+5'));
       if (a.align) {
         const map = { left: 'Left', center: 'Center', right: 'Right' };
         const lbl = map[String(a.align).toLowerCase()];
@@ -932,15 +954,15 @@ export default {
     }),
     fn('gsheets_format', 'Format an A1 cell range in Google Sheets (bold, italic, strikethrough, alignment, text wrapping, number format, text and fill colour, merged cells, or clear formatting).', {
       align: { type: 'string', enum: ['left', 'center', 'right'], description: 'Horizontal alignment' },
-      bold: { type: 'boolean', description: 'Toggle bold' },
+      bold: { type: 'boolean', description: 'Bold on (true) or off (false)' },
       clear_formatting: { type: 'boolean', description: 'Clear formatting on the range' },
       fill_color: { type: 'string', description: 'Cell background: hex or CSS name, or "none"' },
-      italic: { type: 'boolean', description: 'Toggle italic' },
+      italic: { type: 'boolean', description: 'Italic on or off' },
       merge: { type: 'string', enum: ['all', 'horizontally', 'vertically', 'unmerge'], description: 'Merge or unmerge the cells; refused when it would drop values' },
       number_format: { type: 'string', description: 'Format › Number menu item, e.g. "Currency", "Percent", "Date", "Number", "Plain text"' },
       range: { type: 'string', description: 'A1 cell or range to format, e.g. "A1:E1"' },
       sheet: { type: 'string', description: 'Optional sheet tab name to switch to first' },
-      strikethrough: { type: 'boolean', description: 'Toggle strikethrough' },
+      strikethrough: { type: 'boolean', description: 'Strikethrough on or off' },
       ...tabProp,
       text_color: { type: 'string', description: 'Text colour: hex or CSS name, or "none"' },
       wrap: { type: 'string', enum: ['overflow', 'wrap', 'clip'], description: 'Text wrapping mode' },

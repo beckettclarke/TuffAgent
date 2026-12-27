@@ -226,6 +226,21 @@ test('gsheets_format and gsheets_sheet apply formatting, switch/add tabs, rename
   assert.match(fr.text, /Froze rows: 1 row, cols: 2 columns/);
 });
 
+test('gsheets_format: bold means bold, whatever the cells were; a shortcut that did nothing is an error', async () => {
+  const run = async (was, a, works = true) => {
+    const env = makeSheetsEnv({}), { page, keys } = env.api;
+    let on = was, presses = 0;
+    env.api.page = async (id, fn, args) => (fn.name === 'pageToggleOn' ? on : page(id, fn, args));
+    env.api.keys = async (id, k) => { if (k === 'Meta+b') { presses++; if (works) on = !on; } return keys(id, k); };
+    const r = await gsheets.exec('gsheets_format', { range: 'A1:C1', ...a }, env.api);
+    return { on, presses, text: r.text };
+  };
+  assert.deepEqual(await run(false, { bold: true }), { on: true, presses: 1, text: 'Formatted A1:C1: bold.' });
+  assert.deepEqual(await run(true, { bold: true }), { on: true, presses: 2, text: 'Formatted A1:C1: bold.' }, 'off and on again, for the cells that were not');
+  assert.deepEqual(await run(true, { bold: false }), { on: false, presses: 1, text: 'Formatted A1:C1: no bold.' });
+  await assert.rejects(run(false, { bold: true }, false), /does not show bold/);
+});
+
 test('gsheets pack contracts: read-only guards, matching, and alphabetical tool schemas', () => {
   assert.equal(gsheets.match('https://docs.google.com/spreadsheets/d/abc/edit'), true);
   assert.equal(gsheets.match('https://sheets.new'), true);
