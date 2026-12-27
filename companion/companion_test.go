@@ -310,7 +310,7 @@ func TestLoginsStayOnTheirSites(t *testing.T) {
 	const anywhere = "AnywhereOnWebsite"
 	for _, x := range [][2]string{
 		{"https://github.com/login", "https://github.com/x"}, {"github.com", "https://gist.github.com/"}, {"https://www.a.com", "https://a.com"}, {"https://www.a.com", "https://id.a.com"},
-		{"http://127.0.0.1:80", "http://127.0.0.1:9/"}, {"HTTPS://A.com.", "https://a.com"}, {"https://bücher.example", "https://xn--bcher-kva.example/"}, {"http://[::1]", "http://[::1]:3000/"},
+		{"http://127.0.0.1", "http://127.0.0.1:9/"}, {"localhost:3000", "http://localhost:3000/x"}, {"HTTPS://A.com.", "https://a.com"}, {"https://bücher.example", "https://xn--bcher-kva.example/"}, {"http://[::1]", "http://[::1]:3000/"},
 	} {
 		if !fits(x[0], x[1], anywhere) {
 			t.Error(x)
@@ -322,6 +322,7 @@ func TestLoginsStayOnTheirSites(t *testing.T) {
 		{"https://me.github.io", "https://you.github.io"}, {"com", "https://a.com"}, {"0.0.1", "http://127.0.0.1/"}, {"", "https://a.com"}, {"https://a.com", "about:blank"}, {"https://a.com", ""},
 		{"https://bücher.example", "https://bucher.example/"}, {"https://", "https://a.com"}, {".", "https://a.com"}, {"https://www.", "https://a.com"},
 		{"android://a.com", "https://a.com"}, {"ssh://a.com", "https://a.com"},
+		{"http://localhost:3000", "http://localhost:8080/"}, {"http://127.0.0.1:80", "http://127.0.0.1:9/"}, {"http://[::1]:3000", "http://[::1]:4000/"},
 	} {
 		if fits(x[0], x[1], anywhere) {
 			t.Error(x)

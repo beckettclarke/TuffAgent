@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"net/url"
 	"runtime"
 	"slices"
@@ -133,6 +134,17 @@ func hostOf(address string) (scheme, host, port string, ok bool) {
 	return u.Scheme, host, port, host != ""
 }
 
+// This very machine, by any of its names.
+func local(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || (ip != nil && ip.IsLoopback())
+}
+
+func hasPort(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && u.Port() != ""
+}
+
 // https, or this very machine.
 func safePages(urls []string) bool {
 	for _, u := range urls {
@@ -178,6 +190,10 @@ func matches(websites []website, page string) bool {
 			if at == home && atPort == port {
 				return true
 			}
+			continue
+		}
+		// On this machine each port is another program, unless none was saved.
+		if local(home) && atPort != port && hasPort(saved) {
 			continue
 		}
 		base := strings.TrimPrefix(home, "www.")
