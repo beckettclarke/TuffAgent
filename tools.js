@@ -4292,7 +4292,8 @@ async function run(name, a, hooks = {}) {
       const tab = await chrome.tabs.get(id);
       const kind = a.viewport_only ? 'viewport' : `page:${a.mode === 'interactive' ? 'interactive' : 'all'}`;
       // Its own trim position (reads run in parallel, and viewCtx may be another's by now).
-      return { text: s == null ? 'Page is navigating; try again.' : await deltaSnapshot(id, kind, s, { ordinal: hooks.view?.ordinal, floor: hooks.view?.floor }), label: `Read ${hostOf(tab.url)}` };
+      // A tool's own look is whole, and leaves what the model has been shown as it was.
+      return { text: s == null ? 'Page is navigating; try again.' : hooks._internal ? s : await deltaSnapshot(id, kind, s, { ordinal: hooks.view?.ordinal, floor: hooks.view?.floor }), label: `Read ${hostOf(tab.url)}` };
     }
 
     case 'get_text': {
