@@ -400,6 +400,8 @@ try {
     // ── Steps, and a code ──
     const many = await signIn(at('steps'), { account: 'ada' });
     check(/form is gone/.test(many.said) && JSON.stringify(many.left.tries) === JSON.stringify(['ada@example.test', ['ada@example.test', SECRETS[0]], '246810']), 'username, password and a code split over boxes, in one call', JSON.stringify(many.left) + many.said);
+    const elsewhere = await signIn(at('else'), { account: 'ada' });
+    check(/form is gone/.test(elsewhere.said) && JSON.stringify(elsewhere.left.tries) === JSON.stringify([['ada@example.test', SECRETS[0]], '246810']), 'in another language, in a web component without a form, with a code page that only offers a text message', JSON.stringify(elsewhere.left) + elsewhere.said);
     const slowly = await signIn(at('slow'), { account: 'ada' });
     check(/form is gone/.test(slowly.said) && slowly.left.tries.length === 1, 'a slow site is waited for, not sent it twice', JSON.stringify(slowly.left) + slowly.said);
 

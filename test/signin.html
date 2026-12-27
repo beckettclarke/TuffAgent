@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Sign in</title></head>
 <body>
 <!-- Sign-in forms for scripts/check-companion.mjs (part "logins"). ?m= picks one:
-     one (default), steps, new, sent, frame (with &in=), off, slow; &echo shows the password once in. -->
+     one (default), steps, new, sent, else, frame (with &in=), off, slow; &echo shows the password once in. -->
 <main id="app"></main>
 <p><label>Newsletter <input type="email" name="newsletter"></label> <button type="button">Subscribe</button></p>
 <script>
@@ -46,6 +46,20 @@
     app.innerHTML = '<h1>Create your account</h1><form><label>Email <input name="email" type="email"></label><label>Password <input type="password" name="pw"></label><button>Create account</button></form>';
   } else if (m === 'sent') {
     app.innerHTML = '<h1>Check your phone</h1><form><p>We texted a code to ••42.</p><label>Verification code <input name="code"></label><button>Verify</button></form>';
+  } else if (m === 'else') {
+    // In German, without a form, in a web component; then a code page that offers a text message.
+    app.innerHTML = '<x-login></x-login>';
+    const root = app.firstChild.attachShadow({ mode: 'open' }), f = (s) => root.querySelector(s);
+    root.innerHTML = '<h1>Willkommen</h1><div><input name="email" type="email" aria-label="E-Mail"></div><div><input name="pw" type="password" aria-label="Kennwort"><button id="eye">Anzeigen</button></div><div><button id="go" style="width:300px">Los geht’s</button></div>';
+    f('#eye').onclick = () => { window.tries.push('eye'); };
+    f('#go').onclick = () => {
+      window.tries.push([f('[name=email]').value, f('[name=pw]').value]);
+      setTimeout(() => {
+        root.innerHTML = '<h1>Code</h1><p>Enter the verification code for your account. A code can also be sent by SMS.</p><input name="otp"><button id="sms">Send me a text message</button><button id="ok">Weiter</button>';
+        f('#sms').onclick = () => { window.tries.push('sms'); };
+        f('#ok').onclick = () => { window.tries.push(f('[name=otp]').value); if (f('[name=otp]').value === CODE) setTimeout(welcome, 300); };
+      }, 300);
+    };
   } else if (m === 'frame') {
     // The form in a page from another origin, given by ?in=.
     app.innerHTML = `<h1>Partner page</h1><iframe width="600" height="300" src="${q.get('in')}/test/signin.html?m=one"></iframe>`;
