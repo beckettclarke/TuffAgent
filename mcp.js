@@ -75,6 +75,7 @@ export class McpClient {
     const ctl = new AbortController();
     const stop = () => ctl.abort();
     signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) ctl.abort();
     const t = setTimeout(stop, this.timeoutMs);
     try {
       const res = await this.fetch(this.url, { method: 'POST', headers, body: JSON.stringify(msg), signal: ctl.signal });
