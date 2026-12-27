@@ -119,11 +119,16 @@ test('styles: every comment is whole (a stray end of one makes the browser drop 
   assert.match(css, /\n\.step\.boxed \{/);
 });
 
-test('settings: every section has its label on the rail, every setting a line that opens, and pointers name real places', () => {
+test('settings: every page has a row that opens it, every setting a line that opens, and pointers name real places', () => {
   const html = read('sidepanel.html');
   const sheet = html.slice(html.indexOf('<section id="settings"'), html.indexOf('<div id="live"'));
   const cats = (re) => [...sheet.matchAll(re)].map((m) => m[1]);
-  assert.deepEqual(cats(/<button type="button" data-cat="(\w+)"/g), cats(/<section class="set-sec" data-cat="(\w+)"/g));
+  const pages = [...sheet.matchAll(/<section class="set-sec" data-cat="(\w+)"(?: data-parent="(\w+)")?/g)].map((m) => [m[1], m[2] || '']);
+  // One row per page: on the menu, or on the page Back goes to.
+  const rows = (html) => [...html.matchAll(/class="set-nav" data-cat="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(rows(sheet).sort(), pages.map(([c]) => c).sort());
+  assert.deepEqual(rows(sheet.slice(0, sheet.indexOf('<section class="set-sec"'))), pages.filter(([, p]) => !p).map(([c]) => c));
+  for (const [c, p] of pages) if (p) assert.ok(rows(sheet.split(`<section class="set-sec" data-cat="${p}"`)[1].split('</section>')[0]).includes(c), c);
   const items = sheet.split('<div class="set-item"').slice(1);
   const names = items.map((x) => x.match(/<button type="button" class="set-name" aria-expanded="false"><b>([^<]+)<\/b>/)?.[1]);
   assert.ok(names.length > 40 && names.every(Boolean));
@@ -132,7 +137,7 @@ test('settings: every section has its label on the rail, every setting a line th
   for (const id of cats(/data-add="(\w+)"/g)) assert.match(sheet, new RegExp(`<form id="${id}"[^>]* hidden>`), id);
   // Names settings had before 1.39.0s are still found by search.
   const words = sheet.replace(/<[^>]*data-words="([^"]*)"[^>]*>/g, ' $1 ').toLowerCase();
-  for (const w of ['fastest providers', 'routing', 'trusted input', 'loader', 'no step limit', 'max steps', 'spending cap', 'time cap', 'memory', 'misc']) assert.ok(words.includes(w), w);
+  for (const w of ['fastest providers', 'routing', 'trusted input', 'loader', 'no step limit', 'max steps', 'spending cap', 'time cap', 'memory', 'misc', 'technical details', 'activity rows', 'ask an expert']) assert.ok(words.includes(w), w);
   // "Settings › Section › Setting" anywhere in the app is a section, and a setting in it.
   const secs = new Map(sheet.split('<section class="set-sec"').slice(1).map((s) => [s.match(/<\/i>([^<]+)<\/h3>/)[1], [...s.matchAll(/<b>([^<]+)<\/b>/g)].map((m) => m[1])]));
   for (const f of ['sidepanel.html', 'sidepanel.js', 'safety.js', 'tools.js', 'mcp.js', 'context.js', 'consult.js', 'profile.js', 'companionbg.js', 'pair.html', 'PRIVACY.md', 'README.md', 'STORE.md', 'companion/README.md']) {

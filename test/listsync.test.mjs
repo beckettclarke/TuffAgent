@@ -1,4 +1,4 @@
-// Settings › Usage and data › Sync notes and prompts (listsync.js): changes travel both ways,
+// Settings › Usage and data › Sync › Sync notes and prompts (listsync.js): changes travel both ways,
 // nothing is lost to a missing copy, and a task never starts by arriving.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -159,7 +159,7 @@ try {
     const off = await claude.use('browser_run', { task: 'x' });
     check(off.bad && /turn on/.test(off.text), 'switched off, an agent is told how to turn it on', off.text);
     check(!(await stored()) && !fs.existsSync(path.join(home, 'run')), 'switched off, nothing is stored and no host was started');
-    check((await panel.evaluate('return !document.querySelector("#companionSec").hidden && document.querySelector("#companionMore").hidden && !document.querySelector("#setCompanion").checked && document.querySelector("#setCompanionName").textContent;')) !== 'On', 'it is off, and nothing of it shows but its button and its place in Settings');
+    check((await panel.evaluate('return !document.querySelector("#setCompanionRow").hidden && document.querySelector("#companionMore").hidden && !document.querySelector("#setCompanion").checked && document.querySelector("#setCompanionName").textContent;')) !== 'On', 'it is off, and nothing of it shows but its button and its place in Settings');
 
     // ── On, not installed; then installed ──
     await panel.evaluate(`document.querySelector('#companionBtn').click(); return true;`);
@@ -509,7 +509,7 @@ try {
     await panel.evaluate(`window.dispatchEvent(new Event('focus')); return true;`);
     await waitFor(() => panel.evaluate('return document.querySelectorAll("#mcpLocalList .mem").length === 1;'), { what: 'the new server to be listed' });
     check(!fs.existsSync(pids), 'listed, it isn’t started');
-    await panel.evaluate(`document.querySelector('section[data-cat="conn"] .set-name').click(); document.querySelector('#mcpLocal').scrollIntoView({ block: 'center' }); return true;`);
+    await panel.evaluate(`document.querySelector('#setHome [data-cat="conn"]').click(); document.querySelector('.set-item:has(#mcpLocal) .set-name').click(); document.querySelector('#mcpLocal').scrollIntoView({ block: 'center' }); return true;`);
     await sleep(400);
     await shot(panel, 'local-servers');
     await panel.evaluate(`document.querySelector('#mcpLocalList button').click(); return true;`);

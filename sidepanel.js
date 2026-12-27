@@ -79,14 +79,14 @@ const DEFAULTS = {
   fallback: '',
   // Form-fill profile (profile.js): non-sensitive contact details shared when enabled.
   profile: { ...EMPTY_PROFILE },
-  // Settings › Usage and data › Sync settings (settingsync.js): mirror preferences to chrome.storage.sync. Per device.
+  // Settings › Usage and data › Sync › Sync settings (settingsync.js): mirror preferences to chrome.storage.sync. Per device.
   syncSettings: true,
   // Sync notes and prompts, scheduled tasks too (listsync.js). Off until the user turns it on. Per device.
   syncLists: false,
 };
-// Settings › Web pages › Cookie banners, as the engine and the prompt take it.
+// Settings › Browsing › Cookie banners, as the engine and the prompt take it.
 const cookieChoice = () => (['reject', 'accept', 'off'].includes(S.cookies) ? S.cookies : 'reject');
-// Settings › Permissions › Permission, and the Site rules list, as the engine takes them.
+// Settings › Permissions and limits › Permission, and the Site rules list, as the engine takes them.
 // This page runs a scheduled task in a tab of its own and closes (schedules.js): the task's id.
 // Or a run another agent started through the companion (companion.js): the run's id. It is
 // unattended like a task, except that there is someone to ask.
@@ -105,7 +105,7 @@ const confirmChoice = () => (BRIDGED && confirmMode(S.confirm) === 'off' ? 'risk
 // How long 1Password may keep a Full Access run waiting.
 const VAULT_MS = 90e3;
 const siteRulesNow = () => cleanSiteRules(S.siteRules);
-// Settings › Web pages › Search engine.
+// Settings › Browsing › Search engine.
 const searchChoice = () => searchEngine(S.search);
 // What the pill on the page says during a step. Typed text stays off the page,
 // and steps that aren't about this page (lookups, opening tabs) just say Working.
@@ -2178,7 +2178,7 @@ async function run({ resume = false } = {}) {
   const otherProvider = !!fallback && fallback.backend !== S.backend;
   const canFallBack = () => !runModel && !!fallback && isConnected(fallback.backend) && (otherProvider || fallback.model !== S.model);
   let price = priceOf(S.backend, S.model);
-  // Spending and time caps (Settings › Spending and limits): Continue raises the one hit for this run.
+  // Spending and time caps (Settings › Permissions and limits): Continue raises the one hit for this run.
   const capBase = capLimits(S);
   let caps = capBase;
   const { daySpend, companion } = await chrome.storage.local.get(['daySpend', 'companion']).catch(() => ({}));
@@ -2403,7 +2403,7 @@ async function run({ resume = false } = {}) {
     activity.set('wait', title);
     const h0 = startHold();
     const id = await turn.ask({
-      icon: 'hourglass', title, detail, sub: 'Continue raises it for this run. Caps are in Settings › Spending and limits.',
+      icon: 'hourglass', title, detail, sub: 'Continue raises it for this run. Caps are in Settings › Permissions and limits.',
       buttons: [{ id: 'stop', label: 'Stop', done: 'Stopped' }, { id: 'go', label: 'Continue', done: 'Continued', primary: true }],
     }, signal);
     endHold(h0);
@@ -3031,7 +3031,7 @@ async function run({ resume = false } = {}) {
       refreshTab();
       if (signal.aborted) { hitLimit = false; stopped = true; turn.notice('Stopped.'); break; }
     }
-    if (hitLimit) turn.notice(`Paused after ${S.maxSteps} rounds. Say “continue” to keep going, or clear Steps per run in Settings › Spending and limits.`);
+    if (hitLimit) turn.notice(`Paused after ${S.maxSteps} rounds. Say “continue” to keep going, or clear Steps per run in Settings › Permissions and limits.`);
   } catch (e) {
     hitLimit = false;
     if (e.name === 'AbortError' || signal.aborted) { stopped = true; turn.notice('Stopped.'); }
@@ -3673,7 +3673,7 @@ function updateSend() {
   sendBtn.title = steer ? 'Add to the run (⏎)' : running ? 'Stop (Esc)' : sendBtn.getAttribute('aria-label') === 'Apply edit' ? 'Apply edit (⏎)' : 'Send (⏎)';
   input.placeholder = hold ? 'Paused: type to tell the agent, then Continue' : running ? 'Steer: type to redirect the agent' : elsewhere ? 'This chat is running in another window' : 'Tell it what to do';
 }
-// ── Approve / Deny for an irreversible action (Settings › Permissions) ──
+// ── Approve / Deny for an irreversible action (Settings › Permissions and limits) ──
 // Focus stays in the composer if the user is typing there (a Space or Enter meant
 // for a steer message must not approve a payment); otherwise it goes to Deny.
 async function askApproval(turn, { action, site }, signal) {
@@ -5655,8 +5655,7 @@ function paintSettings() {
   $('#setCapPrice').checked = S.capPrice;
   $('#setMode').value = MODES[S.mode] ? S.mode : 'full';
   $('#setOverlay').checked = S.overlay;
-  $('#setTechnical').checked = S.technical;
-  $('#setDensity').value = S.density === 'verbose' ? 'verbose' : 'compact';
+  $('#setDensity').value = S.technical ? 'technical' : S.density === 'verbose' ? 'verbose' : 'compact';
   $('#setMemSuggest').checked = !!S.memSuggest;
   $('#setShowChanges').checked = !!S.showChanges;
   $('#setNotify').checked = !!S.notify;
@@ -5684,16 +5683,57 @@ function paintSettings() {
   paintStorage();
   paintProviderSummary();
   paintModel();
+  paintSetNav();
 }
-// ── The Settings sheet: every section on one scroll, a rail that jumps between them ──
+// ── The Settings sheet: a short menu (#setHome), and a page per section (.set-sec) ──
 // A setting is one line (.set-item): its name opens the explanation or editor under it.
+// A row that opens a page (.set-nav) names it in data-cat. A page opened from another
+// one names that in data-parent, for Back.
 const setBody = $('#settings .set-body');
 const setSecs = [...document.querySelectorAll('#settings .set-sec')];
-const setSec = (cat) => setSecs.find((s) => s.dataset.cat === cat && !s.hidden);
-let setCatNow = 'model';
-try { if (setSec(sessionStorage.getItem('setCat'))) setCatNow = sessionStorage.getItem('setCat'); } catch {}
+let setPage = '';
+function showSetPage(cat = '') {
+  setPage = cat;
+  const on = setSecs.find((s) => s.dataset.cat === cat);
+  for (const s of setSecs) s.classList.toggle('on', s === on);
+  $('#settings').classList.toggle('paged', !!on);
+  $('#setBack').hidden = !on;
+  $('#setTitle').textContent = on ? on.querySelector('.set-head').textContent : 'Settings';
+  setBody.scrollTop = 0;
+  paintSetNav();
+}
+function setPageBack() {
+  const from = setPage;
+  showSetPage(setSecs.find((s) => s.dataset.cat === from)?.dataset.parent || '');
+  // Back on the row it was opened from.
+  setBody.querySelector(`${setPage ? '.set-sec.on' : '#setHome'} [data-cat="${from}"]`)?.focus();
+}
+$('#setBack').onclick = setPageBack;
+// What the rows that open a page say at their right, read from the controls on those pages.
+function paintSetNav() {
+  const text = (id) => $(id).textContent.trim();
+  const picked = (id) => $(id).selectedOptions[0]?.textContent || '';
+  const count = (id, one) => { const n = parseInt(text(id), 10); return n ? `${n} ${one}${n === 1 ? '' : 's'}` : ''; };
+  const linked = (id) => !!text(id) && text(id) !== 'Off';
+  const says = {
+    model: [text('#setModelName'), picked('#setReasoning')],
+    expert: [$('#setConsult').checked ? 'On' : 'Off'],
+    perm: [{ off: 'Full Access', risky: 'Ask if risky', all: 'Always ask' }[$('#setConfirm').value]],
+    web: [picked('#setSearch')],
+    know: [count('#setNotesN', 'note'), count('#setPromptsN', 'prompt')],
+    conn: [COMPANION && (linked('#setLoginsName') ? '1Password' : linked('#setCompanionName') && 'Companion'), count('#setMcpN', 'server')],
+    look: [picked('#setTheme')],
+    sync: [!$('#syncNote').hidden || !$('#syncListsNote').hidden ? 'Needs a look' : !$('#setSync').checked && !$('#setSyncLists').checked ? 'Off' : 'On'],
+  };
+  for (const n of document.querySelectorAll('#settings [data-sum]')) n.textContent = (says[n.dataset.sum] || []).filter(Boolean).join(' · ');
+}
+function openAdvanced(btn, on) {
+  btn.parentElement.classList.toggle('open', on);
+  btn.setAttribute('aria-expanded', String(on));
+}
 function openSettings() {
   document.querySelectorAll('#settings .set-item').forEach((it) => openItem(it, false));
+  document.querySelectorAll('#settings [data-adv]').forEach((b) => openAdvanced(b, false));
   paintSettings();
   $('#chatImportMsg').hidden = true;
   closeBackupAsk();
@@ -5719,6 +5759,9 @@ function showAdd(form, on) {
 }
 const flipItem = (name) => { const it = name.closest('.set-item'); openItem(it, !it.classList.contains('open')); };
 setBody.addEventListener('click', (e) => {
+  const nav = e.target.closest('.set-nav');
+  if (nav?.dataset.cat) { showSetPage(nav.dataset.cat); $('#setBack').focus(); return; }
+  if (nav) { openAdvanced(nav, nav.getAttribute('aria-expanded') !== 'true'); return; }
   const name = e.target.closest('.set-name'), add = e.target.closest('[data-add]'), close = e.target.closest('[data-add-close]');
   if (name) flipItem(name);
   else if (add) showAdd(add.dataset.add, true);
@@ -5731,52 +5774,6 @@ function setValue(btn, text, value, name, act) {
   $(text).textContent = value;
   $(btn).setAttribute('aria-label', `${name}: ${value}. ${act}`);
 }
-// Opens Settings' section for one setting, with it open and lit up for a moment.
-function showSetting(item) {
-  if ($('#setQ').value) { $('#setQ').value = ''; filterSettings(''); }
-  openItem(item);
-  setBody.scrollTop += item.getBoundingClientRect().top - setBody.getBoundingClientRect().top - 60;
-  item.classList.remove('lit');
-  void item.offsetWidth;
-  item.classList.add('lit');
-  item.querySelector('.set-name').focus({ preventScroll: true });
-}
-
-// The rail marks the section at the top of the scroll. The last ones can't reach
-// the top, so the one jumped to stays marked until the next scroll.
-let setJumped = false;
-function markSec(cat) {
-  if (cat) { setCatNow = cat; try { sessionStorage.setItem('setCat', cat); } catch {} }
-  for (const b of $('#setRail').children) {
-    const on = b.dataset.cat === cat;
-    b.classList.toggle('on', on);
-    if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
-    // Not scrollIntoView: it would also scroll the app shell while the sheet is still off-screen.
-    if (on) {
-      const r = $('#setRail'), top = b.offsetTop;
-      if (top < r.scrollTop) r.scrollTop = top; else if (top + b.offsetHeight > r.scrollTop + r.clientHeight) r.scrollTop = top + b.offsetHeight - r.clientHeight;
-    }
-  }
-}
-const setSearching = () => $('#settings').classList.contains('searching');
-function jumpSec(cat) {
-  setBody.scrollTop = setSec(cat).offsetTop;
-  setJumped = true;
-  markSec(cat);
-  requestAnimationFrame(() => requestAnimationFrame(() => { setJumped = false; }));
-}
-setBody.addEventListener('scroll', () => {
-  if (setJumped || setSearching()) return;
-  const end = setBody.scrollTop > 0 && setBody.scrollTop + setBody.clientHeight >= setBody.scrollHeight - 2;
-  const at = end ? setSecs.at(-1) : setSecs.findLast((s) => !s.hidden && s.offsetTop <= setBody.scrollTop + 24) || setSecs[0];
-  markSec(at.dataset.cat);
-}, { passive: true });
-$('#setRail').onclick = (e) => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  if (setSearching()) { $('#setQ').value = ''; setCatNow = b.dataset.cat; filterSettings(''); } else jumpSec(b.dataset.cat);
-};
-
 // Settings search (G10): hides what doesn't match via data-search-hide="1", so the
 // [hidden] logic on conditional rows stays intact. data-words holds other names a
 // setting goes by, including the ones it had before.
@@ -5788,10 +5785,9 @@ function filterSettings(raw) {
   sheet.classList.toggle('searching', !!q);
   if (!q) {
     $('#setEmpty').hidden = true;
-    jumpSec(setCatNow);
+    showSetPage();
     return;
   }
-  markSec(null);
   const tokens = q.split(/\s+/);
   const matches = (txt) => { const lo = txt.toLowerCase(); return tokens.every((t) => lo.includes(t)); };
   const hide = (n) => n?.setAttribute('data-search-hide', '1');
@@ -5806,6 +5802,7 @@ function filterSettings(raw) {
     for (const it of sec.querySelectorAll('.set-item')) {
       if (!it.hidden && matches(`${title} ${it.textContent} ${it.dataset.words || ''}`)) hits++; else hide(it);
     }
+    for (const card of sec.querySelectorAll('.set-card')) if (!card.querySelector('.set-item:not([hidden], [data-search-hide]), dt:not([data-search-hide])')) hide(card);
     if (hits) any = true; else hide(sec);
   }
   $('#setEmpty').hidden = any;
@@ -5825,8 +5822,13 @@ $('#setHosts').onchange = (e) => {
 };
 $('#setMode').onchange = (e) => { setMode(e.target.value); };
 $('#setOverlay').onchange = (e) => { S.overlay = e.target.checked; save(); };
-$('#setTechnical').onchange = (e) => { S.technical = e.target.checked; save(); };
-$('#setDensity').onchange = (e) => { S.density = e.target.value; paintDensity(); save(); };
+// Two stored settings in one menu: Technical is Verbose with element refs and roles.
+$('#setDensity').onchange = (e) => {
+  S.technical = e.target.value === 'technical';
+  S.density = e.target.value === 'compact' ? 'compact' : 'verbose';
+  paintDensity();
+  save();
+};
 $('#setMemSuggest').onchange = (e) => { S.memSuggest = e.target.checked; save(); };
 $('#setShowChanges').onchange = (e) => { S.showChanges = e.target.checked; save(); };
 // Notifications are an optional permission, asked for when the switch goes on
@@ -5845,8 +5847,8 @@ $('#setCookies').onchange = (e) => { S.cookies = e.target.value; save(); };
 $('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); save(); };
 $('#setConfirm').onchange = (e) => setPermission(e.target.value);
 $('#setRunJs').onchange = (e) => { S.runJs = e.target.checked; save(); };
-// Settings › Permissions › Site rules: one row per host, Blocked or Read-only (safety.js).
-// ── Settings › Prompts and schedules › Scheduled tasks (schedules.js) ──
+// Settings › Permissions and limits › Site rules: one row per host, Blocked or Read-only (safety.js).
+// ── Settings › Instructions and library › Scheduled tasks (schedules.js) ──
 let schedules = [];
 // Every change to the list, one page at a time; fn edits it in place. Sets the alarm to match.
 const editSchedules = (fn) => withLock('tuff-schedules', async () => {
@@ -6099,6 +6101,7 @@ function paintCompanion(s) {
   $('#companionStateN').textContent = s.on ? (old && here ? 'Update ready' : COMPANION_WORDS[s.state] || '') : '';
   setValue('#setCompanionBtn', '#setCompanionName', s.on ? COMPANION_WORDS[s.state] || 'On' : 'Off', 'Companion', 'Open the companion');
   setValue('#setLoginsBtn', '#setLoginsName', s.op.on ? s.op.name || s.op.account || 'On' : 'Off', '1Password', 'Open the companion');
+  paintSetNav();
   // The command: to install it, or for a newer one than is here.
   $('#companionSetup').hidden = s.on && !due && !old && !['missing', 'blocked'].includes(s.state);
   $('#companionHead').textContent = `To ${old ? 'update' : 'install'} it, paste this into ${TERMINALS[SYSTEM][0]}`;
@@ -6137,7 +6140,7 @@ $('#companionBtn').onclick = $('#setCompanionBtn').onclick = $('#setLoginsBtn').
 $('#companionClose').onclick = () => closeSheets();
 $('#companion .set-body').addEventListener('click', (e) => { const name = e.target.closest('.set-name'); if (name) flipItem(name); });
 // macOS, Windows and Linux: elsewhere there is nothing to install.
-$('#companionBtn').hidden = $('#companionSec').hidden = $('#setRail [data-cat="comp"]').hidden = $('#setLoginsRow').hidden = !COMPANION;
+$('#companionBtn').hidden = $('#setCompanionRow').hidden = $('#setLoginsRow').hidden = !COMPANION;
 $('#companionCmd').textContent = installCommand(SYSTEM, chrome.runtime.id, downloadsFor(chrome.runtime.getManifest().version));
 $('#companionHow').textContent = TERMINALS[SYSTEM][1];
 const askNative = () => chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false);
@@ -6769,7 +6772,7 @@ function memoryNow(url) {
 // ── Context files ──
 // { id, name, content, chars, always, created } in chrome.storage.local
 // "contextFiles". context.js has the rules; this draws the paperclip menu, the
-// pills above the composer and the list in Settings › Instructions and notes.
+// pills above the composer and the list in Settings › Instructions and library.
 let contextFiles = [];
 const saveContextFiles = () => putShared('contextFiles', contextFiles);
 async function loadContextFiles() {
@@ -6794,7 +6797,7 @@ function paintFiles() {
     for (const f of on) {
       const pill = el('div', 'rule file', `${fa(f.always ? 'file-check' : 'file-lines')}<span></span>${f.always ? '' : `<button type="button" aria-label="Detach this file" title="Detach">${fa('xmark')}</button>`}`);
       pill.querySelector('span').textContent = f.name;
-      pill.title = f.always ? `${f.name}: on for every chat (Settings › Instructions and notes)` : `${f.name}: attached to this chat`;
+      pill.title = f.always ? `${f.name}: on for every chat (Settings › Instructions and library)` : `${f.name}: attached to this chat`;
       pill.querySelector('button')?.addEventListener('click', () => { setChatFiles(chatFiles.filter((id) => id !== f.id)); toast(`Detached ${f.name}`); });
       box.appendChild(pill);
     }
@@ -6832,7 +6835,7 @@ async function addContextFiles(list, { everyChat = false } = {}) {
     const content = file.size > CONTEXT_MAX_BYTES ? '' : await file.text().catch(() => '');
     // A same-named file replaces one this chat lists, never another chat's own file.
     const r = validateFile({ name: file.name, content, size: file.size }, everyChat ? contextFiles : contextFiles.filter(listedHere));
-    if (!r.error && !r.replaces && contextFiles.length >= CONTEXT_MAX_FILES) r.error = `At most ${CONTEXT_MAX_FILES} files. Delete one in Settings › Instructions and notes first.`;
+    if (!r.error && !r.replaces && contextFiles.length >= CONTEXT_MAX_FILES) r.error = `At most ${CONTEXT_MAX_FILES} files. Delete one in Settings › Instructions and library first.`;
     if (r.error) { errs.push(r.error); continue; }
     let f = r.replaces && contextFiles.find((x) => x.id === r.replaces);
     if (f) Object.assign(f, r.entry, { updated: Date.now() }, everyChat ? { always: true, pinned: true } : {});
@@ -6852,7 +6855,7 @@ async function addContextFiles(list, { everyChat = false } = {}) {
 const ctxInput = $('#ctxFile');
 ctxInput.accept = CONTEXT_ACCEPT;
 let ctxEveryChat = false;
-// From the composer any file goes (addFiles sorts them); Settings › Instructions and notes takes text only.
+// From the composer any file goes (addFiles sorts them); Settings › Instructions and library takes text only.
 function pickFiles(everyChat) { ctxEveryChat = everyChat; ctxInput.accept = everyChat ? CONTEXT_ACCEPT : ''; ctxInput.value = ''; ctxInput.click(); }
 ctxInput.onchange = () => {
   if (!ctxInput.files?.length) return;
@@ -6888,7 +6891,7 @@ function openAttach(open = attachMenu.hidden, focusId = null) {
     pin.dataset.pin = f.id;
     pin.setAttribute('aria-pressed', String(pinned));
     pin.setAttribute('aria-label', `${pinned ? 'Unpin' : 'Pin'} ${f.name}`);
-    pin.title = f.always ? 'On for every chat (Settings › Instructions and notes)' : pinned ? 'Pinned: listed in every chat. Unpin to keep it in the chat it came from' : 'Pin: list it in every chat';
+    pin.title = f.always ? 'On for every chat (Settings › Instructions and library)' : pinned ? 'Pinned: listed in every chat. Unpin to keep it in the chat it came from' : 'Pin: list it in every chat';
     if (f.always) pin.disabled = true;
     row.append(o, pin);
     attachMenu.appendChild(row);
@@ -7358,7 +7361,7 @@ function usePrompt(p, text = p.text) {
 function runPrompt({ name, args }) {
   const p = savedPrompts.find((x) => x.name === name);
   if (!p) {
-    toast(name ? `There is no saved prompt called ${name}` : savedPrompts.length ? `Say which one: ${savedPrompts.slice(0, 4).map((x) => x.name).join(', ')}${savedPrompts.length > 4 ? '…' : ''}` : 'No saved prompts yet. Add one in Settings › Prompts and schedules', 3200);
+    toast(name ? `There is no saved prompt called ${name}` : savedPrompts.length ? `Say which one: ${savedPrompts.slice(0, 4).map((x) => x.name).join(', ')}${savedPrompts.length > 4 ? '…' : ''}` : 'No saved prompts yet. Add one in Settings › Instructions and library', 3200);
     return;
   }
   usePrompt(p, applyRun(p.text, args));
@@ -7640,7 +7643,7 @@ $('#settingsReset').onclick = () => askBackup('Put every setting back to its def
   if (!anyConnected()) showOnboard();
 });
 
-// ── Settings › Usage and data › Sync settings (D10): settingsync.js. ──
+// ── Settings › Usage and data › Sync › Sync settings (D10): settingsync.js. ──
 // Preferences follow the user to their other browsers through chrome.storage.sync.
 // Keys, the provider and model, and the form-fill profile stay on this device.
 const SYNC = chrome.storage?.sync;
@@ -7713,6 +7716,8 @@ function paintSync() {
     : listsLeft ? `${listsLeft} ${listsLeft === 1 ? 'entry stays' : 'entries stay'} on this browser: too big or too many for sync, or with what looks like a password.` : '';
   $('#syncListsNote').textContent = lists;
   $('#syncListsNote').hidden = !lists;
+  $('#setSyncNav').hidden = !SYNC;
+  paintSetNav();
 }
 async function setSettingsSync(on) {
   S.syncSettings = on;
@@ -7727,7 +7732,7 @@ async function setSettingsSync(on) {
   }
   paintSync();
 }
-// ── Settings › Usage and data › Sync notes and prompts: listsync.js. ──
+// ── Settings › Usage and data › Sync › Sync notes and prompts: listsync.js. ──
 let listTimer = 0, listsLeft = 0, listsFailed = '', listsTurn = Promise.resolve();
 function queueListSync(ms = 2000) {
   if (!S.syncLists || !SYNC || TASK || isPrivateWindow) return;

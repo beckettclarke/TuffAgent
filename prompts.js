@@ -1,6 +1,6 @@
 // Saved prompts: named prompts the user reuses, with {param} slots, listed in
 // the "/" palette after the built-in commands (slash.js) and managed in
-// Settings › Prompts and schedules, with JSON import and export. Stored in chrome.storage.local
+// Settings › Instructions and library, with JSON import and export. Stored in chrome.storage.local
 // "savedPrompts" as [{ id, name, text, created, sites }]; sites: where the empty chat
 // offers it (a click sends it, nothing runs by itself). Pure helpers.
 import { hostOfUrl, normalizeSite, siteMatches } from './memory.js';

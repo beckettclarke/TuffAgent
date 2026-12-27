@@ -26,9 +26,9 @@ All of this lives in the extension's local storage (`chrome.storage.local` / `br
 | Lifetime usage totals (tokens by kind, cost, number of runs) | To show them under **Settings › Usage and data**; deleting chat history keeps them |
 | Cached model lists (OpenRouter's, and each connected provider's) | So the model picker opens instantly |
 
-**Settings › Usage and data › Sync settings** is on by default. While it is on, your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser's sync storage (`chrome.storage.sync` / `browser.storage.sync`), which your browser copies, through its own sync service (Google's for Chrome, Mozilla's for Firefox), to your other browsers signed in to the same account and syncing. API keys, base URLs, MCP servers and their tokens, the chosen provider and models (main, fallback and expert), the form-fill profile, your recent prompts and chats are never synced. Turning sync off stops new changes from going up. One exception to the default: version 1.36.0 had sync off, so if your settings were saved while you had that version, your switch stays as it was until you change it.
+**Settings › Usage and data › Sync › Sync settings** is on by default. While it is on, your preferences (theme, reasoning effort, custom instructions, site rules and so on) are also kept in the browser's sync storage (`chrome.storage.sync` / `browser.storage.sync`), which your browser copies, through its own sync service (Google's for Chrome, Mozilla's for Firefox), to your other browsers signed in to the same account and syncing. API keys, base URLs, MCP servers and their tokens, the chosen provider and models (main, fallback and expert), the form-fill profile, your recent prompts and chats are never synced. Turning sync off stops new changes from going up. One exception to the default: version 1.36.0 had sync off, so if your settings were saved while you had that version, your switch stays as it was until you change it.
 
-**Settings › Usage and data › Sync notes and prompts** is off by default, and has to be turned on in each browser. While it is on, your site notes, saved prompts and scheduled tasks (what to do, where and when) go through the same sync storage. What a scheduled task reported, its chats and its model are never synced, and neither is an entry with something in it that looks like a password, key or card number. Turning it off removes them from the sync storage; another browser that still has it on puts its own copies back.
+**Settings › Usage and data › Sync › Sync notes and prompts** is off by default, and has to be turned on in each browser. While it is on, your site notes, saved prompts and scheduled tasks (what to do, where and when) go through the same sync storage. What a scheduled task reported, its chats and its model are never synced, and neither is an entry with something in it that looks like a password, key or card number. Turning it off removes them from the sync storage; another browser that still has it on puts its own copies back.
 
 You can delete chats one at a time from **History**, or all at once from **Settings › Usage and data › Chat history › Delete all**. Disconnecting a provider under **Settings › Model › Providers and keys** removes its key. Removing the extension deletes everything it stored in that browser.
 
@@ -47,7 +47,7 @@ You can delete chats one at a time from **History**, or all at once from **Setti
 
 OpenRouter forwards the request to the provider of the model you selected (for example Anthropic, OpenAI or Google). Their handling of that data is covered by [OpenRouter's privacy policy](https://openrouter.ai/privacy) and the provider's own terms. You can control which providers are used, and whether they may store or train on prompts, in your OpenRouter account settings.
 
-TuffAgent only sends this while it is working on a task you started. It does not read or send anything in the background. If you turn on **Settings › Instructions and notes › Suggest notes after runs** (off by default), it makes one more short call when a run ends, with your request, the agent's answer and the sites it visited, to suggest notes for you to save or dismiss.
+TuffAgent only sends this while it is working on a task you started. It does not read or send anything in the background. If you turn on **Settings › Instructions and library › Notes for specific sites › Suggest notes after runs** (off by default), it makes one more short call when a run ends, with your request, the agent's answer and the sites it visited, to suggest notes for you to save or dismiss.
 
 TuffAgent also asks OpenRouter for the list of available models and checks your key when you connect it.
 
@@ -55,7 +55,7 @@ TuffAgent also asks OpenRouter for the list of available models and checks your 
 
 **Expert consult (off by default).** If you turn it on, the main model can ask a second, stronger model a question. That model's provider receives only what the main model attaches to the question: the question text, any extra context, and optionally cropped or full screenshots, the latest screenshot it already received, and page text. It is sent to the provider you chose for the expert, which can differ from the main model's. Page text is passed as data and the expert has no tools, so it cannot act on your browser.
 
-**Tasks you schedule (none by default).** A task you add under **Settings › Prompts and schedules › Scheduled tasks** runs by itself at the times you picked, and sends what any run sends: your prompt, the pages it reads, and what it reported last time. The list stays on this device, unless you turn on **Sync notes and prompts**, and is never put in a backup.
+**Tasks you schedule (none by default).** A task you add under **Settings › Instructions and library › Scheduled tasks** runs by itself at the times you picked, and sends what any run sends: your prompt, the pages it reads, and what it reported last time. The list stays on this device, unless you turn on **Sync notes and prompts**, and is never put in a backup.
 
 **MCP servers you add (none by default).** If you add a remote MCP server under **Settings › Connections › MCP servers**, TuffAgent asks it for its list of tools when a run starts, and sends it the arguments of each of its tools the agent calls, which can include text from pages the agent read. A token you give for a server is stored only on this device, sent only to that server, and never synced or put in a backup. If a server asks you to sign in, TuffAgent opens its sign-in page in a tab, registers itself there by name (no details about you), and keeps the tokens it gets back the same way; they are sent only to that server and its sign-in server. That server's own privacy policy applies. A server that is a program on your computer is started by the optional companion, and gets the same things without leaving the computer, unless that program sends them on.
 
@@ -68,7 +68,7 @@ TuffAgent also asks OpenRouter for the list of available models and checks your 
 **Websites you ask it to use.** When the agent clicks, types or navigates on a site, that site sees those actions the same way it would see yours, signed in as you.
 ## Cookie banners
 
-By default TuffAgent declines optional cookies on banners that offer it, and never accepts on your behalf. **Settings › Web pages › Cookie banners** changes this (Reject where possible, Accept, or Leave them alone). Nothing about this leaves your browser.
+By default TuffAgent declines optional cookies on banners that offer it, and never accepts on your behalf. **Settings › Browsing › Cookie banners** changes this (Reject where possible, Accept, or Leave them alone). Nothing about this leaves your browser.
 
 ## Exports
 

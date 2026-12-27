@@ -1,4 +1,4 @@
-// Settings › Usage and data › Sync notes and prompts: site notes, saved prompts and
+// Settings › Usage and data › Sync › Sync notes and prompts: site notes, saved prompts and
 // scheduled tasks, kept the same on the user's browsers through chrome.storage.sync.
 // Off by default and set on each browser, apart from Sync settings (settingsync.js).
 //

@@ -1,4 +1,4 @@
-// Settings › Usage and data › Sync settings (D10): preferences mirrored to
+// Settings › Usage and data › Sync › Sync settings (D10): preferences mirrored to
 // chrome.storage.sync, so the same choices follow the user to their other
 // browsers signed in to the same account. On by default. Notes, prompts and
 // scheduled tasks have a switch of their own (listsync.js).
