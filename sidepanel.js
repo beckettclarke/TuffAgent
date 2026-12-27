@@ -14,7 +14,7 @@ import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
 import { fa, toolIcon, providerIcon, ONEPASSWORD, BITWARDEN } from './icons.js';
 import { activity } from './activity.js';
-import { systemPrompt as buildPrompt, searchEngine } from './prompt.js';
+import { systemPrompt as buildPrompt, searchEngine, SEARCH_ENGINES } from './prompt.js';
 import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from './rules.js';
 import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
 import { sortModels, SORTS } from './modelsort.js';
@@ -4369,8 +4369,7 @@ if (pickElBtn) {
     pickElBtn.setAttribute('aria-pressed', 'true');
     toast('Click an element on the page (Esc to cancel)', 2800);
     try {
-      const picked = await pickElementOnTab(tab.id);
-      if (picked) {
+          if (picked) {
         pickedElement = picked;
         paintMentions({ focus: true });
         announce(`Picked ${picked.role || picked.tag} ${picked.name || ''}`);
@@ -5735,8 +5734,8 @@ function paintSettings() {
   $('#setNotify').checked = !!S.notify;
   paintSync();
   $('#setTrusted').checked = S.trusted;
-  $('#setCookies').value = cookieChoice();
-  $('#setSearch').value = searchChoice();
+  pickRadio('setCookies', cookieChoice());
+  pickRadio('setSearch', searchChoice());
   $('#setConfirm').value = confirmChoice();
   $('#setRunJs').checked = S.runJs !== false;
   paintSiteRules();
@@ -5789,7 +5788,6 @@ $('#setBack').onclick = setPageBack;
 // What the menu says is set, read from the controls on the pages.
 function paintSetNav() {
   const text = (id) => $(id).textContent.trim();
-  const picked = (id) => $(id).selectedOptions[0]?.textContent || '';
   const count = (id, one) => { const n = parseInt(text(id), 10); return n ? `${n} ${one}${n === 1 ? '' : 's'}` : ''; };
   const linked = (id) => !!text(id) && text(id) !== 'Off';
   const money = (id, per) => (+$(id).value ? `$${(+$(id).value).toFixed(2).replace('.00', '')}/${per}` : '');
@@ -5806,10 +5804,12 @@ function paintSetNav() {
     wall: !wallNow() ? 'None' : S.wall.url === UPLOAD ? 'Yours' : WALLS.find((w) => w.url === S.wall.url)?.name || linkName(S.wall.url),
     steps: { compact: 'One line a step', verbose: 'Each step’s details are open', technical: 'Open details, with element refs and roles' }[stepDetail()],
     spend: money('#setCapRun', 'run') || money('#setCapDay', 'day') || 'No limit',
-    web: list(picked('#setSearch'), $('#setProfileOn').checked && 'Autofill'),
+    web: list(SEARCH_ENGINES[searchChoice()].label, $('#setProfileOn').checked && 'Autofill'),
     conn: list(COMPANION && linked('#setLoginsName') && '1Password', COMPANION && linked('#setBitwardenName') && 'Bitwarden', COMPANION && linked('#setCompanionName') && 'Companion', count('#setMcpN', 'MCP server')) || 'No MCP servers',
     prov: text('#setProvName'),
     know: list(count('#setNotesN', 'note'), count('#setFilesN', 'file'), count('#setPromptsN', 'prompt'), count('#setSchedN', 'task')) || 'None yet',
+    cookies: { reject: 'Declined if possible', accept: 'Accepted for you', off: 'Left on the page' }[cookieChoice()],
+    search: SEARCH_ENGINES[searchChoice()].label,
     profile: $('#setProfileOn').checked ? 'On' : 'Off',
     data: `${text('#setUsageN')} spent`,
     sync: !$('#syncNote').hidden || !$('#syncListsNote').hidden ? 'Needs a look' : !$('#setSync').checked && !$('#setSyncLists').checked ? 'Off' : 'On',
@@ -5939,8 +5939,8 @@ $('#setNotify').onchange = async (e) => {
   save();
 };
 $('#setTrusted').onchange = (e) => { S.trusted = e.target.checked; if (!S.trusted) detachAll().catch(() => {}); save(); };
-$('#setCookies').onchange = (e) => { S.cookies = e.target.value; save(); };
-$('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); save(); };
+$('#setCookies').onchange = (e) => { S.cookies = e.target.value; save(); paintSetNav(); };
+$('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); save(); paintSetNav(); };
 $('#setConfirm').onchange = (e) => setPermission(e.target.value);
 $('#setRunJs').onchange = (e) => { S.runJs = e.target.checked; save(); };
 // Settings › Browsing › Site rules: one row per host, Blocked or Read-only (safety.js).
@@ -6879,11 +6879,13 @@ function paintWalls() {
   }
   $('#wallRemove').hidden = !own.includes(S.wall?.url) && !(S.wall?.url === UPLOAD && upload);
 }
+// A setting whose choices are all in view: radio buttons in the element with that id.
+function pickRadio(id, v) { for (const r of document.querySelectorAll(`#${id} input`)) r.checked = r.value === v; }
 function paintLook() {
   const at = { setTheme: ['light', 'dark'].includes(S.theme) ? S.theme : 'system', setTone: pickOf(TONES, S.tone, 'obsidian'), setAccent: pickOf(ACCENTS, S.accent, 'mono'),
     setWall: wallNow() && S.wall.url, setSize: pickOf({ s: 1, m: 1, l: 1 }, S.textSize, 'm'), setDensity: stepDetail() };
   paintWalls();
-  for (const [id, v] of Object.entries(at)) for (const r of document.querySelectorAll(`#${id} input`)) r.checked = r.value === v;
+  for (const [id, v] of Object.entries(at)) pickRadio(id, v);
   paintSetNav();
 }
 const setLook = (key) => (e) => { S[key] = e.target.value; paintTheme(); paintLook(); save(); };

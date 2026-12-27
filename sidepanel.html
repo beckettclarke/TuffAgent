@@ -600,16 +600,16 @@
         <section class="set-sec" data-cat="web" aria-labelledby="setH-web">
           <h3 class="set-head" id="setH-web"><i class="ic" aria-hidden="true"><svg><use href="#i-globe"/></svg></i>Browsing</h3>
           <div class="set-card">
-            <div class="set-item plain" data-words="consent">
-              <label class="set-line"><span class="set-two"><b>Cookie banners</b><small>Handled before the agent reads a page</small></span><select id="setCookies" aria-label="Cookie banners"><option value="reject">Reject where possible</option><option value="accept">Accept</option><option value="off">Leave them alone</option></select></label>
+            <div class="set-item plain wraps" data-words="consent reject where possible accept leave them alone">
+              <div class="set-line"><span class="set-two"><b>Cookie banners</b><small data-sum="cookies"></small></span><span class="seg" id="setCookies" role="radiogroup" aria-label="Cookie banners"><label><input type="radio" name="setCookies" value="reject"><span>Reject</span></label><label><input type="radio" name="setCookies" value="accept"><span>Accept</span></label><label><input type="radio" name="setCookies" value="off"><span>Leave</span></label></span></div>
             </div>
-            <div class="set-item plain">
-              <label class="set-line"><span class="set-two"><b>Search engine</b><small>Where the agent searches the web</small></span><select id="setSearch" aria-label="Search engine"><option value="google">Google</option><option value="duckduckgo">DuckDuckGo</option><option value="bing">Bing</option><option value="brave">Brave Search</option><option value="kagi">Kagi</option><option value="ecosia">Ecosia</option></select></label>
+            <div class="set-item plain favs" data-words="google duckduckgo bing brave kagi ecosia web">
+              <div class="set-line"><span class="set-two"><b>Search engine</b><small data-sum="search"></small></span><span class="seg" id="setSearch" role="radiogroup" aria-label="Search engine"><label title="Google"><input type="radio" name="setSearch" value="google" aria-label="Google"><span><img src="icons/search/google.png" alt=""></span></label><label title="DuckDuckGo"><input type="radio" name="setSearch" value="duckduckgo" aria-label="DuckDuckGo"><span><img src="icons/search/duckduckgo.png" alt=""></span></label><label title="Bing"><input type="radio" name="setSearch" value="bing" aria-label="Bing"><span><img src="icons/search/bing.png" alt=""></span></label><label title="Brave Search"><input type="radio" name="setSearch" value="brave" aria-label="Brave Search"><span><img src="icons/search/brave.png" alt=""></span></label><label title="Kagi"><input type="radio" name="setSearch" value="kagi" aria-label="Kagi"><span><img src="icons/search/kagi.png" alt=""></span></label><label title="Ecosia"><input type="radio" name="setSearch" value="ecosia" aria-label="Ecosia"><span><img src="icons/search/ecosia.png" alt=""></span></label></span></div>
             </div>
           </div>
           <div class="set-card">
-            <button type="button" class="set-nav two" data-cat="profile"><span class="set-two"><b>Form-fill profile</b><small>Your contact details, for forms</small></span><span class="set-n" data-sum="profile"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav two" data-cat="rules"><span class="set-two"><b>Site rules</b><small>Sites that are blocked or read-only</small></span><span class="set-n" id="setRulesN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav two" data-cat="profile"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-clipboard-list"/></svg></i></span><span class="set-two"><b>Form-fill profile</b><small>Your contact details, for forms</small></span><span class="set-n" data-sum="profile"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav two" data-cat="rules"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i></span><span class="set-two"><b>Site rules</b><small>Blocked or read-only sites</small></span><span class="set-n" id="setRulesN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
           </div>
           <div class="set-card">
             <div class="set-item plain" id="trustedRow" data-words="trusted input debugger">
@@ -659,17 +659,17 @@
           <h3 class="set-head" id="setH-conn"><i class="ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i>Connectors</h3>
           <div class="set-card">
             <div class="set-item plain" id="setCompanionRow" data-words="agents claude code codex raycast install connection 1password bitwarden setup use the companion optional">
-              <button type="button" class="set-line" id="setCompanionBtn"><span class="set-two"><b>Companion</b><small>Lets password managers, Raycast and agents like Claude Code work with TuffAgent</small></span><span class="set-n" id="setCompanionName"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+              <button type="button" class="set-line" id="setCompanionBtn"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-monitor-down"/></svg></i></span><span class="set-two"><b>Companion</b><small>For password managers, Raycast and agents like Claude Code</small></span><span class="set-n" id="setCompanionName"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
             </div>
             <div class="set-item plain" id="setLoginsRow" data-words="password sign in companion">
-              <button type="button" class="set-line" id="setLoginsBtn"><span class="set-two"><b>1Password</b><small>The model never sees a password</small></span><span class="set-n" id="setLoginsName"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+              <button type="button" class="set-line" id="setLoginsBtn"><img class="set-app" src="icons/apps/1password.png" alt=""><span class="set-two"><b>1Password</b><small>The model never sees a password</small></span><span class="set-n" id="setLoginsName"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
             </div>
             <div class="set-item plain" id="setBitwardenRow" data-words="password sign in companion">
-              <button type="button" class="set-line" id="setBitwardenBtn"><span class="set-two"><b>Bitwarden</b><small>The model never sees a password</small></span><span class="set-n" id="setBitwardenName"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+              <button type="button" class="set-line" id="setBitwardenBtn"><img class="set-app" src="icons/apps/bitwarden.png" alt=""><span class="set-two"><b>Bitwarden</b><small>The model never sees a password</small></span><span class="set-n" id="setBitwardenName"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
             </div>
           </div>
           <div class="set-card">
-            <button type="button" class="set-nav two" data-cat="mcp"><span class="set-two"><b>MCP servers</b><small>More tools for the agent</small></span><span class="set-n" id="setMcpN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav two" data-cat="mcp"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i></span><span class="set-two"><b>MCP servers</b><small>More tools for the agent</small></span><span class="set-n" id="setMcpN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
           </div>
         </section>
         <section class="set-sec" data-cat="mcp" data-parent="conn" aria-labelledby="setH-mcp">
@@ -715,10 +715,10 @@
             </div>
           </div>
           <div class="set-card">
-            <button type="button" class="set-nav two" data-cat="notes"><span class="set-two"><b>Notes for specific sites</b><small>Given to the agent on matching sites</small></span><span class="set-n" id="setNotesN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav two" data-cat="files"><span class="set-two"><b>Files</b><small>Read only when a task needs them</small></span><span class="set-n" id="setFilesN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav two" data-cat="prompts"><span class="set-two"><b>Saved prompts</b><small>Type / and a name to use one</small></span><span class="set-n" id="setPromptsN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav two" data-cat="sched"><span class="set-two"><b>Scheduled tasks</b><small>Run by themselves in the background</small></span><span class="set-n" id="setSchedN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav two" data-cat="notes"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-sticky-note"/></svg></i></span><span class="set-two"><b>Notes for specific sites</b><small>Given to the agent on matching sites</small></span><span class="set-n" id="setNotesN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav two" data-cat="files"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-file-text"/></svg></i></span><span class="set-two"><b>Files</b><small>Read only when a task needs them</small></span><span class="set-n" id="setFilesN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav two" data-cat="prompts"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-message-square-text"/></svg></i></span><span class="set-two"><b>Saved prompts</b><small>Type / and a name to use one</small></span><span class="set-n" id="setPromptsN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav two" data-cat="sched"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-timer"/></svg></i></span><span class="set-two"><b>Scheduled tasks</b><small>Run by themselves in the background</small></span><span class="set-n" id="setSchedN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
           </div>
         </section>
         <section class="set-sec" data-cat="notes" data-parent="know" aria-labelledby="setH-notes">

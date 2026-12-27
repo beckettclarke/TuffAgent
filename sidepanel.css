@@ -2025,6 +2025,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .set-name .ic { font-size: 10px; color: var(--fg-3); transition: transform .15s; }
 .set-name:hover .ic { color: var(--fg-strong); }
 .set-app { flex: none; width: 22px; height: 22px; margin-right: 3px; border-radius: 23%; }
+.set-item.plain .set-app { width: 30px; height: 30px; margin: 0; }
 .set-item.open .set-name .ic { transform: rotate(90deg); }
 /* A setting whose explanation is always there. The row is its switch's label, or a button. */
 .set-item.plain { padding: 0; }
@@ -2106,6 +2107,12 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .usage-rows dd { flex: none; margin: 0; color: var(--fg-strong); font-variant-numeric: tabular-nums; }
 /* The kinds, then a rule, then the totals. */
 .usage-rows > div:has(> i) + div:not(:has(> i)) { min-height: 33px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--set-line); }
+/* Search engines by their own icons, all in a row. */
+.favs > .set-line { flex-wrap: wrap; }
+.favs .set-two { flex: 1 0 100%; }
+.favs .seg, .favs .seg label { flex: 1; }
+.favs .seg label > span { display: grid; place-items: center; padding: 7px 0; }
+.favs img { width: 20px; height: 20px; border-radius: 5px; }
 .wraps > .set-line { flex-wrap: wrap; }
 .wraps .set-two { flex-basis: 110px; }
 .tiles { flex: 1 0 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 10px; }
