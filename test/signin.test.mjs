@@ -166,4 +166,10 @@ test('sign_in: a password that turns up in a result is taken out, until the next
   // A password that is a plain word would take that word out of every page.
   await signIn({}, site(['password'], { values: { username: 'ada', password: 'password' } }).api);
   assert.equal(scrub('Forgot password?'), 'Forgot password?');
+  // One nobody would write by chance goes, letters alone or not, and as an address holds it.
+  for (const [password, shown] of [['correcthorsebattery', 'q=correcthorsebattery'], ['aGreenHat', 'aGreenHat'], ['p&ss w/rd', 'q=p%26ss%20w%2Frd'], ['p&ss w/rd', 'q=p%26ss+w%2frd'.replace('%2f', '%2F')], ['p&ss w/rd', '<i>p&amp;ss w/rd</i>']]) {
+    forgetSecrets();
+    await signIn({}, site(['password'], { values: { username: 'ada', password } }).api);
+    assert.match(scrub(shown), /•••/, shown);
+  }
 });

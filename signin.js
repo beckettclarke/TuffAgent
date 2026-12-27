@@ -22,15 +22,20 @@ export const signInTool = (tabId) => ({
 });
 
 // Passwords used in this run. Nothing should ever hold one; if a tool result does (a page
-// that prints what was typed), it is taken out. Plain words are left: they are everywhere.
+// that prints what was typed), it is taken out. A short plain word is left: it is everywhere.
 const used = new Set();
 export const forgetSecrets = () => used.clear();
 export function scrub(text) {
   if (typeof text !== 'string' || !used.size) return text;
-  for (const s of used) if (text.includes(s)) text = text.replaceAll(s, '•••');
+  for (const s of [...used].sort((a, b) => b.length - a.length)) if (text.includes(s)) text = text.replaceAll(s, '•••');
   return text;
 }
-const remember = (s) => { if (typeof s === 'string' && s.length >= 6 && /[^a-z]/i.test(s)) used.add(s); };
+const hide = (s) => {
+  // Also as an address or a page's source would hold it.
+  const url = encodeURIComponent(s), html = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  for (const x of [s, url, url.replace(/%20/g, '+'), url.replace(/%[0-9A-F]{2}/g, (h) => h.toLowerCase()), html, html.replace(/"/g, '&quot;')]) used.add(x);
+};
+const remember = (s) => { if (typeof s === 'string' && s.length >= 6 && (/[^a-z]/i.test(s) || /[a-z][A-Z]/.test(s) || s.length >= 12)) hide(s); };
 
 const HELP = 'If the task needs the account, request_help so the user can sign in.';
 const hostOf = (url) => { try { return new URL(url).host; } catch { return ''; } };
