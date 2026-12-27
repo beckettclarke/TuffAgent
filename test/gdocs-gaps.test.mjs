@@ -721,6 +721,21 @@ test('gdocs_command: Merge cells falls back to Format › Table › Merge cells 
   assert.match(r.text, /Format › Table › Merge cells/);
 });
 
+test('the menu search opens by its toolbar button; the shortcut is only for a toolbar without one', async () => {
+  // In Tuff, Option+/ typed "/" over the selected cell, and no menu command worked (1.39.0ba).
+  let h;
+  const item = { menuFind: () => ({ x: 1, y: 1, desc: '[e4] option "Word count"', exact: true }) };
+  h = harness({ handlers: { pageMenuSearchButton: () => ({ x: 41, y: 85 }) }, cs: item });
+  const click = h.api.click;
+  h.api.click = async (id, x, y) => { if (x === 41) h.setFocus('field'); return click(id, x, y); };
+  await gdocs.exec('gdocs_command', { query: 'Word count' }, h.api);
+  assert.deepEqual(h.clicks[0], [41, 85]);
+  assert.ok(!h.keys.includes('Alt+/'));
+  h = harness({ cs: item });
+  await gdocs.exec('gdocs_command', { query: 'Word count' }, h.api);
+  assert.ok(h.keys.includes('Alt+/'));
+});
+
 test('schema and prompt: pages, audit, verify, share, dry_run, confirm_paragraph, version_name, alt; the scroll area is named', () => {
   const props = (name) => gdocs.tools.find((t) => t.function.name === name).function.parameters.properties;
   assert.ok(props('gdocs_read').format.enum.includes('pages'));

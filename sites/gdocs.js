@@ -8,6 +8,8 @@ import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expect
 import { openPdf } from '../pdftext.js';
 
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);
+// WebKit (Tuff): Option+/ reaches Docs as a typed "/", which replaces what is selected.
+const ALT_TYPES = /AppleWebKit\//.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
 const M = MAC ? 'Meta' : 'Control';
 const DOC_RE = /^https:\/\/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/[\w-]+/;
 // The panel's sleep ends at once when a run stops; tests can supply a virtual clock.
@@ -560,6 +562,14 @@ function pageMenuSearchActive() {
   const ref = a?.getAttribute?.('aria-activedescendant');
   const el = ref && document.getElementById(ref);
   return el ? (el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim() : null;
+}
+// The toolbar's "Search the menus" button, or its box when the toolbar has room for one.
+function pageMenuSearchButton() {
+  for (const q of ['.assisted-actions-omnibox-button', '#docs-omnibox-toolbar [aria-label^="Search the menus"]', '.docs-omnibox-input']) {
+    const e = document.querySelector(q), r = e?.getBoundingClientRect();
+    if (r && r.width > 4 && r.height > 4 && getComputedStyle(e).visibility !== 'hidden') return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  }
+  return null;
 }
 // Open "Find and replace" dialog (⌘⇧H / Ctrl+H): reads Find/Replace inputs, match count, Match case, Replace all, Close.
 function pageFindReplaceDialog() {
@@ -2593,6 +2603,17 @@ async function fieldOpened(api, id, what) {
     ? `${what} did not open: a dialog is open ("${clip(dlg, 120)}"). Close it (its Cancel or Close button, or key Escape), then retry.`
     : `${what} did not open — press Escape to close any open popup/menu, or reload the tab (navigate url:"reload") if Docs' UI is wedged.`);
 }
+// Open the menu search, by its button: the shortcut is only for a toolbar without one, and
+// never where it would type into the document.
+async function openMenuSearch(api, id) {
+  const btn = await api.page(id, pageMenuSearchButton).catch(() => null);
+  if (btn) {
+    await clickFound(api, id, btn);
+    if (await until(api, id, pageFocus, (v) => v === 'field')) return;
+  }
+  if (!ALT_TYPES) await api.keys(id, 'Alt+/');
+  await fieldOpened(api, id, 'The menu search');
+}
 async function findBarReady(api, id, ms = 1200) {
   const end = now() + ms;
   let lastBar = null;
@@ -4164,8 +4185,7 @@ async function run(name, a, api) {
         catch { await closeMenus(api, id); }
       }
       if (!btn) {
-        await api.keys(id, 'Alt+/');
-        await fieldOpened(api, id, 'The menu search');
+        await openMenuSearch(api, id);
         await api.insertText(id, 'equation');
         const show = await findLabel(api, id, 'Show equation toolbar', ITEM_ROLES, { wait: 1500 });
         if (show) {
@@ -4890,8 +4910,7 @@ export function sameItem(shown, want) {
 async function menuSearchEnter(api, id, label) {
   await closeMenus(api, id);
   await focusDoc(api, id);
-  await api.keys(id, 'Alt+/');
-  if (!(await until(api, id, pageFocus, (v) => v === 'field'))) return false;
+  try { await openMenuSearch(api, id); } catch { return false; }
   await api.insertText(id, label);
   await sleep(350);
   for (let i = 0; i < 10; i++) {
@@ -4904,14 +4923,13 @@ async function menuSearchEnter(api, id, label) {
   await api.keys(id, 'Escape');
   return false;
 }
-// Table commands that Docs' Alt+/ menu search sometimes omits; fall back to Format › Table › <label>.
+// Table commands that Docs' menu search sometimes omits; fall back to Format › Table › <label>.
 const FORMAT_TABLE_RE = /^(?:merge cells|unmerge cells|delete table|delete row|delete column|insert row above|insert row below|insert column left|insert column right|distribute rows|distribute columns|table options)$/i;
 // The menu search: type the query, click the result labelled pick (or query).
 async function menuSearchRun(api, id, a) {
   await closeMenus(api, id);
   await focusDoc(api, id);
-  await api.keys(id, 'Alt+/');
-  await fieldOpened(api, id, 'The menu search');
+  await openMenuSearch(api, id);
   await api.insertText(id, String(a.query));
   await sleep(350);
   const want = String(a.pick || a.query || '').trim();
