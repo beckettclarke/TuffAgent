@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0aw (2026-12-27)
+
+Nothing that affects a run. Unit tests and `check-companion.mjs` (with the companion built earlier) pass. Looked at in Chrome, dark and light; not tried in Tuff or Firefox.
+
+### Changed
+- The companion's update notice is one row, “Update available” with a Copy command button, in the style of the menu's other rows. The user found the banner of 1.39.0av ugly and far too wordy. Where to paste the command is said once it is copied.
+
 ## 1.39.0av (2026-12-27)
 
 Nothing that affects a run. Unit tests and `check-companion.mjs` pass, with new checks for the dot and the banner, and both were looked at in Chrome, dark and light. Not tried in Tuff or Firefox.
