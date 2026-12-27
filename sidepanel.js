@@ -37,7 +37,7 @@ import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, u
 import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, fillPageVars, parseRun, applyRun, promptsForUrl, PROMPT_MAX } from './prompts.js';
 import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatSection, chatWhen, chatMarkdown, chatSlug, slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary } from './chats.js';
 import { makeBackup, readBackup, importSettings, resetSettings, exportSettings, settingSecrets, scrubExport, scrubText } from './backup.js';
-import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced } from './settingsync.js';
+import { SYNC_PREFIX, syncItems, changedItems, readSynced, applySynced, unsentKeys } from './settingsync.js';
 import { mergeLists, isListKey } from './listsync.js';
 import { sharedWrites, mergeDrafts, lockFor, runClaims } from './shared.js';
 import { headKey, planChat, commitChat, assembleChat, cacheFromRead, chatKeys, keysOf, migrateChat, STORE } from './chatstore.js';
@@ -4725,7 +4725,7 @@ function setPermission(v) {
   S.confirm = confirmMode(v);
   if (running) agent.confirm = confirmChoice();
   save();
-  // Synced at once: at the next start sync wins, and closing the panel before the usual wait would undo the pick.
+  // Synced at once: the other browsers shouldn't keep a looser permission until this panel opens again.
   if (syncTimer) { clearTimeout(syncTimer); pushSettings(); }
   paintMode();
 }
@@ -7509,6 +7509,8 @@ function restoreDraft() {
 }
 // The panel closing mid-typing.
 addEventListener('pagehide', writeDraft);
+// A setting changed moments ago: sent now if there is time, else at the next launch.
+addEventListener('pagehide', () => { if (syncTimer) { clearTimeout(syncTimer); pushSettings(); } });
 // A chat that is deleted takes its draft and its files with it: the ones picked
 // for it, and the saved files uploaded in it and never pinned (returned, for undo).
 function forgetChatExtras(ids) {
@@ -7969,7 +7971,8 @@ $('#settingsReset').onclick = () => askBackup('Put every setting back to its def
 // Preferences follow the user to their other browsers through chrome.storage.sync.
 // Keys, the provider and model, and the form-fill profile stay on this device.
 const SYNC = chrome.storage?.sync;
-// 's:<name>' → the JSON sync storage last had for it (written here or read from it).
+// 's:<name>' → the JSON sync storage last had for it (written here or read from it). Kept in local
+// storage (settingsSent), so a change made just before the panel closed is still known as unsent.
 let syncSent = {};
 let syncTimer = 0;
 let syncTooBig = [];
@@ -7990,6 +7993,7 @@ async function pushSettings() {
     try {
       await SYNC.set(diff);
       for (const [k, v] of Object.entries(diff)) syncSent[k] = JSON.stringify(v);
+      await keepSent();
       syncFailed = '';
     } catch (e) {
       syncFailed = String(e?.message || e);
@@ -7997,27 +8001,26 @@ async function pushSettings() {
   }
   paintSync();
 }
-// Settings changed here that sync doesn't have yet: a sync arriving meanwhile leaves them alone.
-function unsentSettings() {
-  const { items } = syncItems(S, DEFAULTS);
-  return new Set(Object.keys(changedItems(items, syncSent)).map((k) => k.slice(SYNC_PREFIX.length)));
-}
-// Read what sync has and take it in. first: sync wins over everything here (at boot, or when
-// turning sync on); otherwise settings changed here and not yet sent win. Returns how many settings
-// sync had.
+const keepSent = () => chrome.storage.local.set({ settingsSent: syncSent }).catch(() => {});
+// Read what sync has and take it in. Settings changed here and not yet sent win. first (at boot, or
+// when turning sync on): only those sync had before; it wins for the rest. Returns how many
+// settings sync had.
 async function pullSettings({ first = false, paint = true } = {}) {
   if (!S.syncSettings || !SYNC) return 0;
   const raw = await SYNC.get(null).catch(() => null);
   if (!raw) return 0;
-  const skip = first ? new Set() : unsentSettings();
+  const skip = unsentKeys(S, DEFAULTS, syncSent, { known: first });
   const synced = readSynced(raw, DEFAULTS);
   for (const [k, v] of Object.entries(raw)) if (k.startsWith(SYNC_PREFIX)) syncSent[k] = JSON.stringify(v);
   const { next, changed } = applySynced(S, synced, DEFAULTS, { skip });
   if (changed.length) {
     S = next;
-    writeSettings();
+    const wrote = writeSettings();
     if (paint) { paintTheme(); paintDensity(); paintMode(); if (document.querySelector('#settings.show')) paintSettings(); }
+    await wrote;
   }
+  // After the settings: the other way round, closing in between would make the old ones look new.
+  await keepSent();
   return Object.keys(synced).length;
 }
 function paintSync() {
@@ -8046,6 +8049,7 @@ async function setSettingsSync(on) {
   writeSettings();
   clearTimeout(syncTimer); syncTimer = 0;
   syncSent = {}; syncTooBig = []; syncFailed = '';
+  await chrome.storage.local.remove('settingsSent').catch(() => {});
   if (on) {
     // Another browser already syncing: take its settings. Otherwise this one's go up.
     const had = await pullSettings({ first: true });
@@ -8897,8 +8901,8 @@ function obFinish() {
 
 // ── Boot ──
 (async () => {
-  const [{ settings, thread: legacy, currentChat }, win] = await Promise.all([
-    chrome.storage.local.get(['settings', 'thread', 'currentChat']),
+  const [{ settings, settingsSent, thread: legacy, currentChat }, win] = await Promise.all([
+    chrome.storage.local.get(['settings', 'settingsSent', 'thread', 'currentChat']),
     chrome.windows.getCurrent(),
   ]);
   S = { ...DEFAULTS, ...(settings || {}) };
@@ -8913,6 +8917,7 @@ function obFinish() {
   if (!BACKENDS[S.backend]) S.backend = OPENROUTER;
   S.fallback = fallbackRef(S.fallback, S.backend, settings?.v);
   // Another browser may have changed settings while this panel was closed (painted just below).
+  syncSent = { ...settingsSent };
   if (S.syncSettings && !TASK) await pullSettings({ first: true, paint: false }).then(() => pushSettings()).catch(() => {});
   queueListSync(3000);
   paintTheme();

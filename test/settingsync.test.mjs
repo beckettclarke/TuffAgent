@@ -2,7 +2,7 @@
 // what comes back, and what never leaves this browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { syncItems, changedItems, readSynced, applySynced, ITEM_BYTES, LOCAL_ONLY } from '../settingsync.js';
+import { syncItems, changedItems, readSynced, applySynced, unsentKeys, ITEM_BYTES, LOCAL_ONLY } from '../settingsync.js';
 import { importSettings, resetSettings, makeBackup } from '../backup.js';
 
 const DEFAULTS = {
@@ -62,6 +62,23 @@ test('sync: applying keeps unsent local changes and reports only real changes', 
   assert.equal(next.syncSettings, true);
   assert.equal(cur.theme, 'light', 'the current settings are not changed in place');
   assert.deepEqual(applySynced(next, { theme: 'dark' }, DEFAULTS).changed, []);
+});
+
+test('sync: at launch, a change that never got sent wins, and everything else comes from sync', () => {
+  const sent = Object.fromEntries(Object.entries(syncItems(DEFAULTS, DEFAULTS).items).map(([k, v]) => [k, JSON.stringify(v)]));
+  const rule = [{ host: 'mybank.com', rule: 'blocked' }];
+  // Blocked a site, then closed the panel before it was sent; another browser went dark meanwhile.
+  const here = { ...DEFAULTS, siteRules: rule };
+  const skip = unsentKeys(here, DEFAULTS, sent, { known: true });
+  assert.deepEqual([...skip], ['siteRules']);
+  const { next, changed } = applySynced(here, { siteRules: [], theme: 'dark' }, DEFAULTS, { skip });
+  assert.deepEqual([next.siteRules, next.theme, changed], [rule, 'dark', ['theme']]);
+  // Never synced here (sync just turned on, or a build from before this was kept): sync wins.
+  assert.equal(unsentKeys(here, DEFAULTS, {}, { known: true }).size, 0);
+  assert.ok(unsentKeys(here, DEFAULTS, {}).has('siteRules'), 'while the panel is open, it is unsent');
+  // Too long to send: still not replaced by the shorter one sync has.
+  assert.deepEqual([...unsentKeys({ ...DEFAULTS, instructions: 'x'.repeat(ITEM_BYTES) }, DEFAULTS, sent, { known: true })], ['instructions']);
+  assert.ok(!unsentKeys({ ...DEFAULTS, model: 'other' }, DEFAULTS, {}).has('model'));
 });
 
 test('sync: the switch is per device, so a backup or reset never turns it off', () => {

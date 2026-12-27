@@ -49,6 +49,19 @@ export function changedItems(items, sent = {}) {
   return out;
 }
 
+// The settings changed here that sync doesn't have yet, by name. sent: what sync last had for each,
+// as above. known: only count those sync has had before. That is for a launch, where a setting
+// it never had from this browser says nothing about which side is newer, so sync's goes in.
+// Too big to send counts too: it stays here, and an older one from sync mustn't replace it.
+export function unsentKeys(settings, defaults, sent = {}, { known = false } = {}) {
+  const out = new Set();
+  for (const k of Object.keys(defaults)) {
+    if (LOCAL_ONLY.has(k) || settings[k] === undefined) continue;
+    const had = sent[SYNC_PREFIX + k];
+    if (had === undefined ? !known : had !== JSON.stringify(settings[k])) out.add(k);
+  }
+  return out;
+}
 // Settings from sync storage, checked: only known settings of the right type,
 // never a LOCAL_ONLY one. raw is everything chrome.storage.sync.get(null) gave.
 export function readSynced(raw, defaults) {
