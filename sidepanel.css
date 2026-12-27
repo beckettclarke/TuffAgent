@@ -2563,6 +2563,20 @@ button.sched-run:hover { background: var(--hover); color: var(--fg); }
 .mcp-tool { display: flex; align-items: center; gap: 6px; padding: 3px 0; overflow-wrap: anywhere; }
 .mcp-tool.over { color: var(--fg-3); }
 .mem.ctx .mem-text b { font-weight: 550; }
+.mcp-tool input { appearance: none; flex: none; display: grid; place-items: center; width: 16px; height: 16px; margin: 0; padding: 0; border: 1px solid var(--line-3); border-radius: 5px; background: var(--surface); cursor: pointer; }
+.mcp-tool input:checked { background: var(--accent-bg); border-color: var(--accent-bg); }
+.mcp-tool input:checked::after { content: ""; width: 4px; height: 8px; margin-top: -2px; border: solid var(--accent-fg); border-width: 0 1.75px 1.75px 0; transform: rotate(45deg); }
+/* The vaults: a field like the account's above it, that opens into its list. The sheet scrolls, not the list. */
+#loginsVaults { max-height: none; margin: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); }
+#loginsVaults[hidden] { display: none; }
+#loginsVaults summary { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; list-style: none; }
+#loginsVaults summary::-webkit-details-marker { display: none; }
+#loginsVaults summary span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#loginsVaults summary .ic { font-size: 10px; color: var(--fg-3); transition: transform .15s; }
+#loginsVaults[open] summary .ic { transform: rotate(90deg); }
+#loginsVaults > div { padding: 4px 0; border-top: 1px solid var(--line-2); }
+#loginsVaults .mcp-tool { gap: 9px; min-height: 30px; padding: 4px 11px; color: var(--fg); cursor: pointer; }
+#loginsVaults .mcp-tool:hover { background: var(--hover); }
 .mem.ctx .mem-text span { color: var(--fg-3); }
 .ctx-every { display: flex; align-items: center; gap: 6px; flex: none; margin-top: 1px; cursor: pointer; }
 .ctx-every small { font: 10px var(--mono); color: var(--fg-3); white-space: nowrap; }

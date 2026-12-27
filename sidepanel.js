@@ -6214,7 +6214,7 @@ function paintVaults() {
   $('#loginsOther').hidden = !op.account || !canFind();
   box.hidden = !can || !op.account || !(picked || names.length > 1);
   if (box.hidden) return;
-  box.querySelector('summary').textContent = picked ? `Uses only ${picked.map((v) => v.name).join(', ')}` : 'Uses every vault';
+  box.querySelector('summary span').textContent = picked ? `Uses only ${picked.map((v) => v.name).join(', ')}` : 'Uses every vault';
   const list = box.querySelector('div');
   list.innerHTML = '';
   for (const v of names) {
