@@ -4436,8 +4436,9 @@
   function press(target, k) {
     const init = { key: k.key, code: k.code, keyCode: k.keyCode, which: k.keyCode, ctrlKey: k.ctrl, metaKey: k.meta, altKey: k.alt, shiftKey: k.shift,
       bubbles: true, cancelable: true, composed: true };
-    const proceed = target.dispatchEvent(new KeyboardEvent('keydown', init));
-    if (proceed && (k.key.length === 1 || k.key === 'Enter') && !k.ctrl && !k.meta) target.dispatchEvent(new KeyboardEvent('keypress', { ...init, charCode: k.key === 'Enter' ? 13 : k.key.charCodeAt(0) }));
+    let proceed = target.dispatchEvent(new KeyboardEvent('keydown', init));
+    // A page that takes the keypress has typed it (Google Docs): offering it again typed it twice.
+    if (proceed && (k.key.length === 1 || k.key === 'Enter') && !k.ctrl && !k.meta) proceed = target.dispatchEvent(new KeyboardEvent('keypress', { ...init, charCode: k.key === 'Enter' ? 13 : k.key.charCodeAt(0) }));
     if (proceed && !k.ctrl && !k.meta && !k.alt) {
       const doc = target.ownerDocument;
       const type = target.tagName === 'INPUT' ? (target.type || 'text').toLowerCase() : '';
