@@ -130,6 +130,12 @@ test('notion_read, notion_write and notion_navigate work end-to-end with readbac
   assert.ok(!env.log.slice(before).some((l) => l.op === 'keys' || l.op === 'insertText'));
   env.state.lost = false;
 
+  // In an empty block select-all takes the whole page, so it is not pressed.
+  const empty = makeNotionEnv();
+  empty.state.blocks[2] = { ...empty.state.blocks[2], kind: 'todo', text: '' };
+  await notion.exec('notion_write', { action: 'replace_block', block: 3, text: 'New' }, empty.api);
+  assert.ok(!empty.log.some((l) => l.keys === 'Meta+a'));
+
   const app = await notion.exec('notion_write', { action: 'append', markdown: '- Follow up' }, env.api);
   assert.match(app.text, /Appended content.*Read back from page\./);
 

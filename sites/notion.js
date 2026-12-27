@@ -385,7 +385,8 @@ async function run(name, a, api) {
       await press(api, id, hit.blockId, 'text', `block [${hit.index}]`);
       await api.sleep(80);
       if (!await api.page(id, pageNotionCaretIn, [hit.blockId])) throw new Error(`Block [${hit.index}] did not take the caret, so nothing was replaced.`);
-      await api.keys(id, `${mod}+a`);
+      // In an empty block select-all takes the whole page.
+      if (hit.text) await api.keys(id, `${mod}+a`);
       const payload = md ?? plain;
       if (md != null && api.paste && api.mdToHtml) {
         await api.paste(id, { html: api.mdToHtml(md), text: md });
