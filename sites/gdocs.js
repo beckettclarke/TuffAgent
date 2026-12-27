@@ -3232,7 +3232,7 @@ async function run(name, a, api) {
           return { text: h?.body ? text : `${text}\n(Headings unknown: the HTML export failed (${h?.err || 'no response'}).)`, label: one ? `Read page ${one} of “${clip(st?.title || 'document', 30)}”` : `Read the pages of “${clip(st?.title || 'document', 30)}”` };
         }
         const offset = Math.max(0, Math.floor(+a.offset || 0));
-        const maxChars = a.max_chars != null ? Math.max(200, Math.min(+a.max_chars || 20000, 100000)) : (fmt === 'outline' ? null : 20000);
+        const maxChars = a.max_chars != null ? Math.max(200, Math.min(+a.max_chars || 20000, 100000)) : fmt !== 'outline' ? 20000 : offset ? 16000 : null; // null: the outline cuts its own middle out
         const sliceText = (fullText, kindLabel) => {
           if (!offset && (maxChars == null || fullText.length <= maxChars)) return fullText;
           const total = fullText.length;
@@ -3262,7 +3262,7 @@ async function run(name, a, api) {
           return { text: sliceText(body, fmt), label: `Read “${clip(st?.title || 'document', 34)}” (${fmt})` };
         }
         let out;
-        try { out = await readDoc(api, id, !!a.full); } catch (e) {
+        try { out = await readDoc(api, id, { full: !!a.full, ...(offset || a.max_chars != null ? { max: Infinity } : {}) }); } catch (e) {
           const p = /^Could not export the document/.test(e.message) && await partialRead(api, id, /\((.*)\)\.?$/.exec(e.message)?.[1]);
           if (!p) throw e;
           return { text: sliceText(p, 'partial text'), label: 'Partial read (no export)' };
