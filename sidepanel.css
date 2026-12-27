@@ -466,7 +466,7 @@ main#scroll {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 20px 14px 32px;
+  padding: 20px 14px 36px;
   background: transparent;
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb) transparent;
@@ -549,7 +549,7 @@ main#scroll {
 .sugg:hover .go { color: var(--fg-strong); }
 
 /* ── Thread ── */
-.thread { display: flex; flex-direction: column; gap: 20px; max-width: 760px; margin: 0 auto; font-size: calc(13.5px * var(--ts)); }
+.thread { display: flex; flex-direction: column; gap: 28px; max-width: 760px; margin: 0 auto; font-size: calc(13.5px * var(--ts)); }
 .msg-user {
   align-self: flex-end;
   max-width: 86%;
@@ -576,8 +576,8 @@ main#scroll {
 }
 .bubble::selection { background: var(--selection); }
 
-/* Copy button under a message, on hover: plain text, no box, short enough to sit in the
-   20px between messages. It takes no room (its height, margins and the turn's 9px gap
+/* Copy button under a message, on hover: plain text, no box, 5px clear on each side in
+   the 28px between messages. It takes no room (its height, margins and the turn's 9px gap
    cancel out) and no clicks while unseen. */
 .copy {
   align-self: flex-end;
@@ -587,7 +587,7 @@ main#scroll {
   align-items: center;
   gap: 5px;
   height: 18px;
-  margin: -8px 2px -19px;
+  margin: -4px 2px -23px;
   border-radius: 5px;
   pointer-events: none;
   font: 500 10.5px var(--font);
@@ -596,8 +596,10 @@ main#scroll {
   transition: opacity .15s, color .15s;
 }
 .copy i { font-size: 10.5px; }
-/* Between an answer and more steps the gap is only 9px: 7px more keeps it off the next row. */
-.turn > .copy:not(:last-child) { margin-bottom: -12px; }
+/* Reaches up to the text, so it doesn't vanish while the pointer crosses the gap to it. */
+.copy::before { content: ""; position: absolute; inset: -5px -4px -3px; }
+/* Between an answer and more steps the gap is only 9px: 14px more keeps it off the next row. */
+.turn > .copy:not(:last-child) { margin-bottom: -9px; }
 .msg-user:hover .copy, .md:hover + .copy, .copy:hover, .copy:focus-visible, .copy.done { opacity: 1; pointer-events: auto; }
 .copy:hover { color: var(--fg-strong); }
 .copy.done { color: var(--focus-fg); }
@@ -3165,8 +3167,8 @@ body.running .composer.asking .activity { margin-right: -12px; }
 /* They float under the bubble; a message with versions keeps the row, as its ‹ 2/3 › always shows. */
 .msg-user { position: relative; }
 .msg-user:hover, .msg-user:focus-within { z-index: 2; }
-.msg-acts { position: absolute; top: 100%; right: 0; z-index: 2; display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 1px 6px 0 0; white-space: nowrap; }
-.msg-acts:has(.msg-ver) { position: static; margin-bottom: -10px; }
+.msg-acts { position: absolute; top: 100%; right: 0; z-index: 2; display: flex; justify-content: flex-end; align-items: center; gap: 14px; padding: 5px 6px 0 0; white-space: nowrap; }
+.msg-acts:has(.msg-ver) { position: static; padding-top: 2px; margin-bottom: -22px; }
 .msg-user .msg-acts .copy { margin: 0; align-self: auto; }
 .msg-again { display: none; }
 .msg-user.last .msg-again { display: inline-flex; }
