@@ -2839,6 +2839,7 @@ await test('gdocs_header: overwrites existing header idempotently, retries 429, 
     const exports = [];
     let calls = 0;
     const h = gdocsHarness({
+      pageInHeader: () => true,
       pageMenuOpen: () => false,
       pageFocusDoc: () => true,
       pageState: () => ({ saving: false, title: 'Feature Test Document' }),
@@ -3569,7 +3570,7 @@ await test('gdocs: gdocs_read text/html pagination, gdocs_page_setup, and multi-
     const h = gdocsHarness({
       pageMenuOpen: () => false,
       pageFocusDoc: () => true,
-      pageFocus: () => (dlgOpen ? 'other' : 'field'),
+      pageFocus: () => 'field',
       pageFindCount: () => ({ cur, total: 1 }),
       pageExport: (fmt) => (fmt === 'txt' ? { body: 'ABCDEFGHIJ0123456789' } : { body: '<html><body><p>Hello</p></body></html>' }),
       pageSetupDialog: () => (dlgOpen ? {

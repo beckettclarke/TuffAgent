@@ -109,7 +109,8 @@ test('merge check: the right range, the whole table, absorbed cell, visual colum
 });
 
 // The pack's api with page functions stubbed by name, and a find bar that is a counter.
-function harness({ total = 1, handlers = {}, cs = {} } = {}) {
+// clickFocuses: a clicked box takes the keyboard, as on the real page (false: the click missed).
+function harness({ total = 1, handlers = {}, cs = {}, clickFocuses = true } = {}) {
   let focus = 'doc', cur = 0;
   const keys = [], texts = [], clicks = [];
   const page = {
@@ -133,7 +134,7 @@ function harness({ total = 1, handlers = {}, cs = {} } = {}) {
       else if (k === 'Escape') focus = 'doc';
       else if (k.startsWith('Enter') && focus === 'field') cur = ((cur - 1 + +(k.split('*')[1] || 1)) % total) + 1;
     },
-    click: async (id, x, y) => { clicks.push([x, y]); },
+    click: async (id, x, y) => { clicks.push([x, y]); if (clickFocuses) focus = 'field'; },
     mouseEv: async () => {},
     insertText: async (id, t) => { texts.push(t); if (focus === 'field') cur = total ? 1 : 0; },
     exec: async () => ({ text: '' }),
@@ -231,7 +232,7 @@ test('image alt: typed into the alt text box and checked in the export', async (
   const r = await gdocs.exec('gdocs_image', { alt: 'Rocky cliff at sunset' }, h.api);
   assert.equal(r.text, 'Image: alt text "Rocky cliff at sunset" (checked in the export).');
   // The box never takes the keyboard: no select-all + Backspace in the document (it would delete the image).
-  const stuck = harness({ handlers: { pageAltBox: () => ({ x: 5, y: 5, name: 'Alt text' }) }, cs: { menuFind: (q) => (q.label === 'Image options' ? { x: 1, y: 1, exact: true } : null) } });
+  const stuck = harness({ clickFocuses: false, handlers: { pageAltBox: () => ({ x: 5, y: 5, name: 'Alt text' }) }, cs: { menuFind: (q) => (q.label === 'Image options' ? { x: 1, y: 1, exact: true } : null) } });
   const m = await err(gdocs.exec('gdocs_image', { alt: 'x' }, stuck.api));
   assert.match(m, /did not take the keyboard/);
   assert.ok(!stuck.keys.some((k) => /Backspace/.test(k)));
@@ -845,4 +846,18 @@ test('gdocs_format checked leaves an item alone that is already so', async () =>
   assert.equal((await press('Buy milk', false))[0], true);
   assert.equal((await press('Call Ada', true))[0], true);
   assert.match((await press('Twice', true))[1], /unknown/);
+});
+
+test('header: with the cursor still in the body, nothing is erased or typed', async () => {
+  const h = harness({ handlers: { pageInHeader: () => false } });
+  const m = await err(gdocs.exec('gdocs_header', { header: 'My header' }, h.api));
+  assert.match(m, /header did not open for typing/);
+  assert.ok(!h.keys.some((k) => /\+a/.test(k)));
+  assert.deepEqual(h.texts, []);
+});
+
+test('a box that never takes the keyboard is not typed in: the document has it', async () => {
+  const h = harness({ clickFocuses: false, handlers: { pageTitleBox: () => ({ x: 5, y: 5 }) } });
+  assert.match(await err(gdocs.exec('gdocs_rename', { title: 'New name' }, h.api)), /title box did not take the keyboard/);
+  assert.ok(!h.keys.some((k) => /\+a/.test(k)));
 });

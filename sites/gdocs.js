@@ -44,7 +44,14 @@ function pageFocus() {
   if (a?.classList?.contains('docs-texteventtarget-iframe')) return 'doc';
   while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
   if (!a || a === document.body) return 'none';
+  if (a.tagName === 'IFRAME') return 'frame'; // a dialog that is a page of its own (More fonts)
   return a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable ? 'field' : 'other';
+}
+// Is the cursor in a page header or footer? Its bar ("Header … Different first page, Options")
+// shows only then.
+function pageInHeader() {
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  return [...document.querySelectorAll('[class*="HeaderFooterSurface"], label')].some((e) => vis(e) && /^(?:header|footer|(?:first page )?(?:header|footer)|different first page)$/i.test((e.textContent || '').trim()));
 }
 // Visibility of the focused find input / Docs' find bar (which can get stuck at visibility:hidden).
 function pageFindBarState() {
@@ -2587,6 +2594,16 @@ async function fieldOpened(api, id, what) {
     ? `${what} did not open: a dialog is open ("${clip(dlg, 120)}"). Close it (its Cancel or Close button, or key Escape), then retry.`
     : `${what} did not open — press Escape to close any open popup/menu, or reload the tab (navigate url:"reload") if Docs' UI is wedged.`);
 }
+// Select what a box holds, to type over it (or erase it). Only once the box has the keyboard:
+// with the cursor still in the document (or on a menu: Docs types from there too), the same
+// keys select and delete all of it.
+async function selectInBox(api, id, what, { erase = false } = {}) {
+  const f = await until(api, id, pageFocus, (v) => v === 'field', 800) || await api.page(id, pageFocus);
+  if (f !== 'field' && f !== 'frame') {
+    throw new Error(`${what} did not take the keyboard, so nothing was typed in it. Press Escape to close any open popup, then retry.`);
+  }
+  await api.keys(id, `${M}+a${erase ? ' Backspace' : ''}`);
+}
 // Open the menu search, by its button: the shortcut is only for a toolbar without one, and
 // never where it would type into the document.
 async function openMenuSearch(api, id) {
@@ -2699,7 +2716,7 @@ async function selectMatch(api, id, text, n, cursor, { where = null, strict = fa
   }
   // Empty the box first: otherwise the "1 of 1" read below can be the previous
   // search's count, and the selection stays on the previous match.
-  await api.keys(id, `${M}+a Backspace`);
+  await selectInBox(api, id, 'The find bar', { erase: true });
   await until(api, id, pageFindCount, (c) => !c || c.cur <= 0, 400);
   await api.insertText(id, String(text));
   let c = null;
@@ -2921,7 +2938,7 @@ async function setFont(api, id, font) {
   const box = await findLabel(api, id, 'Search', ['textbox', 'searchbox', 'combobox'], { wait: 3000 });
   if (!box) { await api.keys(id, 'Escape'); throw new Error('The More fonts dialog did not open.'); }
   await clickFound(api, id, box);
-  await api.keys(id, `${M}+a`);
+  await selectInBox(api, id, 'The font search box');
   await api.insertText(id, font);
   const opt = await findLabel(api, id, font, ['option', 'menuitemcheckbox', 'checkbox', 'menuitem'], { wait: 2500, exact: true, offscreen: true });
   if (!opt) { await api.keys(id, 'Escape'); throw new Error(`"${font}" is not in Docs' font library.`); }
@@ -2955,7 +2972,7 @@ async function setSize(api, id, size) {
   }
   if (!box) throw new Error('Could not find the Font size box.');
   await clickFound(api, id, box);
-  await api.keys(id, `${M}+a`);
+  await selectInBox(api, id, 'The Font size box');
   await api.insertText(id, want);
   await api.keys(id, 'Enter');
   await api.cs(id, 'quiet', 60, 400);
@@ -3030,7 +3047,7 @@ async function setColor(api, id, button, value) {
     throw new Error(`The custom color box did not open after clicking "${customBtn.desc || 'Custom'}".`);
   }
   await clickFound(api, id, box);
-  await api.keys(id, `${M}+a`);
+  await selectInBox(api, id, 'The Hex color box');
   // Some Docs hex inputs have an external "#" prefix and maxLength=6: omit "#" so it isn't truncated.
   const typedHex = box.maxLength === 6 || (box.value && !box.value.startsWith('#') && /^[0-9a-f]{6}$/i.test(box.value.trim())) ? hex.slice(1) : hex;
   await api.insertText(id, typedHex);
@@ -3409,6 +3426,10 @@ async function run(name, a, api) {
         await api.cs(id, 'quiet', 60, 500);
         // Inserting/re-opening a header/footer puts the caret in it; select all first so retries overwrite rather than append.
         await focusDoc(api, id);
+        // In the body, the same keys would delete the whole document.
+        if (!(await until(api, id, pageInHeader, Boolean, 3000))) {
+          throw new Error(`The ${which.toLowerCase()} did not open for typing, so it was not written.${written.length ? ` Already written: ${written.map(([w]) => w.toLowerCase()).join(', ')}.` : ''} Take a screenshot, close anything open, then retry.`);
+        }
         await api.keys(id, `${M}+a Backspace`);
         await api.insertText(id, String(text));
         await sleep(120);
@@ -4114,9 +4135,10 @@ async function run(name, a, api) {
       if (wantTitle) {
         const box = await api.page(id, pageTitleBox);
         if (!box) throw new Error('Could not find the title box.');
+        if ((await api.page(id, pageState))?.title === wantTitle && !wantVersion) return { text: `The document is already named “${wantTitle}”.`, label: `Already “${clip(wantTitle, 40)}”` };
         await api.click(id, box.x, box.y);
         await sleep(80);
-        await api.keys(id, `${M}+a`);
+        await selectInBox(api, id, 'The title box');
         await typeKeys(api, id, wantTitle);
         await api.keys(id, 'Enter');
         await focusDoc(api, id);
@@ -4141,7 +4163,7 @@ async function run(name, a, api) {
         const prevName = dlg.input.value;
         await clickFound(api, id, dlg.input);
         await sleep(60);
-        await api.keys(id, `${M}+a Backspace`);
+        await selectInBox(api, id, 'The version name box', { erase: true });
         await api.insertText(id, wantVersion);
         await sleep(80);
         const dlg2 = await api.page(id, pageNameVersionDialog).catch(() => dlg);
@@ -4638,7 +4660,7 @@ async function run(name, a, api) {
         };
         try {
           await clickFound(api, id, dlg.find);
-          await api.keys(id, `${M}+a Backspace`);
+          await selectInBox(api, id, 'The Find box', { erase: true });
           await api.insertText(id, needle);
           if (a.match_case != null && dlg.matchCase && dlg.matchCase.checked !== !!a.match_case) {
             await clickFound(api, id, dlg.matchCase);
@@ -4656,7 +4678,7 @@ async function run(name, a, api) {
             return { text: `Find and replace: 0 occurrences of “${clip(needle, 40)}” found; nothing was replaced (dialog closed).`, label: 'Find & replace (0 matches)' };
           }
           await clickFound(api, id, dlg.replace);
-          await api.keys(id, `${M}+a Backspace`);
+          await selectInBox(api, id, 'The Replace with box', { erase: true });
           if (repl) await api.insertText(id, repl);
           await sleep(100);
           dlg = await api.page(id, pageFindReplaceDialog);
