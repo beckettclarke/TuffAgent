@@ -653,7 +653,7 @@ try {
     await panel.evaluate(`window.dispatchEvent(new Event('focus')); return true;`);
     await waitFor(() => panel.evaluate('return document.querySelectorAll("#mcpLocalList .mem").length === 1;'), { what: 'the new server to be listed' });
     check(!fs.existsSync(pids), 'listed, it isn’t started');
-    await panel.evaluate(`document.querySelector('#setHome [data-cat="conn"]').click(); document.querySelector('.set-item:has(#mcpLocal) .set-name').click(); document.querySelector('#mcpLocal').scrollIntoView({ block: 'center' }); return true;`);
+    await panel.evaluate(`document.querySelector('#setHome [data-cat="conn"]').click(); document.querySelector('.set-nav[data-cat="mcp"]').click(); document.querySelector('#mcpLocal').scrollIntoView({ block: 'center' }); return true;`);
     await sleep(400);
     await shot(panel, 'local-servers');
     await panel.evaluate(`document.querySelector('#mcpLocalList button').click(); return true;`);

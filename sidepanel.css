@@ -2058,7 +2058,33 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 /* Red only in the text until it is asked about; the button that goes ahead is the red one. */
 .set-item.plain > .set-line .btn.danger:not(.confirm) { background: var(--raise); border-color: var(--line-2); }
 .set-item.plain > .set-line .btn.danger:not(.confirm):hover { border-color: var(--err); }
-#setSyncNav { min-height: 52px; padding-block: 7px; }
+/* A row whose setting is a list or a form: it opens a page, with what it is for under its name. */
+.set-nav.two { min-height: 52px; padding-block: 7px; }
+.set-item.plain:has(> textarea) { padding-bottom: 12px; }
+.set-item.plain > textarea { display: block; width: calc(100% - 24px); margin: 0 12px; }
+.set-foot + .set-card { margin-top: 14px; }
+.set-card[hidden] { display: none; }
+.set-item.plain .set-line > .set-n + .ic:last-child { margin-left: 2px; }
+/* That page: what it is, the list, then what adds to it. */
+.set-item.page { display: flex; flex-direction: column; gap: 10px; padding: 0; box-shadow: none; }
+.set-item.page[hidden] { display: none; }
+.set-lead { margin: 0; padding: 0 4px 2px; font-size: 11.5px; line-height: 1.45; color: var(--fg-3); overflow-wrap: anywhere; }
+.set-card + .set-item.page, .set-item.page + .set-card { margin-top: 14px; }
+.set-item.page :is(.mem, .mem-form, .comp-setup) { background: var(--set-card); border: 1px solid var(--set-line); border-radius: 14px; }
+.set-item.page :is(.mem-form, .comp-setup) { padding: 12px; gap: 8px; }
+.set-item.page :is(.mem-form[hidden], .comp-setup[hidden]) { display: none; }
+.set-item.page .comp-setup .mem { background: var(--surface); }
+.set-item.page .mem-form input:not(.switch) { font: 12px var(--font); }
+.set-item.page .mem-sites { font: 550 12px/1.4 var(--font); color: var(--fg-strong); }
+.set-item.page .mem-text { font-size: 12px; color: var(--fg-2); }
+.set-item.page .mem-text:empty { display: none; }
+.set-item.page :is(.mem-acts, .ctx-every) small { font: 11px var(--font); }
+.set-item.page .price-row { padding-inline: 12px; }
+.set-item.page :is(.price-row label, .price-name small) { font: 11px var(--font); }
+/* A task goes by what it does; when it runs is the line under it. */
+#schedList .mem-body { display: flex; flex-direction: column; gap: 3px; }
+#schedList .mem-text { order: -1; margin: 0; font-weight: 550; color: var(--fg-strong); }
+#schedList .mem-sites { font-weight: 400; font-size: 11.5px; color: var(--fg-2); }
 /* Lifetime usage: the cost, then tokens by kind as a bar whose key is the rows under it. */
 .usage { --k-cached: #338ced; --k-fresh: #e76624; --k-output: #00a888; }
 [data-mode="light"] .usage { --k-cached: #257de0; --k-fresh: #f47230; --k-output: #00b894; }
@@ -2145,7 +2171,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
   border: 1px solid var(--line-2);
 }
 .set-prov .prov-wrap { width: 14px; height: 14px; }
-.set-more textarea, .set-line select, .mem-acts select, .sched-own select, .mem > select, #loginsPick, .num {
+:is(.set-more, .set-sec) textarea, .set-line select, .mem-acts select, .sched-own select, .mem > select, #loginsPick, .num {
   border: 1px solid var(--line-2);
   background: var(--surface);
   border-radius: 10px;
@@ -2154,8 +2180,8 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
   color: var(--fg-strong);
   transition: border-color .2s;
 }
-.set-more textarea { width: 100%; padding: 9px 11px; resize: vertical; min-height: 68px; }
-.set-more textarea::placeholder { color: var(--fg-3); }
+:is(.set-more, .set-sec) textarea { width: 100%; padding: 9px 11px; resize: vertical; min-height: 68px; }
+:is(.set-more, .set-sec) textarea::placeholder { color: var(--fg-3); }
 .set-line select, .mem-acts select, .sched-own select, .mem > select, #loginsPick { height: 30px; padding: 0 9px; font: 11.5px var(--font); }
 .set-line select { flex: 0 1 auto; min-width: 0; max-width: 156px; text-overflow: ellipsis; }
 #setConfirm { max-width: 180px; }
@@ -2164,7 +2190,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .set-num .num { flex: 1; width: 0; height: 100%; padding: 0; border: 0; background: none; appearance: textfield; -moz-appearance: textfield; }
 .set-num .num::-webkit-inner-spin-button, .set-num .num::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .set-num .num::placeholder { color: var(--fg-3); font-family: var(--font); }
-.set-more textarea:focus, .set-line select:focus, .mem-acts select:focus, .sched-own select:focus, #loginsPick:focus, .num:focus, .set-num:focus-within { border-color: var(--focus); }
+:is(.set-more, .set-sec) textarea:focus, .set-line select:focus, .mem-acts select:focus, .sched-own select:focus, #loginsPick:focus, .num:focus, .set-num:focus-within { border-color: var(--focus); }
 @media (max-width: 380px) {
   #settings .set-body { padding: 0 8px 18px; }
   .set-item { padding: 0 10px; }

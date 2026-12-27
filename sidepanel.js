@@ -5747,7 +5747,6 @@ function paintSettings() {
   paintCaps();
   paintFallback();
   $('#setInstr').value = S.instructions;
-  paintInstr();
   paintMemory();
   paintFiles();
   paintPrompts();
@@ -5759,8 +5758,8 @@ function paintSettings() {
   paintSetNav();
 }
 // ── The Settings sheet: a short menu (#setHome), and a page per section (.set-sec) ──
-// A setting is one line (.set-item): its name opens the explanation or editor under it.
-// On the .plain ones the explanation is always there, under the name.
+// A setting is one line (.set-item.plain), its explanation under its name. A list or a form
+// has a page of its own (.set-item.page). Those only the search shows open from their name.
 // A row that opens a page (.set-nav) names it in data-cat, one that opens a sheet names
 // it in data-open. A page opened from another one names that in data-parent, for Back.
 // Sections with data-find are only for the search: the menu sets those things itself.
@@ -5770,6 +5769,7 @@ let setPage = '';
 function showSetPage(cat = '', move = '') {
   setBody.classList.remove('push', 'pop');
   setPage = cat;
+  closeAdds();
   const on = setSecs.find((s) => s.dataset.cat === cat);
   for (const s of setSecs) s.classList.toggle('on', s === on);
   $('#settings').classList.toggle('paged', !!on);
@@ -5810,6 +5810,7 @@ function paintSetNav() {
     conn: list(COMPANION && linked('#setLoginsName') && '1Password', COMPANION && linked('#setBitwardenName') && 'Bitwarden', COMPANION && linked('#setCompanionName') && 'Companion', count('#setMcpN', 'MCP server')) || 'No MCP servers',
     prov: text('#setProvName'),
     know: list(count('#setNotesN', 'note'), count('#setFilesN', 'file'), count('#setPromptsN', 'prompt'), count('#setSchedN', 'task')) || 'None yet',
+    profile: $('#setProfileOn').checked ? 'On' : 'Off',
     data: `${text('#setUsageN')} spent`,
     sync: !$('#syncNote').hidden || !$('#syncListsNote').hidden ? 'Needs a look' : !$('#setSync').checked && !$('#setSyncLists').checked ? 'Off' : 'On',
     keys: 'All keys',
@@ -5826,7 +5827,7 @@ function paintSetNav() {
   document.querySelectorAll('#settings .or-only').forEach((n) => { n.hidden = !hosted; });
 }
 function openSettings() {
-  document.querySelectorAll('#settings .set-item:not(.plain)').forEach((it) => openItem(it, false));
+  document.querySelectorAll('#settings .set-item:not(.plain, .page)').forEach((it) => openItem(it, false));
   openAccess('');
   paintSettings();
   $('#chatImportMsg').hidden = true;
@@ -5842,7 +5843,6 @@ function openItem(item, on = true) {
   item.classList.toggle('open', on);
   item.querySelector('.set-name').setAttribute('aria-expanded', String(on));
   item.querySelector('.set-more').hidden = !on;
-  if (!on) item.querySelectorAll('[data-add]').forEach((b) => showAdd(b.dataset.add, false));
 }
 // The form that adds to a list stays behind its button until it is wanted.
 function showAdd(form, on) {
@@ -5851,6 +5851,7 @@ function showAdd(form, on) {
   document.querySelector(`#settings [data-add="${form}"]`).hidden = on;
   if (on) f.querySelector('input, textarea')?.focus();
 }
+function closeAdds() { document.querySelectorAll('#settings [data-add]').forEach((b) => showAdd(b.dataset.add, false)); }
 const flipItem = (name) => { const it = name.closest('.set-item'); openItem(it, !it.classList.contains('open')); };
 setBody.addEventListener('click', (e) => {
   const nav = e.target.closest('.set-nav');
@@ -6828,8 +6829,7 @@ $('#setFallbackBtn').onclick = () => {
   if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); return; }
   openPicker('fallback');
 };
-const paintInstr = () => setCount('#setInstrN', S.instructions.trim() ? 'Set' : '');
-$('#setInstr').oninput = (e) => { S.instructions = e.target.value; paintInstr(); save(); };
+$('#setInstr').oninput = (e) => { S.instructions = e.target.value; save(); };
 // ── Settings › Appearance: looks.js ──
 const prefersLight = matchMedia('(prefers-color-scheme: light)');
 // The picture uploaded here: { url (a data: URL), lo, hi }, null for none, undefined until it is read. Never synced or backed up.
@@ -7126,12 +7126,11 @@ function paintFiles() {
   setCount('#setFilesN', contextFiles.length);
   list.innerHTML = '';
   for (const f of contextFiles) {
-    const row = el('div', 'mem ctx', `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"><b></b><span></span></div></div>
+    const row = el('div', 'mem ctx', `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div></div>
       <label class="ctx-every" title="Give it to every chat"><small>Every chat</small><input type="checkbox" class="switch" aria-label="Use in every chat"${f.always ? ' checked' : ''}></label>
       <button type="button" class="mem-del" title="Delete file" aria-label="Delete file">${fa('trash-can')}</button>`);
-    row.querySelector('.mem-sites').textContent = charCount(f.content.length);
-    row.querySelector('.mem-text b').textContent = f.name;
-    row.querySelector('.mem-text span').textContent = fileSummary(f.content) ? ` · ${fileSummary(f.content)}` : '';
+    row.querySelector('.mem-sites').textContent = f.name;
+    row.querySelector('.mem-text').textContent = [charCount(f.content.length), fileSummary(f.content)].filter(Boolean).join(' · ');
     row.querySelector('.switch').onchange = (e) => { f.always = e.target.checked; saveContextFiles(); paintFiles(); };
     row.querySelector('.mem-del').onclick = () => {
       contextFiles = contextFiles.filter((x) => x !== f);
@@ -7711,8 +7710,8 @@ function paintProfile() {
   const count = profileFilledCount(p);
   if ($('#profileStatus')) {
     $('#profileStatus').textContent = p.enabled
-      ? (count ? `Active · ${count} field${count === 1 ? '' : 's'} saved` : 'On · add details below')
-      : (count ? `Off · ${count} field${count === 1 ? '' : 's'} saved` : 'Off');
+      ? (count ? `${count} detail${count === 1 ? '' : 's'} saved` : 'Add your details below')
+      : (count ? `Off. ${count} detail${count === 1 ? '' : 's'} saved` : 'Off');
   }
   if (!box.children.length) {
     for (const f of PROFILE_FIELDS) {
@@ -7728,7 +7727,7 @@ $('#setProfileOn')?.addEventListener('change', (e) => {
   S.profile = { ...EMPTY_PROFILE, ...(S.profile || {}), enabled: e.target.checked };
   save();
   paintProfile();
-  if (e.target.checked) openItem($('#profileRow'));
+  paintSetNav();
 });
 $('#profileForm')?.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -8184,7 +8183,7 @@ function paintPrices() {
   const rows = [['Main', S.backend, S.model]];
   if (S.consult.enabled && S.consult.model) rows.push(['Expert', S.consult.backend, S.consult.model]);
   const direct = rows.filter(([, b]) => b !== OPENROUTER);
-  $('#priceBox').hidden = !direct.length;
+  $('#priceBox').hidden = $('#priceNav').hidden = !direct.length;
   $('#setPricesN').textContent = direct.length || '';
   for (const [role, backend, model] of direct) {
     const p = priceOf(backend, model);
@@ -8195,7 +8194,7 @@ function paintPrices() {
     const row = el('div', 'price-row', `<div class="price-name"><b>${esc(role)}</b><small>${esc(modelName(model, backend))}</small></div>
       <label>in<input class="num pr-in" type="number" min="0" step="any" inputmode="decimal" placeholder="${p ? per(p.in) : '0.00'}" value="${ov ? ov[0] : ''}"></label>
       <label>out<input class="num pr-out" type="number" min="0" step="any" inputmode="decimal" placeholder="${p ? per(p.out) : '0.00'}" value="${ov ? ov[1] : ''}"></label>
-      <small class="price-note">${esc(note)} USD per million tokens.</small>`);
+      <small class="price-note">${esc(note)}</small>`);
     const [pin, pout] = [row.querySelector('.pr-in'), row.querySelector('.pr-out')];
     const commit = () => {
       const a = pin.value.trim(), b = pout.value.trim();

@@ -119,7 +119,7 @@ test('styles: every comment is whole (a stray end of one makes the browser drop 
   assert.match(css, /\n\.step\.boxed \{/);
 });
 
-test('settings: every page has a row that opens it, every setting a line that opens, and pointers name real places', () => {
+test('settings: every page has a row that opens it, every setting says what it does, and pointers name real places', () => {
   const html = read('sidepanel.html');
   const sheet = html.slice(html.indexOf('<section id="settings"'), html.indexOf('<div id="live"'));
   const cats = (re) => [...sheet.matchAll(re)].map((m) => m[1]);
@@ -136,9 +136,12 @@ test('settings: every page has a row that opens it, every setting a line that op
   for (const [c, p] of pages) if (p) assert.ok(rows(sheet.split(`<section class="set-sec" data-cat="${p}"`)[1].split('</section>')[0]).includes(c), c);
   const items = sheet.split('<div class="set-item"').slice(1);
   const names = items.map((x) => x.match(/<button type="button" class="set-name" aria-expanded="false"><b>([^<]+)<\/b>/)?.[1]);
-  // On the .plain ones the explanation is always there instead.
+  // Only those the menu itself sets open from their name. On the .plain ones the explanation is
+  // always there, and a .page is a list or a form, which says first what it is for.
   const plain = sheet.split('<div class="set-item plain').slice(1);
-  assert.ok(names.length + plain.length > 40 && names.every(Boolean));
+  const lists = sheet.split('<div class="set-item page').slice(1);
+  assert.ok(names.length + plain.length + lists.length > 40 && names.every(Boolean), `${names.length} + ${plain.length} + ${lists.length}`);
+  for (const x of lists) assert.match(x, /^[^>]*>\s*<p class="set-lead">\S/);
   for (const x of items) assert.match(x, /<div class="set-more" hidden>/);
   for (const x of plain) assert.match(x, /class="set-line"[^]*?<b>[^<]+<\/b><small/);
   // A form behind a button: the button names a form that is there and starts hidden.
