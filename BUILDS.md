@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0aj (2026-12-27)
+
+Looks only; nothing that affects a run. Unit tests pass, and the panel was checked in Chrome with demo data, dark and light, 280 to 414 px wide. Not tried in Tuff or Firefox.
+
+### Changed
+- The Companion banner also shows Bitwarden and Raycast, three apps on each side. **Icons only: neither integration is in this build.** Don't release with these icons before both work.
+- The banner's icons shrink with a narrow panel.
+
 ## 1.39.0ai (2026-12-27)
 
 The Settings menu again, after the user found 1.39.0ag bland and too much tucked away. Not pushed yet. No benchmark was run. Unit tests and `check-companion.mjs` (with the companion built earlier) pass, and Settings was clicked through in Chrome with demo data. Not tried in Tuff or Firefox.
