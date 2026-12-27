@@ -59,6 +59,7 @@ test('the xlsx reader gives formulas (shared ones moved) and named ranges', asyn
   assert.equal((await unzip(WB, (n) => n.endsWith('sheet2.xml'))).size, 1);
   await assert.rejects(unzip(new Uint8Array(40)), /not a ZIP file/);
   assert.equal(shiftFormula('A1+$A$1+A$1+$A1+"B2"', 2, 1), 'B3+$A$1+B$1+$A3+"B2"');
+  assert.equal(shiftFormula('Q1!A1+SUM(Q1:Q2!B2)+SUM(A1:B2)', 1, 0), 'Q1!A2+SUM(Q1:Q2!B3)+SUM(A2:B3)', 'a sheet named Q1 keeps its name');
 });
 
 test('formulaList is bounded and keeps to the range', () => {

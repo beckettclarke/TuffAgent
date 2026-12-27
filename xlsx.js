@@ -400,10 +400,10 @@ export const cellRC = (ref) => {
 
 // Move a formula's relative references by dr rows and dc columns (shared
 // formulas store one master; the other cells are the master moved).
-// String literals, quoted sheet names and function names are left alone.
+// String literals, sheet names (quoted, or one like Q1! that reads as a cell) and function names are left alone.
 export function shiftFormula(f, dr, dc) {
   if (!dr && !dc) return f;
-  return String(f).replace(/("(?:[^"]|"")*"|'(?:[^']|'')*')|(?<![A-Za-z0-9_.$])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(])/g, (all, lit, dC, col, dR, row) => {
+  return String(f).replace(/("(?:[^"]|"")*"|'(?:[^']|'')*')|(?<![A-Za-z0-9_.$])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(!]|:[A-Za-z0-9_.]+!)/g, (all, lit, dC, col, dR, row) => {
     if (lit) return lit;
     let c = 0;
     for (const ch of col) c = c * 26 + ch.charCodeAt(0) - 64;
