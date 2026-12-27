@@ -7,6 +7,7 @@ import { CAN_DEBUG } from '../compat.js';
 import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor } from '../expect.js';
 import { openPdf } from '../pdftext.js';
 import { shareFile, shareTool } from './gshare.js';
+import { pageDocModel, readDocModel, suggestionLine } from './gdocmodel.js';
 
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);
 // WebKit (Tuff): Option+/ reaches Docs as a typed "/", which replaces what is selected.
@@ -1180,18 +1181,20 @@ export function summarize(html, st = {}, { full = false, max = 16000, checks = n
   }
   if (notes.length) tail.push('', 'Footnotes:', ...notes.map((n) => '  ' + clip(n, 160)));
   if (stray.length) tail.push('', `Bookmarks on no text: ${stray.map((id) => `${id} (${targets.get(id).replace(/^bookmark /, '')})`).join(', ')}`);
-  if (st.threads?.length) {
-    tail.push('', `Comment/suggestion cards on screen (${st.threads.length}):`, ...st.threads.map((t, i) => `  ${i + 1}. ${t}`));
-    if (st.threads.some((t) => /\b(?:Add|Delete|Replace|Format):/.test(t))) {
-      tail.push('  (The paragraphs above come from the export, which shows the text without pending suggestions. Check suggested text in these cards, not in the paragraphs.)');
-    }
+  const suggests = (t) => /\b(?:Add|Delete|Replace|Format):/.test(t);
+  const pending = st.model?.suggestions || null, cards = (st.threads || []).filter((t) => !pending || !suggests(t));
+  if (pending?.length) tail.push('', `Pending suggestions (${pending.length}; the paragraphs above show the text without them):`, ...pending.slice(0, 40).map((q, i) => `  ${i + 1}. ${suggestionLine(q)}`));
+  if (cards.length) {
+    tail.push('', `Comment${pending ? '' : '/suggestion'} cards on screen (${cards.length}):`, ...cards.map((t, i) => `  ${i + 1}. ${t}`));
+    if (cards.some(suggests)) tail.push('  (The paragraphs above come from the export, which shows the text without pending suggestions. Check suggested text in these cards, not in the paragraphs.)');
   }
-  const suggCount = (st.threads || []).filter((t) => /\b(?:Add|Delete|Replace|Format):/.test(t)).length;
-  const cardCount = (st.threads || []).length;
+  const suggCount = pending ? 0 : cards.filter(suggests).length, resolved = st.model ? Math.max(0, st.model.threads.length - grouped.length) : 0;
   const activityParts = [];
   if (grouped.length) activityParts.push(`${grouped.length} unresolved comment thread${grouped.length === 1 ? '' : 's'} in export${comments.length > grouped.length ? ` (${comments.length} messages)` : ''}`);
-  if (suggCount) activityParts.push(`${suggCount} pending suggestion card${suggCount === 1 ? '' : 's'} visible on screen`);
-  else if (cardCount && !grouped.length) activityParts.push(`${cardCount} comment/suggestion card${cardCount === 1 ? '' : 's'} visible on screen`);
+  if (resolved) activityParts.push(`${resolved} resolved comment thread${resolved === 1 ? '' : 's'} (${st.model.threads.length} in all)`);
+  if (pending?.length) activityParts.push(`${pending.length} pending suggestion${pending.length === 1 ? '' : 's'}`);
+  else if (suggCount) activityParts.push(`${suggCount} pending suggestion card${suggCount === 1 ? '' : 's'} visible on screen`);
+  else if (cards.length && !grouped.length) activityParts.push(`${cards.length} comment/suggestion card${cards.length === 1 ? '' : 's'} visible on screen`);
   if (activityParts.length) head.push(`Comments & suggestions: ${activityParts.join('; ')}`);
   if (emptyStyled.length) {
     const counts = new Map();
@@ -1245,7 +1248,8 @@ export function parseClaimString(raw) {
     const totalM = val.match(/^(\d+)/);
     out.comments = openM ? +openM[1] : (totalM ? +totalM[1] : 1);
     if (/\brepl(?:y|ies)\b/i.test(val)) out.replies = +(val.match(/(\d+)\s*repl/i)?.[1] || 1);
-    if (/\bresolved\b/i.test(val)) out.note_resolved = true;
+    if (/\bresolved\b/i.test(val)) { out.note_resolved = true; const n = val.match(/(\d+)\s*(?:are |is )?resolved/i); if (n) out.resolved_count = +n[1]; }
+    if (openM) out.open_count = +openM[1];
     return out;
   }
   if (kl === 'header') return { header: val, _raw: s };
@@ -1254,6 +1258,7 @@ export function parseClaimString(raw) {
   if (kl === 'images' || kl === 'image') return { images: Math.max(0, parseInt(val, 10) || 0), _raw: s };
   if (kl === 'bookmarks' || kl === 'bookmark') return { bookmarks: Math.max(0, parseInt(val, 10) || 0), _raw: s };
   if (kl === 'pagebreaks' || kl === 'pagebreak') return { page_breaks: Math.max(0, parseInt(val, 10) || 0), _raw: s };
+  if (kl === 'checked' || kl === 'unchecked') return { text: val, checked: kl === 'checked', _raw: s };
   // Text formatting claim: "<text>: <attributes>". The text may hold colons itself
   // ("Deadline: Friday: bold"), so split at the last colon followed by attribute
   // words (or, failing that, the last one), skipping colons in URLs and times.
@@ -1289,6 +1294,9 @@ export function parseClaimString(raw) {
   take(/\b(\d+(?:\.\d+)?)\s*pt\b/i, (_, n) => { c.size = +n; });
   take(/(?:^|\s)(\d{1,3}(?:\.\d+)?)(?=\s|$)/, (_, n) => { if (c.size == null) c.size = +n; });
   const font = rest.replace(/[,;]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // "Bold: Name" says it the other way round: the look first, then the text.
+  const look = { bold: 'bold', italic: 'italic', underline: 'underline', underlined: 'underline' }[kl];
+  if (font && look && Object.keys(c).length === 2) return { text: val, [look]: true, _raw: s };
   if (font) c.font = font;
   return c;
 }
@@ -1498,11 +1506,19 @@ export function verifyDocClaims(html, rawClaims, st = {}, { checks = null, pdfRe
       return { ok, title: `TOC links (${c.toc_links})`, detail: `${outline.contents.length} contents entr${outline.contents.length === 1 ? 'y' : 'ies'} (${valid} linked to valid headings)` };
     }
     if (c.suggestions != null) {
+      const all = st.model?.suggestions;
+      if (all) return { ok: all.length === +c.suggestions, title: `Suggestions (${c.suggestions})`, detail: `${all.length} pending${all.length ? `: ${all.slice(0, 12).map(suggestionLine).join('; ')}` : ''}` };
       const ok = suggCount === +c.suggestions;
       return { ok, title: `Suggestions (${c.suggestions})`, detail: `${suggCount} pending suggestion card${suggCount === 1 ? '' : 's'} visible on screen` };
     }
     if (c.comments != null) {
       const totalReplies = unresolvedThreads.reduce((n, t) => n + t.replies, 0);
+      // The page knows the resolved ones too: a number on its own may mean either count.
+      const all = st.model?.threads.length, open = unresolvedThreads.length;
+      if (all != null && all >= open) {
+        const countOk = c.resolved_count != null ? all - open === c.resolved_count && (c.open_count == null || open === c.open_count) : +c.comments === all || +c.comments === open;
+        return { ok: countOk && (c.replies == null || totalReplies >= +c.replies), title: 'Comments', detail: `${all} thread${all === 1 ? '' : 's'}: ${open} open (${totalReplies} repl${totalReplies === 1 ? 'y' : 'ies'}), ${all - open} resolved` };
+      }
       const countOk = c.note_resolved ? unresolvedThreads.length >= 1 : unresolvedThreads.length === +c.comments;
       const replyOk = c.replies == null || totalReplies >= +c.replies;
       const ok = countOk && replyOk;
@@ -2591,19 +2607,29 @@ async function partialRead(api, id, why) {
   return null;
 }
 // Export the doc and summarize it, once recent edits are saved.
+// The document as its page carries it (gdocmodel.js), or null: suggestions, resolved comments
+// and ticks, which the exports lack. Only for the first tab, the one the page always has.
+async function docModel(api, id) {
+  if (!/^(?:t\.0)?$/.test(exportTab.get(id) || '')) return null;
+  const r = await api.page(id, pageDocModel).catch(() => null);
+  if (!Array.isArray(r?.cmds)) return null;
+  try { return readDocModel(r.cmds); } catch { return null; }
+}
+// Which checklist items are ticked: Map(listKey → true/false), { err } when nothing could say.
+async function docChecks(api, id, model) {
+  if (model) return { checks: new Map([...model.checks].map(([k, on]) => [listKey(k), on])) };
+  // The Markdown export tells checklists from bullets (the HTML one can't).
+  const m = await exportDoc(api, id, 'md').catch(() => null);
+  return m?.body && !/^\s*</.test(m.body) ? { checks: markdownChecks(m.body) } : { checks: null, err: m?.err || 'unavailable' };
+}
 async function readDoc(api, id, opts = false) {
   const { full = false, checks: wantChecks = true, max = 16000 } = typeof opts === 'object' && opts ? opts : { full: !!opts };
   const st = await saved(api, id);
-  const r = await exportDoc(api, id, 'html');
+  const [r, model] = await Promise.all([exportDoc(api, id, 'html'), docModel(api, id)]);
   if (!r?.body) throw new Error(`Could not export the document (${r?.err || 'no response'}).`);
-  // Lists present: the Markdown export tells checklists from bullets (the HTML one can't).
   let checks = null, mdErr = '';
-  if (wantChecks && /<ul[\s>]/i.test(r.body)) {
-    const m = await exportDoc(api, id, 'md').catch(() => null);
-    if (m?.body && !/^\s*</.test(m.body)) checks = markdownChecks(m.body);
-    else mdErr = m?.err || 'unavailable';
-  }
-  let text = summarize(r.body, st || {}, { full, checks, max });
+  if (wantChecks && /<ul[\s>]/i.test(r.body)) ({ checks, err: mdErr = '' } = await docChecks(api, id, model));
+  let text = summarize(r.body, { ...st, model }, { full, checks, max });
   if (mdErr) text = text.replace(/\n\n/, `\nNote: Markdown export failed (${mdErr}), so checklists may appear as • bullets below.\n\n`);
   return { text, st };
 }
@@ -3241,11 +3267,8 @@ async function run(name, a, api) {
           const h = await exportDoc(api, id, 'html', 3, { strictTab: true });
           if (!h?.body || typeof DOMParser === 'undefined') throw new Error(`Could not export the ${exportTab.get(id) ? 'document tab' : 'document'} for verification (${h?.err || 'unavailable'}), so no claim was checked. A partial read (gdocs_read format "text") can show the text, but it cannot confirm formatting or edits.`);
           const needsCheck = a.claims.some((c) => (typeof c === 'object' && c?.checked != null) || (typeof c === 'string' && /\b(?:un)?checked\b/i.test(c)));
-          let checks = null;
-          if (needsCheck && /<ul[\s>]/i.test(h.body)) {
-            const m = await exportDoc(api, id, 'md').catch(() => null);
-            if (m?.body && !/^\s*</.test(m.body)) checks = markdownChecks(m.body);
-          }
+          const model = await docModel(api, id);
+          const checks = needsCheck && /<ul[\s>]/i.test(h.body) ? (await docChecks(api, id, model)).checks : null;
           const needsPdf = a.claims.some((c) => (typeof c === 'object' && c?.page_numbers != null) || (typeof c === 'string' && /^page\s*numbers?:/i.test(c.trim())));
           let pdfReport = '';
           if (needsPdf) {
@@ -3254,7 +3277,7 @@ async function run(name, a, api) {
               pdfReport = pageReport(pages, docOutline(h.body), { page: 0, total, max: 4000 });
             } catch {}
           }
-          const res = verifyDocClaims(h.body, a.claims, st || {}, { checks, pdfReport });
+          const res = verifyDocClaims(h.body, a.claims, { ...st, model }, { checks, pdfReport });
           return { text: res.text, label: `Verified ${res.passed}/${res.results.length} claims` };
         }
         if (fmt === 'audit') {

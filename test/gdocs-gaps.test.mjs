@@ -13,6 +13,7 @@ import { openPdf } from '../pdftext.js';
 globalThis.chrome = { tabs: { get: async () => ({ id: 7, url: 'https://docs.google.com/document/d/abc123/edit?tab=t.0#heading=h.x' }) } };
 const { default: gdocs, ownParagraphKeys, unwrapDocLinks, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck, parseClaimString, hexTaken } = await import('../sites/gdocs.js');
 const { parseShareSnapshot, shareFile } = await import('../sites/gshare.js');
+const { readDocModel, suggestionLine } = await import('../sites/gdocmodel.js');
 
 // Lines of one PDF page, top down.
 const page = (...lines) => lines.map((l, i) => `BT /F1 12 Tf 72 ${740 - i * 20} Td (${l}) Tj ET`).join('\n');
@@ -911,6 +912,33 @@ test('a box that never takes the keyboard is not typed in: the document has it',
   const h = harness({ clickFocuses: false, handlers: { pageTitleBox: () => ({ x: 5, y: 5 }) } });
   assert.match(await err(gdocs.exec('gdocs_rename', { title: 'New name' }, h.api)), /title box did not take the keyboard/);
   assert.ok(!h.keys.some((k) => /\+a/.test(k)));
+});
+
+test('the page\'s own model: suggestions, comments (resolved too) and ticks', () => {
+  const text = '\x10\x12\x1cCell\n\x11Alpha beta gamma\nBuy milk\nBuy eggs\nPlain\n', at = (s) => text.indexOf(s) + 1;
+  const span = (s) => ({ si: at(s), ei: at(s) + s.length - 1 });
+  const m = readDocModel([
+    { ty: 'is', at: 1, s: text.replace('beta ', '') },
+    { ty: 'iss', at: at('beta '), s: 'beta ', sug: 's1' },
+    { ty: 'msfd', ...span('gamma'), sug: 's1' },
+    { ty: 'msfd', ...span('Plain'), sug: 's2' },
+    { ty: 'sas', ...span('Alpha'), sug: 's3' },
+    { ty: 'list', id: 'box', kind: 17 }, { ty: 'list', id: 'dots', kind: 9 },
+    { ty: 'item', si: at('Buy milk') + 8, id: 'box', on: true },
+    { ty: 'item', si: at('Buy eggs') + 8, id: 'box', on: false },
+    { ty: 'item', si: at('Plain') + 5, id: 'dots', on: false },
+    { ty: 'anchor', ...span('Cell'), ids: ['c1'] }, { ty: 'anchor', ...span('Alpha'), ids: ['c2'] },
+  ]);
+  assert.deepEqual(m.suggestions.map(suggestionLine), ['replace “gamma” with “beta”', 'delete “Plain”', 'change formatting']);
+  assert.deepEqual(m.threads, [{ on: 'Cell', table: true }, { on: 'Alpha', table: false }]);
+  assert.deepEqual([...m.checks], [['Buy milk', true], ['Buy eggs', false]]);
+});
+
+test('parseClaimString: ticks, looks named first, and how many comments are resolved', () => {
+  assert.deepEqual(parseClaimString('Checked: Buy milk'), { text: 'Buy milk', checked: true, _raw: 'Checked: Buy milk' });
+  assert.equal(parseClaimString('Unchecked: Buy eggs').checked, false);
+  assert.deepEqual(parseClaimString('Bold: Name'), { text: 'Name', bold: true, _raw: 'Bold: Name' });
+  assert.equal(parseClaimString('Comments:2 (1 resolved, 1 open)').resolved_count, 1);
 });
 
 test('page setup and image width: inches are typed in the account\'s own unit', async () => {

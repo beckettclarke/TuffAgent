@@ -54,5 +54,10 @@ window.runGdocsVerifyChecks = async () => {
     const t = viewText(html);
     return t === '## Plan\nFirst step.\n• One\n• Two\nA | 1' || { detail: JSON.stringify(t) };
   });
+  await check('verify: suggestions and resolved comments are counted from the page, not the cards on screen', () => {
+    const model = { suggestions: [{ add: 'new', del: 'old' }, { add: '', del: 'gone' }], threads: [{ on: 'a' }, { on: 'b' }], checks: new Map() };
+    const v = verifyDocClaims(RUNS, ['Suggestions:2', 'Suggestions:3', 'Comments:2 (2 resolved, 0 open)', 'Comments:2 (1 resolved, 1 open)'], { model, threads: ['Add: new'] });
+    return both(JSON.stringify(v.results.map((r) => r.ok)) === '[true,false,true,false]' || { detail: v.text }, has(v.text, 'replace “old” with “new”; delete “gone”', '0 open (0 replies), 2 resolved'));
+  });
   return out.sort((a, b) => a.pass - b.pass);
 };
