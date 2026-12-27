@@ -578,10 +578,16 @@ async function run(name, a, api) {
       }
       if (Array.isArray(a.cells) && a.cells.length) {
         if (a.cells.length > 50) throw new Error('gsheets_write cells takes at most 50 cells per call; use rows + start for larger tables.');
+        // Every cell is checked before the first is written.
+        const known = (await api.page(id, pageSheetState))?.tabs || [];
+        for (const item of a.cells) {
+          const ref = String(item?.cell || '').trim(), p = ref ? parseA1Range(ref) : null;
+          if (!p?.single) throw new Error(`Invalid cell "${ref}". Each item needs a single A1 cell like "B2". Nothing was changed.`);
+          if (p.sheet && known.length && !known.some((t) => t.name.toLowerCase() === p.sheet.toLowerCase())) throw new Error(`No sheet named "${p.sheet}" (cell "${ref}"). Nothing was changed.`);
+        }
         const written = [];
         for (const item of a.cells) {
-          const ref = String(item?.cell || '').trim();
-          if (!ref || !parseA1Range(ref)?.single) throw new Error(`Invalid cell "${ref}". Each item needs a single A1 cell like "B2".`);
+          const ref = String(item.cell).trim();
           await goToRange(api, id, ref);
           const val = item.value == null ? '' : String(item.value);
           if (!val) {
