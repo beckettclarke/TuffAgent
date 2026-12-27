@@ -118,7 +118,16 @@ test('github_read reads PR conversation and unified diff directly', async () => 
   assert.match(conv.text, /Checks \(1\): CI: pass/);
   assert.match(conv.text, /Looks good overall\./);
 
-  const diff = await github.exec('github_read', { include: 'diff' }, env.api);
+  // The panel fetches it (a page may not follow GitHub's redirect); the page is the way back in.
+  const realFetch = globalThis.fetch, asked = [];
+  let diff;
+  try {
+    globalThis.fetch = async (url) => { asked.push(url); return { ok: true, status: 200, text: async () => 'diff --git a/p.js b/p.js\n--- a/p.js\n+++ b/p.js\n@@ -1 +1 @@\n-a\n+panel\n' }; };
+    assert.match((await github.exec('github_read', { include: 'diff' }, env.api)).text, /\+panel/);
+    assert.deepEqual(asked, ['https://github.com/octo/app/pull/42.diff']);
+    globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    diff = await github.exec('github_read', { include: 'diff' }, env.api);
+  } finally { globalThis.fetch = realFetch; }
   assert.match(diff.text, /PR #42 diff \(octo\/app\)/);
   assert.match(diff.text, /\+new/);
 });

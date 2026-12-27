@@ -302,6 +302,15 @@ function pageGitHubRead(parsed) {
   return { kind, title: document.title, text: txt(one('main') || document.body).slice(0, 15000) };
 }
 
+// GitHub sends a .diff on to patch-diff.githubusercontent.com, which a page may
+// not read: the panel fetches it, with the page as the way back in.
+async function fetchDiff(api, id, path) {
+  try {
+    const res = await fetch(`https://github.com${path}`, { credentials: 'include' });
+    if (res.ok) return { ok: true, status: res.status, text: await res.text() };
+  } catch {}
+  return api.page(id, pageGitHubFetch, [path]);
+}
 async function pageGitHubFetch(path) {
   const res = await fetch(`${location.origin}${path}`, { credentials: 'include' });
   const text = await res.text();
@@ -367,7 +376,7 @@ async function run(name, a, api) {
         const diffPath = parsed.kind === 'pr'
           ? `/${parsed.owner}/${parsed.repo}/pull/${parsed.number}.diff`
           : `/${parsed.owner}/${parsed.repo}/commit/${parsed.sha}.diff`;
-        const res = await api.page(id, pageGitHubFetch, [diffPath]);
+        const res = await fetchDiff(api, id, diffPath);
         if (!res?.ok) throw new Error(`Could not fetch diff from ${diffPath} (HTTP ${res?.status || '?'}).`);
         const files = parseDiffFiles(res.text);
         const header = parsed.kind === 'pr'
