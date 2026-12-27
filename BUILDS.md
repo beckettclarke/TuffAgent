@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ab (2026-12-26)
+
+### Agent behaviour
+- No change to the prompt, tools or defaults. No benchmark was run.
+
+### Changed
+- The card that asks which 1Password login to use is headed "Sign in with 1Password?" with the 1Password logo, like the one for a single login, instead of "Question". Its hint reads "Pick a login, or skip to not sign in."
+
 ## 1.39.0aa (2026-12-26)
 
 ### Agent behaviour
