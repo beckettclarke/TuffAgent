@@ -1168,7 +1168,7 @@ if (!CAN_DEBUG) {
         // Firefox can't hold a dialog open for later, so the page got "cancel" and
         // the dialog now waits for the model's decision. One that was accepted
         // (dialog had allowed it) is answered and waits for nothing.
-        if (d.accepted) fxDialogs.delete(tabId); else fxDialogs.set(tabId, { ...d, at: performance.now() });
+        if (d.accepted) fxDialogs.delete(tabId); else fxDialogs.set(tabId, { ...d, frameId: sender.frameId || 0, at: performance.now() });
         note(`The page asked for a ${d.type}${d.message.trim() ? `: “${clip(d.message.trim(), 300)}”` : ''}. ${d.accepted ? 'TuffAgent accepted it, as dialog had allowed.' : 'TuffAgent answered cancel. To accept instead, call dialog with action "accept" (ask the user first if it confirms something irreversible), then repeat the action that opened it.'}`);
       }
     }
@@ -5589,7 +5589,10 @@ async function run(name, a, hooks = {}) {
         await approveDialog(d);
         fxDialogs.delete(id);
         if (!accept) return { text: `Left the ${d.type} answered with cancel.`, label: 'Dismissed dialog' };
-        await cs(id, 'allowDialog', { type: d.type, message: d.message, text: a.text });
+        const allow = { type: d.type, message: d.message, text: a.text };
+        // In the document that asked: a frame has its own dialog functions.
+        if (d.frameId) await chrome.scripting.executeScript({ target: { tabId: id, frameIds: [d.frameId] }, func: (x) => window.__tuff?.allowDialog(x), args: [allow] });
+        else await cs(id, 'allowDialog', allow);
         return { text: `The next ${d.type} with this message will be accepted${a.text != null ? ` with “${clip(String(a.text), 80)}”` : ''}. Repeat the action that opened it.`, label: 'Allowed dialog' };
       }
       const d = dialogs.get(id);
