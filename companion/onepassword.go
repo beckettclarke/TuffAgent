@@ -169,8 +169,9 @@ func matches(websites []website, page string) bool {
 		if !strings.Contains(saved, "://") {
 			saved = "https://" + saved
 		}
-		_, home, port, ok := hostOf(saved)
-		if !ok {
+		scheme, home, port, ok := hostOf(saved)
+		// An app's or a server's address (android://, ssh://) says nothing about a web page.
+		if !ok || (scheme != "https" && scheme != "http") {
 			continue
 		}
 		if w.behavior == "ExactDomain" {

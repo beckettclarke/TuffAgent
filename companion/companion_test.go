@@ -321,6 +321,7 @@ func TestLoginsStayOnTheirSites(t *testing.T) {
 		{"https://github.com", "https://github.com@evil.test/"}, {"https://accounts.a.com", "https://shop.a.com"}, {"https://accounts.a.com", "https://a.com"},
 		{"https://me.github.io", "https://you.github.io"}, {"com", "https://a.com"}, {"0.0.1", "http://127.0.0.1/"}, {"", "https://a.com"}, {"https://a.com", "about:blank"}, {"https://a.com", ""},
 		{"https://bücher.example", "https://bucher.example/"}, {"https://", "https://a.com"}, {".", "https://a.com"}, {"https://www.", "https://a.com"},
+		{"android://a.com", "https://a.com"}, {"ssh://a.com", "https://a.com"},
 	} {
 		if fits(x[0], x[1], anywhere) {
 			t.Error(x)
