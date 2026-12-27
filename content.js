@@ -2200,6 +2200,7 @@
     observeAll(mo, TAIL_OPTS);
     tailEnd = setTimeout(() => { tailMo?.disconnect(); tailMo = null; }, TAIL_LIFE_MS);
   }
+  function tailStop() { tailMo?.disconnect(); clearTimeout(tailEnd); tail = tailMo = null; }
   const textOf = (nodes) => { let t = ''; for (const n of nodes) t += n.textContent || ''; return t; };
   function tailNote(ms) {
     const host = document.getElementById(HOST_ID);
@@ -6741,7 +6742,7 @@
     capturePrep, captureDone,
     frames, frameInfo, frameBox, activeFrame, labelProbe, pointerAt, framePrefix: () => PREFIX,
     // The run is over: nothing is left watching the page.
-    overlay: (on, label, ctl) => { if (!on) endWatch(); return fx.show(on, label, ctl); },
+    overlay: (on, label, ctl) => { if (!on) { endWatch(); disarm(); tailStop(); } return fx.show(on, label, ctl); },
     pillLock: (pts, ms) => fx.lock(pts, ms),
     // Tests and frames.js: the element at a point, never the pill's buttons.
     topAt: (x, y) => topAt(document, x, y),
