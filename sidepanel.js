@@ -3086,7 +3086,8 @@ async function run({ resume = false } = {}) {
       if (visited.length) {
         // A failure is logged, not swallowed: the call was made and paid for.
         proposeMemoryNotes({ task, summary: lastAssistant.content, hosts: visited, be, turn }).catch((e) => {
-          log('memory_suggest', { ok: false, message: String(e?.message || e).slice(0, 200) });
+          // Only in the chat it was about: another may be open by now.
+          if (chatId === runChat) log('memory_suggest', { ok: false, message: String(e?.message || e).slice(0, 200) });
           console.warn('TuffAgent: site-note suggestions failed', e);
         });
       }
