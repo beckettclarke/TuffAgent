@@ -2,6 +2,18 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ac (2026-12-26)
+
+No change to agent behaviour: same prompt, tools and defaults. `sign_in` still joins the tools only while 1Password is on, which installing the companion now does by itself where the 1Password app is present. No benchmark was run.
+
+### Added
+- A Companion button at the top of the panel, between History and Settings, opens a page of its own. Before it is installed the page gives one command for the user's system; Copy command also asks for the permission, turns the companion on and waits for it. Settings keeps two lines that open the page.
+- The command needs nothing installed first (no Go, no command line tools). It downloads a ready-made program from the GitHub release `companion-v0.4.0`, checks it and installs it in the user's account. The release has to be published for the command to work: push the tag `companion-v0.4.0`.
+- Companion 0.4.0 finds the 1Password account's name in the app's own list. After an install with the 1Password app present, 1Password is turned on, the name filled in and the connection tested. With several accounts the user picks one.
+- While 1Password's own Developer switch is off, the page says so and goes on by itself once it is on.
+- An older companion shows "Update ready" with the same command, and is started again as the new one without restarting the browser.
+- Checked in Tuff with the downloads served locally and a stand-in 1Password: a new install, and an update from the Swift 0.2.1. The real 1Password app's account list hasn't been read yet.
+
 ## 1.39.0ab (2026-12-26)
 
 ### Agent behaviour
