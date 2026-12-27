@@ -2,6 +2,32 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bd (2026-12-27)
+
+Reliability of the Google tools, from the first live benchmark. Measured on 1.39.0bc plus the menu-button fix, before the rest of this entry, 1 run each, DeepSeek V4.1 Flash, low reasoning: Google Docs 30/32 (10:01, 138 steps, $0.063), Sheets 18/20 (2:48, 95 steps, $0.035), Slides 15/15 (6:54, 224 steps, $0.141). **No model run has been made on this build yet.** Unit tests pass. The Docs, Sheets and Slides fixes were tried by calling the tools in a signed-out Tuff on scratch files; sharing and the "Someone needs access" box need an account, so those are only unit tested. Not tried in Chrome or Firefox against Google.
+
+### Agent behaviour
+- New tool `gsheets_chart`: one chart from a range, with its kind and title, checked in the exported file. It refuses a second chart from the same cells unless `another:true`. The model used to insert twice because the editor opens late.
+- New tools `gsheets_share` and `gslides_share`; all three share tools wait for the dialog's menus and return the link.
+- `gslides_read` reads the .pptx export: real slide order and numbers, tables, images with alt text, links, fills, notes. The `html` format is gone.
+- `gdocs_read` takes pending suggestions, resolved comments and ticks from the page's own data, not the cards on screen. In the Docs run a wrong suggestion count hid an extra sentence. Claims `Checked:`, `Unchecked:` and `Bold: Name` are understood.
+- `gdocs_table`, merges and cell edits go to the exact cell.
+- The Docs menu search is opened by its button; Option+/ typed into the document in Tuff.
+- Tools that look at the page themselves get all of it, not only what changed since the model last looked.
+
+### Fixed
+- **Could erase a document.** Docs and Slides tools pressed select-all and Backspace after clicking a box without checking that the box had the keyboard. Changing an existing link, or renaming where that isn't allowed, wiped the whole body. They now stop unless the cursor is in the box, the header or the speaker notes (`selectInBox`, `pageInHeader`, `clickInto`).
+- Links: the link box moves while it opens and after typing, so the click could link a suggested heading instead and still report success. It now waits for the box to stop (`linkBoxStill`).
+- Margins and image widths were typed as centimetres for accounts that use them: 1 in became 1 cm.
+- Custom colours in Docs and Sheets, and bold, italic and strikethrough in Sheets, are set as asked.
+- Exports could not be read in Tuff. Letters could be typed twice with simulated input.
+- Mentioning someone without access posts the comment and never shares the file.
+- Find and replace that only changes case reported 0 replacements.
+- A run's page could open in a popup and close with it.
+
+### Changed
+- `bench/`: Docs checks also read the page itself (checklists, resolved comments, sharing), Slides checks read fades and sharing. Tasks that need the user's yes are left out unless `--attended`.
+
 ## 1.39.0bc (2026-12-27)
 
 A live benchmark (`bench/`) and what the companion needed for it. Unit tests pass. No model run has been made on this build yet. A first run of the 32-point Google Docs task on 1.39.0ba was stopped at 110 steps, 6:37 and $0.046: `gdocs_table` merge failed again and again, and the agent then asked to delete the table, which waits for the user.
