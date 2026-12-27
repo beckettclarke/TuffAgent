@@ -1,5 +1,6 @@
 // Unit tests for the panel-side modules that don't need a browser:
 // node test/unit.mjs
+// --part 1/3 runs a third of it, to run the parts at the same time (1/3, 2/3 and 3/3 are all of it).
 import assert from 'node:assert/strict';
 import { virtualClock } from './virtual-clock.mjs';
 
@@ -20,8 +21,13 @@ const { consultTool, validateConsultArgs, buildConsultMessages, runConsult } = a
 const { default: gdocs, ensureTableBorders, summarize, markdownChecks, sizeImages, cellRoute, occurrenceOf } = await import('../sites/gdocs.js');
 const { ViewRegistry, sameView, reasoningEffort, escalateReasoning, summarizeRun, isContinuation, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, initialTurnMessages, admitImages, skippedView, trimCutoffs, MAX_SQUEEZE, validateRegion, captureOutputSize } = await import('../visual.js');
 
+const [part, parts] = (process.argv[2] === '--part' ? process.argv[3] || '' : '1/1').split('/').map(Number);
+if (!(part >= 1 && part <= parts)) { console.error('--part takes i/n, like 1/3'); process.exit(2); }
+
 let failed = 0;
 const test = async (name, fn) => {
+  // The tests in this file are quick, and go with the first part.
+  if (part !== 1) return;
   const t0 = performance.now();
   try {
     await fn();
@@ -4125,7 +4131,7 @@ await test('mdToHtml: each line is a paragraph; two trailing spaces or a backsla
   const { spawn } = await import('node:child_process');
   const { readdirSync } = await import('node:fs');
   const dir = new URL('./', import.meta.url);
-  const files = readdirSync(dir).filter((f) => f.endsWith('.test.mjs')).sort();
+  const files = readdirSync(dir).filter((f) => f.endsWith('.test.mjs')).sort().filter((_, i) => i % parts === part - 1);
   const run = (file) => new Promise((resolve) => {
     const t0 = performance.now();
     const child = spawn(process.execPath, ['--test', new URL(file, dir).pathname], { stdio: ['ignore', 'pipe', 'pipe'] });
