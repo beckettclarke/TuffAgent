@@ -391,7 +391,7 @@ async function inflateZip(data, cap) {
 
 const unXml = (s) => String(s ?? '').replace(/&(?:#x([0-9a-f]+)|#(\d+)|(lt|gt|amp|quot|apos));/gi, (_, h, d, n) =>
   h ? String.fromCodePoint(parseInt(h, 16)) : d ? String.fromCodePoint(+d) : { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }[n.toLowerCase()]);
-const xmlAttr = (attrs, name) => unXml(new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attrs)?.[1] ?? '') || null;
+const xmlAttr = (attrs, name) => unXml(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(attrs)?.slice(1).find((v) => v != null) ?? '') || null;
 export const cellRC = (ref) => {
   const m = /^\$?([A-Z]{1,3})\$?(\d+)$/i.exec(String(ref || ''));
   if (!m) return null;

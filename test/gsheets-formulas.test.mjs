@@ -112,3 +112,9 @@ test('a damaged ZIP is said to be damaged', async () => {
   await assert.rejects(unzip(wrong(42, 0x7ffffff0)), /damaged ZIP: .* is not where/);
   await assert.rejects(unzip(wrong(20, 0x00ffffff)), /damaged ZIP: .* is cut short/);
 });
+
+test('XML attributes in single quotes are read too', async () => {
+  const parts = [...await unzip(WB)].map(([name, data]) => [name, new TextDecoder().decode(data)]);
+  const single = zip(Object.fromEntries(parts.map(([name, xml]) => [name, xml.replace(/<[^>?]+>/g, (t) => t.replace(/="([^"']*)"/g, "='$1'"))])));
+  assert.deepEqual(await readXlsxFormulas(single, 'Data'), await readXlsxFormulas(WB, 'Data'));
+});
