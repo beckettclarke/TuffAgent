@@ -2459,6 +2459,7 @@ await test('consult: Auto takes the agent\'s effort, a user setting is a floor, 
   assert.equal(consultEffort({ effort: null }, null), null);
   assert.equal(consultEffort({ effort: 'medium' }, 'low'), 'medium');
   assert.equal(consultEffort({ effort: 'medium' }, 'high'), 'high');
+  assert.equal(consultEffort({ effort: 'max' }, 'low'), 'max', 'Max is a floor too');
   assert.equal(consultEffort({ effort: null, canReason: false }, 'high'), null);
   assert.equal(consultMaxTokens(0), 8192);
   assert.equal(consultMaxTokens(128000), 16000);

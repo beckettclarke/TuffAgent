@@ -149,7 +149,7 @@ const pause = (ms, signal) => new Promise((r) => {
 // Reasoning models can spend 8k tokens thinking and leave nothing for the
 // answer, so the expert gets its model's own output limit, up to 16k.
 export const consultMaxTokens = (maxOut) => (maxOut > 0 ? Math.min(maxOut, 16000) : CONSULT_MAX_TOKENS);
-const RANK = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+const RANK = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 // Auto: the agent's pick (or the provider default). A level set by the user is
 // a floor the agent can raise but never lower, unless the user pinned it
 // (cfg.strict): then it is the level, whatever the agent asks for. A model that
