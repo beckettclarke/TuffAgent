@@ -4031,6 +4031,15 @@ await test('consult: one time budget for the whole call, and a level the user pi
   assert.equal((await stopped).name, 'AbortError');
   // Pinned: the agent's "high" doesn't raise it, and the tool no longer offers the choice.
   assert.equal(consultEffort({ effort: 'medium' }, 'high'), 'high');
+  // What is sent fits the model: off is "none", and a level it doesn't list goes to the nearest.
+  const wire = async (effort, efforts) => {
+    let got;
+    await run({ question: 'Which?' }, { cfg: { name: 'E', model: 'm', backend: {}, effort, efforts, strict: true, maxCalls: 3, stats: { calls: 0, cost: 0, tokens: 0, ms: 0 }, complete: async ({ body }) => { got = body.reasoning?.effort; return { msg: { content: 'A' }, usage: null, finish: 'stop' }; } } });
+    return got;
+  };
+  assert.equal(await wire('off'), 'none');
+  assert.equal(await wire('off', { efforts: ['low', 'high'], mandatory: true }), 'low');
+  assert.equal(await wire('max', { efforts: ['low', 'high', 'max'] }), 'max');
   assert.equal(consultEffort({ effort: 'medium', strict: true }, 'high'), 'medium');
   assert.equal(consultEffort({ effort: 'medium', strict: true }, 'low'), 'medium');
   assert.equal(consultEffort({ effort: null, strict: true }, 'high'), 'high', 'Auto has no level to pin');

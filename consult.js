@@ -3,7 +3,7 @@
 // the page: it sees only the text and images the main model attaches, and its
 // answer comes back as the tool result. Pure logic; the browser captures and the
 // network call are passed in, so it runs the same in tests.
-import { validateRegion } from './visual.js';
+import { validateRegion, fitEffort } from './visual.js';
 import { usageCost } from './backends.js';
 
 export const CONSULT_MAX_TOKENS = 8192;
@@ -168,7 +168,9 @@ const minutes = (ms) => { const m = ms / 60000; return m >= 1 ? `${+m.toFixed(1)
 // where a call's time went whether it answered, failed or was stopped.
 async function ask(cfg, messages, effort, signal, onProgress, how = { attempts: 0, firstMs: 0 }) {
   const body = { model: cfg.model, messages, max_tokens: consultMaxTokens(cfg.maxOut), usage: { include: true } };
-  if (effort) body.reasoning = { effort };
+  // Fitted to the levels its model takes, as the agent's own model's is; off is "none" on the wire.
+  const sent = fitEffort(effort, cfg.efforts || {});
+  if (sent) body.reasoning = { effort: sent === 'off' ? 'none' : sent };
   // The whole call, retries included, has one time budget.
   const budget = cfg.timeoutMs > 0 ? cfg.timeoutMs : CONSULT_TIMEOUT_MS;
   const limit = new AbortController();
@@ -225,7 +227,7 @@ function explain(e, cfg) {
 
 /**
  * Runs one consult. env = {
- *   cfg:  { name, model, backend, effort, maxCalls, vision, price, complete, lastImage(), stats },
+ *   cfg:  { name, model, backend, effort, efforts: { efforts, mandatory }, maxCalls, vision, price, complete, lastImage(), stats },
  *   capture(spec) → { url, caption }, pageText({ selector, maxChars }) → { text, title, url },
  *   onProgress({ reasoning, text }) gets the expert's streamed output so far, signal }
  * Resolves like a tool: { text, label, preview, consult, metrics }.

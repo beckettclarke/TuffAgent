@@ -2306,7 +2306,7 @@ async function run({ resume = false } = {}) {
     name: ci.name, model: ci.model, backend: ci.be, vision: ci.vision, maxCalls: ci.max, complete,
     canReason: !!canReason(ci.be, ci.model, ci.info), maxOut: ci.info?.maxOut || 0,
     effort: S.consult.effort && S.consult.effort !== 'auto' && canReason(ci.be, ci.model, ci.info) ? S.consult.effort : null,
-    strict: ci.strict,
+    efforts: { efforts: ci.info?.efforts, mandatory: ci.info?.mandatory }, strict: ci.strict,
     price: priceOf(S.consult.backend, ci.model),
     lastImage: () => (lastModelImage ? { url: lastModelImage, caption: lastModelImageText } : null),
     stats: { calls: 0, cost: 0, tokens: 0, ms: 0 },
