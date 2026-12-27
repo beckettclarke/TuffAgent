@@ -59,17 +59,21 @@ export function frameProbe() {
 }
 
 // Runs in every frame (not the runtime): which of its child windows holds the
-// keyboard focus (-1: none), after the frame's own child number.
+// keyboard focus (-1: none; -2: one that can't be told apart, such as a frame in
+// a shadow root, which the window doesn't list), after the frame's own child number.
 export function focusProbe() {
   let me = -1, kid = -1;
   try {
     const p = window.parent;
     if (p && p !== window) for (let k = 0, n = Math.min(p.length, 500); k < n; k++) if (p[k] === window) { me = k; break; }
   } catch {}
+  // Closed shadow roots too, where the browser lets an extension in.
+  const rootOf = (e) => { try { return e.shadowRoot || e.openOrClosedShadowRoot || globalThis.chrome?.dom?.openOrClosedShadowRoot?.(e) || null; } catch { return null; } };
   try {
     let a = document.activeElement;
-    for (let d = 0; a?.shadowRoot?.activeElement && d < 20; d++) a = a.shadowRoot.activeElement;
-    if (a && /^I?FRAME$/.test(a.tagName)) for (let k = 0, n = Math.min(window.length, 500); k < n; k++) if (window[k] === a.contentWindow) { kid = k; break; }
+    for (let d = 0; a && d < 20; d++) { const n = rootOf(a)?.activeElement; if (!n) break; a = n; }
+    if (a && /^I?FRAME$/.test(a.tagName)) kid = -2;
+    if (kid === -2) for (let k = 0, n = Math.min(window.length, 500); k < n; k++) if (window[k] === a.contentWindow) { kid = k; break; }
   } catch {}
   return [me, kid];
 }
@@ -77,8 +81,10 @@ export function focusProbe() {
 // [child number, the point inside that frame], or null when no frame is there.
 export function pointProbe(x, y) {
   // Never the agent's own pill buttons (content.js topAt): what is under them.
+  // Closed shadow roots too, where the browser lets an extension in.
+  const rootOf = (e) => { try { return e.shadowRoot || e.openOrClosedShadowRoot || globalThis.chrome?.dom?.openOrClosedShadowRoot?.(e) || null; } catch { return null; } };
   let el = window.__tuff?.topAt ? window.__tuff.topAt(x, y) : document.elementFromPoint(x, y);
-  for (let d = 0; el?.shadowRoot && d < 20; d++) { const n = el.shadowRoot.elementFromPoint(x, y); if (!n || n === el) break; el = n; }
+  for (let d = 0; el && rootOf(el) && d < 20; d++) { const n = rootOf(el).elementFromPoint(x, y); if (!n || n === el) break; el = n; }
   if (!el || !/^I?FRAME$/.test(el.tagName)) return null;
   let i = -1;
   for (let k = 0, n = Math.min(window.length, 500); k < n; k++) if (window[k] === el.contentWindow) { i = k; break; }
@@ -512,9 +518,10 @@ export function createFrames({ cs, sleep, move, onFrame, rule = () => null, gate
     let cur = 0, r = null;
     for (let d = 0; d < 10; d++) {
       const kid = res.get(cur)?.[1];
-      if (kid == null || kid < 0) break;
-      const f = childAt(tree, idx, cur, kid);
-      if (!f) break;
+      if (kid === -1) break;
+      const f = kid >= 0 ? childAt(tree, idx, cur, kid) : null;
+      // A frame that can't be told apart, as in ruleAtPoint: any ruled one of this document may hold it.
+      if (!f) { for (const g of tree) if (g.parentFrameId === cur) r = stricter(r, chainRule(tree, g.frameId, rule)); break; }
       r = stricter(r, rule(f.url));
       cur = f.frameId;
     }
