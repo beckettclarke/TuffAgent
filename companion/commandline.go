@@ -292,7 +292,7 @@ To let Claude Code give it tasks:
 			if err := addServer(name, a.words[2:], a.options["env"], a.get("folder")); err != nil {
 				return 0, err
 			}
-			say("Added " + name + ". Turn it on in TuffAgent: Settings › Connections › MCP servers.")
+			say("Added " + name + ". Turn it on in TuffAgent: Settings › Connectors › MCP servers.")
 		case "remove":
 			if err := a.only(); err != nil {
 				return 0, err

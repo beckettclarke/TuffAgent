@@ -148,7 +148,7 @@ export class McpClient {
       const body = await res.text();
       if (res.status === 401 && this.oauth && !again && (this.oauth.access !== bearer || await this.renew())) return await this.post(msg, signal, true);
       if (res.status === 401 || res.status === 403) {
-        const why = this.oauth ? 'sign in again in Settings › Connections › MCP servers' : `it needs a token${this.token ? ', and the one given was not accepted' : ' or a sign-in'}`;
+        const why = this.oauth ? 'sign in again in Settings › Connectors › MCP servers' : `it needs a token${this.token ? ', and the one given was not accepted' : ' or a sign-in'}`;
         const header = res.headers?.get?.('www-authenticate') || '';
         throw Object.assign(new Error(`The server refused the request (${res.status}): ${why}.`), res.status === 401 || header ? { auth: { header } } : {});
       }

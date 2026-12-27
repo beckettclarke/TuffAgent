@@ -123,16 +123,24 @@ test('settings: every page has a row that opens it, every setting a line that op
   const html = read('sidepanel.html');
   const sheet = html.slice(html.indexOf('<section id="settings"'), html.indexOf('<div id="live"'));
   const cats = (re) => [...sheet.matchAll(re)].map((m) => m[1]);
-  const pages = [...sheet.matchAll(/<section class="set-sec" data-cat="(\w+)"(?: data-parent="(\w+)")?/g)].map((m) => [m[1], m[2] || '']);
+  // Sections with data-find are only for the search: the menu itself sets what is in them.
+  const all = [...sheet.matchAll(/<section class="set-sec" data-cat="(\w+)"(?: data-parent="(\w+)")?( data-find)?/g)];
+  const pages = all.filter((m) => !m[3]).map((m) => [m[1], m[2] || '']);
+  assert.deepEqual(all.filter((m) => m[3]).map((m) => m[1]), ['models', 'access', 'prov']);
+  assert.deepEqual(cats(/data-open="(\w+)"/g), ['picker', 'providers']);
+  assert.deepEqual(cats(/data-acc="(\w+)"/g), ['mode', 'perm']);
   // One row per page: on the menu, or on the page Back goes to.
-  const rows = (html) => [...html.matchAll(/class="set-nav(?: set-hero)?" data-cat="(\w+)"/g)].map((m) => m[1]);
+  const rows = (html) => [...html.matchAll(/class="set-nav[^"]*" data-cat="(\w+)"/g)].map((m) => m[1]);
   assert.deepEqual(rows(sheet).sort(), pages.map(([c]) => c).sort());
   assert.deepEqual(rows(sheet.slice(0, sheet.indexOf('<section class="set-sec"'))), pages.filter(([, p]) => !p).map(([c]) => c));
   for (const [c, p] of pages) if (p) assert.ok(rows(sheet.split(`<section class="set-sec" data-cat="${p}"`)[1].split('</section>')[0]).includes(c), c);
   const items = sheet.split('<div class="set-item"').slice(1);
   const names = items.map((x) => x.match(/<button type="button" class="set-name" aria-expanded="false"><b>([^<]+)<\/b>/)?.[1]);
-  assert.ok(names.length > 40 && names.every(Boolean));
+  // On the .plain ones the explanation is always there instead.
+  const plain = sheet.split('<div class="set-item plain').slice(1);
+  assert.ok(names.length + plain.length > 40 && names.every(Boolean));
   for (const x of items) assert.match(x, /<div class="set-more" hidden>/);
+  for (const x of plain) assert.match(x, /class="set-line"[^]*?<b>[^<]+<\/b><small/);
   // A form behind a button: the button names a form that is there and starts hidden.
   for (const id of cats(/data-add="(\w+)"/g)) assert.match(sheet, new RegExp(`<form id="${id}"[^>]* hidden>`), id);
   // Names settings had before 1.39.0s are still found by search.

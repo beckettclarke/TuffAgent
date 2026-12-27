@@ -1,5 +1,5 @@
 // Safety policy, kept apart from the tools that apply it so it can be tested
-// without a browser: what waits for the user's approval (Settings › Permissions and limits ›
+// without a browser: what waits for the user's approval (Settings › Access ›
 // Ask before acting), which sites the agent may not touch (Site rules), when a
 // background read carries the user's cookies, and the label on page text that
 // tries to steer the agent.
@@ -171,8 +171,8 @@ export function mutates(name, a = {}) {
   if (/_(?:read|list|find|get|outline|search|more)$/.test(name)) return false;
   return true;
 }
-export const blockedText = (host) => `${host} is on the user's Blocked sites list (Settings › Permissions and limits): TuffAgent may not read or act on it. Nothing was done there. Don't try another way; tell the user if the task needs it.`;
-export const readOnlyText = (host, name) => `${host} is Read-only in the user's Site rules (Settings › Permissions and limits): reading, scrolling and navigating are allowed, ${name} is not. Nothing was changed. Tell the user if the task needs it.`;
+export const blockedText = (host) => `${host} is on the user's Blocked sites list (Settings › Browsing): TuffAgent may not read or act on it. Nothing was done there. Don't try another way; tell the user if the task needs it.`;
+export const readOnlyText = (host, name) => `${host} is Read-only in the user's Site rules (Settings › Browsing): reading, scrolling and navigating are allowed, ${name} is not. Nothing was changed. Tell the user if the task needs it.`;
 
 // ── Background reads (get_text urls) ──
 // The part of a host that cookies are usually scoped to: "mail.google.com" →

@@ -105,7 +105,7 @@ tuffagent server add files -- npx -y @modelcontextprotocol/server-filesystem ~/D
 tuffagent server add notes --env API_KEY=… -- uvx some-mcp-server
 ```
 
-Then add it in TuffAgent, under **Settings › Connections › MCP servers**, which shows the command with the companion's full path. `server list` and `server remove NAME` do what they say.
+Then add it in TuffAgent, under **Settings › Connectors › MCP servers**, which shows the command with the companion's full path. `server list` and `server remove NAME` do what they say.
 
 The command stays in the companion's own folder, in a file only you can read. TuffAgent asks for a server by name and can't change or see what it runs, and other agents can't use this at all. A server runs as you, with everything your account can do, so add only ones you trust. It starts when a task needs it and ends when TuffAgent's page closes.
 

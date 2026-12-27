@@ -204,7 +204,7 @@
           <h1>Ask an expert.</h1>
           <p class="sub">On hard steps the agent can ask a stronger model for advice, up to 10 times a run. Those calls cost more than the main model's.</p>
           <label class="ob-opt">
-            <div><b>Ask an expert on hard steps</b><small>Change it any time in Settings › Model › Ask an expert.</small></div>
+            <div><b>Ask an expert on hard steps</b><small>Change it any time in Settings › Expert.</small></div>
             <input type="checkbox" class="switch" id="obExpert">
           </label>
           <div class="ob-expert" id="obExpertBody">
@@ -243,7 +243,7 @@
               <span class="ob-num"><input type="number" id="obCapTime" min="0" max="600" step="5" class="num" inputmode="numeric"><span>min</span></span>
             </label>
           </div>
-          <p class="ob-note">Settings › Permissions and limits has these too.</p>
+          <p class="ob-note">Settings › Spending has these too.</p>
         </div>
 
         <div class="ob-screen" data-step="3" hidden>
@@ -256,7 +256,7 @@
           </div>
           <p class="ob-note">The first two also ask before uploading a file from your disk or typing a password or card number you didn't give it. Full Access doesn't ask for anything.</p>
           <label class="ob-opt ob-rules">
-            <div><b>Stay off banking sites</b><small>Blocks banks and payment sites, and keeps webmail read-only. Edit the list in Settings › Permissions and limits › Site rules.</small></div>
+            <div><b>Stay off banking sites</b><small>Blocks banks and payment sites, and keeps webmail read-only. Edit the list in Settings › Browsing › Site rules.</small></div>
             <input type="checkbox" class="switch" id="obRules">
           </label>
         </div>
@@ -265,7 +265,7 @@
           <h1>Choose its reach.</h1>
           <p class="sub">How freely it moves between your tabs. Switch any time from the button beside the message box.</p>
           <div class="ob-choices" id="obMode" role="radiogroup" aria-label="Tab access">
-            <button type="button" class="ob-choice" role="radio" data-v="full"><i class="ic" aria-hidden="true"><svg><use href="#i-app-window"/></svg></i><span><b>Everything</b><small>Works across all your tabs, opening and switching as it needs.</small></span></button>
+            <button type="button" class="ob-choice" role="radio" data-v="full"><i class="ic" aria-hidden="true"><svg><use href="#i-app-window"/></svg></i><span><b>Whole Browser</b><small>Works across all your tabs, opening and switching as it needs.</small></span></button>
             <button type="button" class="ob-choice" role="radio" data-v="monitor"><i class="ic" aria-hidden="true"><svg><use href="#i-monitor-down"/></svg></i><span><b>Active Tab</b><small>Works across all your tabs, and brings you along to whichever one it is working in.</small></span></button>
             <button type="button" class="ob-choice" role="radio" data-v="tab"><i class="ic" aria-hidden="true"><svg><use href="#i-lock"/></svg></i><span><b>This Tab</b><small>Locked to one tab. Keeps working there if you switch away.</small></span></button>
           </div>
@@ -425,30 +425,32 @@
       </div>
       <div class="set-body">
         <nav class="set-home" id="setHome" aria-label="Settings pages">
+          <p class="set-cap">Models</p>
           <div class="set-card">
-            <button type="button" class="set-nav set-hero" data-cat="model"><span class="set-tile" id="setNavModelIcon"></span><span class="set-two"><b id="setNavModel"></b><small data-sum="model"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <label class="set-quick"><span class="set-two"><b>Reasoning</b></span><select data-mirror="#setReasoning"></select></label>
-            <label class="set-quick"><span class="set-two"><b>Ask an expert</b><small data-sum="consult"></small></span><input type="checkbox" class="switch" data-mirror="#setConsult"></label>
+            <button type="button" class="set-nav set-model" data-open="picker"><span class="set-tile" id="setNavModelIcon"></span><span class="set-two"><b><span id="setNavModel"></span><em id="setNavEffort"></em></b><small>Primary</small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav set-model" data-cat="expert" id="setNavExpertRow"><span class="set-tile" id="setNavExpertIcon"></span><span class="set-two"><b><span id="setNavExpert"></span><em id="setNavExpertEffort"></em></b><small data-sum="expert"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav set-thin" data-cat="route"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-route"/></svg></i></span><b>Routing and fallback</b><span class="set-n" data-sum="route"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
           </div>
-          <div class="set-card">
-            <label class="set-quick"><span class="set-two"><b>Tab access</b></span><select data-mirror="#setMode"></select></label>
-            <label class="set-quick"><span class="set-two"><b>Permission</b></span><select data-mirror="#setConfirm"></select></label>
+          <p class="set-cap">Access</p>
+          <div class="set-accs">
+            <button type="button" class="set-acc" data-acc="mode" aria-haspopup="menu" aria-expanded="false" aria-controls="accMenu"></button>
+            <button type="button" class="set-acc" data-acc="perm" aria-haspopup="menu" aria-expanded="false" aria-controls="accMenu"></button>
+            <div id="accMenu" class="mode-menu" role="menu" hidden></div>
           </div>
-          <p class="set-foot" data-sum="confirm"></p>
-          <div class="set-card">
-            <button type="button" class="set-nav" data-cat="perm"><span class="set-tile t-perm"><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i></span><span class="set-two"><b>Limits and site rules</b><small data-sum="perm"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav" data-cat="web"><span class="set-tile t-web"><i class="ic" aria-hidden="true"><svg><use href="#i-globe"/></svg></i></span><span class="set-two"><b>Browsing</b><small data-sum="web"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav" data-cat="know"><span class="set-tile t-know"><i class="ic" aria-hidden="true"><svg><use href="#i-scroll-text"/></svg></i></span><span class="set-two"><b>Instructions and library</b><small data-sum="know"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav" data-cat="conn"><span class="set-tile t-conn"><i class="ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i></span><span class="set-two"><b>Connections</b><small data-sum="conn"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-          </div>
-          <div class="set-card">
-            <button type="button" class="set-nav" data-cat="look"><span class="set-tile t-look"><i class="ic" aria-hidden="true"><svg><use href="#i-palette"/></svg></i></span><span class="set-two"><b>Look and alerts</b><small data-sum="look"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav" data-cat="data"><span class="set-tile t-data"><i class="ic" aria-hidden="true"><svg><use href="#i-chart-column"/></svg></i></span><span class="set-two"><b>Usage and data</b><small data-sum="data"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav" data-cat="keys"><span class="set-tile t-keys"><i class="ic" aria-hidden="true"><svg><use href="#i-keyboard"/></svg></i></span><span class="set-two"><b>Shortcuts</b><small data-sum="keys"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+          <p class="set-cap">Settings</p>
+          <div class="set-grid">
+            <button type="button" class="set-nav set-cell t-look" data-cat="look"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-palette"/></svg></i></span><span class="set-two"><b>Appearance</b><small data-sum="look"></small></span></button>
+            <button type="button" class="set-nav set-cell t-spend" data-cat="spend"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-dollar-sign"/></svg></i></span><span class="set-two"><b>Spending</b><small data-sum="spend"></small></span></button>
+            <button type="button" class="set-nav set-cell t-web" data-cat="web"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-globe"/></svg></i></span><span class="set-two"><b>Browsing</b><small data-sum="web"></small></span></button>
+            <button type="button" class="set-nav set-cell t-conn" data-cat="conn"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i></span><span class="set-two"><b>Connectors</b><small data-sum="conn"></small></span></button>
+            <button type="button" class="set-nav set-cell t-prov" data-open="providers"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-key-round"/></svg></i></span><span class="set-two"><b>Providers</b><small data-sum="prov"></small></span></button>
+            <button type="button" class="set-nav set-cell t-know" data-cat="know"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-scroll-text"/></svg></i></span><span class="set-two"><b>Instructions</b><small data-sum="know"></small></span></button>
+            <button type="button" class="set-nav set-cell t-data" data-cat="data"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-chart-column"/></svg></i></span><span class="set-two"><b>Usage and data</b><small data-sum="data"></small></span></button>
+            <button type="button" class="set-nav set-cell t-keys" data-cat="keys"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-keyboard"/></svg></i></span><span class="set-two"><b>Shortcuts</b><small data-sum="keys"></small></span></button>
           </div>
         </nav>
-        <section class="set-sec" data-cat="model" aria-labelledby="setH-model">
-          <h3 class="set-head" id="setH-model"><i class="ic" aria-hidden="true"><svg><use href="#i-cpu"/></svg></i>Model</h3>
+        <section class="set-sec" data-cat="models" data-find aria-labelledby="setH-models">
+          <h3 class="set-head" id="setH-models"><i class="ic" aria-hidden="true"><svg><use href="#i-cpu"/></svg></i>Models</h3>
           <div class="set-card">
             <div class="set-item" data-words="llm ai change">
               <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Main model</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setModelBtn" type="button"><span class="set-prov" id="setModelIcon"></span><span id="setModelName"></span></button></div>
@@ -462,85 +464,51 @@
                 <small class="set-note">Higher effort thinks longer before acting.</small>
               </div>
             </div>
-            <button type="button" class="set-nav" data-cat="expert"><b>Ask an expert</b><span class="set-n" data-sum="expert"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <div class="set-item" data-words="api key connect account manage">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Providers and keys</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setProvBtn" type="button"><span id="setProvName"></span></button></div>
-              <div class="set-more" hidden>
-                <small class="set-note"><span id="setProviders"></span></small>
-              </div>
-            </div>
-            <div class="set-item" data-words="backup">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Fallback model</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setFallbackBtn" type="button"><span id="setFallbackName"></span></button></div>
-              <div class="set-more" hidden>
-                <small class="set-note"><span id="setFallback"></span></small>
-              </div>
-            </div>
-          </div>
-          <div class="set-card set-adv">
-            <button type="button" class="set-nav" data-adv aria-expanded="false" aria-controls="setAdv-model"><b>Advanced</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <div class="set-adv-body" id="setAdv-model">
-              <div class="set-item" data-words="fastest providers routing speed cheap">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Choose hosts by</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setHosts" aria-label="Choose hosts by"><option value="fastest">Fastest</option><option value="nitro">Fastest writing (Nitro)</option><option value="floor">Lowest price (Floor)</option><option value="default">OpenRouter’s pick</option></select></div>
-                <div class="set-more" hidden>
-                  <small class="set-note">OpenRouter only: which host answers when several offer the model. Fastest goes by how soon a whole step is done. Nitro goes by writing speed alone, and its quickest hosts are used only with Block pricey hosts off.</small>
-                </div>
-              </div>
-              <div class="set-item" data-words="providers cost money expensive">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Block pricey hosts</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setCapPrice" aria-label="Block pricey hosts"></div>
-                <div class="set-more" hidden>
-                  <small class="set-note">Skip hosts charging well above the usual price.</small>
-                </div>
-              </div>
-              <div class="set-item" id="priceBox" data-words="cost money tokens" hidden>
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Prices</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setPricesN"></span></div>
-                <div class="set-more" hidden>
-                  <small class="set-note">What your providers charge, for the cost shown on each run.</small>
-                  <div id="priceList"></div>
-                </div>
-              </div>
-            </div>
           </div>
         </section>
-        <section class="set-sec" data-cat="expert" data-parent="model" aria-labelledby="setH-expert">
-          <h3 class="set-head" id="setH-expert"><i class="ic" aria-hidden="true"><svg><use href="#i-graduation-cap"/></svg></i>Ask an expert</h3>
+        <section class="set-sec" data-cat="expert" aria-labelledby="setH-expert">
+          <h3 class="set-head" id="setH-expert"><i class="ic" aria-hidden="true"><svg><use href="#i-graduation-cap"/></svg></i>Expert</h3>
           <div class="set-card">
-            <div class="set-item" data-words="ask stronger model consult">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Use an expert</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setConsult" aria-label="Use an expert"></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Lets the agent hand hard questions to a stronger model.</small>
-              </div>
+            <div class="set-item plain" data-words="use stronger model consult">
+              <label class="set-line"><span class="set-two"><b>Ask an expert</b><small>Lets the agent hand hard questions to a stronger model</small></span><input type="checkbox" class="switch" id="setConsult" aria-label="Ask an expert"></label>
             </div>
-            <div id="consultRows">
-              <div class="set-item" data-words="change">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Expert model</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setConsultModelBtn" type="button"><span class="set-prov" id="setConsultIcon"></span><span id="setConsultName"></span></button></div>
-                <div class="set-more" hidden>
-                  <small class="set-note"><span id="setConsultModel"></span></small>
-                </div>
-              </div>
-              <div class="set-item" data-words="effort thinking">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Expert reasoning</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setConsultEffort" aria-label="Expert reasoning"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
-                <div class="set-more" hidden>
-                  <small class="set-note">Higher costs more.</small>
-                </div>
-              </div>
-              <div class="set-item" id="setConsultStrictRow">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Keep to that level</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setConsultStrict" aria-label="Keep to that level"></div>
-                <div class="set-more" hidden>
-                  <small class="set-note">Don’t let the agent raise it (faster, cheaper).</small>
-                </div>
-              </div>
-              <div class="set-item" data-words="limit">
-                <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Calls per run</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><label class="set-num"><input type="number" class="num" id="setConsultMax" min="1" max="50" step="1" placeholder="" inputmode="decimal" aria-label="Calls per run"></label></div>
-                <div class="set-more" hidden>
-                  <small class="set-note">Most times it can be asked per request.</small>
-                </div>
-              </div>
-              <p class="set-warn" id="consultWarn" hidden></p>
+          </div>
+          <div class="set-card" id="consultRows">
+            <div class="set-item plain" data-words="change">
+              <button type="button" class="set-line" id="setConsultModelBtn"><span class="set-tile" id="setConsultIcon"></span><span class="set-two"><b>Expert model</b><small id="setConsultName"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            </div>
+            <div class="set-item plain" data-words="effort thinking">
+              <label class="set-line"><span class="set-two"><b>Expert reasoning</b><small>Higher costs more</small></span><select id="setConsultEffort" aria-label="Expert reasoning"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+            </div>
+            <div class="set-item plain" id="setConsultStrictRow">
+              <label class="set-line"><span class="set-two"><b>Keep to that level</b><small>Don’t let the agent raise it (faster, cheaper)</small></span><input type="checkbox" class="switch" id="setConsultStrict" aria-label="Keep to that level"></label>
+            </div>
+            <div class="set-item plain" data-words="limit">
+              <label class="set-line"><span class="set-two"><b>Calls per run</b><small>Most times it can be asked per request</small></span><span class="set-num"><input type="number" class="num" id="setConsultMax" min="1" max="50" step="1" placeholder="" inputmode="decimal" aria-label="Calls per run"></span></label>
+            </div>
+            <p class="set-warn" id="consultWarn" hidden></p>
+          </div>
+        </section>
+        <section class="set-sec" data-cat="route" aria-labelledby="setH-route">
+          <h3 class="set-head" id="setH-route"><i class="ic" aria-hidden="true"><svg><use href="#i-route"/></svg></i>Routing and fallback</h3>
+          <div class="set-card">
+            <div class="set-item plain" data-words="backup">
+              <button type="button" class="set-line" id="setFallbackBtn"><span class="set-tile" id="setFallbackIcon"></span><span class="set-two"><b>Fallback model</b><small id="setFallbackName"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            </div>
+          </div>
+          <p class="set-foot">If the main model can’t go on, the run switches to this one and says so. On another provider, it also covers the main one being down, out of credits or limiting requests.</p>
+          <p class="set-cap or-only">OpenRouter hosts</p>
+          <div class="set-card or-only">
+            <div class="set-item plain or-only" data-words="openrouter fastest providers routing speed cheap">
+              <label class="set-line"><span class="set-two"><b>Choose hosts by</b><small data-sum="hosts"></small></span><select id="setHosts" aria-label="Choose hosts by"><option value="fastest">Fastest</option><option value="nitro">Fastest writing (Nitro)</option><option value="floor">Lowest price (Floor)</option><option value="default">OpenRouter’s pick</option></select></label>
+            </div>
+            <div class="set-item plain or-only" data-words="openrouter providers cost money expensive">
+              <label class="set-line"><span class="set-two"><b>Block pricey hosts</b><small>Skips any charging well above the usual price</small></span><input type="checkbox" class="switch" id="setCapPrice" aria-label="Block pricey hosts"></label>
             </div>
           </div>
         </section>
-        <section class="set-sec" data-cat="perm" aria-labelledby="setH-perm">
-          <h3 class="set-head" id="setH-perm"><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i>Permissions and limits</h3>
+        <section class="set-sec" data-cat="access" data-find aria-labelledby="setH-access">
+          <h3 class="set-head" id="setH-access"><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i>Access</h3>
           <div class="set-card">
             <div class="set-item" data-words="confirm approve approval ask before acting pay send delete">
               <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Permission</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setConfirm" aria-label="Permission"><option value="off">Full Access</option><option value="risky">Ask before risky actions</option><option value="all">Always ask</option></select></div>
@@ -549,35 +517,56 @@
               </div>
             </div>
             <div class="set-item" data-words="mode full access monitored locked confined all tabs follow along one tab">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Tab access</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setMode" aria-label="Tab access"><option value="full">Everything</option><option value="monitor">Active Tab</option><option value="tab">This Tab</option></select></div>
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Tab access</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setMode" aria-label="Tab access"><option value="full">Whole Browser</option><option value="monitor">Active Tab</option><option value="tab">This Tab</option></select></div>
               <div class="set-more" hidden>
                 <small class="set-note">Active Tab brings you to each tab it works in. This Tab keeps it to a single tab, even while you look at another.</small>
               </div>
             </div>
-            <div class="set-item" data-words="bank block private allow">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Site rules</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setRulesN"></span></div>
+          </div>
+        </section>
+        <section class="set-sec" data-cat="look" aria-labelledby="setH-look">
+          <h3 class="set-head" id="setH-look"><i class="ic" aria-hidden="true"><svg><use href="#i-palette"/></svg></i>Appearance</h3>
+          <div class="set-card">
+            <div class="set-item" data-words="dark mode appearance color">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Theme</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setTheme" aria-label="Theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
               <div class="set-more" hidden>
-                <small class="set-note">Blocked sites are off limits. Read-only sites can be read but not acted on. Includes subdomains.</small>
-                <div id="ruleList" class="mem-list"></div>
-                <div class="set-acts"><button class="btn ghost sm set-add" type="button" data-add="ruleForm">Add site</button> <button class="btn ghost sm" id="ruleSuggest" type="button">Add banks and email</button></div>
-                <form id="ruleForm" class="mem-form" hidden>
-                  <input id="ruleHost" type="text" spellcheck="false" autocomplete="off" placeholder="Site, e.g. mybank.com" aria-label="Site">
-                  <div class="mem-acts">
-                    <select id="ruleKind" aria-label="Rule"><option value="blocked">Blocked</option><option value="readonly">Read-only</option></select>
-                    <span><button class="btn ghost sm" type="button" data-add-close>Cancel</button> <button class="btn ghost sm" type="submit">Add</button></span>
-                  </div>
-                  <p class="set-warn" id="ruleErr" hidden></p>
-                </form>
+                <small class="set-note">Match the system, or pick one.</small>
               </div>
             </div>
-            <div class="set-item" data-words="code">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Run JavaScript</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setRunJs" aria-label="Run JavaScript"></div>
+            <div class="set-item" data-words="notifications alert done finished misc">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Notify when a run ends</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setNotify" aria-label="Notify when a run ends"></div>
               <div class="set-more" hidden>
-                <small class="set-note">Lets the agent run scripts in pages.</small>
+                <small class="set-note">A desktop notification when it finishes, fails or needs you, if the panel isn’t in view. Asks for permission once.</small>
+              </div>
+            </div>
+            <div class="set-item" data-words="overlay appearance">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Page highlight</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setOverlay" aria-label="Page highlight"></div>
+              <div class="set-more" hidden>
+                <small class="set-note">Glow, cursor and the Stop and Take over buttons on pages the agent controls.</small>
+              </div>
+            </div>
+            <div class="set-item" data-words="after runs misc">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Show what changed</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setShowChanges" aria-label="Show what changed"></div>
+              <div class="set-more" hidden>
+                <small class="set-note">A collapsed list of what a run changed, under its answer.</small>
+              </div>
+            </div>
+            <div class="set-item" data-words="activity rows technical details density debug appearance">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Step detail</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setDensity" aria-label="Step detail"><option value="compact">Compact</option><option value="verbose">Verbose</option><option value="technical">Technical</option></select></div>
+              <div class="set-more" hidden>
+                <small class="set-note">Verbose expands each step’s details. Technical also shows element refs and roles.</small>
+              </div>
+            </div>
+            <div class="set-item" data-words="loader appearance">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Working indicator</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setLoader" aria-label="Working indicator"><option value="line">Line</option><option value="text">Text</option></select></div>
+              <div class="set-more" hidden>
+                <small class="set-note">How the prompt bar shows the agent working.</small>
               </div>
             </div>
           </div>
-          <h4 class="set-cap">Limits</h4>
+        </section>
+        <section class="set-sec" data-cat="spend" aria-labelledby="setH-spend">
+          <h3 class="set-head" id="setH-spend"><i class="ic" aria-hidden="true"><svg><use href="#i-dollar-sign"/></svg></i>Spending</h3>
           <div class="set-card">
             <div class="set-item" data-words="spending cap cost budget dollars">
               <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Money per run</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><label class="set-num">$<input type="number" class="num" id="setCapRun" min="0" max="100" step="0.05" placeholder="No limit" inputmode="decimal" aria-label="Money per run in US dollars"></label></div>
@@ -604,6 +593,13 @@
               </div>
             </div>
             <p class="set-warn" id="capWarn" hidden></p>
+            <div class="set-item" id="priceBox" data-words="cost money tokens" hidden>
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Prices</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setPricesN"></span></div>
+              <div class="set-more" hidden>
+                <small class="set-note">What your providers charge, for the cost shown on each run.</small>
+                <div id="priceList"></div>
+              </div>
+            </div>
           </div>
         </section>
         <section class="set-sec" data-cat="web" aria-labelledby="setH-web">
@@ -642,10 +638,89 @@
                 <small class="set-note">Real input for stubborn sites. Chrome shows a debugging bar while the agent works.</small>
               </div>
             </div>
+            <div class="set-item" data-words="bank block private allow">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Site rules</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setRulesN"></span></div>
+              <div class="set-more" hidden>
+                <small class="set-note">Blocked sites are off limits. Read-only sites can be read but not acted on. Includes subdomains.</small>
+                <div id="ruleList" class="mem-list"></div>
+                <div class="set-acts"><button class="btn ghost sm set-add" type="button" data-add="ruleForm">Add site</button> <button class="btn ghost sm" id="ruleSuggest" type="button">Add banks and email</button></div>
+                <form id="ruleForm" class="mem-form" hidden>
+                  <input id="ruleHost" type="text" spellcheck="false" autocomplete="off" placeholder="Site, e.g. mybank.com" aria-label="Site">
+                  <div class="mem-acts">
+                    <select id="ruleKind" aria-label="Rule"><option value="blocked">Blocked</option><option value="readonly">Read-only</option></select>
+                    <span><button class="btn ghost sm" type="button" data-add-close>Cancel</button> <button class="btn ghost sm" type="submit">Add</button></span>
+                  </div>
+                  <p class="set-warn" id="ruleErr" hidden></p>
+                </form>
+              </div>
+            </div>
+            <div class="set-item" data-words="code">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Run JavaScript</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setRunJs" aria-label="Run JavaScript"></div>
+              <div class="set-more" hidden>
+                <small class="set-note">Lets the agent run scripts in pages.</small>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="set-sec" data-cat="conn" aria-labelledby="setH-conn">
+          <h3 class="set-head" id="setH-conn"><i class="ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i>Connectors</h3>
+          <div class="set-card">
+            <div class="set-item" id="setLoginsRow" data-words="password sign in companion">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>1Password</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setLoginsBtn" type="button"><span id="setLoginsName"></span></button></div>
+              <div class="set-more" hidden>
+                <small class="set-note">TuffAgent can sign in with your saved logins, through the companion. The model never sees a password.</small>
+              </div>
+            </div>
+            <div class="set-item" id="setBitwardenRow" data-words="password sign in companion">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Bitwarden</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setBitwardenBtn" type="button"><span id="setBitwardenName"></span></button></div>
+              <div class="set-more" hidden>
+                <small class="set-note">TuffAgent can sign in with your saved logins, through the companion. The model never sees a password.</small>
+              </div>
+            </div>
+            <div class="set-item" id="setCompanionRow" data-words="agents claude code codex raycast install connection 1password bitwarden setup use the companion">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Companion</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setCompanionBtn" type="button"><span id="setCompanionName"></span></button></div>
+              <div class="set-more" hidden>
+                <small class="set-note">Optional. Lets TuffAgent sign in with 1Password or Bitwarden, and lets Raycast and other agents on this computer, like Claude Code, give it tasks. Also at the top of TuffAgent.</small>
+              </div>
+            </div>
+            <div class="set-item" data-words="tools integrations plugins">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>MCP servers</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setMcpN"></span></div>
+              <div class="set-more" hidden>
+                <small class="set-note">Remote tools over HTTP (Streamable HTTP). Their tools join the agent’s when a run starts. A server that asks you to sign in opens its page in a tab; others can take a bearer token, or headers of their own. Sign-ins, tokens and headers stay on this device.</small>
+                <div id="mcpList" class="mem-list"></div>
+                <button class="btn ghost sm set-add" type="button" data-add="mcpForm">Add a server</button>
+                <form id="mcpForm" class="mem-form" hidden>
+                  <input id="mcpName" type="text" spellcheck="false" autocomplete="off" placeholder="Name, e.g. Linear" aria-label="Server name">
+                  <input id="mcpUrl" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.com/mcp" aria-label="Server URL">
+                  <input id="mcpToken" type="password" spellcheck="false" autocomplete="off" placeholder="Token (only if it needs one)" aria-label="Bearer token (only if the server needs one)">
+                  <textarea id="mcpHeaders" rows="2" spellcheck="false" autocomplete="off" placeholder="Extra headers, one per line (optional)&#10;X-API-Key: …" aria-label="Extra headers, one per line (optional)"></textarea>
+                  <div class="mem-acts"><small id="mcpNote"></small><span><button class="btn ghost sm" type="button" data-add-close>Cancel</button> <button class="btn ghost sm" type="submit" id="mcpAdd">Connect</button></span></div>
+                  <p class="set-warn" id="mcpErr" hidden></p>
+                </form>
+                <div id="mcpLocal" class="comp-setup" hidden>
+                  <b>On this computer</b>
+                  <small class="set-note">The companion can run servers that are programs. Give it one in a terminal, then add it here:</small>
+                  <code id="mcpLocalCmd"></code>
+                  <div id="mcpLocalList" class="mem-list"></div>
+                  <p class="set-warn" id="mcpErr2" hidden></p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="set-sec" data-cat="prov" data-find aria-labelledby="setH-prov">
+          <h3 class="set-head" id="setH-prov"><i class="ic" aria-hidden="true"><svg><use href="#i-key-round"/></svg></i>Providers</h3>
+          <div class="set-card">
+            <div class="set-item" data-words="api key connect account manage">
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Providers and keys</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setProvBtn" type="button"><span id="setProvName"></span></button></div>
+              <div class="set-more" hidden>
+                <small class="set-note"><span id="setProviders"></span></small>
+              </div>
+            </div>
           </div>
         </section>
         <section class="set-sec" data-cat="know" aria-labelledby="setH-know">
-          <h3 class="set-head" id="setH-know"><i class="ic" aria-hidden="true"><svg><use href="#i-scroll-text"/></svg></i>Instructions and library</h3>
+          <h3 class="set-head" id="setH-know"><i class="ic" aria-hidden="true"><svg><use href="#i-scroll-text"/></svg></i>Instructions</h3>
           <div class="set-card">
             <div class="set-item" data-words="custom everywhere memory system prompt">
               <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Instructions for every run</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setInstrN"></span></div>
@@ -717,93 +792,6 @@
                   <div class="mem-acts"><span></span><span><button class="btn ghost sm" type="button" data-add-close>Cancel</button> <button class="btn ghost sm" type="submit" id="schedSave">Add</button></span></div>
                   <p class="set-warn" id="schedErr" hidden></p>
                 </form>
-              </div>
-            </div>
-          </div>
-        </section>
-        <section class="set-sec" data-cat="conn" aria-labelledby="setH-conn">
-          <h3 class="set-head" id="setH-conn"><i class="ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i>Connections</h3>
-          <div class="set-card">
-            <div class="set-item" id="setLoginsRow" data-words="password sign in companion">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>1Password</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setLoginsBtn" type="button"><span id="setLoginsName"></span></button></div>
-              <div class="set-more" hidden>
-                <small class="set-note">TuffAgent can sign in with your saved logins, through the companion. The model never sees a password.</small>
-              </div>
-            </div>
-            <div class="set-item" id="setBitwardenRow" data-words="password sign in companion">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Bitwarden</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setBitwardenBtn" type="button"><span id="setBitwardenName"></span></button></div>
-              <div class="set-more" hidden>
-                <small class="set-note">TuffAgent can sign in with your saved logins, through the companion. The model never sees a password.</small>
-              </div>
-            </div>
-            <div class="set-item" id="setCompanionRow" data-words="agents claude code codex raycast install connection 1password bitwarden setup use the companion">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Companion</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setCompanionBtn" type="button"><span id="setCompanionName"></span></button></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Optional. Lets TuffAgent sign in with 1Password or Bitwarden, and lets Raycast and other agents on this computer, like Claude Code, give it tasks. Also at the top of TuffAgent.</small>
-              </div>
-            </div>
-            <div class="set-item" data-words="tools integrations plugins">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>MCP servers</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setMcpN"></span></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Remote tools over HTTP (Streamable HTTP). Their tools join the agent’s when a run starts. A server that asks you to sign in opens its page in a tab; others can take a bearer token, or headers of their own. Sign-ins, tokens and headers stay on this device.</small>
-                <div id="mcpList" class="mem-list"></div>
-                <button class="btn ghost sm set-add" type="button" data-add="mcpForm">Add a server</button>
-                <form id="mcpForm" class="mem-form" hidden>
-                  <input id="mcpName" type="text" spellcheck="false" autocomplete="off" placeholder="Name, e.g. Linear" aria-label="Server name">
-                  <input id="mcpUrl" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.com/mcp" aria-label="Server URL">
-                  <input id="mcpToken" type="password" spellcheck="false" autocomplete="off" placeholder="Token (only if it needs one)" aria-label="Bearer token (only if the server needs one)">
-                  <textarea id="mcpHeaders" rows="2" spellcheck="false" autocomplete="off" placeholder="Extra headers, one per line (optional)&#10;X-API-Key: …" aria-label="Extra headers, one per line (optional)"></textarea>
-                  <div class="mem-acts"><small id="mcpNote"></small><span><button class="btn ghost sm" type="button" data-add-close>Cancel</button> <button class="btn ghost sm" type="submit" id="mcpAdd">Connect</button></span></div>
-                  <p class="set-warn" id="mcpErr" hidden></p>
-                </form>
-                <div id="mcpLocal" class="comp-setup" hidden>
-                  <b>On this computer</b>
-                  <small class="set-note">The companion can run servers that are programs. Give it one in a terminal, then add it here:</small>
-                  <code id="mcpLocalCmd"></code>
-                  <div id="mcpLocalList" class="mem-list"></div>
-                  <p class="set-warn" id="mcpErr2" hidden></p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-        <section class="set-sec" data-cat="look" aria-labelledby="setH-look">
-          <h3 class="set-head" id="setH-look"><i class="ic" aria-hidden="true"><svg><use href="#i-palette"/></svg></i>Look and alerts</h3>
-          <div class="set-card">
-            <div class="set-item" data-words="dark mode appearance color">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Theme</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setTheme" aria-label="Theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Match the system, or pick one.</small>
-              </div>
-            </div>
-            <div class="set-item" data-words="notifications alert done finished misc">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Notify when a run ends</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setNotify" aria-label="Notify when a run ends"></div>
-              <div class="set-more" hidden>
-                <small class="set-note">A desktop notification when it finishes, fails or needs you, if the panel isn’t in view. Asks for permission once.</small>
-              </div>
-            </div>
-            <div class="set-item" data-words="overlay appearance">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Page highlight</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setOverlay" aria-label="Page highlight"></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Glow, cursor and the Stop and Take over buttons on pages the agent controls.</small>
-              </div>
-            </div>
-            <div class="set-item" data-words="after runs misc">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Show what changed</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setShowChanges" aria-label="Show what changed"></div>
-              <div class="set-more" hidden>
-                <small class="set-note">A collapsed list of what a run changed, under its answer.</small>
-              </div>
-            </div>
-            <div class="set-item" data-words="activity rows technical details density debug appearance">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Step detail</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setDensity" aria-label="Step detail"><option value="compact">Compact</option><option value="verbose">Verbose</option><option value="technical">Technical</option></select></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Verbose expands each step’s details. Technical also shows element refs and roles.</small>
-              </div>
-            </div>
-            <div class="set-item" data-words="loader appearance">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Working indicator</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><select id="setLoader" aria-label="Working indicator"><option value="line">Line</option><option value="text">Text</option></select></div>
-              <div class="set-more" hidden>
-                <small class="set-note">How the prompt bar shows the agent working.</small>
               </div>
             </div>
           </div>

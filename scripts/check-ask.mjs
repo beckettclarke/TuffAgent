@@ -223,7 +223,7 @@ try {
     const heads = [...m.querySelectorAll('.mode-head')].map((h) => h.textContent), names = [...m.querySelectorAll('.mode-opt')].map((o) => o.innerText.trim());
     ${sel ? `m.querySelector(${JSON.stringify(sel)}).click();` : `document.querySelector('#modeBtn').click();`} return { on, heads, names, hidden: m.hidden, confirm: (await new Promise((r) => setTimeout(r, 500)), (await chrome.storage.local.get('settings')).settings.confirm) };`);
   let m = await menu();
-  check(m.heads.join() === 'Permission,Tab Access' && m.names.join() === 'Full Access,Ask before risky actions,Always ask,Everything,Active Tab,This Tab', 'the menu has both groups', JSON.stringify(m));
+  check(m.heads.join() === 'Permission,Tab Access' && m.names.join() === 'Full Access,Ask before risky actions,Always ask,Whole Browser,Active Tab,This Tab', 'the menu has both groups', JSON.stringify(m));
   check(m.on.join() === 'Full Access,This Tab' && m.hidden, 'and checks what is set', JSON.stringify(m));
   scenario.host = () => ({ delay: 1500 }); // time to use the menu before the first reply
   const prompts = [];

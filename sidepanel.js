@@ -86,7 +86,7 @@ const DEFAULTS = {
 };
 // Settings › Browsing › Cookie banners, as the engine and the prompt take it.
 const cookieChoice = () => (['reject', 'accept', 'off'].includes(S.cookies) ? S.cookies : 'reject');
-// Settings › Permissions and limits › Permission, and the Site rules list, as the engine takes them.
+// Settings › Access › Permission, and the Site rules list, as the engine takes them.
 // This page runs a scheduled task in a tab of its own and closes (schedules.js): the task's id.
 // Or a run another agent started through the companion (companion.js): the run's id. It is
 // unattended like a task, except that there is someone to ask.
@@ -186,7 +186,7 @@ let chatCreated = 0;
 let chatLog = [];
 // The open chat's last run was cut off mid-way (see saveThread's live): replay offers Resume.
 let resumable = false;
-// The fallback model a run switched to (Settings › Model), for the rest of that run only.
+// The fallback model a run switched to (Settings › Routing and fallback), for the rest of that run only.
 let runModel = '';
 // And its provider: '' while the run is on the main one.
 let runBackend = '';
@@ -2182,7 +2182,7 @@ async function run({ resume = false } = {}) {
   const otherProvider = !!fallback && fallback.backend !== S.backend;
   const canFallBack = () => !runModel && !!fallback && isConnected(fallback.backend) && (otherProvider || fallback.model !== S.model);
   let price = priceOf(S.backend, S.model);
-  // Spending and time caps (Settings › Permissions and limits): Continue raises the one hit for this run.
+  // Spending and time caps (Settings › Spending): Continue raises the one hit for this run.
   const capBase = capLimits(S);
   let caps = capBase;
   const { daySpend, companion } = await chrome.storage.local.get(['daySpend', 'companion']).catch(() => ({}));
@@ -2417,7 +2417,7 @@ async function run({ resume = false } = {}) {
     activity.set('wait', title);
     const h0 = startHold();
     const id = await turn.ask({
-      icon: 'hourglass', title, detail, sub: 'Continue raises it for this run. Caps are in Settings › Permissions and limits.',
+      icon: 'hourglass', title, detail, sub: 'Continue raises it for this run. Caps are in Settings › Spending.',
       buttons: [{ id: 'stop', label: 'Stop', done: 'Stopped' }, { id: 'go', label: 'Continue', done: 'Continued', primary: true }],
     }, signal);
     endHold(h0);
@@ -2426,7 +2426,7 @@ async function run({ resume = false } = {}) {
     log('cap', { kind: hit.kind, continued: true });
     return true;
   };
-  // Settings › Model › Fallback model: the rest of this run goes to that model, and the chat says so.
+  // Settings › Routing and fallback › Fallback model: the rest of this run goes to that model, and the chat says so.
   const switchModel = async (why, err) => {
     const from = modelName(curModel()), fromRef = modelRef(curBackend(), curModel());
     runModel = fallback.model;
@@ -3045,7 +3045,7 @@ async function run({ resume = false } = {}) {
       refreshTab();
       if (signal.aborted) { hitLimit = false; stopped = true; turn.notice('Stopped.'); break; }
     }
-    if (hitLimit) turn.notice(`Paused after ${S.maxSteps} rounds. Say “continue” to keep going, or clear Steps per run in Settings › Permissions and limits.`);
+    if (hitLimit) turn.notice(`Paused after ${S.maxSteps} rounds. Say “continue” to keep going, or clear Steps per run in Settings › Spending.`);
   } catch (e) {
     hitLimit = false;
     if (e.name === 'AbortError' || signal.aborted) { stopped = true; turn.notice('Stopped.'); }
@@ -3687,7 +3687,7 @@ function updateSend() {
   sendBtn.title = steer ? 'Add to the run (⏎)' : running ? 'Stop (Esc)' : sendBtn.getAttribute('aria-label') === 'Apply edit' ? 'Apply edit (⏎)' : 'Send (⏎)';
   input.placeholder = hold ? 'Paused: type to tell the agent, then Continue' : running ? 'Steer: type to redirect the agent' : elsewhere ? 'This chat is running in another window' : 'Tell it what to do';
 }
-// ── Approve / Deny for an irreversible action (Settings › Permissions and limits) ──
+// ── Approve / Deny for an irreversible action (Settings › Access) ──
 // Focus stays in the composer if the user is typing there (a Space or Enter meant
 // for a steer message must not approve a payment); otherwise it goes to Deny.
 async function askApproval(turn, { action, site }, signal) {
@@ -4633,20 +4633,21 @@ async function newChat({ ask = true } = {}) {
 }
 $('#newBtn').onclick = newChat;
 
-// ── Permission, tab access mode (Everything / Active Tab / This Tab) & current tab chip ──
+// ── Permission, tab access mode (Whole Browser / Active Tab / This Tab) & current tab chip ──
 // S.mode keeps its stored values: 'full', 'monitor', and 'tab' (This Tab).
 let activeTabId = null;
 
 // Permission: S.confirm's stored values, by the names the menu and Settings show.
+// short: on the button in Settings. about: under the name in that button's menu.
 const PERMISSIONS = {
-  off: { icon: 'bolt', name: 'Full Access' },
-  risky: { icon: 'hand', name: 'Ask before risky actions' },
-  all: { icon: 'shield-check', name: 'Always ask' },
+  off: { icon: 'bolt', name: 'Full Access', about: 'Never asks, even before paying, sending or deleting.' },
+  risky: { icon: 'hand', name: 'Ask before risky actions', short: 'Ask if risky', about: 'Asks before paying, sending, posting or deleting.' },
+  all: { icon: 'shield-check', name: 'Always ask', about: 'Also asks before submitting, saving, booking and downloads.' },
 };
 const MODES = {
-  full: { icon: 'browsers', name: 'Everything' },
-  monitor: { icon: 'display-arrow-down', name: 'Active Tab' },
-  tab: { icon: 'lock', name: 'This Tab' },
+  full: { icon: 'browsers', name: 'Whole Browser', about: 'Works in any tab, and opens its own.' },
+  monitor: { icon: 'display-arrow-down', name: 'Active Tab', about: 'Brings you to each tab it works in.' },
+  tab: { icon: 'lock', name: 'This Tab', about: 'Keeps to a single tab, even while you look at another.' },
 };
 
 const SUGGESTIONS = {
@@ -4691,8 +4692,9 @@ function paintMode() {
   const perm = confirmChoice();
   btn.title = `Permission: ${PERMISSIONS[perm].name}\nTab access: ${m.name}`;
   btn.setAttribute('aria-label', `Permission: ${PERMISSIONS[perm].name}. Tab access: ${m.name}`);
-  document.querySelectorAll('#modeMenu .mode-opt').forEach((o) => o.setAttribute('aria-checked', String(o.dataset.mode ? o.dataset.mode === mode : o.dataset.perm === perm)));
+  document.querySelectorAll('#modeMenu .mode-opt, #accMenu .mode-opt').forEach((o) => o.setAttribute('aria-checked', String(o.dataset.mode ? o.dataset.mode === mode : o.dataset.perm === perm)));
   $('#setConfirm').value = perm;
+  paintAccess(mode, perm);
   const chip = $('#tabChip');
   chip.classList.toggle('locked', locked);
   chip.classList.toggle('bg', inBg);
@@ -4766,9 +4768,10 @@ async function pinActiveTab() {
 
 // Permission and tab access: a small menu above the composer.
 const modeMenu = $('#modeMenu');
+const modeRows = (key, of, about = false) => Object.entries(of).map(([id, m]) =>
+  `<button type="button" class="mode-opt" role="menuitemradio" aria-checked="false" data-${key}="${id}">${fa(m.icon)}<span><b>${esc(m.name)}</b>${about ? `<small>${esc(m.about)}</small>` : ''}</span>${fa('check', 'ck')}</button>`).join('');
 modeMenu.innerHTML = [['perm', 'Permission', PERMISSIONS], ['mode', 'Tab Access', MODES]].map(([key, title, of]) =>
-  `<div role="group" aria-labelledby="menuH-${key}"><div class="mode-head" id="menuH-${key}">${title}</div>${Object.entries(of).map(([id, m]) =>
-    `<button type="button" class="mode-opt" role="menuitemradio" aria-checked="false" data-${key}="${id}">${fa(m.icon)}<span><b>${esc(m.name)}</b></span>${fa('check', 'ck')}</button>`).join('')}</div>`).join('');
+  `<div role="group" aria-labelledby="menuH-${key}"><div class="mode-head" id="menuH-${key}">${title}</div>${modeRows(key, of)}</div>`).join('');
 const modeOpts = () => [...modeMenu.querySelectorAll('.mode-opt')];
 function openModeMenu(open = modeMenu.hidden) {
   if (open) paintMode();
@@ -4777,29 +4780,64 @@ function openModeMenu(open = modeMenu.hidden) {
   if (open) (modeOpts().find((o) => o.getAttribute('aria-checked') === 'true') || modeOpts()[0]).focus();
 }
 $('#modeBtn').onclick = (e) => { e.stopPropagation(); openModeMenu(); };
+async function pickMode(o) {
+  if (o.dataset.perm) { if (o.dataset.perm !== confirmChoice()) setPermission(o.dataset.perm); }
+  else if (o.dataset.mode !== S.mode) await setMode(o.dataset.mode);
+}
 modeMenu.onclick = async (e) => {
   const o = e.target.closest('.mode-opt');
   if (!o) return;
   openModeMenu(false);
   $('#modeBtn').focus();
-  if (o.dataset.perm) { if (o.dataset.perm !== confirmChoice()) setPermission(o.dataset.perm); }
-  else if (o.dataset.mode !== S.mode) await setMode(o.dataset.mode);
+  await pickMode(o);
 };
-modeMenu.onkeydown = (e) => {
-  const opts = modeOpts();
+// close(true) also puts focus back on the button that opened the menu.
+function modeKeys(e, opts, close) {
   const i = opts.indexOf(document.activeElement);
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
     opts[(i + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length].focus();
   } else if (e.key === 'Escape') {
     e.stopPropagation();
-    openModeMenu(false);
-    $('#modeBtn').focus();
-  } else if (e.key === 'Tab') openModeMenu(false);
-};
+    close(true);
+  } else if (e.key === 'Tab') close(false);
+}
+modeMenu.onkeydown = (e) => modeKeys(e, modeOpts(), (back) => { openModeMenu(false); if (back) $('#modeBtn').focus(); });
 document.addEventListener('click', (e) => {
   if (!modeMenu.hidden && !e.target.closest('#modeMenu')) openModeMenu(false);
+  if (!accMenu.hidden && !e.target.closest('#accMenu, .set-acc')) openAccess('');
 });
+
+// The same two choices on the Settings menu: a button each, that opens its options.
+const accMenu = $('#accMenu');
+const accBtn = (key) => $(`.set-acc[data-acc="${key}"]`);
+function paintAccess(mode, perm) {
+  for (const [key, title, m, v] of [['mode', 'Tab access', MODES[mode], mode], ['perm', 'Permission', PERMISSIONS[perm], perm]]) {
+    const b = accBtn(key);
+    b.dataset.v = v;
+    b.innerHTML = `${fa(key === 'mode' ? 'globe' : 'shield-check')}<span>${esc(m.short || m.name)}</span>${fa('chevron-down')}`;
+    b.setAttribute('aria-label', `${title}: ${m.name}`);
+  }
+}
+function openAccess(key) {
+  for (const b of document.querySelectorAll('.set-acc')) b.setAttribute('aria-expanded', String(b.dataset.acc === key));
+  accMenu.hidden = !key;
+  if (!key) return;
+  accMenu.dataset.acc = key;
+  accMenu.setAttribute('aria-label', key === 'mode' ? 'Tab access' : 'Permission');
+  accMenu.innerHTML = modeRows(key, key === 'mode' ? MODES : PERMISSIONS, true);
+  paintMode();
+  accMenu.querySelector('[aria-checked="true"]').focus();
+}
+for (const b of document.querySelectorAll('.set-acc')) b.onclick = () => openAccess(b.getAttribute('aria-expanded') === 'true' ? '' : b.dataset.acc);
+const closeAccess = (back) => { const key = accMenu.dataset.acc; openAccess(''); if (back) accBtn(key).focus(); };
+accMenu.onclick = async (e) => {
+  const o = e.target.closest('.mode-opt');
+  if (!o) return;
+  closeAccess(true);
+  await pickMode(o);
+};
+accMenu.onkeydown = (e) => modeKeys(e, [...accMenu.querySelectorAll('.mode-opt')], closeAccess);
 $('#pinBtn').onclick = () => pinActiveTab();
 $('#tabChip').onclick = () => {
   if (isSingleTab() && activeTabId !== agent.lockedTabId && agent.lockedTabId != null) {
@@ -5722,8 +5760,10 @@ function paintSettings() {
 }
 // ── The Settings sheet: a short menu (#setHome), and a page per section (.set-sec) ──
 // A setting is one line (.set-item): its name opens the explanation or editor under it.
-// A row that opens a page (.set-nav) names it in data-cat. A page opened from another
-// one names that in data-parent, for Back.
+// On the .plain ones the explanation is always there, under the name.
+// A row that opens a page (.set-nav) names it in data-cat, one that opens a sheet names
+// it in data-open. A page opened from another one names that in data-parent, for Back.
+// Sections with data-find are only for the search: the menu sets those things itself.
 const setBody = $('#settings .set-body');
 const setSecs = [...document.querySelectorAll('#settings .set-sec')];
 let setPage = '';
@@ -5746,52 +5786,44 @@ function setPageBack() {
   setBody.querySelector(`${setPage ? '.set-sec.on' : '#setHome'} [data-cat="${from}"]`)?.focus();
 }
 $('#setBack').onclick = setPageBack;
-// What the rows that open a page say about it, read from the controls on those pages, and
-// the menu's own controls: each stands in for one on a page (data-mirror).
+// What the menu says is set, read from the controls on the pages.
 function paintSetNav() {
   const text = (id) => $(id).textContent.trim();
   const picked = (id) => $(id).selectedOptions[0]?.textContent || '';
   const count = (id, one) => { const n = parseInt(text(id), 10); return n ? `${n} ${one}${n === 1 ? '' : 's'}` : ''; };
   const linked = (id) => !!text(id) && text(id) !== 'Off';
-  const money = (id, per) => (+$(id).value ? `$${(+$(id).value).toFixed(2).replace('.00', '')} a ${per}` : '');
+  const money = (id, per) => (+$(id).value ? `$${(+$(id).value).toFixed(2).replace('.00', '')}/${per}` : '');
   const list = (...parts) => parts.filter(Boolean).join(' · ');
+  const expert = S.consult, fallback = S.fallback && parseRef(S.fallback);
+  const hosted = [S.backend, expert.enabled && expert.backend, fallback?.backend].includes(OPENROUTER);
   const says = {
-    model: BACKENDS[S.backend]?.name || '',
-    consult: $('#setConsult').checked ? text('#setConsultName') : 'For hard questions',
-    expert: $('#setConsult').checked ? 'On' : 'Off',
-    confirm: { off: 'Never asks, even before paying, sending or deleting.', risky: 'Asks before paying, sending, posting or deleting.', all: 'Also asks before submitting, saving, booking and downloads.' }[$('#setConfirm').value],
-    perm: list(money('#setCapRun', 'run') || 'No limit a run', money('#setCapDay', 'day'), count('#setRulesN', 'site rule')),
-    web: list(picked('#setSearch'), { reject: 'Rejects cookies', accept: 'Accepts cookies', off: 'Leaves cookie banners' }[$('#setCookies').value]),
-    know: list(count('#setNotesN', 'note'), count('#setFilesN', 'file'), count('#setPromptsN', 'prompt'), count('#setSchedN', 'task')) || 'Notes, files, prompts and tasks',
-    conn: list(COMPANION && linked('#setLoginsName') && '1Password', COMPANION && linked('#setBitwardenName') && 'Bitwarden', COMPANION && linked('#setCompanionName') && 'Companion', count('#setMcpN', 'MCP server')) || (COMPANION ? '1Password, companion, MCP servers' : 'MCP servers'),
-    look: list(`${picked('#setTheme')} theme`, `Notifications ${$('#setNotify').checked ? 'on' : 'off'}`),
-    data: list(`${text('#setUsageN')} spent`, count('#setChatsN', 'chat')),
+    expert: !expert.enabled ? 'Expert, off' : $('#consultWarn').hidden ? 'Expert' : expert.model ? 'Expert, not connected' : 'Expert, not chosen',
+    route: hosted ? { fastest: 'Fastest', nitro: 'Nitro', floor: 'Lowest price', default: 'OpenRouter’s pick' }[hostChoice()] : fallback ? modelName(fallback.model, fallback.backend) : 'No fallback',
+    hosts: { fastest: 'Soonest done with a whole step', nitro: `Quickest at writing${S.capPrice ? '. Its fastest hosts need Block pricey hosts off' : ', whatever it costs'}`, floor: 'Cheapest first', default: 'OpenRouter decides' }[hostChoice()],
+    look: picked('#setTheme'),
+    spend: money('#setCapRun', 'run') || money('#setCapDay', 'day') || 'No limit',
+    web: list(picked('#setSearch'), $('#setProfileOn').checked && 'Autofill'),
+    conn: list(COMPANION && linked('#setLoginsName') && '1Password', COMPANION && linked('#setBitwardenName') && 'Bitwarden', COMPANION && linked('#setCompanionName') && 'Companion', count('#setMcpN', 'MCP server')) || 'No MCP servers',
+    prov: text('#setProvName'),
+    know: list(count('#setNotesN', 'note'), count('#setFilesN', 'file'), count('#setPromptsN', 'prompt'), count('#setSchedN', 'task')) || 'None yet',
+    data: `${text('#setUsageN')} spent`,
     sync: !$('#syncNote').hidden || !$('#syncListsNote').hidden ? 'Needs a look' : !$('#setSync').checked && !$('#setSyncLists').checked ? 'Off' : 'On',
-    keys: 'What each key does',
+    keys: 'All keys',
   };
   for (const n of document.querySelectorAll('#settings [data-sum]')) n.textContent = says[n.dataset.sum];
   $('#setNavModel').textContent = text('#setModelName');
+  $('#setNavEffort').textContent = EFFORT_LABEL[$('#setReasoning').value] || '';
   $('#setNavModelIcon').innerHTML = $('#setModelIcon').innerHTML;
-  for (const m of document.querySelectorAll('#setHome [data-mirror]')) {
-    const real = $(m.dataset.mirror);
-    if (m.type === 'checkbox') { m.checked = real.checked; continue; }
-    if (m.innerHTML !== real.innerHTML) m.innerHTML = real.innerHTML;
-    m.value = real.value;
-  }
-}
-$('#setHome').addEventListener('change', (e) => {
-  const real = $(e.target.dataset.mirror);
-  if (e.target.type === 'checkbox') real.checked = e.target.checked; else real.value = e.target.value;
-  real.dispatchEvent(new Event('change'));
-  paintSetNav();
-});
-function openAdvanced(btn, on) {
-  btn.parentElement.classList.toggle('open', on);
-  btn.setAttribute('aria-expanded', String(on));
+  $('#setNavExpert').textContent = text('#setConsultName');
+  $('#setNavExpertEffort').textContent = expert.enabled ? EFFORT_LABEL[expert.effort] || '' : '';
+  $('#setNavExpertIcon').innerHTML = $('#setConsultIcon').innerHTML;
+  $('#setNavExpertRow').classList.toggle('off', !expert.enabled);
+  // Choosing hosts is OpenRouter's: not shown while nothing runs there.
+  document.querySelectorAll('#settings .or-only').forEach((n) => { n.hidden = !hosted; });
 }
 function openSettings() {
-  document.querySelectorAll('#settings .set-item').forEach((it) => openItem(it, false));
-  document.querySelectorAll('#settings [data-adv]').forEach((b) => openAdvanced(b, false));
+  document.querySelectorAll('#settings .set-item:not(.plain)').forEach((it) => openItem(it, false));
+  openAccess('');
   paintSettings();
   $('#chatImportMsg').hidden = true;
   closeBackupAsk();
@@ -5819,7 +5851,7 @@ const flipItem = (name) => { const it = name.closest('.set-item'); openItem(it, 
 setBody.addEventListener('click', (e) => {
   const nav = e.target.closest('.set-nav');
   if (nav?.dataset.cat) { showSetPage(nav.dataset.cat, 'push'); $('#setBack').focus(); return; }
-  if (nav) { openAdvanced(nav, nav.getAttribute('aria-expanded') !== 'true'); return; }
+  if (nav) { if (nav.dataset.open === 'picker') openPicker('main'); else openProviders(); return; }
   const name = e.target.closest('.set-name'), add = e.target.closest('[data-add]'), close = e.target.closest('[data-add-close]');
   if (name) flipItem(name);
   else if (add) showAdd(add.dataset.add, true);
@@ -5869,7 +5901,7 @@ function filterSettings(raw) {
 $('#setQ').addEventListener('input', (e) => filterSettings(e.target.value));
 $('#setQClear').addEventListener('click', () => { $('#setQ').value = ''; filterSettings(''); $('#setQ').focus(); });
 $('#setReasoning').onchange = (e) => { S.reasoning = e.target.value; paintEffort(); save(); };
-$('#setCapPrice').onchange = (e) => { S.capPrice = e.target.checked; save(); };
+$('#setCapPrice').onchange = (e) => { S.capPrice = e.target.checked; save(); paintSetNav(); };
 // Two settings in one menu: a Nitro or Floor suffix is a sort of its own, so it always won over fast.
 const hostChoice = () => (['nitro', 'floor'].includes(S.routing) ? S.routing : S.fast ? 'fastest' : 'default');
 $('#setHosts').onchange = (e) => {
@@ -5877,6 +5909,7 @@ $('#setHosts').onchange = (e) => {
   S.routing = ['nitro', 'floor'].includes(v) ? v : 'default';
   if (S.routing === 'default') S.fast = v === 'fastest';
   save();
+  paintSetNav();
 };
 $('#setMode').onchange = (e) => { setMode(e.target.value); };
 $('#setOverlay').onchange = (e) => { S.overlay = e.target.checked; save(); };
@@ -5905,8 +5938,8 @@ $('#setCookies').onchange = (e) => { S.cookies = e.target.value; save(); };
 $('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); save(); };
 $('#setConfirm').onchange = (e) => setPermission(e.target.value);
 $('#setRunJs').onchange = (e) => { S.runJs = e.target.checked; save(); };
-// Settings › Permissions and limits › Site rules: one row per host, Blocked or Read-only (safety.js).
-// ── Settings › Instructions and library › Scheduled tasks (schedules.js) ──
+// Settings › Browsing › Site rules: one row per host, Blocked or Read-only (safety.js).
+// ── Settings › Instructions › Scheduled tasks (schedules.js) ──
 let schedules = [];
 // Every change to the list, one page at a time; fn edits it in place. Sets the alarm to match.
 const editSchedules = (fn) => withLock('tuff-schedules', async () => {
@@ -6529,7 +6562,7 @@ async function runBridged() {
     if (me) chrome.tabs.remove(me.id).catch(() => {}); else window.close();
   }
 }
-// ── Settings › Connections › MCP servers (E5) ──
+// ── Settings › Connectors › MCP servers (E5) ──
 const mcpNow = () => cleanServers(S.mcp);
 function keepMcpAuth(srv, oauth) {
   S.mcp = mcpNow().map((x) => (x.name === srv.name && x.url === srv.url ? { ...x, oauth } : x));
@@ -6768,8 +6801,9 @@ function paintCaps() {
 // can't go on (no tool support, unavailable, its provider failing after every retry).
 function paintFallback() {
   const { backend, model: id } = parseRef(S.fallback);
-  setValue('#setFallbackBtn', '#setFallbackName', id ? modelName(id, backend) : 'None', 'Fallback model', id ? 'Change' : 'Choose');
-  $('#setFallback').textContent = `${id ? `${BACKENDS[backend]?.name || backend} · ${id}. ` : ''}If the main model can’t go on, the run switches to this one and says so. On another provider, it also covers the main one being down, out of credits or limiting requests.${id && !isConnected(backend) ? ` ${BACKENDS[backend]?.name || 'That provider'} isn’t connected, so it can’t be used now.` : ''}`;
+  const where = id && `${BACKENDS[backend]?.name || backend}${isConnected(backend) ? '' : ', which isn’t connected, so it can’t be used now'}`;
+  setValue('#setFallbackBtn', '#setFallbackName', id ? `${modelName(id, backend)}, on ${where}` : 'None. A failed model ends the run', 'Fallback model', id ? 'Change' : 'Choose');
+  $('#setFallbackIcon').innerHTML = id ? providerIcon(id) : fa('route');
 }
 $('#setFallbackBtn').onclick = () => {
   if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); return; }
@@ -6909,7 +6943,7 @@ function memoryNow(url) {
 // ── Context files ──
 // { id, name, content, chars, always, created } in chrome.storage.local
 // "contextFiles". context.js has the rules; this draws the paperclip menu, the
-// pills above the composer and the list in Settings › Instructions and library.
+// pills above the composer and the list in Settings › Instructions.
 let contextFiles = [];
 const saveContextFiles = () => putShared('contextFiles', contextFiles);
 async function loadContextFiles() {
@@ -6934,7 +6968,7 @@ function paintFiles() {
     for (const f of on) {
       const pill = el('div', 'rule file', `${fa(f.always ? 'file-check' : 'file-lines')}<span></span>${f.always ? '' : `<button type="button" aria-label="Detach this file" title="Detach">${fa('xmark')}</button>`}`);
       pill.querySelector('span').textContent = f.name;
-      pill.title = f.always ? `${f.name}: on for every chat (Settings › Instructions and library)` : `${f.name}: attached to this chat`;
+      pill.title = f.always ? `${f.name}: on for every chat (Settings › Instructions)` : `${f.name}: attached to this chat`;
       pill.querySelector('button')?.addEventListener('click', () => { setChatFiles(chatFiles.filter((id) => id !== f.id)); toast(`Detached ${f.name}`); });
       box.appendChild(pill);
     }
@@ -6972,7 +7006,7 @@ async function addContextFiles(list, { everyChat = false } = {}) {
     const content = file.size > CONTEXT_MAX_BYTES ? '' : await file.text().catch(() => '');
     // A same-named file replaces one this chat lists, never another chat's own file.
     const r = validateFile({ name: file.name, content, size: file.size }, everyChat ? contextFiles : contextFiles.filter(listedHere));
-    if (!r.error && !r.replaces && contextFiles.length >= CONTEXT_MAX_FILES) r.error = `At most ${CONTEXT_MAX_FILES} files. Delete one in Settings › Instructions and library first.`;
+    if (!r.error && !r.replaces && contextFiles.length >= CONTEXT_MAX_FILES) r.error = `At most ${CONTEXT_MAX_FILES} files. Delete one in Settings › Instructions first.`;
     if (r.error) { errs.push(r.error); continue; }
     let f = r.replaces && contextFiles.find((x) => x.id === r.replaces);
     if (f) Object.assign(f, r.entry, { updated: Date.now() }, everyChat ? { always: true, pinned: true } : {});
@@ -6992,7 +7026,7 @@ async function addContextFiles(list, { everyChat = false } = {}) {
 const ctxInput = $('#ctxFile');
 ctxInput.accept = CONTEXT_ACCEPT;
 let ctxEveryChat = false;
-// From the composer any file goes (addFiles sorts them); Settings › Instructions and library takes text only.
+// From the composer any file goes (addFiles sorts them); Settings › Instructions takes text only.
 function pickFiles(everyChat) { ctxEveryChat = everyChat; ctxInput.accept = everyChat ? CONTEXT_ACCEPT : ''; ctxInput.value = ''; ctxInput.click(); }
 ctxInput.onchange = () => {
   if (!ctxInput.files?.length) return;
@@ -7028,7 +7062,7 @@ function openAttach(open = attachMenu.hidden, focusId = null) {
     pin.dataset.pin = f.id;
     pin.setAttribute('aria-pressed', String(pinned));
     pin.setAttribute('aria-label', `${pinned ? 'Unpin' : 'Pin'} ${f.name}`);
-    pin.title = f.always ? 'On for every chat (Settings › Instructions and library)' : pinned ? 'Pinned: listed in every chat. Unpin to keep it in the chat it came from' : 'Pin: list it in every chat';
+    pin.title = f.always ? 'On for every chat (Settings › Instructions)' : pinned ? 'Pinned: listed in every chat. Unpin to keep it in the chat it came from' : 'Pin: list it in every chat';
     if (f.always) pin.disabled = true;
     row.append(o, pin);
     attachMenu.appendChild(row);
@@ -7500,7 +7534,7 @@ function usePrompt(p, text = p.text) {
 function runPrompt({ name, args }) {
   const p = savedPrompts.find((x) => x.name === name);
   if (!p) {
-    toast(name ? `There is no saved prompt called ${name}` : savedPrompts.length ? `Say which one: ${savedPrompts.slice(0, 4).map((x) => x.name).join(', ')}${savedPrompts.length > 4 ? '…' : ''}` : 'No saved prompts yet. Add one in Settings › Instructions and library', 3200);
+    toast(name ? `There is no saved prompt called ${name}` : savedPrompts.length ? `Say which one: ${savedPrompts.slice(0, 4).map((x) => x.name).join(', ')}${savedPrompts.length > 4 ? '…' : ''}` : 'No saved prompts yet. Add one in Settings › Instructions', 3200);
     return;
   }
   usePrompt(p, applyRun(p.text, args));
@@ -7960,9 +7994,7 @@ function paintConsult() {
   on.checked = !!c.enabled;
   $('#consultRows').classList.toggle('off', !c.enabled);
   $('#setConsultIcon').innerHTML = providerIcon(c.model || c.backend);
-  const where = c.backend === OPENROUTER ? '' : `${BACKENDS[c.backend]?.name || c.backend} · `;
   setValue('#setConsultModelBtn', '#setConsultName', c.model ? modelName(c.model, c.backend) : 'Not chosen', 'Expert model', 'Change');
-  $('#setConsultModel').textContent = c.model ? `${where}${c.model}` : 'Not chosen';
   $('#setConsultEffort').value = c.effort;
   $('#setConsultStrict').checked = !!c.strict;
   $('#setConsultStrictRow').classList.toggle('off', !c.effort || c.effort === 'auto');

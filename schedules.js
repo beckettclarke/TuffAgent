@@ -64,7 +64,7 @@ function nextCron(line, from) {
 }
 
 // What the form holds, checked: { entry } or { error }. model: a modelRef, '' for the
-// main one. confirm: 'off' | 'risky' | 'all', '' for Settings › Permission.
+// main one. confirm: 'off' | 'risky' | 'all', '' for Settings › Access › Permission.
 export function validateSchedule({ prompt, url = '', every, time = '', day = 1, amount = 0, unit = 'hours', cron = '', model = '', confirm = '' }, count = 0) {
   prompt = String(prompt ?? '').trim();
   if (count >= SCHEDULE_MAX) return { error: `That’s the most there can be (${SCHEDULE_MAX}). Remove one first.` };
