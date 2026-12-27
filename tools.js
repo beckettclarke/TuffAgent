@@ -3809,7 +3809,7 @@ export async function exec(name, a = {}, hooks = {}) {
   } catch (e) {
     if (guarded) callGuard.endCall(name, a, e?.code === 'DIALOG_OPEN');
     if (guarded) await screenAfterMiss(e, a, hooks.view, tabBefore);
-    if (e instanceof Error && scrub(e.message) !== e.message) e = Object.assign(new Error(scrub(e.message)), { code: e.code });
+    if (e instanceof Error && scrub(e.message) !== e.message) e = Object.assign(new Error(scrub(e.message)), e, { code: e.code }, e.imageText ? { imageText: scrub(e.imageText) } : {});
     if (tr && e && typeof e === 'object') e.metrics = { ...(e.metrics || {}), trace: traceText(tr, performance.now() - since) };
     throw clean(e);
   } finally {
