@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ar (2026-12-27)
+
+No benchmark was run. Unit tests pass. Checked in Chrome, dark and light, at 280, 363 and 480 px wide, with pressing and closing it. Not tried in Tuff or Firefox.
+
+### Changed
+- The companion's banner on the empty chat is a strip of one line, 48 px tall instead of 108: three app icons and "Connect your apps". When it shows and what it opens are as they were.
+
 ## 1.39.0aq (2026-12-27)
 
 No benchmark was run. Unit tests and `check-ask.mjs` pass. The banner was checked in Chrome (dark at 300, 363 and 480 px wide, light at 363 px), with when it shows and goes away. In Tuff (360 px, dark) its size, place and the press were checked by script, without a picture. Not tried in Firefox.
