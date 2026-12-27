@@ -54,7 +54,8 @@ func browserPlaces() (all []place) {
 // ── 1Password's library ──
 
 func libraryPaths() []string {
-	return []string{"/opt/1Password/libop_sdk_ipc_client.so", "/usr/bin/1password/libop_sdk_ipc_client.so", "/snap/bin/1password/libop_sdk_ipc_client.so"}
+	const file = "libop_sdk_ipc_client.so"
+	return []string{"/opt/1Password/" + file, "/usr/share/1password/" + file, "/snap/1password/current/" + file, "/snap/1password/current/opt/1Password/" + file}
 }
 
 func accountStores() []string {
