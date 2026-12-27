@@ -1,4 +1,4 @@
-// Notion site pack (Chrome / trusted CDP).
+// Notion site pack (trusted CDP input in Chrome, the page script's in Firefox).
 // Notion renders pages as deeply nested [data-block-id] React trees, toggles
 // and inline databases. This pack extracts structured Markdown (breadcrumbs,
 // properties, headings, to-dos, lists, code and databases), appends or edits

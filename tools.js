@@ -5762,8 +5762,13 @@ const API = {
   exec: (n, args, hooks = {}) => exec(n, args, { ...hooks, _internal: true }),
   downloadsSince, fmtDownload,
   sameValue: (shown, typed, replace) => globalThis.TuffKeys.sameValue(shown, typed, replace),
-  keys: cdpKeys, click: cdpClick, mouseEv, paste: pasteContent, mdToHtml, htmlToText,
-  insertText: (tabId, text) => cdp(tabId, 'Input.insertText', { text }),
+  mouseEv, paste: pasteContent, mdToHtml, htmlToText,
+  // Without the DevTools protocol the page's own script makes the input, at the same point or caret.
+  ...(CAN_DEBUG ? { keys: cdpKeys, click: cdpClick, insertText: (tabId, text) => cdp(tabId, 'Input.insertText', { text }) } : {
+    keys: (tabId, keys) => cs(tabId, 'key', { keys, more: true }),
+    click: (tabId, x, y, clicks = 1) => cs(tabId, 'click', { x, y, clicks, defer: true, force: true }),
+    insertText: (tabId, text) => cs(tabId, 'insertAtCaret', text),
+  }),
 };
 
 export async function overlayOff() {

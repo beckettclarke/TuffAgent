@@ -88,7 +88,7 @@ git clone https://github.com/beckettclarke/TuffAgent.git
 4. Follow the setup screens, as in Chrome.
 
 > [!IMPORTANT]
-> Firefox gives extensions no DevTools protocol, so TuffAgent does those jobs another way there: page dialogs are answered from inside the page, actions wait on the network through `webRequest`, and the clipboard paste goes through the page's own paste command (Firefox asks for clipboard access once, with your first message). Three things can't be rebuilt without it and stay Chrome-only: **Trusted input** (Firefox always uses in-page events, which a few stubborn sites ignore), the **site packs** (Google Docs, Sheets and Slides, GitHub, Gmail, Notion and Canva), and `run_js` on pages whose CSP blocks eval. Tab grouping needs Firefox 138 or later. If the shortcut clashes with one of Firefox's own, change it under `about:addons` › ⚙ › **Manage Extension Shortcuts**.
+> Firefox gives extensions no DevTools protocol, so TuffAgent does those jobs another way there: page dialogs are answered from inside the page, actions wait on the network through `webRequest`, and the clipboard paste goes through the page's own paste command (Firefox asks for clipboard access once, with your first message). Some things can't be rebuilt without it: **Trusted input** (Firefox always uses in-page events, which a few stubborn sites ignore), **editing tools for Google Docs, Sheets, Slides and Canva** (their reading tools work; the GitHub, Gmail and Notion packs work whole), and `run_js` on pages whose CSP blocks eval. Tab grouping needs Firefox 138 or later. If the shortcut clashes with one of Firefox's own, change it under `about:addons` › ⚙ › **Manage Extension Shortcuts**.
 
 <table>
   <tr>
@@ -140,7 +140,7 @@ On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>. Settings lists the
 
 ## Site packs
 
-Some sites get extra tools (Chrome only: the packs drive their apps through the DevTools protocol). A pack's tools and prompt notes are sent to the model only once a matching page is open in the chat, so every other site keeps the lean core tool list. Once on, a pack stays on for the rest of that chat, so the tool list (and the provider's prompt cache) doesn't change mid-task. Packs live in [`sites/`](sites); register a new one in [`sites/index.js`](sites/index.js).
+Some sites get extra tools (in Firefox, those for Google Docs, Sheets, Slides and Canva only read). A pack's tools and prompt notes are sent to the model only once a matching page is open in the chat, so every other site keeps the lean core tool list. Once on, a pack stays on for the rest of that chat, so the tool list (and the provider's prompt cache) doesn't change mid-task. Packs live in [`sites/`](sites); register a new one in [`sites/index.js`](sites/index.js).
 
 <details>
 <summary><b>Google Docs</b> &nbsp;<code>docs.google.com/document/…</code></summary>

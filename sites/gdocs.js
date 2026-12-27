@@ -3,6 +3,7 @@
 // formatted sections, find text to select it, use Docs' own shortcuts and menu
 // search, and read the document back from its HTML export.
 
+import { CAN_DEBUG } from '../compat.js';
 import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor } from '../expect.js';
 import { openPdf } from '../pdftext.js';
 
@@ -5173,7 +5174,8 @@ export default {
     if (api.sleep) sleep = api.sleep;
     if (api.now) now = api.now;
     const prev = api.agent.trusted;
-    api.agent.trusted = true;
+    // Firefox has no such input, is offered only gdocs_read, and that needs none.
+    api.agent.trusted = CAN_DEBUG;
     edited = false;
     const EDIT_KEYS = /(?:^|\s)(?:Enter|Backspace|Delete|Tab|Shift\+Tab)(?:\*\d+)?(?:\s|$)|(?:Meta|Control)\+(?:Shift\+|Alt\+)?(?:[biuxvzy]|\d)\b/i;
     const tracked = {

@@ -1,4 +1,4 @@
-// Gmail site pack (Chrome / trusted CDP).
+// Gmail site pack (trusted CDP input in Chrome, the page script's in Firefox).
 // Gmail uses obfuscated class names, collapsed message threads and layered
 // compose popups. This pack extracts clean thread lists and full expanded
 // conversations, jumps directly to searches/folders/labels, opens threads in

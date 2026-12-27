@@ -14,8 +14,16 @@ import gmail from './gmail.js';
 import notion from './notion.js';
 import canva from './canva.js';
 
-// All packs drive their apps through the DevTools protocol, so Firefox gets none.
-export const PACKS = CAN_DEBUG ? [gdocs, gsheets, gslides, github, gmail, notion, canva] : [];
+// Without the DevTools protocol (Firefox), the apps drawn on a canvas and Canva take no input an
+// extension can send: those packs only read there. The others are ordinary pages, and work whole.
+function readOnly(pack) {
+  const tools = pack.tools.filter((t) => t.function.name === `${pack.id}_read`), name = tools[0].function.name;
+  const { parts, selection, ...rest } = pack;
+  return { ...rest, tools, prompt: `${pack.title}: ${name} reads it, exactly and in full; use it rather than screenshots. This browser has no tools for editing it. If the task needs an edit, try the ordinary page tools and read back with ${name}; when an edit doesn't land, say that editing here takes Chrome.` };
+}
+export const packsFor = (canDebug) => (canDebug ? [gdocs, gsheets, gslides, github, gmail, notion, canva]
+  : [readOnly(gdocs), readOnly(gsheets), readOnly(gslides), github, gmail, notion, readOnly(canva)]);
+export const PACKS = packsFor(CAN_DEBUG);
 
 const byTool = new Map(PACKS.flatMap((p) => p.tools.map((t) => [t.function.name, p])));
 export const packOf = (toolName) => byTool.get(toolName);

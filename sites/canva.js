@@ -4,6 +4,7 @@
 // (clicks on the canvas often select the page background or start text
 // editing), and set size, position, colour and type through Canva's own number
 // fields and colour search, reading every value back.
+import { CAN_DEBUG } from '../compat.js';
 import { toHex } from './gdocs.js';
 
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);
@@ -779,7 +780,8 @@ export default {
   async exec(name, a, api) {
     if (api.sleep) sleep = api.sleep;
     const prev = api.agent.trusted;
-    api.agent.trusted = true;
+    // Where there is no such input (Firefox), only canva_read is offered, and it needs none.
+    api.agent.trusted = CAN_DEBUG;
     opDesignCache = new Map();
     let edited = false;
     const reads = name === 'canva_read' || name === 'canva_select' || name === 'canva_download';

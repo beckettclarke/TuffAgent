@@ -4462,6 +4462,16 @@
     if (proceed && (k.ctrl || k.meta) && k.key.toLowerCase() === 'a' && (target.select || target.isContentEditable)) {
       target.select ? target.select() : target.ownerDocument.execCommand('selectAll');
     }
+    // To the start or end of the whole text.
+    const edge = proceed && !k.shift && !k.alt && ((k.meta && /^Arrow(Up|Down)$/.test(k.key)) || (k.ctrl && /^(Home|End)$/.test(k.key)));
+    if (edge) {
+      const end = k.key === 'ArrowDown' || k.key === 'End';
+      if (target.isContentEditable) {
+        const r = target.ownerDocument.createRange(), sel = target.ownerDocument.getSelection();
+        r.selectNodeContents(target); r.collapse(!end);
+        sel.removeAllRanges(); sel.addRange(r);
+      } else if (target.setSelectionRange && target.selectionStart != null) { const at = end ? target.value.length : 0; target.setSelectionRange(at, at); }
+    }
     target.dispatchEvent(new KeyboardEvent('keyup', init));
   }
 
@@ -4506,6 +4516,27 @@
       do { i += arrow === 'Down' ? 1 : -1; } while (opts[i] && (opts[i].disabled || opts[i].parentElement?.disabled));
       if (opts[i]) { target.selectedIndex = i; fire(target); }
     }
+  }
+
+  // Text at the caret, over whatever is selected: what the DevTools protocol's
+  // insertText does, for the site tools where there is none.
+  function insertAtCaret(text) {
+    const el = deepActive() || document.body, doc = el.ownerDocument, s = String(text ?? '');
+    if (el.isContentEditable) {
+      s.split('\n').forEach((line, i) => {
+        if (i && !offered(el, 'insertParagraph')) doc.execCommand('insertParagraph');
+        if (line && !offered(el, 'insertText', line)) doc.execCommand('insertText', false, line);
+      });
+      return true;
+    }
+    if (!('value' in el)) return false;
+    const { value, selectionStart: from, selectionEnd: to } = el;
+    const want = from == null ? s : value.slice(0, from) + s + value.slice(to);
+    if (!doc.execCommand('insertText', false, s) || !TuffKeys.sameValue(el.value, want, true)) {
+      setNative(el, want);
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: s }));
+    }
+    return true;
   }
 
   // more: the panel sends the rest of the keys in later calls (it judges an
@@ -6740,7 +6771,7 @@
   }
 
   window.__tuff = {
-    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, menuSubs, elementRect,
+    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, insertAtCaret, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, menuSubs, elementRect,
     fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, dropWatch, dropSeen, dropRelease, dropFiles, tableRead, tableWrite, tableSlice, tableRestore,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock, backgroundHint,

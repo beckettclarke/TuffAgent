@@ -56,12 +56,14 @@ const fresh = () => { bindRun(new AbortController().signal); Object.assign(agent
 const raise = (d, tabId = 1) => fire('runtime.onMessage', { tuffDialog: d }, { tab: { id: tabId } });
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
-test('compat: a Firefox user agent with no debugger API turns the DevTools paths and the site packs off', () => {
+test('compat: a Firefox user agent with no debugger API turns the DevTools paths off', () => {
   assert.equal(FIREFOX, true);
   assert.equal(CAN_DEBUG, false);
-  assert.equal(PACKS.length, 0, 'the Docs and Canva packs drive the page through the DevTools protocol');
+  // Apps on a canvas take no input an extension can send: their packs only read here.
+  assert.deepEqual(Object.fromEntries(PACKS.map((p) => [p.id, p.tools.length])), { gdocs: 1, gsheets: 1, gslides: 1, github: 4, gmail: 5, notion: 3, canva: 1 });
+  for (const p of PACKS.filter((x) => x.tools.length === 1)) assert.ok(!new RegExp(`${p.id}_(?!read)`).test(p.prompt), `${p.id}'s notes name no tool that isn't there`);
   const names = toolsFor(true, ['gdocs', 'canva']).map((t) => t.function.name);
-  assert.ok(!names.some((n) => /^(gdocs|canva)_/.test(n)), 'no pack tool is offered where the pack cannot run');
+  assert.deepEqual(names.filter((n) => /^(gdocs|canva)_/.test(n)), ['gdocs_read', 'canva_read']);
   assert.ok(names.includes('screenshot') && names.includes('upload') && names.includes('dialog'));
 });
 

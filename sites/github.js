@@ -1,4 +1,4 @@
-// GitHub site pack (Chrome / trusted CDP).
+// GitHub site pack (trusted CDP input in Chrome, the page script's in Firefox).
 // GitHub pages carry heavy navigation chrome and virtualized PR diffs. This pack
 // extracts issues, PRs, comments, CI checks, files and unified diffs cleanly,
 // jumps straight to filtered search views, and verifies comments and issue edits.
