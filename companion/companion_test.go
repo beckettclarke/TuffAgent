@@ -508,3 +508,10 @@ func TestAStalledAgentHoldsUpNobody(t *testing.T) {
 		t.Error("held up for", took)
 	}
 }
+
+func TestAnAnswerTooBigForTheBrowserIsSwappedForAnError(t *testing.T) {
+	big := object{"op": object{"id": "q", "result": strings.Repeat("x", maxFrame)}}
+	if e := tooLong(big)["op"].(object); e["id"] != "q" || text(e["error"].(object), "message") == "" {
+		t.Error(e)
+	}
+}

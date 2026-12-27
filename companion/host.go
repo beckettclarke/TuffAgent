@@ -42,9 +42,19 @@ const (
 	// Beats without an answer after which nobody is there.
 	missedBeats = 4
 	maxClients  = 64
+	// The most a browser takes from a native host in one message.
+	maxFrame = 1 << 20
 	// Messages waiting for one agent before it is taken to be gone.
 	maxQueued = 256
 )
+
+// What goes to the extension in place of a message over the limit.
+func tooLong(message object) object {
+	if op, ok := message["op"].(object); ok {
+		return object{"op": object{"id": op["id"], "error": object{"code": "failed", "message": "1Password’s answer is too long to pass on."}}}
+	}
+	return object{"c": message["c"], "closed": true}
+}
 
 func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 	for _, folder := range []string{home(), socketsPath()} {
@@ -61,8 +71,13 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 	defer door.Close()
 
 	var writing sync.Mutex
-	tell := func(message any) bool {
+	// False when the browser is gone. A message too big for it would end the connection for
+	// everyone, so it is swapped for one that says so to whoever is waiting for it.
+	tell := func(message object) bool {
 		data, err := encode(message)
+		if err == nil && len(data) > maxFrame {
+			data, err = encode(tooLong(message))
+		}
 		if err != nil {
 			return true
 		}
@@ -246,7 +261,7 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 			if clients[a.id] == nil {
 				continue
 			}
-			if a.data == nil {
+			if a.data == nil || len(a.data) > maxFrame-100 {
 				drop(a.id)
 			} else if !tell(object{"c": a.id, "m": json.RawMessage(a.data)}) {
 				return nil
