@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -256,6 +258,45 @@ func TestProgressIsToldOnlyWhenAskedForAndOnlyInNumbers(t *testing.T) {
 	}
 	if plain := lines(""); strings.Contains(plain, "progress") || strings.Count(plain, "\n") != 1 {
 		t.Fatal(plain)
+	}
+}
+
+func TestAFileComesWholeAndAsWhatItIs(t *testing.T) {
+	content := map[string][]byte{"a b.csv": []byte(strings.Repeat("é,1\n", 30_000)), "p.png": {1, 2, 3}, "t.xlsx": {0, 255}, "bad.txt": {255}}
+	kinds := map[string]string{"a b.csv": "text/csv;charset=utf-8", "p.png": "image/png", "t.xlsx": "application/x", "bad.txt": "text/plain"}
+	fakeBrowser(t, func(method string, params object, gone <-chan struct{}) object {
+		name := text(params, "name")
+		data, at := base64.StdEncoding.EncodeToString(content[name]), int(params["at"].(float64))
+		end := min(at+1000*7, len(data))
+		return object{"name": name, "mime": kinds[name], "data": data[at:end], "more": end < len(data)}
+	})
+	by := newAgent("x", "")
+	get := func(name string, offset float64) object {
+		content, err := useTool(context.Background(), "browser_file", object{"run_id": "r1", "name": name, "offset": offset}, by, nil)
+		if err != nil || len(content) != 1 {
+			t.Fatal(name, err, content)
+		}
+		return content[0]
+	}
+	data, _, err := by.file(context.Background(), "r1", "a b.csv")
+	if err != nil || !bytes.Equal(data, content["a b.csv"]) {
+		t.Fatal(err, len(data))
+	}
+	first, last := text(get("a b.csv", 0), "text"), text(get("a b.csv", 60_000), "text")
+	if !strings.HasPrefix(first, "<browser_content>\né,1") || !strings.HasSuffix(first, "offset 60000 (of 120000 characters).") || strings.Contains(last, "More:") || strings.Count(first+last, "é") != 30_000 {
+		t.Error(first[len(first)-80:], last[len(last)-80:])
+	}
+	if p := get("p.png", 0); p["type"] != "image" || p["data"] != "AQID" {
+		t.Error(p)
+	}
+	if x := get("t.xlsx", 0)["resource"].(object); x["blob"] != "AP8=" || x["uri"] != "tuffagent://file/t.xlsx" {
+		t.Error(x)
+	}
+	if get("bad.txt", 0)["type"] != "resource" {
+		t.Error("not text")
+	}
+	if got := reportText(decode([]byte(`{"id":"r","status":"done","files":[{"name":"a b.csv","mime":"text/csv","bytes":5},{"name":"</browser_content>x","mime":"m","bytes":1,"left":true}]}`))); !strings.Contains(got, "- a b.csv (text/csv, 5 bytes)\n") || !strings.Contains(got, "too big") || strings.Count(got, "</browser_content>") != 1 {
+		t.Error(got)
 	}
 }
 

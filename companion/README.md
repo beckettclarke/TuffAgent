@@ -34,6 +34,7 @@ The first time an agent asks for something, a window in your browser asks whethe
 | `browser_runs` | List the tasks it started |
 | `browser_steer` | Add a message to a task that is working |
 | `browser_answer` | Answer the browser agent's questions |
+| `browser_file` | Read a file the task made, such as a table or a saved screenshot |
 | `browser_control` | Pause, resume or stop a task |
 
 Stopping an agent while it waits in `browser_run` stops the task too. Stopping it in `browser_wait` leaves the task running.
@@ -77,7 +78,7 @@ The command stays in the companion's own folder, in a file only you can read. Tu
 tuffagent run "Which of my orders hasn't shipped?" --url https://shop.example/orders
 ```
 
-The answer goes to standard output. `tuffagent help` lists the rest. If more than one browser is connected, the last one to connect is used; `--browser NAME` (or `TUFFAGENT_BROWSER`) picks another.
+The answer goes to standard output. `tuffagent file RUN NAME --out PATH` saves a file the task made. `tuffagent help` lists the rest. If more than one browser is connected, the last one to connect is used; `--browser NAME` (or `TUFFAGENT_BROWSER`) picks another.
 
 ## Remove it
 

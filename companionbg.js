@@ -11,13 +11,14 @@
 // (account is what 1Password is given: an account's ID, or the name the user typed; name is shown.
 // op.vaults: [{ id, name }], the only vaults to use; absent for all).
 // storage.session "companionRuns": what is known of the runs, for a restarted worker.
+// storage.session "companionFiles:<run>": { name: { mime, data (base64) } }, what a run made, put there by its page.
 // The native host sends { hello }, { c, m } (a message from connection c), { c, closed } and
 // { op } (an answer about logins or from an MCP server); it is sent { c, m } and { op }. It also sends { beat },
 // and gets it back: Tuff puts this script to sleep after half a minute without a browser
 // event (a port's message isn't one), and doesn't tell either end of a port. A run is a page of its own (sidepanel.html?run=<id>), which reports
 // over a port and takes orders on it.
 (() => {
-  const HOST = 'ca.beckettclarke.tuffagent', KEY = 'companion', RUNS = 'companionRuns', ALARM = 'companion';
+  const HOST = 'ca.beckettclarke.tuffagent', KEY = 'companion', RUNS = 'companionRuns', FILES = 'companionFiles:', FILE_PART = 400000, ALARM = 'companion';
   const WIRE = 1, MAX_RUNS = 3, KEEP = 20, PROMPT_CHARS = 20000, PAIR_MS = 120000, DENIED_MS = 60000, LOGIN_MS = 180000, SERVER_MS = 330000;
   const session = chrome.storage?.session || chrome.storage?.local;
   // A connection's numbers start again with the next one: nobody waiting on this one is answered there.
@@ -228,7 +229,7 @@
   let kept = '';
   function keep() {
     const list = [...runs.values()];
-    for (const r of list.filter((x) => !isLive(x)).slice(0, -KEEP)) runs.delete(r.id);
+    for (const r of list.filter((x) => !isLive(x)).slice(0, -KEEP)) { runs.delete(r.id); session?.remove?.(FILES + r.id)?.catch?.(() => {}); }
     // Not at every step: only what a restarted worker can't get from the page.
     const now = JSON.stringify(list.map((r) => [r.id, r.status, r.ask?.key]));
     if (now === kept) return;
@@ -320,6 +321,16 @@
       }
       return tell(r);
     },
+    // A file the run made, a part at a time.
+    async file(agent, p) {
+      const r = mine(agent, p.id), name = String(p.name ?? ''), at = Math.max(0, Math.trunc(+p.at) || 0);
+      const listed = (r.files || []).find((f) => f.name === name);
+      if (!listed) throw new Refusal(`That run has no file called ${name.slice(0, 80)}.${r.files?.length ? ` It made: ${r.files.map((f) => f.name).join(', ')}.` : isLive(r) ? ' Its files are there once it has finished.' : ''}`, 'unknown');
+      const kept = await session?.get(FILES + r.id), all = kept?.[FILES + r.id] || {};
+      const f = Object.hasOwn(all, name) ? all[name] : null;
+      if (!f) throw new Refusal('The browser no longer has that file at hand. The user can find it in TuffAgent’s History.', 'unknown');
+      return { name, mime: f.mime, data: f.data.slice(at, at + FILE_PART), more: at + FILE_PART < f.data.length };
+    },
     async steer(agent, p) {
       const r = mine(agent, p.id), text = String(p.text ?? '').trim().slice(0, PROMPT_CHARS);
       if (!text) throw new Refusal('Say what to tell it.');
@@ -343,7 +354,7 @@
   };
 
   // ── The extension's own pages ──
-  const FIELDS = ['status', 'step', 'steps', 'cost', 'seconds', 'title', 'url', 'plan', 'ask', 'answer', 'error', 'chat'];
+  const FIELDS = ['status', 'step', 'steps', 'cost', 'seconds', 'title', 'url', 'plan', 'ask', 'answer', 'error', 'files', 'chat'];
   async function runPage(port, id) {
     await loaded;
     const r = runs.get(id);

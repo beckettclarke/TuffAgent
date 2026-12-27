@@ -59,6 +59,22 @@ export function answersFrom(questions, given) {
   });
 }
 
+// What a run made, for the agent that started it: `files` to list, and `kept` by name, as
+// base64, for the background script to hand out once this page is gone. A big one is only listed.
+const FILES_CHARS = 5_000_000;
+export async function filesFor(outputs, room = FILES_CHARS) {
+  const files = [], kept = {};
+  for (const f of outputs) {
+    const own = /^data:[^,]*;base64,/.test(f.dataUrl || '') ? f.dataUrl.slice(f.dataUrl.indexOf(',') + 1) : null;
+    const data = own ?? toBase64(new TextEncoder().encode(String(f.content ?? '')));
+    const left = data.length > room;
+    if (!left) { room -= data.length; kept[f.name] = { mime: f.mime || 'text/plain', data }; }
+    files.push({ name: f.name, mime: f.mime || 'text/plain', bytes: f.bytes || 0, ...(left ? { left: true } : {}) });
+  }
+  return { files, kept };
+}
+const toBase64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
+
 // The connection from a run's page to the background script. order(o) carries out an
 // order, and throws when it can't. Reconnects if the background script is restarted.
 export function runLink(id, order, { connect = () => chrome.runtime.connect({ name: `companion-run:${id}` }), later = setTimeout } = {}) {

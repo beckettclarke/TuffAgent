@@ -3,7 +3,7 @@ import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel
 import { cleanServers, serverSlug, localName, localUrl, parseHeaders, MAX_TOOLS as MCP_MAX } from './mcp.js';
 import { signIn } from './mcpauth.js';
 import { pickLogin } from './signin.js';
-import { tighten, runNote, answersFrom, runLink, askLogins, localServers, addServerCommand, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS } from './companion.js';
+import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, localServers, addServerCommand, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS } from './companion.js';
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, gapParts, sameTimes, pastRuns, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
@@ -6363,6 +6363,13 @@ async function runBridged() {
   } catch (e) {
     out = { status: 'failed', error: String(e?.message || e) };
   } finally {
+    // Kept for the agent as long as the browser keeps the run: this page goes.
+    const made = messages.flatMap((m) => m._outputs || []).reduce((all, f) => mergeOutputs(all, f), []);
+    if (made.length) {
+      const { files, kept } = await filesFor(made);
+      const there = await chrome.storage.session?.set({ [`companionFiles:${BRIDGED}`]: kept }).then(() => true, () => false);
+      out.files = there ? files : files.map((f) => ({ ...f, left: true }));
+    }
     clearInterval(ticking);
     report();
     ended = out;

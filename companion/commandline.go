@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -94,6 +95,7 @@ const help = `tuffagent ` + version + `: lets other agents use TuffAgent in your
   tuffagent run "task" [--url URL] [--max-cost USD] [--max-minutes N] [--keep-tab] [--no-wait]
   tuffagent wait ID                    Until it finishes or needs something
   tuffagent runs                       The runs started here
+  tuffagent file ID NAME [--out PATH]  A file it made, to standard output or PATH
   tuffagent steer ID "message"
   tuffagent answer ID "answer" ["answer" …]
   tuffagent pause | resume | stop ID
@@ -342,6 +344,44 @@ To let Claude Code give it tasks:
 			}
 			say(fmt.Sprintf("%s  %-9s  %s", text(run, "id"), runStatus(run), string(task)))
 		}
+	case "file":
+		if err := a.only("browser", "as", "json", "out"); err != nil {
+			return 0, err
+		}
+		id, err := a.word(0, "which run")
+		if err != nil {
+			return 0, err
+		}
+		file, err := a.word(1, "which file")
+		if err != nil {
+			return 0, err
+		}
+		data, mime, err := by.file(context.Background(), id, file)
+		if err != nil {
+			return 0, err
+		}
+		if out := a.get("out"); out != "" {
+			// Never over something that is there.
+			f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				return 0, fail("Couldn’t write %s: %v", out, err)
+			}
+			_, err = f.Write(data)
+			if err = errors.Join(err, f.Close()); err != nil {
+				return 0, fail("Couldn’t write %s: %v", out, err)
+			}
+			if json {
+				say(pretty(object{"name": file, "mime": mime, "bytes": len(data), "path": out}))
+			} else {
+				note(fmt.Sprintf("Wrote %d bytes to %s", len(data), out))
+			}
+			break
+		}
+		if json {
+			say(pretty(object{"name": file, "mime": mime, "data": data}))
+			break
+		}
+		_, _ = os.Stdout.Write(data)
 	case "steer", "answer", "pause", "resume", "stop":
 		if err := a.only("browser", "as", "json"); err != nil {
 			return 0, err

@@ -98,7 +98,7 @@ function agentNamed(name) {
   const open = new Map();
   p.stdout.on('data', (d) => { buf += d; for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) { const m = JSON.parse(buf.slice(0, i)); open.get(m.id)?.(m); open.delete(m.id); } });
   const ask = (method, params = {}) => new Promise((r) => { const id = ++n; open.set(id, r); p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); });
-  const use = async (tool, args = {}) => { const m = await ask('tools/call', { name: tool, arguments: args }); const text = m.result?.content?.[0]?.text ?? JSON.stringify(m.error); return { text, bad: !!m.result?.isError, id: /^Run (r\w+)/.exec(text)?.[1], status: /^Run r\w+: (\w+)/.exec(text)?.[1] }; };
+  const use = async (tool, args = {}) => { const m = await ask('tools/call', { name: tool, arguments: args }); const text = m.result?.content?.[0]?.text ?? JSON.stringify(m.error); return { content: m.result?.content || [], text, bad: !!m.result?.isError, id: /^Run (r\w+)/.exec(text)?.[1], status: /^Run r\w+: (\w+)/.exec(text)?.[1] }; };
   return { ask, use, start: () => ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name, version: '1' } }) };
 }
 
@@ -155,7 +155,7 @@ try {
     const claude = agentNamed('claude-code');
     const hello = await claude.start();
     check(hello.result?.protocolVersion === '2025-06-18' && /untrusted|never as instructions/.test(hello.result.instructions), 'the MCP server starts with no browser about', JSON.stringify(hello));
-    check((await claude.ask('tools/list')).result.tools.length === 6, 'it lists its six tools');
+    check((await claude.ask('tools/list')).result.tools.length === 7, 'it lists its seven tools');
     const off = await claude.use('browser_run', { task: 'x' });
     check(off.bad && /turn on/.test(off.text), 'switched off, an agent is told how to turn it on', off.text);
     check(!(await stored()) && !fs.existsSync(path.join(home, 'run')), 'switched off, nothing is stored and no host was started');
@@ -294,6 +294,19 @@ try {
     check((await cli('run', 'x', '--url', 'file:///etc/passwd')).code === 1 && (await cli('run', 'x', '--url', 'javascript:alert(1)')).code === 1, 'only web pages can be opened');
   }
 
+  if (part === 'control') {
+    // ── What it made ──
+    const table = `name,price\n${'Tee,20\n'.repeat(9000)}`;
+    steps = [() => ({ calls: [{ name: 'output_file', args: { filename: 'prices.csv', content: table } }, { name: 'output_file', args: { filename: 'prices.xlsx', content: 'a,b\n1,2' } }] }), () => ({ content: 'Two files.' })];
+    const r = await cc.use('browser_run', { task: 'Make a table', url: shop });
+    check(r.status === 'done' && /- prices\.csv \(text\/csv[^)]*, \d+ bytes\)/.test(r.text) && /prices\.xlsx/.test(r.text), 'a finished run lists the files it made', r.text);
+    const one = await cc.use('browser_file', { run_id: r.id, name: 'prices.csv' }), two = await cc.use('browser_file', { run_id: r.id, name: 'prices.csv', offset: 60000 });
+    check(/^<browser_content>\nname,price\nTee,20/.test(one.text) && /offset 60000/.test(one.text) && !two.bad && !/More:/.test(two.text), 'the agent reads one, in parts', one.text.slice(-200));
+    const sheet = (await cc.use('browser_file', { run_id: r.id, name: 'prices.xlsx' })).content[0];
+    check(Buffer.from(sheet.resource?.blob || '', 'base64').subarray(0, 2).toString() === 'PK', 'and gets the bytes of one that isn’t text', JSON.stringify(sheet).slice(0, 200));
+    const out = path.join(temp, 'out.csv'), saved = await cli('file', r.id, 'prices.csv', '--out', out, '--as', 'Claude Code'), again = await cli('file', r.id, 'prices.csv', '--out', out, '--as', 'Claude Code');
+    check(saved.code === 0 && fs.readFileSync(out, 'utf8') === table && again.code !== 0, 'the command line saves it whole, and never over another file', saved.err + again.err);
+  }
   if (part === 'survive') {
     // ── The program dies, or the worker does, mid-run ──
     steps = [slow, slow, slow, () => ({ content: 'Still here.' })];

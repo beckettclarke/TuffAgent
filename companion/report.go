@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -45,6 +46,8 @@ func headline(run object) string {
 	}
 	return "Unknown state."
 }
+
+func escaped(s string) string { return url.PathEscape(s) }
 
 var mark = regexp.MustCompile(`(?i)browser_content`)
 
@@ -125,6 +128,9 @@ func reportText(run object) string {
 	}
 	if a := text(run, "answer"); a != "" {
 		body = append(body, a)
+	}
+	if files := fileList(run); files != "" {
+		body = append(body, "Files it made (browser_file reads one):\n"+files)
 	}
 	if isLive(run) {
 		if s := text(run, "step"); s != "" {

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import { McpClient } from '../mcp.js';
-import { tighten, runNote, answersFrom, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
+import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
 
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fire: (...a) => fs.forEach((f) => f(...a)) }; };
@@ -193,6 +193,30 @@ test('companion: a wait can end at the next step, for an agent that shows progre
   p.onMessage.fire({ state: { status: 'running', steps: 2 } });
   await next;
   assert.equal(there.result.steps, 2);
+});
+
+test('companion: files a run made are handed to its own agent, in parts, and to no other', async () => {
+  const w = browser({ companion: { ...on } });
+  await tick();
+  w.hosts[0].onMessage.fire({ hello: { version: '0.4.0', wire: 1, can: [] } });
+  const { token } = (await w.allow()).result, other = (await w.allow('Another')).result.token;
+  const { id } = (await w.ask('run', { prompt: 'x' }, { token })).result;
+  const p = w.page(`companion-run:${id}`);
+  await tick();
+  const xlsx = 'QUJD'.repeat(150000);
+  const { files, kept } = await filesFor([{ name: 'é.csv', mime: 'text/csv', content: 'a,é', bytes: 4 }, { name: 't.xlsx', mime: 'm', content: 'preview', dataUrl: `data:m;base64,${xlsx}`, bytes: 9 }, { name: 'huge', content: 'x'.repeat(100), bytes: 100 }], 600010);
+  assert.deepEqual(files.map((f) => [f.name, !!f.left]), [['é.csv', false], ['t.xlsx', false], ['huge', true]]);
+  assert.match((await w.ask('file', { id, name: 'é.csv' }, { token })).error.message, /once it has finished/);
+  w.session[`companionFiles:${id}`] = kept;
+  p.onMessage.fire({ state: { status: 'done', files } });
+  const got = (await w.ask('file', { id, name: 'é.csv' }, { token })).result;
+  assert.equal(Buffer.from(got.data, 'base64').toString(), 'a,é');
+  assert.equal(got.more, false);
+  const a = (await w.ask('file', { id, name: 't.xlsx' }, { token })).result, b = (await w.ask('file', { id, name: 't.xlsx', at: a.data.length }, { token })).result;
+  assert.ok(a.more && !b.more && a.data + b.data === xlsx && a.data.length < 800000);
+  assert.match((await w.ask('file', { id, name: 'huge' }, { token })).error.message, /History/);
+  assert.match((await w.ask('file', { id, name: 'constructor' }, { token })).error.message, /It made: é.csv/);
+  assert.match((await w.ask('file', { id, name: 'é.csv' }, { token: other })).error.message, /no run/);
 });
 
 test('companion: a wait whose connection goes ends there, and what it waited for is still to be told', async () => {

@@ -59,6 +59,8 @@ var mcpTools = func() []object {
 			object{"run_id": id, "message": object{"type": "string"}}, "run_id", "message"),
 		tool("browser_answer", "Answer the browser agent", "Answers a run that is in the state \"question\" or \"help\".", false,
 			object{"run_id": id, "answers": object{"type": "array", "items": object{"type": "string"}, "description": "One per question, in order: an option's label, or your own words."}}, "run_id", "answers"),
+		tool("browser_file", "Read a file a browser task made", "Returns a file from the run's report: text, a picture, or the bytes.", true,
+			object{"run_id": id, "name": object{"type": "string", "description": "As the report lists it."}, "offset": object{"type": "integer", "minimum": 0, "description": "For the next part of a long text."}}, "run_id", "name"),
 		tool("browser_control", "Pause, resume or stop a browser task", "Pauses, resumes or stops a run.", false,
 			object{"run_id": id, "action": object{"type": "string", "enum": []string{"pause", "resume", "stop"}}}, "run_id", "action"),
 	}
@@ -196,17 +198,17 @@ func (s *mcpServer) take(line []byte) {
 				s.state.Unlock()
 				stop()
 			}()
-			said, err := useTool(ctx, name, arguments, a, s.progress(params))
+			content, err := useTool(ctx, name, arguments, a, s.progress(params))
 			if ctx.Err() != nil {
 				// Whoever called it off expects no answer.
 				return
 			}
 			result := object{}
 			if err != nil {
-				said = err.Error()
+				content = []object{{"type": "text", "text": err.Error()}}
 				result["isError"] = true
 			}
-			result["content"] = []object{{"type": "text", "text": said}}
+			result["content"] = content
 			s.reply(id, "result", result)
 		})
 	default:
@@ -267,7 +269,29 @@ func waitFor(ctx context.Context, a *agent, id string, seconds float64, tell tel
 	}
 }
 
-func useTool(ctx context.Context, tool string, a object, by *agent, tell teller) (string, error) {
+func useTool(ctx context.Context, tool string, a object, by *agent, tell teller) ([]object, error) {
+	if tool == "browser_file" {
+		id, err := needed(a, "run_id")
+		if err != nil {
+			return nil, err
+		}
+		name, err := needed(a, "name")
+		if err != nil {
+			return nil, err
+		}
+		data, mime, err := by.file(ctx, id, name)
+		if err != nil {
+			return nil, err
+		}
+		offset, _ := a["offset"].(float64)
+		return fileContent(name, mime, data, int(offset)), nil
+	}
+	said, err := inWords(ctx, tool, a, by, tell)
+	return []object{{"type": "text", "text": said}}, err
+}
+
+// The tools that answer in words.
+func inWords(ctx context.Context, tool string, a object, by *agent, tell teller) (string, error) {
 	said := func(run object, err error) (string, error) {
 		if err != nil {
 			return "", err
