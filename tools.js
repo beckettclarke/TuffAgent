@@ -4011,6 +4011,15 @@ async function finishExpect(id, prep, pixelChanged = null) {
   return formatExpectReport(ev);
 }
 
+// A click or a redirect can fetch from a site the address didn't show: a file
+// that came from a Blocked one is stopped, or removed when it is already here.
+async function gateDownload(d) {
+  try { for (const url of [d.url, d.finalUrl]) urlGate(url); } catch (e) {
+    await chrome.downloads.cancel(d.id).catch(() => {});
+    await chrome.downloads.removeFile(d.id).catch(() => {});
+    throw e;
+  }
+}
 async function waitForDownload(downloadId, timeoutMs = 30000) {
   const deadline = performance.now() + Math.max(1000, Math.min(+timeoutMs || 30000, 120000));
   while (performance.now() < deadline) {
@@ -5066,6 +5075,7 @@ async function run(name, a, hooks = {}) {
         if (info?.url) directUrl = info.url;
       }
       if (directUrl) {
+        urlGate(directUrl);
         dlId = await chrome.downloads.download({ url: directUrl, ...(filename ? { filename } : {}) });
       } else {
         const clickStart = performance.now();
@@ -5089,9 +5099,11 @@ async function run(name, a, hooks = {}) {
           throw new Error(`Ambiguous download: ${started.length} downloads started from one click (${started.map((x) => `[${x.d.id}]`).join(', ')}). Call downloads to inspect them.`);
         }
         dlId = started[0].d.id;
+        await gateDownload(started[0].d);
       }
       const done = await waitForDownload(dlId, timeoutMs);
       if (!done) throw new Error(`Download [${dlId}] could not be queried after starting.`);
+      await gateDownload(done);
       if (done.state === 'in_progress') {
         throw new Error(`Download [${dlId}] did not finish within ${Math.round(timeoutMs / 1000)}s (${fmtDownload(done)}). Call downloads later to check completion.`);
       }
