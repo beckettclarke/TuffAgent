@@ -19,8 +19,10 @@ const BLOCKS = new Set('blockquote caption center colgroup div h1 h2 h3 h4 h5 h6
 const KEEP_ATTR = new Set('align alt bgcolor border cellpadding cellspacing color colspan dir face height href lang reversed rowspan size span src start style title type valign value width'.split(' '));
 // Real attributes we drop (scripts, ids, classes); any other word makes the "tag" text.
 const DROP_ATTR = /^(?:on[a-z]+|data-[\w-]+|aria-[\w-]+|id|class|name|role|target|rel|tabindex|hidden|contenteditable|draggable|srcset|sizes|loading|decoding|referrerpolicy|crossorigin|nowrap|scope|headers|summary|frame|rules|char|charoff|abbr|axis|cite|datetime|translate|spellcheck|accesskey)$/i;
-const decodeEnt = (v) => v.replace(/&#x([0-9a-f]+);?/gi, (_, h) => String.fromCodePoint(parseInt(h, 16) || 32))
-  .replace(/&#(\d+);?/g, (_, d) => String.fromCodePoint(+d || 32))
+// Past the last character there is (&#x110000;) fromCodePoint throws.
+const charOf = (n) => String.fromCodePoint(n > 0 && n <= 0x10FFFF ? n : 32);
+const decodeEnt = (v) => v.replace(/&#x([0-9a-f]+);?/gi, (_, h) => charOf(parseInt(h, 16)))
+  .replace(/&#(\d+);?/g, (_, d) => charOf(+d))
   .replace(/&(colon|tab|newline|amp|lpar|rpar);/gi, (_, n) => ({ colon: ':', tab: '\t', newline: '\n', amp: '&', lpar: '(', rpar: ')' })[n.toLowerCase()]);
 // A link or image address with a scheme must be a web, mail or phone one (images: web or raster data).
 export function safeUrl(v, img = false) {

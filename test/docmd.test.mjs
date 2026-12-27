@@ -46,3 +46,7 @@ test('script-like tags and unsafe attributes do not get through', () => {
   assert.equal(safeTag('<b and c>'), null);
   assert.equal(safeTag('<a href="https://x.com" target="_blank">').html, '<a href="https://x.com">');
 });
+
+test('a character code that does not exist is not an error', () => {
+  assert.match(mdToHtml('<a href="https://x.test/&#x110000;&#99999999;">x</a>'), /x\.test/);
+});
