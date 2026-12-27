@@ -1,6 +1,6 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
-import { cleanServers, serverSlug, parseHeaders } from './mcp.js';
+import { cleanServers, serverSlug, parseHeaders, MAX_TOOLS as MCP_MAX } from './mcp.js';
 import { signIn } from './mcpauth.js';
 import { pickLogin } from './signin.js';
 import { tighten, runNote, answersFrom, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS } from './companion.js';
@@ -2310,7 +2310,7 @@ async function run({ resume = false } = {}) {
   const mcpStatus = await mcpLoad;
   if (mcpStatus.some((x) => x.auth)) paintMcp({ ...paintMcp.status, ...Object.fromEntries(mcpStatus.filter((x) => x.auth).map((x) => [serverSlug(x.name), x])) });
   agent.mcpOn = mcpStatus.some((x) => x.tools?.length);
-  if (mcpStatus.length) log('mcp', { servers: mcpStatus.map((x) => (x.error ? { name: x.name, error: x.error } : { name: x.name, tools: x.tools.length })) });
+  if (mcpStatus.length) log('mcp', { servers: mcpStatus.map((x) => (x.error ? { name: x.name, error: x.error } : { name: x.name, tools: x.tools.length, ...(x.left ? { left: x.left.length } : {}) })) });
   for (const x of mcpStatus) if (x.error) toast(`MCP server ${x.name} is unavailable this run: ${x.error}`, 4200);
   const typedMessage = messages.findLast(typed);
   if (initial.visual && initial.image) messages.push(initialTurnMessages(task, '', initial)[1]);
@@ -6301,11 +6301,44 @@ function paintMcp(status = paintMcp.status || {}) {
       <input type="checkbox" class="switch" aria-label="Use this server"><button type="button" class="mem-del" title="Remove server" aria-label="Remove server">${fa('trash-can')}</button>`);
     row.querySelector('.mem-sites').textContent = `${srv.name} · ${srv.url}`;
     const st = status[serverSlug(srv.name)];
-    row.querySelector('.mem-text').textContent = !st ? (srv.oauth ? 'Signed in' : srv.token ? 'Token set' : srv.headers ? 'Headers set' : '') : st.error ? `Unavailable: ${st.error}` : `${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}: ${st.tools.slice(0, 8).join(', ')}${st.tools.length > 8 ? '…' : ''}`;
+    row.querySelector('.mem-text').textContent = !st ? (srv.oauth ? 'Signed in' : srv.token ? 'Token set' : srv.headers ? 'Headers set' : '') : st.error ? `Unavailable: ${st.error}` : `${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}: ${st.tools.slice(0, 8).join(', ')}${st.tools.length > 8 ? '…' : ''}${srv.off?.length ? ` (${srv.off.length} switched off)` : ''}`;
     const sw = row.querySelector('.switch');
     sw.checked = srv.enabled;
     sw.onchange = () => { S.mcp = mcpNow().map((x) => (x.name === srv.name ? { ...x, enabled: sw.checked } : x)); save(); paintMcp(); };
     row.querySelector('.mem-del').onclick = () => { S.mcp = mcpNow().filter((x) => x.name !== srv.name); save(); paintMcp(); };
+    const acts = row.querySelector('.mem-body').appendChild(el('div', 'sched-acts'));
+    const edit = (fn) => { S.mcp = mcpNow().map((x) => (x.name === srv.name ? fn(x) : x)); save(); };
+    // Asks the server for its tools again, so one that changed is up to date without a restart.
+    const refresh = acts.appendChild(el('button', 'btn ghost sm', st?.tools ? 'Refresh tools' : 'Show tools'));
+    refresh.type = 'button';
+    refresh.onclick = async () => {
+      refresh.disabled = true; refresh.textContent = 'Connecting…';
+      const [now] = await loadMcp([{ ...srv, enabled: true }], { fresh: true, check: true, onOauth: keepMcpAuth }).catch((e) => [{ name: srv.name, error: e.message }]);
+      paintMcp({ ...paintMcp.status, [serverSlug(srv.name)]: now });
+    };
+    if (st?.tools) {
+      const all = [...st.tools, ...(st.left || [])].sort((a, b) => a.localeCompare(b));
+      const over = (st.left || []).filter((n) => !srv.off?.includes(n));
+      if (over.length) row.querySelector('.mem-body').insertBefore(el('p', 'set-warn', esc(`The agent gets at most ${MCP_MAX} tools of a server, so ${over.length} of these ${over.length === 1 ? 'is' : 'are'} left out. Switch off the ones you don’t need to make room.`)), acts);
+      const pickTools = row.querySelector('.mem-body').appendChild(el('details', 'mcp-tools', '<summary>Choose tools</summary>'));
+      pickTools.open = paintMcp.open === srv.name;
+      pickTools.ontoggle = () => { if (pickTools.open) paintMcp.open = srv.name; else if (paintMcp.open === srv.name) paintMcp.open = ''; };
+      for (const n of all) {
+        const line = pickTools.appendChild(el('label', 'mcp-tool' + (over.includes(n) ? ' over' : '')));
+        const box = line.appendChild(el('input'));
+        box.type = 'checkbox'; box.checked = !srv.off?.includes(n);
+        line.append(n);
+        if (over.includes(n)) line.title = 'Over the limit: not offered';
+        box.onchange = async () => {
+          edit(({ off = [], ...x }) => ({ ...x, off: box.checked ? off.filter((y) => y !== n) : [...off, n] }));
+          const at = pickTools.scrollTop;
+          const [now] = await loadMcp([{ ...mcpNow().find((x) => x.name === srv.name), enabled: true }], { check: true, onOauth: keepMcpAuth });
+          paintMcp({ ...paintMcp.status, [serverSlug(srv.name)]: now });
+          const again = [...document.querySelectorAll('#mcpList .mcp-tools[open]')][0];
+          if (again) { again.scrollTop = at; [...again.querySelectorAll('.mcp-tool')].find((l) => l.textContent === n)?.querySelector('input').focus({ preventScroll: true }); }
+        };
+      }
+    }
     if (st?.auth && !srv.token) {
       const again = el('button', 'btn ghost sm', 'Sign in');
       again.type = 'button';
@@ -6318,7 +6351,7 @@ function paintMcp(status = paintMcp.status || {}) {
           paintMcp({ ...paintMcp.status, [serverSlug(srv.name)]: now });
         } catch (e) { err.textContent = `Couldn’t sign in to ${srv.name}: ${e.message}`; err.hidden = false; again.disabled = false; } finally { $('#mcpNote').textContent = ''; }
       };
-      row.querySelector('.mem-body').appendChild(again);
+      acts.prepend(again);
     }
     box.appendChild(row);
   }
@@ -6346,7 +6379,7 @@ $('#mcpForm').onsubmit = async (e) => {
     paintMcp({ ...paintMcp.status, [serverSlug(added.name)]: st });
     for (const id of ['#mcpName', '#mcpUrl', '#mcpToken', '#mcpHeaders']) $(id).value = '';
     showAdd('mcpForm', false);
-    toast(`Connected ${added.name}: ${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}`);
+    toast(st.left ? `Connected ${added.name}: ${st.tools.length} of its ${st.tools.length + st.left.length} tools are offered. Choose which below.` : `Connected ${added.name}: ${st.tools.length} tool${st.tools.length === 1 ? '' : 's'}`, st.left ? 4500 : undefined);
   } catch (e) { fail(`Couldn’t sign in: ${e.message}`); } finally { btn.disabled = false; $('#mcpNote').textContent = ''; }
 };
 function paintSiteRules() {

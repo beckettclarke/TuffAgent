@@ -12,7 +12,10 @@ import { renew, cleanAuth } from './mcpauth.js';
 
 export const MCP_PROTOCOL = '2025-06-18';
 const TIMEOUT_MS = 30000;
-const MAX_TOOLS = 40;
+// Tools of one server the agent is offered: each one's description goes out with every request.
+export const MAX_TOOLS = 40;
+// And how many are listed, to choose those from.
+const MAX_LISTED = 500;
 
 const slug = (s, n) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, n) || 'x';
 export const serverSlug = (name) => slug(name, 16);
@@ -50,7 +53,7 @@ export function parseHeaders(text) {
 const cleanHeaders = (h) => parseHeaders(Object.entries(h && typeof h === 'object' ? h : {}).map(([k, v]) => `${k}: ${v}`).join('\n')).headers || {};
 
 // Servers as the settings keep them, checked: a name, an http(s) URL, an
-// optional token or OAuth sign-in, extra headers, on or off. Names are unique by their slug.
+// optional token or OAuth sign-in, extra headers, on or off, and the tools the user switched off. Names are unique by their slug.
 export function cleanServers(list) {
   const out = [];
   for (const r of Array.isArray(list) ? list : []) {
@@ -60,7 +63,8 @@ export function cleanServers(list) {
     if (!name || !/^https?:$/.test(url.protocol) || out.some((x) => serverSlug(x.name) === serverSlug(name))) continue;
     const oauth = cleanAuth(r?.oauth);
     const headers = cleanHeaders(r?.headers);
-    out.push({ name, url: url.href, token: String(r?.token ?? '').trim(), enabled: r?.enabled !== false, ...(oauth ? { oauth } : {}), ...(Object.keys(headers).length ? { headers } : {}) });
+    const off = [...new Set((Array.isArray(r?.off) ? r.off : []).filter((x) => typeof x === 'string' && x))].slice(0, MAX_LISTED);
+    out.push({ name, url: url.href, token: String(r?.token ?? '').trim(), enabled: r?.enabled !== false, ...(oauth ? { oauth } : {}), ...(Object.keys(headers).length ? { headers } : {}), ...(off.length ? { off } : {}) });
   }
   return out;
 }
@@ -147,19 +151,21 @@ export class McpClient {
   async listTools(signal) {
     const tools = [];
     let cursor;
-    for (let page = 0; page < 5; page++) {
+    for (let page = 0; page < 20; page++) {
       const r = await this.call('tools/list', cursor ? { cursor } : {}, signal);
       tools.push(...(r?.tools || []));
       cursor = r?.nextCursor;
-      if (!cursor || tools.length >= MAX_TOOLS) break;
+      if (!cursor || tools.length >= MAX_LISTED) break;
     }
-    return tools.slice(0, MAX_TOOLS);
+    return tools.slice(0, MAX_LISTED);
   }
   callTool(name, args, signal) { return this.call('tools/call', { name, arguments: args || {} }, signal); }
 }
 
 // One server's tools as the agent's function definitions.
 export const namedTools = (tools) => (tools || []).filter((t) => t?.name);
+// The ones the agent gets: not switched off by the user, at most MAX_TOOLS.
+export const offeredTools = (server, tools) => namedTools(tools).filter((t) => !server.off?.includes(t.name)).slice(0, MAX_TOOLS);
 export function mcpToolDefs(server, tools, taken = new Set()) {
   return namedTools(tools).map((t) => {
     const schema = t.inputSchema && typeof t.inputSchema === 'object' ? { ...t.inputSchema } : {};

@@ -2480,6 +2480,10 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .comp-state:not(.busy) .spin { display: none; }
 .comp-state .spin { flex: none; width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .6s linear infinite; }
 .sched-acts { display: flex; gap: 6px; margin-top: 6px; }
+.mcp-tools { margin-top: 6px; font-size: 12px; max-height: 220px; overflow: auto; }
+.mcp-tools summary { cursor: pointer; color: var(--fg-2); }
+.mcp-tool { display: flex; align-items: center; gap: 6px; padding: 3px 0; overflow-wrap: anywhere; }
+.mcp-tool.over { color: var(--fg-3); }
 .mem.ctx .mem-text b { font-weight: 550; }
 .mem.ctx .mem-text span { color: var(--fg-3); }
 .ctx-every { display: flex; align-items: center; gap: 6px; flex: none; margin-top: 1px; cursor: pointer; }

@@ -4,7 +4,7 @@ import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { settingSecrets } from '../backup.js';
-import { McpClient, mcpToolName, isMcpTool, parseHeaders, cleanServers, rpcAnswer, mcpToolDefs, mcpResult, mcpAsks } from '../mcp.js';
+import { McpClient, mcpToolName, isMcpTool, parseHeaders, offeredTools, cleanServers, rpcAnswer, mcpToolDefs, mcpResult, mcpAsks } from '../mcp.js';
 
 // A server with two tools. sse: answer as an event stream. Records each request.
 function fakeServer({ sse = false, token = '' } = {}) {
@@ -89,6 +89,14 @@ test('mcp: a server’s own headers go with every request, never over the transp
   const fetch = async (u, o) => { got.push(o.headers); return fakeServer().fetch(u, o); };
   await new McpClient({ url: 'https://a.test/', headers: { 'X-API-Key': 'k' }, fetch }).listTools();
   assert.ok(got.length >= 3 && got.every((h) => h['X-API-Key'] === 'k' && h['Content-Type'] === 'application/json'));
+});
+
+test('mcp: tools switched off are not offered, and make room under the limit', () => {
+  const many = Array.from({ length: 45 }, (_, i) => ({ name: `t${i}` }));
+  assert.equal(offeredTools({}, many).length, 40);
+  const on = offeredTools({ off: ['t0', 't1'] }, many).map((t) => t.name);
+  assert.equal(on.length, 40); assert.equal(on[0], 't2'); assert.equal(on.at(-1), 't41');
+  assert.deepEqual(cleanServers([{ name: 'A', url: 'https://a.test/', off: ['x', 'x', 3, ''] }])[0].off, ['x']);
 });
 
 test('mcp: tools whose names come out the same after cutting are all offered', () => {

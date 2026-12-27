@@ -28,7 +28,7 @@ import { createFrames, refPrefix, chainRule } from './frames.js';
 import { TableCollector, rowSpans } from './tables.js';
 import { debuggerClaims } from './shared.js';
 import { recallChats } from './chats.js';
-import { McpClient, namedTools, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
+import { McpClient, namedTools, offeredTools, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
 import { NO_CHANGE, PanLog, SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
 import { cleanQuestions, answerText } from './ask.js';
 import { signInTool, signIn, scrub, forgetSecrets } from './signin.js';
@@ -5716,7 +5716,7 @@ const clientFor = (server, onOauth) => {
 };
 // Connects the enabled servers and lists their tools (each server once a panel
 // session unless `fresh`). Returns per server: { name, tools } or { name, error },
-// with `auth` when the server wants a sign-in. onOauth(server, oauth) keeps a renewed one.
+// plus `left` (tools not offered), with `auth` when the server wants a sign-in. onOauth(server, oauth) keeps a renewed one.
 // check: only connect and list (Settings trying one server): the tools a run has stay as they are.
 export async function loadMcp(servers = [], { fresh = false, signal, onOauth, check = false } = {}) {
   const on = servers.filter((s) => s.enabled !== false);
@@ -5732,10 +5732,15 @@ export async function loadMcp(servers = [], { fresh = false, signal, onOauth, ch
   const taken = new Set();
   for (const r of check ? [] : results) {
     if (!r.tools) continue;
-    const named = namedTools(r.tools);
-    mcpToolDefs(r.server, r.tools, taken).forEach((d, i) => { mcpTools.set(d.function.name, { server: r.server, client: r.client, tool: named[i] }); mcpDefs.push(d); });
+    const named = offeredTools(r.server, r.tools);
+    mcpToolDefs(r.server, named, taken).forEach((d, i) => { mcpTools.set(d.function.name, { server: r.server, client: r.client, tool: named[i] }); mcpDefs.push(d); });
   }
-  return results.map((r) => (r.error ? { name: r.server.name, error: r.error, ...(r.auth ? { auth: r.auth } : {}) } : { name: r.server.name, tools: namedTools(r.tools).map((t) => t.name) }));
+  return results.map((r) => (r.error ? { name: r.server.name, error: r.error, ...(r.auth ? { auth: r.auth } : {}) } : listed(r)));
+}
+// left: tools the server has that the agent isn't offered, switched off or over the limit.
+function listed({ server, tools }) {
+  const on = offeredTools(server, tools).map((t) => t.name), left = namedTools(tools).map((t) => t.name).filter((n) => !on.includes(n));
+  return { name: server.name, tools: on, ...(left.length ? { left } : {}) };
 }
 export const mcpServerOf = (name) => mcpTools.get(name)?.server || null;
 async function runMcp(name, a) {
