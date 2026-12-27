@@ -2792,7 +2792,7 @@ async function run({ resume = false } = {}) {
         // No host is within the price cap: run on without it rather than fail. Only when
         // OpenRouter says so: "any second failed try" also counted slow starts and dropped
         // connections, which turned the cap off for a whole run ($0.46 on 1.25.0).
-        const noCapHost = !routed && capActive && be.id === OPENROUTER && S.capPrice && !!requestBody().provider?.max_price
+        const noCapHost = !routed && capActive && be.id === OPENROUTER && S.capPrice && !!body.provider?.max_price
           && !err.slowStart && !err.transport && /no (?:allowed |available )?(?:endpoints|providers)|max.?price/i.test(err.message);
         if (noCapHost) { capActive = false; toast('No cheap provider available, price cap off for this run'); }
         if (anthropicCache) cacheTail = false;
