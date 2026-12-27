@@ -255,3 +255,10 @@ test('an attached scanned PDF: read_context returns its pages as pictures, and s
     assert.doesNotMatch(r.text, /ask the user to paste/);
   } finally { setUserFiles([]); agent.contextFiles = []; agent.contextRead = new Set(); }
 });
+
+test('an /ActualText span that is never closed does not hide the rest of the page', async () => {
+  const t = await one(pagesPdf(['BT /F1 12 Tf 72 700 Td /Span << /ActualText (Real) >> BDC (Glyf) Tj 0 -20 Td (Second line) Tj ET BT /F1 12 Tf 72 640 Td (Third line) Tj ET']));
+  assert.deepEqual(t.split('\n').filter(Boolean), ['Real', 'Second line', 'Third line']);
+  const ok = await one(pagesPdf(['BT /F1 12 Tf 72 700 Td /Span << /ActualText (Real) >> BDC (Gl) Tj (yf) Tj EMC 0 -20 Td (Second line) Tj ET']));
+  assert.deepEqual(ok.split('\n').filter(Boolean), ['Real', 'Second line']);
+});

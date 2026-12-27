@@ -1243,7 +1243,7 @@ class Layout {
     // A span with /ActualText says what its glyphs mean: the first run carries
     // that text, the rest only make the piece as wide as what was drawn.
     if (span) {
-      if (span.used) { if (cur && cur.d === d && a1 > cur.a1 && Math.abs(c - cur.c) <= cur.h) cur.a1 = a1; return; }
+      if (span.used) { if (span.rest) span.rest.push([x0, y0, x1, y1, ux, uy, h, text]); else { span.rest = [[x0, y0, x1, y1, ux, uy, h, text]]; span.a1 = cur?.a1; } if (cur && cur.d === d && a1 > cur.a1 && Math.abs(c - cur.c) <= cur.h) cur.a1 = a1; return; }
       span.used = true;
       text = span.text;
       if (!text) return;
@@ -1280,6 +1280,14 @@ class Layout {
     }
     this.cur = { d, c, a0, a1: Math.max(a0, a1), h, text };
     this.frags.push(this.cur);
+  }
+
+  // A span that was never closed: the file is wrong, so what came after its first run counts as text.
+  unclosed(span) {
+    this.span = null;
+    if (!span.rest) return;
+    if (this.cur && span.a1 != null) this.cur.a1 = span.a1;
+    for (const run of span.rest) this.add(...run);
   }
 
   text() {
@@ -1359,7 +1367,7 @@ async function interpret(doc, data, resRef, ctm, st, depth) {
   const lay = st.layout;
   let gs = { ctm, font: null, size: 0, tc: 0, tw: 0, th: 1, tl: 0, rise: 0 };
   let tm = [1, 0, 0, 1, 0, 0], tlm = tm;
-  const marks = []; // open marked-content spans; one with /ActualText is the layout's span until it closes
+  const marks = []; // open marked-content spans; one with /ActualText is the layout's span until it closes (or this stream ends)
 
   const show = (bytes) => {
     const f = gs.font, n = bytes.length;
@@ -1501,6 +1509,7 @@ async function interpret(doc, data, resRef, ctm, st, depth) {
     }
     args.length = 0;
   }
+  for (const span of marks) if (span && lay.span === span) lay.unclosed(span);
 }
 
 // ── A page ──
