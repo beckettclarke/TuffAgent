@@ -656,6 +656,7 @@ async function run(name, a, api) {
       if (downloaded.has(key) && !a.again) {
         throw new Error(`This design was already downloaded in this session: ${downloaded.get(key)}. Downloading again would make a second file; pass again: true only if the user asked for another.`);
       }
+      if (api.askMode() === 'all') await api.askUser(id, `Download this design as ${fmt.toUpperCase()}`, 'The user denied the download, so nothing was downloaded.');
       await press(api, id, { name: 'File', roles: ['menuitem', 'button'] }, 'The File menu');
       await press(api, id, { name: 'Download', roles: ['menuitem'] }, 'Download in the File menu');
       const typeQ = { name: 'File type', roles: ['combobox', 'button'] };
