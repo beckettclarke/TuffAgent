@@ -283,7 +283,6 @@ func fieldValue(fields []object, kind string) string {
 				if v := text(f, "value"); v != "" {
 					return v
 				}
-				break
 			}
 		}
 	}

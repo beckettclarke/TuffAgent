@@ -472,3 +472,10 @@ func TestOnlyOnePasswordsOwnLibraryIsLoaded(t *testing.T) {
 		}
 	}
 }
+
+func TestAnEmptyFieldDoesNotHideAFilledOne(t *testing.T) {
+	fields := []object{{"id": "username", "value": ""}, {"id": "username", "sectionId": "s", "value": "ada"}, {"id": "password", "sectionId": "s", "value": "other"}, {"id": "password", "value": "own"}}
+	if u, p := fieldValue(fields, "username"), fieldValue(fields, "password"); u != "ada" || p != "own" {
+		t.Error(u, p)
+	}
+}
