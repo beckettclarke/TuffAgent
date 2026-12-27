@@ -375,10 +375,11 @@ svg { flex: none; }
 }
 [data-wall] #app:has(#empty:not([hidden])) { --over: color-mix(in srgb, var(--canvas) var(--dim-home), transparent); }
 [data-wall] #empty { --fg-2: var(--fg); --fg-3: var(--fg); --line: color-mix(in srgb, var(--fg) 22%, transparent); }
-[data-wall] .top { background: color-mix(in srgb, var(--canvas) 55%, transparent); }
-/* The composer's fade is canvas, which would cover the photo: the chat itself fades out instead. */
+/* The photo runs on behind the header, with no edge to it. The composer's fade is canvas, which
+   would cover the photo. So the chat itself fades out at both ends instead. */
+[data-wall] .top { background: none; border-bottom-color: transparent; }
 [data-wall] .dock::before { display: none; }
-[data-wall] main#scroll { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+[data-wall] main#scroll { -webkit-mask-image: linear-gradient(transparent, #000 16px calc(100% - 28px), transparent); mask-image: linear-gradient(transparent, #000 16px calc(100% - 28px), transparent); }
 
 /* Mono section labels */
 .eyebrow, .pick-sec, .step-body .k, .err-card b {
