@@ -88,7 +88,11 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 		_, err = output.Write(packFrame(data))
 		return err == nil
 	}
-	if !tell(object{"hello": object{"version": version, "wire": wire, "can": []string{"1password", "accounts", "vaults", "mcp", "bitwarden"}, "onepassword": onePasswordHere()}}) {
+	can := []string{"1password", "accounts", "vaults", "mcp", "bitwarden"}
+	if raycastKind != "" {
+		can = append(can, "raycast")
+	}
+	if !tell(object{"hello": object{"version": version, "wire": wire, "can": can, "onepassword": onePasswordHere()}}) {
 		return nil
 	}
 
@@ -213,6 +217,8 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 						reply = local.answer(m.Op)
 					case "bw":
 						reply = bitwarden.answer(m.Op)
+					case "raycast":
+						reply = answerRaycast(m.Op)
 					default:
 						reply = logins.answer(m.Op)
 					}

@@ -2527,6 +2527,8 @@ button.sched-run:hover { background: var(--hover); color: var(--fg); }
 .sched-last { margin-top: 3px; font-size: 11px; color: var(--fg-3); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .companion-cmd { display: flex; align-items: center; gap: 8px; }
 .companion-cmd input { flex: 1; min-width: 0; }
+.companion-cmd code { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px; background: var(--code-inline-bg); color: var(--code-inline); font: 11px/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; }
+#raycastState:empty { display: none; }
 #companion .set-body { display: flex; flex-direction: column; gap: 14px; padding: 0 16px 20px; }
 #companion .set-card { flex: none; }
 #companionAllow { align-self: flex-start; }

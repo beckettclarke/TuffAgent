@@ -548,10 +548,10 @@ test('companion: the vaults the user picked go with every question about logins,
   assert.match(p.sent.at(-1).error.message, /too old/);
 });
 
-test('companion: Bitwarden is asked for by the extension’s own pages, only while on, and only what they know', async () => {
+test('companion: Bitwarden and Raycast are asked for by the extension’s own pages, only while on, and only what they know', async () => {
   const w = browser({ companion: { ...on } });
   await tick();
-  w.hosts[0].onMessage.fire({ hello: { version: '0.4.0', wire: 1, can: ['1password', 'bitwarden'] } });
+  w.hosts[0].onMessage.fire({ hello: { version: '0.4.0', wire: 1, can: ['1password', 'bitwarden', 'raycast'] } });
   const s = w.page('companion'), p = w.page('companion-logins');
   const ops = () => w.hosts[0].sent.filter((x) => x.op).map((x) => x.op);
   const ask = async (m) => { p.onMessage.fire(m); await tick(); return ops().length; };
@@ -565,9 +565,12 @@ test('companion: Bitwarden is asked for by the extension’s own pages, only whi
   assert.ok(!JSON.stringify([w.local, w.session]).includes('master'), 'the master password is stored nowhere');
   // Its switch isn't 1Password's.
   assert.equal(await ask({ method: 'find', urls: ['https://a.test'] }), 1);
+  assert.equal(await ask({ from: 'raycast', method: 'add', folder: '/etc' }), 2);
+  assert.deepEqual(Object.keys(ops()[1]).sort(), ['id', 'method'], 'a page can’t say where');
+  assert.equal(await ask({ from: 'raycast', method: 'run' }), 2);
   s.onMessage.fire({ op: 'bitwarden', on: false }); await tick();
   assert.equal(ops().at(-1).method, 'bw.lock', 'off, the companion forgets the key');
   const { token } = (await w.allow()).result, n = ops().length;
-  for (const m of ['bw.get', 'bw.unlock', 'bitwarden']) assert.ok((await w.ask(m, {}, { token })).error, m);
-  assert.equal(ops().length, n, 'agents have no method for it');
+  for (const m of ['bw.get', 'bw.unlock', 'bitwarden', 'raycast.add']) assert.ok((await w.ask(m, {}, { token })).error, m);
+  assert.equal(ops().length, n, 'agents have no method for either');
 });

@@ -17,7 +17,7 @@ type arguments struct {
 	options map[string][]string
 }
 
-var flags = map[string]bool{"json": true, "no-wait": true, "keep-tab": true, "help": true}
+var flags = map[string]bool{"json": true, "no-wait": true, "keep-tab": true, "help": true, "stay": true}
 
 func parseArguments(all []string) (arguments, error) {
 	a := arguments{options: map[string][]string{}}
@@ -92,16 +92,21 @@ const help = `tuffagent ` + version + `: lets other agents use TuffAgent in your
   tuffagent server remove NAME
   tuffagent server list
 
-  tuffagent run "task" [--url URL] [--max-cost USD] [--max-minutes N] [--keep-tab] [--no-wait]
+  tuffagent raycast                    Make commands for Raycast (macOS and Windows)
+  tuffagent raycast remove
+
+  tuffagent run "task" [--url URL] [--max-cost USD] [--max-minutes N] [--keep-tab] [--no-wait] [--stay]
   tuffagent wait ID                    Until it finishes or needs something
   tuffagent runs                       The runs started here
   tuffagent file ID NAME [--out PATH]  A file it made, to standard output or PATH
   tuffagent steer ID "message"
   tuffagent answer ID "answer" ["answer" …]
-  tuffagent pause | resume | stop ID
+  tuffagent pause | resume | stop ID   stop all stops every one
 
 Every one of the last group takes --browser NAME, --as NAME (whose pairing to use) and --json.
 run and wait exit with 0 when it finished, 1 when it didn’t, and 2 when it needs something.
+With --stay they wait on instead, for you to answer it in the browser. The task can also be in
+the variable TUFFAGENT_TASK.
 `
 
 func say(s string)  { fmt.Println(s) }
@@ -123,8 +128,9 @@ func show(run object, json bool) {
 }
 
 // Follows a run to its end, saying on stderr what it is up to. An approval is the user's
-// to give in the browser, so it goes on waiting; a question ends the wait with 2.
-func follow(run object, by *agent, json bool) (int, error) {
+// to give in the browser, so it goes on waiting; a question ends the wait with 2, unless it is to
+// stay for an answer given there too.
+func follow(run object, by *agent, json, stay bool) (int, error) {
 	id, said := text(run, "id"), ""
 	if id == "" {
 		return 0, fail("The browser didn’t start it.")
@@ -132,7 +138,8 @@ func follow(run object, by *agent, json bool) (int, error) {
 	for isLive(run) {
 		status := runStatus(run)
 		ask, _ := run["ask"].(object)
-		if status == "question" || status == "help" {
+		asks := status == "question" || status == "help"
+		if asks && !stay {
 			if ask != nil {
 				note(questionsText(ask))
 			}
@@ -142,6 +149,8 @@ func follow(run object, by *agent, json bool) (int, error) {
 		line := text(run, "step")
 		if status == "approval" {
 			line = "Approve it in the browser: " + text(ask, "text")
+		} else if asks {
+			line = "Answer it in the browser: " + questionsText(ask)
 		} else if status == "paused" {
 			line = "Paused"
 		}
@@ -165,6 +174,32 @@ func follow(run object, by *agent, json bool) (int, error) {
 		return 0, nil
 	}
 	return 1, nil
+}
+
+func stopAll(by *agent, json bool) error {
+	reply, err := by.call(context.Background(), "runs", object{}, usualTimeout)
+	if err != nil {
+		return err
+	}
+	stopped := []string{}
+	for _, run := range objects(reply["runs"]) {
+		if !isLive(run) {
+			continue
+		}
+		// One that ended in the meantime is as stopped as the rest.
+		if _, err := by.call(context.Background(), "stop", object{"id": text(run, "id")}, usualTimeout); err != nil && codeOf(err) != "over" {
+			return err
+		}
+		stopped = append(stopped, text(run, "id"))
+	}
+	if json {
+		say(pretty(object{"stopped": stopped}))
+	} else if len(stopped) == 0 {
+		say("Nothing was running.")
+	} else {
+		say(fmt.Sprintf("Stopped %d.", len(stopped)))
+	}
+	return nil
 }
 
 func command(name string, a arguments) (int, error) {
@@ -269,14 +304,34 @@ To let Claude Code give it tasks:
 		default:
 			return 0, fail("Say add, remove or list. See tuffagent help.")
 		}
+	case "raycast":
+		if err := a.only(); err != nil {
+			return 0, err
+		}
+		if len(a.words) == 0 {
+			if err := addRaycast(); err != nil {
+				return 0, err
+			}
+			say(fmt.Sprintf(`The commands are in: %s
+
+In Raycast, open Settings › Script Commands › Add Script Directory and choose that folder.`, raycastPath()))
+		} else if a.words[0] == "remove" {
+			removeRaycast()
+			say("Removed. Take the folder out of Raycast’s Script Commands settings too.")
+		} else {
+			return 0, fail("Say raycast, or raycast remove. See tuffagent help.")
+		}
 	case "mcp":
 		if err := a.only("as"); err != nil {
 			return 0, err
 		}
 		newMCP(os.Stdout, a.get("as")).serve(os.Stdin)
 	case "run":
-		if err := a.only("browser", "as", "json", "url", "max-cost", "max-minutes", "keep-tab", "no-wait"); err != nil {
+		if err := a.only("browser", "as", "json", "url", "max-cost", "max-minutes", "keep-tab", "no-wait", "stay"); err != nil {
 			return 0, err
+		}
+		if set := os.Getenv("TUFFAGENT_TASK"); len(a.words) == 0 && set != "" {
+			a.words = []string{set}
 		}
 		task, err := a.word(0, "what to do, in quotes")
 		if err != nil {
@@ -311,9 +366,9 @@ To let Claude Code give it tasks:
 			break
 		}
 		note("Run " + text(run, "id"))
-		return follow(run, by, json)
+		return follow(run, by, json, a.has("stay"))
 	case "wait":
-		if err := a.only("browser", "as", "json"); err != nil {
+		if err := a.only("browser", "as", "json", "stay"); err != nil {
 			return 0, err
 		}
 		id, err := a.word(0, "which run")
@@ -324,7 +379,7 @@ To let Claude Code give it tasks:
 		if err != nil {
 			return 0, err
 		}
-		return follow(run, by, json)
+		return follow(run, by, json, a.has("stay"))
 	case "runs":
 		if err := a.only("browser", "as", "json"); err != nil {
 			return 0, err
@@ -337,7 +392,11 @@ To let Claude Code give it tasks:
 			say(pretty(reply))
 			break
 		}
-		for _, run := range objects(reply["runs"]) {
+		all := objects(reply["runs"])
+		if len(all) == 0 {
+			note("No tasks yet.")
+		}
+		for _, run := range all {
 			task := []rune(strings.ReplaceAll(text(run, "prompt"), "\n", " "))
 			if len(task) > 70 {
 				task = task[:70]
@@ -389,6 +448,9 @@ To let Claude Code give it tasks:
 		id, err := a.word(0, "which run")
 		if err != nil {
 			return 0, err
+		}
+		if name == "stop" && id == "all" {
+			return 0, stopAll(by, json)
 		}
 		params := object{"id": id}
 		if name == "steer" {

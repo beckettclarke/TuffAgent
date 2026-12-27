@@ -9,7 +9,7 @@
 //   node scripts/check-companion.mjs [--chrome /path] [--skip-build] [--shots /dir] [--part pairing|asking|control|survive|logins|local|bitwarden]
 //
 // 1Password is played by scripts/fake-1password.c and Bitwarden's tool by scripts/fake-bw.mjs: the
-// real ones are never touched.
+// real ones are never touched. Raycast isn't either: its commands are run as it would run them.
 //
 // Seven parts, each with a browser and folders of its own, at the same time (one after another on
 // Windows, for the one registry they share); --part runs one.
@@ -113,8 +113,8 @@ const files = await startStatic(ROOT);
 const mock = await startMockModel(scenario, { keep: true });
 const open = [];
 const list = async () => (await (await fetch(`http://127.0.0.1:${b.port}/json/list`)).json());
-const page = async (part, what) => {
-  const t = await waitFor(async () => (await list()).find((x) => x.url.includes(part) && x.webSocketDebuggerUrl), { what, timeout: 20000 });
+const page = async (part, what, not = []) => {
+  const t = await waitFor(async () => (await list()).find((x) => x.url.includes(part) && x.webSocketDebuggerUrl && !not.includes(x.id)), { what, timeout: 20000 });
   const c = await connectCdp(t.webSocketDebuggerUrl); open.push(c);
   return c;
 };
@@ -555,6 +555,41 @@ try {
     await says('Locked');
     check(true, 'Lock now locks it');
 
+    // ── Raycast ──
+    if (await panel.evaluate('return !document.querySelector("#raycastRow").hidden;')) {
+      await panel.evaluate('document.querySelector("#setRaycast").click(); return true;');
+      const folder = await waitFor(() => panel.evaluate('return !document.querySelector("#raycastMore").hidden && document.querySelector("#raycastFolder").textContent;'), { what: 'the folder of commands' });
+      await shot(panel, 'raycast');
+      check(folder === path.join(home, 'raycast') && fs.existsSync(path.join(folder, 'mcp.json')), 'turned on, there is a folder of commands for Raycast', folder);
+      // As Raycast starts one: from the folder it is in, with next to no environment.
+      const script = (name, ...args) => new Promise((done) => {
+        const p = WIN ? spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(folder, `${name}.ps1`), ...args], { cwd: folder, env: process.env }) : spawn(path.join(folder, `${name}.sh`), args, { cwd: folder, env: { HOME: process.env.HOME, PATH: '/usr/bin:/bin', TUFFAGENT_HOME: home } });
+        let out = '';
+        p.stdout.on('data', (d) => { out += d; });
+        p.on('close', (code) => done({ code, out }));
+      });
+      const question = { name: 'ask_user', args: { questions: [{ question: 'Which colour?', options: [{ label: 'Red', description: '' }, { label: 'Blue', description: '' }] }] } };
+      let task = '';
+      steps = [(ctx) => { task = mock.state.requests.at(-1).raw; return { calls: [question] }; }, (ctx) => ({ content: `Ordered. ${ctx.last}` })];
+      // The page of the task before may still be closing.
+      const before = (await list()).map((x) => x.id);
+      const going = pairAs(null, () => script('run-task', 'Order "two" $HOME --as Me', shop));
+      const asking = await page('run=', 'the task’s page', before);
+      await waitFor(() => asking.evaluate('return /Which colour/.test(document.querySelector("#dockCard").innerText);'), { what: 'its question', timeout: 30000 });
+      await sleep(3000);
+      await asking.evaluate(`setTimeout(() => { [...document.querySelectorAll('#dockCard button')].find((x) => x.textContent.includes('Blue')).click(); document.querySelector('#dockCard .aq-next')?.click(); }, 50); return true;`);
+      const end = await going;
+      check(end.code === 0 && /Answer it in the browser: [^]*Which colour/.test(end.out) && /Ordered\. [^]*Blue/.test(end.out), 'a task started from Raycast waits for an answer in the browser, then shows its own', JSON.stringify(end));
+      check(task.includes('Order \\"two\\" $HOME --as Me'), 'and gets the words as they were typed');
+      steps = [slow, slow, slow, slow, slow, slow];
+      const long = script('run-task', 'Take your time', shop);
+      await waitFor(async () => /running/.test((await script('tasks')).out), { what: 'the task to be listed' });
+      const stop = await script('stop-tasks'), stopped = await long;
+      check(/Stopped 1\./.test(stop.out) && stopped.code === 1 && /Nothing was running/.test((await script('stop-tasks')).out), 'its tasks can be listed and stopped from there', stop.out + stopped.out);
+      await panel.evaluate('document.querySelector("#setRaycast").click(); return true;');
+      await waitFor(async () => !fs.existsSync(folder), { what: 'the folder to go' });
+      check(true, 'turned off, the folder is gone');
+    }
     await panel.evaluate('document.querySelector("#setBitwarden").click(); return true;');
     await panel.evaluate(`const p = chrome.runtime.connect({ name: 'companion' }); p.postMessage({ op: '1password', on: false }); await new Promise((r) => setTimeout(r, 500)); p.disconnect(); return true;`);
     await signIn(at('one'));

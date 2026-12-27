@@ -65,6 +65,8 @@ TuffAgent also asks OpenRouter for the list of available models and checks your 
 
 **Bitwarden (off by default, needs the companion).** **Bitwarden**, on the same page, does the same with logins you keep in Bitwarden, through Bitwarden's own command-line tool, which you install and log in to yourself. If you type your master password in TuffAgent to unlock it, it is passed to that tool on your computer and not kept. The companion holds the key the tool gives back in memory only, until you quit the browser, press **Lock now** or leave it unused for an hour. The tool is given the address of the open page, without its query, to look up the logins for it; it talks to your Bitwarden server as it always does. Passwords, codes, usernames and what a model may see are treated as for 1Password above.
 
+**Raycast (off by default, needs the companion).** **Raycast**, on the same page, puts a folder of commands on your computer for you to add to Raycast. Tasks you start from there are treated like any other agent's, above: Raycast gets their progress, questions and answers.
+
 **Voice input (only when you press the microphone button).** Speech is turned into text by your browser's own speech recognition, which in Chrome sends the audio to Google's speech service. TuffAgent receives only the text, which goes into the message box for you to read before sending. Nothing is recorded or kept. Firefox has no speech recognition, so the button is not shown there.
 
 **Websites you ask it to use.** When the agent clicks, types or navigates on a site, that site sees those actions the same way it would see yours, signed in as you.

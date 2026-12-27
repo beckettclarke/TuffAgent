@@ -69,7 +69,12 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - **A page's address** goes to `bw` without its query and fragment, which other users of the computer could read there. On Windows `bw.cmd` is never run: Command Prompt would take parts of an address for commands.
    - With both managers on, both are looked in. A locked one is only brought up when the other had nothing, and never with Full Access, where nobody may be there.
 
-8. **MCP servers on this computer** (`servers.go`).
+8. **Raycast** (`raycast.go`, `companion/raycast/`).
+   - Its commands run the companion's own command line as the agent “Raycast”: paired, limited and approved like any other (2, 3). They add no way in.
+   - The companion writes them to its own folder when the user turns it on. It never touches Raycast's settings: the user adds the folder there.
+   - The task is passed as one word or a variable, never as part of a script.
+
+9. **MCP servers on this computer** (`servers.go`).
    - The user adds each one twice: to the companion, in a terminal, with the command; and in Settings, by name. The extension can't add one, change one or see its command: it sends a name, so a bug or a stolen page can only start what the user already chose.
    - The commands are in `servers.json`, readable by this user alone, as they can hold keys.
    - The extension's own pages alone can ask. The socket has no method for it.
@@ -77,7 +82,7 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - Each client has a process of its own, started by `initialize` and nothing else, so no message reaches a server that hasn't been greeted. A message that never arrived is sent again; one that may have been carried out isn't.
    - A server ends with the page that started it, and with the companion: its input is closed, and after two seconds it and what it started are killed.
 
-9. **Installing.**
+10. **Installing.**
    - One pasted line, with nothing to install first: no Go, compiler or command line tools. `installCommand` (`companion.js`) makes it, for the shells each system comes with. It has to stay one that works in all of them (`scripts/check-companion-install.mjs`).
    - The ready-made programs and scripts are part of TuffAgent's own GitHub release, and the line names that release (`downloadsFor`), so an extension installs the companion that came with it. The stores get a version only after the line has worked on all three systems. `COMPANION_VERSION` is the same as in `support.go` and goes up when the program changes.
    - The script carries the checksums of its release's programs and installs nothing that doesn't match.

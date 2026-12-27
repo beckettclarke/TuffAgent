@@ -1,6 +1,6 @@
 # TuffAgent companion
 
-Optional, for macOS, Windows and Linux. Lets other agents on your computer, such as Claude Code, give TuffAgent tasks in your own browser, follow them, and answer its questions. It can also let TuffAgent sign in with your [1Password](#1password) or [Bitwarden](#bitwarden) logins, and use MCP servers that run on your computer. TuffAgent works the same without it.
+Optional, for macOS, Windows and Linux. Lets other agents on your computer, such as Claude Code, give TuffAgent tasks in your own browser, follow them, and answer its questions. It can also let TuffAgent sign in with your [1Password](#1password) or [Bitwarden](#bitwarden) logins, be used from [Raycast](#raycast), and use MCP servers that run on your computer. TuffAgent works the same without it.
 
 ## Set up
 
@@ -80,6 +80,22 @@ A login is used on the websites saved in it and their subdomains, and it follows
 
 One-time codes need whatever plan Bitwarden asks for them.
 
+## Raycast
+
+For macOS and Windows. Turn on **Raycast** on the Companion page, or run `tuffagent raycast`. That makes a folder of commands; in Raycast's settings, under **Script Commands**, press **Add Script Directory** and choose it.
+
+| Command | |
+| --- | --- |
+| Run Browser Task | Starts a task, on a page if you give one, and shows its progress and answer |
+| Show Browser Tasks | The tasks you started from Raycast |
+| Stop Browser Tasks | Stops them all |
+
+The first time, a window in your browser asks whether to allow Raycast. When a task asks you something, answer it in the browser. Everything else is as for [other agents](#what-an-agent-can-do).
+
+With Raycast Pro, its AI can use TuffAgent as well: run **Import MCP Servers** in Raycast and choose `mcp.json` in the same folder.
+
+On Windows, Raycast runs these with PowerShell, which may first have to be allowed to run scripts: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
 ## MCP servers on this computer
 
 TuffAgent can use MCP servers that are programs, like the ones other agents start. Tell the companion what to run, in a terminal:
@@ -103,7 +119,7 @@ The answer goes to standard output. `tuffagent file RUN NAME --out PATH` saves a
 
 ## Remove it
 
-Turn the switch off, which also stops running tasks and gives the permission back. Then run `uninstall` with the same program your agent starts, for example on a Mac:
+Turn the switch off, which also stops running tasks and gives the permission back. If you added the folder of commands to Raycast, remove it in its settings. Then run `uninstall` with the same program your agent starts, for example on a Mac:
 
 ```bash
 "$HOME/Library/Application Support/TuffAgent/bin/tuffagent" uninstall

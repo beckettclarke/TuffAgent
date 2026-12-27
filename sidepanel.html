@@ -348,7 +348,7 @@
         <div class="comp-apps" role="img" aria-label="Claude, ChatGPT and T3 Code connect to TuffAgent, which connects to 1Password, Bitwarden and Raycast">
           <img src="icons/apps/claude.png" alt=""><img src="icons/apps/chatgpt.png" alt=""><img src="icons/apps/t3code.png" alt=""><i></i><img class="us" src="icons/128.png" alt=""><i></i><img src="icons/apps/1password.png" alt=""><img src="icons/apps/bitwarden.png" alt=""><img src="icons/apps/raycast.png" alt="">
         </div>
-        <small class="set-note">An optional program that lets TuffAgent sign in with 1Password or Bitwarden, and lets other agents on this computer, like Claude Code, give it tasks.</small>
+        <small class="set-note">An optional program that lets TuffAgent sign in with 1Password or Bitwarden, and lets Raycast and other agents on this computer, like Claude Code, give it tasks.</small>
         <div id="companionSetup" class="comp-setup">
           <b id="companionHead"></b>
           <code id="companionCmd"></code>
@@ -386,6 +386,18 @@
                   <small class="set-note" id="bitwardenState" role="status"></small>
                   <form class="companion-cmd" id="bitwardenForm" hidden><input type="password" id="bitwardenPass" aria-label="Bitwarden master password" placeholder="Master password" autocomplete="off" spellcheck="false" maxlength="1000"><button class="btn ghost sm" id="bitwardenUnlock">Unlock</button></form>
                   <button type="button" class="btn ghost sm set-add" id="bitwardenLock" hidden>Lock now</button>
+                </div>
+              </div>
+            </div>
+            <div class="set-item" id="raycastRow" hidden>
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="icons/apps/raycast.png" alt=""><b>Raycast</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setRaycast" aria-label="Raycast"></div>
+              <div class="set-more" hidden>
+                <small class="set-note">Start, follow and stop browser tasks from Raycast. Like any agent’s, its tasks ask you before paying, sending or deleting.</small>
+                <small class="set-note" id="raycastState" role="status"></small>
+                <div id="raycastMore" class="mem-form" hidden>
+                  <small class="set-note">In Raycast’s own settings, under <b>Script Commands</b>, press <b>Add Script Directory</b> and choose this folder. <span id="raycastHow"></span></small>
+                  <div class="companion-cmd"><code id="raycastFolder"></code><button type="button" class="btn ghost sm" id="raycastCopy">Copy</button></div>
+                  <small class="set-note">With Raycast Pro, its AI can use TuffAgent too: run <b>Import MCP Servers</b> and choose <code>mcp.json</code> in the same folder.</small>
                 </div>
               </div>
             </div>
@@ -724,10 +736,10 @@
                 <small class="set-note">TuffAgent can sign in with your saved logins, through the companion. The model never sees a password.</small>
               </div>
             </div>
-            <div class="set-item" id="setCompanionRow" data-words="agents claude code codex install connection 1password bitwarden setup use the companion">
+            <div class="set-item" id="setCompanionRow" data-words="agents claude code codex raycast install connection 1password bitwarden setup use the companion">
               <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Companion</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><button class="btn ghost sm set-val" id="setCompanionBtn" type="button"><span id="setCompanionName"></span></button></div>
               <div class="set-more" hidden>
-                <small class="set-note">Optional. Lets TuffAgent sign in with 1Password or Bitwarden, and lets other agents on this computer, like Claude Code, give it tasks. Also at the top of TuffAgent.</small>
+                <small class="set-note">Optional. Lets TuffAgent sign in with 1Password or Bitwarden, and lets Raycast and other agents on this computer, like Claude Code, give it tasks. Also at the top of TuffAgent.</small>
               </div>
             </div>
             <div class="set-item" data-words="tools integrations plugins">

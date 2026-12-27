@@ -41,6 +41,14 @@ func browserPlaces() (all []place) {
 	return all
 }
 
+// ── Raycast ──
+
+const raycastKind = ".sh"
+
+func raycastHere() bool {
+	return exists("/Applications/Raycast.app") || exists(filepath.Join(userHome(), "Applications/Raycast.app"))
+}
+
 // ── 1Password's library ──
 
 func libraryPaths() []string {

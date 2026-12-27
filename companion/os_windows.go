@@ -210,6 +210,13 @@ func moveAside() {
 	}
 }
 
+// ── Raycast ──
+
+const raycastKind = ".ps1"
+
+// It comes from the Store or an installer, each with a place of its own, so this isn't a guess worth making.
+func raycastHere() bool { return true }
+
 // ── 1Password's library ──
 
 func libraryPaths() (all []string) {

@@ -6181,9 +6181,10 @@ function paintCompanion(s) {
   $('#setBitwarden').checked = !!s.bw?.on;
   $('#bitwardenRow').hidden = !s.can?.includes('bitwarden') && !s.bw?.on;
   paintBitwarden();
+  $('#raycastRow').hidden = !s.can?.includes('raycast');
   // Asked once it can answer: as the sheet opens, or when the companion connects under it.
   if (!here) asksDone = false;
-  else if (!asksDone) { asksDone = true; checkBitwarden(); }
+  else if (!asksDone) { asksDone = true; checkBitwarden(); checkRaycast(); }
   paintLocal();
   const box = $('#companionList');
   box.innerHTML = '';
@@ -6395,6 +6396,23 @@ $('#bitwardenForm').onsubmit = (e) => {
   askBitwarden('unlock', password ? { password } : {}, password ? 'Unlocking…' : 'Waiting for the Bitwarden app…').then(() => { if (!password && bitwardenNow.state === 'locked' && !bitwardenNow.said) { bitwardenNow.said = 'The Bitwarden app didn’t unlock it. Type your master password.'; paintBitwarden(); } if (bitwardenNow.state === 'locked') $('#bitwardenPass').focus(); });
 };
 $('#bitwardenLock').onclick = async () => { await askLogins('lock', { from: 'bitwarden' }).catch(() => {}); checkBitwarden(); };
+
+// ── Raycast, in the same sheet: a folder of commands for it, which the companion makes ──
+let raycastNow = null; // { here, added, folder }
+function paintRaycast(said = '') {
+  const r = raycastNow;
+  $('#setRaycast').checked = !!r?.added;
+  $('#raycastMore').hidden = !r?.added;
+  $('#raycastFolder').textContent = r?.folder || '';
+  $('#raycastState').textContent = said || (r && !r.here && !r.added ? 'Raycast isn’t in your Applications folder.' : '');
+}
+async function askRaycast(method) {
+  try { raycastNow = await askLogins(method, { from: 'raycast' }); paintRaycast(); } catch (e) { paintRaycast(e.message); }
+}
+const checkRaycast = () => { if (companionNow?.can?.includes('raycast')) askRaycast('status'); };
+$('#setRaycast').onchange = (e) => { openItem($('#raycastRow')); askRaycast(e.target.checked ? 'add' : 'remove'); };
+$('#raycastCopy').onclick = () => navigator.clipboard.writeText(raycastNow?.folder || '').then(() => toast('Copied the folder'), () => toast('Couldn’t copy. Select it to copy it yourself', 3200));
+$('#raycastHow').textContent = SYSTEM === 'mac' ? 'In the window that opens, press ⌘ ⇧ G, paste it and press Return.' : 'Paste it at the top of the window that opens.';
 
 // What this page does when an agent started it: works in a background tab of its own,
 // tells the agent how it stands, takes its orders, and closes.

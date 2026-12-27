@@ -4,7 +4,7 @@
 // The rules it keeps are in docs/invariants/companion.md.
 //
 // It can also read logins from 1Password and Bitwarden for the sign_in tool (signin.js), each with a
-// switch of its own.
+// switch of its own, and make commands for Raycast.
 // And it runs MCP servers that are programs on this computer (mcp.js), which the user adds twice:
 // to the companion, with the command, and in Settings, by name.
 //
@@ -144,7 +144,7 @@
     return METHODS[method](agent, params, c);
   }
 
-  // ── Logins (signin.js): asked by the extension's own pages, never by agents ──
+  // ── Logins (signin.js) and Raycast: asked by the extension's own pages, never by agents ──
   const questions = new Map(); // id → what to do with the answer
   function dropLogins() { for (const q of [...questions.values()]) q({ error: { code: 'lost', message: 'The companion went away.' } }); questions.clear(); }
   // Asks the program something, once it is there, and hands on { result } or { error }. Ends early with the port.
@@ -168,11 +168,15 @@
     port.onDisconnect.addListener(forget);
     try { host.postMessage({ op: { ...op, id } }); } catch { end({ error: { code: 'gone', message: 'The companion went away.' } }); }
   }
-  const BITWARDEN = ['status', 'unlock', 'lock', 'find', 'get'];
+  const BITWARDEN = ['status', 'unlock', 'lock', 'find', 'get'], RAYCAST = ['status', 'add', 'remove'];
   async function loginsPage(port, m) {
     const done = (r) => { try { port.postMessage(r.error ? { error: r.error } : { result: r.result }); } catch {} };
     // After any change to the settings still being written.
     const { on, op, bw } = await turn.catch(() => {}).then(read);
+    if (m.from === 'raycast') {
+      if (!on || !RAYCAST.includes(m.method)) return done({ error: { message: 'The companion is off. The Companion button at the top of TuffAgent turns it on.' } });
+      return askHost(port, 'raycast', { method: `raycast.${m.method}` }, 15000, 'The companion didn’t answer in time.', done);
+    }
     if (m.from === 'bitwarden') {
       if (!on || !bw.on || !BITWARDEN.includes(m.method)) return done({ error: { message: 'Bitwarden is off. The Companion button at the top of TuffAgent turns it on.' } });
       return askHost(port, 'bitwarden', { method: `bw.${m.method}`, urls: m.urls, login: m.login, want: m.want, password: m.password }, LOGIN_MS, 'Bitwarden wasn’t unlocked in time.', done);

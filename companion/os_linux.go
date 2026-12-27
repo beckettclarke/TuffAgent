@@ -51,6 +51,13 @@ func browserPlaces() (all []place) {
 	return all
 }
 
+// ── Raycast ──
+
+// There is none for Linux.
+const raycastKind = ""
+
+func raycastHere() bool { return false }
+
 // ── 1Password's library ──
 
 func libraryPaths() []string {

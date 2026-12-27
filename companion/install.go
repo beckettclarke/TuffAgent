@@ -90,6 +90,12 @@ func install(ids, folders []string) ([]string, error) {
 			return nil, fail("Couldn’t put the companion at %s: %v", programPath(), err)
 		}
 	}
+	// The commands Raycast was given are this version's too.
+	if raycastAdded() {
+		if err := addRaycast(); err != nil {
+			return nil, err
+		}
+	}
 	done, err := register(ids, folders)
 	if err == nil && len(done) == 0 {
 		err = fail("No supported browser was found.")
@@ -105,6 +111,7 @@ func uninstall() []string {
 	_ = os.Remove(tokensPath())
 	_ = os.Remove(serversPath())
 	_ = os.Remove(filepath.Join(home(), "tokens.lock"))
+	removeRaycast()
 	if err := os.Remove(programPath()); err != nil && !os.IsNotExist(err) {
 		// Windows doesn't delete a program that is running, which this one may be.
 		moveAside()

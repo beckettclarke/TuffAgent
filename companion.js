@@ -109,7 +109,7 @@ export function runLink(id, order, { connect = () => chrome.runtime.connect({ na
 
 // One question about logins: accounts, check, find { urls } or get { login, urls, want }. The user may
 // have to unlock 1Password first, so it can take a while. With from: 'bitwarden', it is asked instead:
-// status, unlock { password? }, lock, find or get.
+// status, unlock { password? }, lock, find or get. With from: 'raycast': status, add or remove.
 export function askLogins(method, params = {}, signal, connect = () => chrome.runtime.connect({ name: 'companion-logins' })) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(new DOMException('Stopped', 'AbortError')); return; }
