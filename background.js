@@ -69,7 +69,18 @@ if (menus) {
 // panel sets the alarm when the list changes; this never watches storage, so it stays
 // asleep during ordinary runs.
 const ALARM = 'schedules', MINUTE = 60000;
-async function checkSchedules({ wait = 0 } = {}) {
+// The list is read, changed and written under the lock the panel edits it with
+// (sidepanel.js editSchedules), so neither writes over the other's change.
+async function checkSchedules(opts) {
+  const task = await navigator.locks.request('tuff-schedules', () => dueSchedule(opts));
+  if (!task) return;
+  const url = chrome.runtime.getURL(`sidepanel.html?task=${encodeURIComponent(task.id)}`);
+  const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+  if (win && !win.incognito) await chrome.tabs.create({ url, active: false, windowId: win.id });
+  else await chrome.windows.create({ url, focused: false });
+}
+// The task to run now, its next time already moved on, or nothing.
+async function dueSchedule({ wait = 0 } = {}) {
   const { schedules = [] } = await chrome.storage.local.get('schedules');
   const on = schedules.filter((s) => s?.on && s.next), now = Date.now();
   const arm = (when) => chrome.alarms.create(ALARM, { when: Math.max(when, now + MINUTE / 2) });
@@ -84,10 +95,7 @@ async function checkSchedules({ wait = 0 } = {}) {
   task.next = now + 30 * MINUTE;
   await chrome.storage.local.set({ schedules });
   arm(Math.max(Math.min(...on.map((s) => s.next)), now + 2 * MINUTE));
-  const url = chrome.runtime.getURL(`sidepanel.html?task=${encodeURIComponent(task.id)}`);
-  const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
-  if (win && !win.incognito) await chrome.tabs.create({ url, active: false, windowId: win.id });
-  else await chrome.windows.create({ url, focused: false });
+  return task;
 }
 chrome.alarms?.onAlarm.addListener((a) => { if (a.name === ALARM) checkSchedules().catch(() => {}); });
 // The browser was closed or updated: a time that passed meanwhile is made up for once, a minute in.
