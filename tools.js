@@ -4959,11 +4959,11 @@ async function run(name, a, hooks = {}) {
       const release = () => cs(at, drop ? 'dropRelease' : 'verifyFileInput', { token: targetInfo.token }).catch(() => {});
       if (!hasSynthetic && CAN_DEBUG && askPath) {
         if (!agent.approve) { await release(); throw new Error(`Uploading a file from a disk path needs the user's approval, and there is no one to ask. Nothing was uploaded: use download_id, output_file, user_file or content.`); }
-        try { await askUser(id, `Upload the file ${clip(filePath, 90)}`, `The user denied uploading ${clip(filePath, 90)}, so nothing was uploaded.`); }
+        try { await askUser(at, `Upload the file ${clip(filePath, 90)}`, `The user denied uploading ${clip(filePath, 90)}, so nothing was uploaded.`); }
         catch (e) { await release(); throw e; }
       } else if (askMode() === 'all') {
         const what = hasSynthetic ? synth.name : filePath.split(/[\\/]/).pop();
-        try { await askUser(id, `Upload “${clip(what, 60)}” to “${clip(targetInfo.label || 'file input', 40)}”`, `The user denied uploading “${clip(what, 60)}”, so nothing was uploaded.`); }
+        try { await askUser(at, `Upload “${clip(what, 60)}” to “${clip(targetInfo.label || 'file input', 40)}”`, `The user denied uploading “${clip(what, 60)}”, so nothing was uploaded.`); }
         catch (e) { await release(); throw e; }
       }
       if (!hasSynthetic && !CAN_DEBUG) {
