@@ -162,7 +162,7 @@ const nums = (o, keys) => (isObj(o) ? compact(Object.fromEntries(keys.map((k) =>
 function cleanEnd(e) {
   for (const k of ['cost', 'ms', 'tokens', 'steps', 'slow_resends']) if (k in e && num(e[k]) === undefined) delete e[k];
   for (const k of ['estimated', 'stopped', 'hitLimit']) if (k in e && typeof e[k] !== 'boolean') delete e[k];
-  if ('effort' in e && !['minimal', 'low', 'medium', 'high', 'xhigh', 'auto', 'none'].includes(e.effort)) delete e.effort;
+  if ('effort' in e && !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto', 'none'].includes(e.effort)) delete e.effort;
   if ('version' in e) e.version = plainStr(e.version, 40);
   if ('consult' in e) e.consult = nums(e.consult, ['calls', 'cost', 'tokens', 'ms']);
   if ('perf' in e) e.perf = nums(e.perf, ['n', 'ln', 'tok', 'ms', 'min', 'max', 'lat', 'latMin', 'latMax', 'ttft']);
