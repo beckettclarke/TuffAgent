@@ -55,8 +55,8 @@ export const agent = {
   editSeq: 0,
   // What the page pill says while a tool runs (set by the panel per step).
   label: '',
-  // The pill's Stop and Take over buttons (content.js fx): { key, paused } for
-  // this run, key a random one the panel checks presses against; null: none.
+  // The pill's Stop and Take over buttons (content.js fx): { key, paused, glow } for
+  // this run (glow: the accent the page highlight takes), key a random one the panel checks presses against; null: none.
   pill: null,
   touched: new Set(),
   // The expert model the consult tool asks (set by the panel per run; null when off).
@@ -687,7 +687,7 @@ async function csCall(at, method, args) {
       catch (e) { return { err: String(e?.message || e) }; }
     },
     // bg: focus emulation makes this background tab say it is visible (content.js wakes).
-    args: [method, args, ov, fx, fr?.prefix || null, dbgFocus.has(tabId), ov && agent.pill ? { key: agent.pill.key, paused: !!agent.pill.paused } : null],
+    args: [method, args, ov, fx, fr?.prefix || null, dbgFocus.has(tabId), ov && agent.pill ? { key: agent.pill.key, paused: !!agent.pill.paused, glow: agent.pill.glow } : null],
   })))), ms);
   const attempt = async () => {
     try { return (await call())[0]?.result; }
@@ -796,7 +796,7 @@ export function pillPress(m, sender) {
 export async function pillState({ paused = false } = {}, tabIds = [...agent.touched]) {
   if (!agent.overlay || !agent.pill) return;
   agent.pill.paused = !!paused;
-  const ctl = { key: agent.pill.key, paused: !!paused };
+  const ctl = { key: agent.pill.key, paused: !!paused, glow: agent.pill.glow };
   const label = paused ? '' : agent.label || 'Working';
   await Promise.all(tabIds.map(async (tabId) => {
     const call = () => chrome.scripting.executeScript({ target: { tabId }, func: (l, c) => (window.__tuff ? window.__tuff.overlay(true, l, c) : 'missing'), args: [label, ctl] });

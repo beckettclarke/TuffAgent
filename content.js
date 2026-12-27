@@ -5513,11 +5513,11 @@
     const css = `
       :host { all: initial; }
       .frame { position: fixed; inset: 0; pointer-events: none; opacity: 0; border-radius: 12px;
-        box-shadow: inset 0 0 18px 2px rgba(255,255,255,.22), inset 0 0 48px 6px rgba(255,255,255,.09), inset 0 0 22px 1px rgba(0,0,0,.34);
+        box-shadow: inset 0 0 18px 2px rgb(var(--glow) / .22), inset 0 0 48px 6px rgb(var(--glow) / .09), inset 0 0 22px 1px rgba(0,0,0,.34);
         transition: opacity .3s ease; }
       .frame.on { opacity: 1; animation: breathe 2.8s ease-in-out infinite; }
       @keyframes breathe { 50% {
-        box-shadow: inset 0 0 26px 4px rgba(255,255,255,.32), inset 0 0 64px 10px rgba(255,255,255,.14), inset 0 0 28px 2px rgba(0,0,0,.44);
+        box-shadow: inset 0 0 26px 4px rgb(var(--glow) / .32), inset 0 0 64px 10px rgb(var(--glow) / .14), inset 0 0 28px 2px rgba(0,0,0,.44);
       } }
       .pill { position: fixed; left: 50%; bottom: 18px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none;
         box-sizing: border-box; display: inline-flex; align-items: center; padding: 1.5px; max-width: calc(100vw - 40px);
@@ -5530,7 +5530,7 @@
       .pill-rim i { position: absolute; top: 0; left: 0; display: block; border-radius: 50%;
         offset-path: inset(0 round 17px); offset-rotate: 0deg; animation: pillOrbit 3.4s linear infinite; will-change: offset-distance; }
       .pill-rim i { width: 52px; height: 52px;
-        background: radial-gradient(circle, #ffffff 0%, rgba(255,255,255,.88) 22%, rgba(255,255,255,.32) 52%, transparent 74%); }
+        background: radial-gradient(circle, #ffffff 0%, rgb(var(--glow) / .88) 22%, rgb(var(--glow) / .32) 52%, transparent 74%); }
       .pill-rim .t2 { width: 46px; height: 46px; opacity: .62; animation-delay: -.09s; }
       .pill-rim .t3 { width: 40px; height: 40px; opacity: .32; animation-delay: -.19s; }
       @keyframes pillOrbit { from { offset-distance: 0%; } to { offset-distance: 100%; } }
@@ -5579,16 +5579,19 @@
         color: #fff; background: var(--c); border-radius: 2px; white-space: nowrap; }
       .mk.in b { top: -1.5px; }
       .ripple { position: fixed; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; pointer-events: none; box-sizing: border-box;
-        border: 1.5px solid rgba(255,255,255,.85); box-shadow: 0 0 0 1px rgba(10,10,10,.45), 0 0 10px rgba(255,255,255,.3);
+        border: 1.5px solid rgb(var(--glow) / .85); box-shadow: 0 0 0 1px rgba(10,10,10,.45), 0 0 10px rgb(var(--glow) / .3);
         animation: rip .56s cubic-bezier(.16,1,.3,1) forwards; }
       @keyframes rip { from { transform: scale(.25); opacity: .95; } to { transform: scale(1.55); opacity: 0; } }
       @media (prefers-reduced-motion: reduce) { .frame.on, .dot, .pill-rim i, .label.swap, .cursor.tap svg, .ripple { animation: none; } .cursor, .pill, .pb { transition: none; } }`;
+    // The colour of the glow, the pill's rim and a click's ring: the panel's accent, "r g b".
+    let glow = '255 255 255';
     let curX = null, curY = null;
     function ensure() {
       if (host?.isConnected) return;
       host = document.createElement('div');
       host.id = HOST_ID;
       host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
+      host.style.setProperty('--glow', glow);
       // Closed: the page's scripts can't reach the buttons (the API the walkers use can, and skips HOST_ID).
       root = host.attachShadow({ mode: 'closed' });
       root.innerHTML = `<style>${css}</style><div class="frame"></div>
@@ -5673,7 +5676,7 @@
     }
     const HELD = 'You’re in control';
     const api = {
-      // ctl: { key, paused } puts the buttons on (key: the run's), null takes them
+      // ctl: { key, paused, glow } puts the buttons on (key: the run's), null takes them
       // off, undefined leaves them as they are.
       show(on, label, ctl) {
         clearTimeout(hideT);
@@ -5681,6 +5684,7 @@
         shown = !!on;
         if (on) {
           if (ctl !== undefined) { pillKey = ctl?.key ? String(ctl.key) : ''; held = !!(pillKey && ctl.paused); }
+          if (/^\d{1,3} \d{1,3} \d{1,3}$/.test(ctl?.glow)) { glow = ctl.glow; host?.style.setProperty('--glow', glow); }
           ensure();
           paintPill();
           if (held) { setLabel(HELD); cursorEl.classList.remove('on'); }
