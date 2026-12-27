@@ -39,6 +39,11 @@ jobs:
         run: |
           v=$(node -p "require('./manifest.json').version")
           [ "v$v" = "$TAG" ] || { echo "Tag $TAG but manifest.json says $v"; exit 1; }
+      - name: Check the companion it installs is published
+        # The Companion page's command downloads it. Its tag is pushed first (companion/README.md).
+        run: |
+          v=$(node --input-type=module -e "console.log((await import('./companion.js')).COMPANION_VERSION)")
+          gh release view "companion-v$v" >/dev/null || { echo "Push the tag companion-v$v first"; exit 1; }
       - name: Pack
         run: node scripts/pack.mjs
       - name: Notes from CHANGELOG.md

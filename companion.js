@@ -3,6 +3,30 @@
 // questions to 1Password for the sign_in tool.
 import { capLimits } from './runlife.js';
 
+// The companion this version of TuffAgent installs: a release of its own, tagged companion-v<version>
+// (.github/workflows/companion.yml). The same as `version` in companion/support.go.
+export const COMPANION_VERSION = '0.4.0';
+export const DOWNLOADS = `https://github.com/beckettclarke/TuffAgent/releases/download/companion-v${COMPANION_VERSION}`;
+
+export const systemOf = (ua) => (/Windows/.test(ua) ? 'windows' : /Mac OS X|Macintosh/.test(ua) ? 'mac' : 'linux');
+
+// One line that downloads the companion, checks it and sets it up for the extension `id`. Each uses
+// only what its system comes with, in whatever shell it is pasted into: PowerShell or Command
+// Prompt on Windows, and on Linux curl or wget, as many have just one of the two.
+export function installCommand(system, id, from = DOWNLOADS) {
+  const plain = /^[\w.@-]+$/.test(id);
+  if (system === 'windows') return `powershell -c "& ([scriptblock]::Create((irm ${from}/install.ps1))) ${plain ? id : `'${id}'`}"`;
+  if (system === 'mac') return `curl -fsSL ${from}/install.sh | sh -s -- ${plain ? id : `'${id}'`}`;
+  return `sh -c '(curl -fsSL ${from}/install.sh || wget -qO- ${from}/install.sh) | sh -s -- ${plain ? id : `"${id}"`}'`;
+}
+
+// Whether version a came before b.
+export function isOlder(a, b) {
+  const [x, y] = [a, b].map((v) => String(v).split('.').map(Number));
+  const i = y.findIndex((n, k) => n !== (x[k] || 0));
+  return i >= 0 && (x[i] || 0) < y[i];
+}
+
 // How long a run may work when the user has set no time cap: nobody may be watching it.
 export const RUN_MINUTES = 60;
 // How long a run that needs something keeps its page open for the answer.
@@ -65,7 +89,7 @@ export function runLink(id, order, { connect = () => chrome.runtime.connect({ na
   };
 }
 
-// One question about logins: check, find { urls } or get { login, urls, want }. The user may
+// One question about logins: accounts, check, find { urls } or get { login, urls, want }. The user may
 // have to unlock 1Password first, so it can take a while.
 export function askLogins(method, params = {}, signal, connect = () => chrome.runtime.connect({ name: 'companion-logins' })) {
   return new Promise((resolve, reject) => {

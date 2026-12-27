@@ -76,6 +76,8 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: End to end
         run: node scripts/check-companion.mjs
+      - name: The install command
+        run: node scripts/check-companion-install.mjs
       - name: Install 1Password
         if: inputs.onepassword
         run: |
