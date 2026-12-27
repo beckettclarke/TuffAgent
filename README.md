@@ -199,7 +199,7 @@ After a click in a Canva design, the result says what got selected, for example 
 | --- | --- |
 | `gslides_read` | Reads the deck from its export with slide numbers, titles, text, active slide and speaker notes; supports `slides` ranges (`"1-5"`) and `query`. |
 | `gslides_slide` | Navigates to, adds (with optional layout), duplicates, deletes, moves or renames slides, checking slide count and active index. |
-| `gslides_edit` | Updates or appends speaker notes with readback, or runs Find & Replace across the deck with export verification. |
+| `gslides_edit` | Updates or appends speaker notes with readback, writes one text box (or adds one), or runs Find & Replace across the deck with export verification. |
 
 </details>
 

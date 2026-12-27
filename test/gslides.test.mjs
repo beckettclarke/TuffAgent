@@ -187,3 +187,26 @@ test('gslides pack contracts: read-only guards, matching, and alphabetical tool 
     assert.deepEqual(keys, [...keys].sort(), `schema keys for ${t.function.name} must be alphabetical`);
   }
 });
+
+test('gslides_edit writes one box, checked against the export', async () => {
+  const env = makeSlidesEnv(), { page, insertText, click } = env.api;
+  let deck = 'Intro\nHello world\fRoadmap\nShip Q2\f', aim = '';
+  const shapes = [{ index: 1, text: true, left: 5, top: 5, width: 90, height: 20, x: 500, y: 300 }, { index: 2, text: true, left: 5, top: 40, width: 90, height: 40, x: 500, y: 500 }];
+  env.api.page = async (id, fn, args) => {
+    if (fn.name === 'pageSlideShapes') return { page: { x: 0, y: 0, w: 1000, h: 600 }, shapes };
+    if (fn.name === 'pageExportSlides') return { ok: true, status: 200, text: deck };
+    return page(id, fn, args);
+  };
+  env.api.click = async (id, x, y, n) => { if (n === 2) aim = y === 500 ? 'Hello world' : 'Intro'; else if (x === 100) aim = 'new'; return click(id, x, y); };
+  env.api.insertText = async (id, t) => { if (aim === 'new') deck = deck.replace('\f', `\n${t}\f`); else if (aim) deck = deck.replace(aim, t); return insertText(id, t); };
+  assert.match((await gslides.exec('gslides_read', { boxes: true }, env.api)).text, /\[2\] text, 5% from the left, 40% from the top/);
+  const r = await gslides.exec('gslides_edit', { box: '2', text: 'One\nTwo' }, env.api);
+  assert.match(r.text, /Wrote box 2 on slide 1\. Read back.*replaced: "Hello world"/);
+  assert.match((await gslides.exec('gslides_edit', { box: 'new', text: 'Footer' }, env.api)).text, /a new text box/);
+  assert.match(deck, /^Intro\nOne\nTwo\nFooter\f/);
+  await assert.rejects(gslides.exec('gslides_edit', { box: '9', text: 'x' }, env.api), /no box 9\. Nothing was changed\. Its boxes:\n\[1\]/);
+  aim = '';
+  env.api.click = click;
+  await assert.rejects(gslides.exec('gslides_edit', { box: '1', text: 'Lost' }, env.api), /export does not show the text/);
+  assert.ok(!env.log.some((l) => l.keys === 'Backspace'), 'nothing is ever deleted on a guess');
+});

@@ -183,6 +183,28 @@ function pageSlidesState() {
   };
 }
 
+// The shapes on the open slide in reading order, with where each sits on the slide (percent).
+// Slides draws one <g id="editor-ID"> for each, and its text in groups inside that.
+function pageSlideShapes() {
+  const part = /-(?:bg|paragraph-\d+|bounds|border|shadow|image|clip\w*)$/i;
+  const all = [...document.querySelectorAll('g[id^="editor-"]')].map((el) => ({ el, r: el.getBoundingClientRect() })).filter((s) => s.r.width > 4 && s.r.height > 4);
+  if (!all.length) return null;
+  // The slide itself is the widest of them.
+  const page = all.reduce((a, b) => (b.r.width * b.r.height > a.r.width * a.r.height ? b : a));
+  const P = page.r;
+  const own = all.filter((s) => !part.test(s.el.id) && s.el !== page.el && !(s.r.width > P.width * 0.98 && s.r.height > P.height * 0.98));
+  const top = own.filter((s) => !own.some((o) => o !== s && o.el.contains(s.el)));
+  const pct = (v, of) => Math.round((v / of) * 100);
+  return {
+    page: { x: P.left, y: P.top, w: P.width, h: P.height },
+    shapes: top.sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left).slice(0, 60).map((s, i) => ({
+      index: i + 1, id: s.el.id, text: !!s.el.querySelector('g[id*="-paragraph-"]'),
+      left: pct(s.r.left - P.left, P.width), top: pct(s.r.top - P.top, P.height), width: pct(s.r.width, P.width), height: pct(s.r.height, P.height),
+      x: Math.round(s.r.left + s.r.width / 2), y: Math.round(s.r.top + s.r.height / 2),
+    })),
+  };
+}
+
 function pageScrollThumb(index) {
   const thumbEls = [...document.querySelectorAll('.punch-filmstrip-thumbnail, [role=option][aria-label*="Slide" i]')]
     .filter((el, _, all) => !all.some((o) => o !== el && o.contains(el)));
@@ -287,6 +309,53 @@ async function goToSlide(api, tabId, targetIndex) {
   return after;
 }
 
+export const shapeList = (shapes) => shapes.map((s) => `[${s.index}] ${s.text ? 'text' : 'shape'}, ${s.left}% from the left, ${s.top}% from the top, ${s.width}% × ${s.height}% of the slide`).join('\n');
+
+// Writes one box's text, or adds a box. Slides says nothing about where the caret is, so
+// the deck's export before and after is what tells whether the right text changed.
+async function writeBox(api, id, pid, a, mod) {
+  const st = a.slide != null ? await goToSlide(api, id, a.slide) : await api.page(id, pageSlidesState);
+  const n = st?.activeIndex || 1, want = String(a.text ?? '').replace(/\r\n?/g, '\n');
+  if (!want.trim()) throw new Error('gslides_edit box needs text, what the box should say. Nothing was changed.');
+  const drawn = await api.page(id, pageSlideShapes);
+  if (!drawn) throw new Error('Could not find the shapes of this slide on the page. Nothing was changed.');
+  const linesOf = async () => (parseExportText(await exportSlides(api, id, pid, 'txt'))[n - 1]?.lines || []).map((l) => l.trim()).filter(Boolean);
+  const before = await linesOf();
+  if (a.box === 'new') {
+    const { page } = drawn;
+    await api.exec('menu', { path: ['Insert', 'Text box'], tab_id: id });
+    await api.sleep(200);
+    await api.click(id, Math.round(page.x + page.w * Math.min(95, Math.max(1, +(a.left ?? 10))) / 100), Math.round(page.y + page.h * Math.min(95, Math.max(1, +(a.top ?? 40))) / 100));
+    await api.sleep(250);
+  } else {
+    const box = drawn.shapes.find((s) => s.index === Math.floor(+a.box));
+    if (!box) throw new Error(`Slide ${n} has no box ${a.box}. Nothing was changed. Its boxes:\n${shapeList(drawn.shapes) || '(none)'}`);
+    await api.click(id, box.x, box.y, 2);
+    await api.sleep(250);
+    await api.keys(id, `${mod}+a`);
+  }
+  await api.insertText(id, want);
+  await api.sleep(150);
+  // Out of the text, then out of the box: the next keys belong to the slide.
+  await api.keys(id, 'Escape*2');
+  let now = [];
+  const lines = want.split('\n').map((l) => l.trim()).filter(Boolean);
+  let ok = false;
+  for (let i = 0; i < 4 && !ok; i++) {
+    if (i) await api.sleep(700);
+    await waitSaved(api, id, 3000);
+    now = await linesOf();
+    ok = lines.every((l) => now.some((x) => x.includes(l)));
+  }
+  const what = a.box === 'new' ? 'a new text box' : `box ${a.box}`;
+  if (!ok) throw new Error(`Typed into ${what} on slide ${n}, but the deck's export does not show the text. Take a screenshot before trying again (${mod}+z undoes what was typed).`);
+  const gone = before.filter((l) => !now.includes(l) && !lines.includes(l));
+  return {
+    text: `Wrote ${what} on slide ${n}. Read back from the export.${gone.length ? ` It replaced: ${gone.slice(0, 6).map((l) => `"${clip(l, 60)}"`).join(', ')}${gone.length > 6 ? ` and ${gone.length - 6} more lines` : ''}. If that was not this box's text, press ${mod}+z.` : ''}`,
+    label: a.box === 'new' ? `Added a text box on slide ${n}` : `Wrote box ${a.box} on slide ${n}`,
+  };
+}
+
 async function run(name, a, api) {
   const id = await api.resolveTab(a);
   const tab = await chrome.tabs.get(id);
@@ -322,7 +391,8 @@ async function run(name, a, api) {
       }
       const total = Math.max(st?.totalSlides || 0, slides.length);
       const indices = parseSlideRange(a.slides, total || Infinity);
-      const text = formatSlides(slides, {
+      const shapes = a.boxes ? (await api.page(id, pageSlideShapes))?.shapes || [] : null;
+      const text = (shapes ? `Boxes on slide ${st?.activeIndex ?? '?'} (for gslides_edit box):\n${shapeList(shapes) || '(none found)'}\n\n` : '') + formatSlides(slides, {
         title: st?.title || '',
         activeIndex: st?.activeIndex ?? null,
         total,
@@ -446,12 +516,14 @@ async function run(name, a, api) {
     case 'gslides_edit': {
       const hasNotes = a.notes != null;
       const hasReplace = a.replace != null;
-      if (!hasNotes && !hasReplace) {
-        throw new Error('gslides_edit needs notes (to set speaker notes) or replace + text (for find-and-replace across the deck).');
+      const hasBox = a.box != null && a.box !== '';
+      if (!hasNotes && !hasReplace && !hasBox) {
+        throw new Error('gslides_edit needs notes (to set speaker notes), box + text (to write one box), or replace + text (for find-and-replace across the deck).');
       }
-      if (hasNotes && hasReplace) {
-        throw new Error('Pass either notes or replace + text in one gslides_edit call, not both.');
+      if (hasNotes + hasReplace + hasBox > 1) {
+        throw new Error('Pass only one of notes, box + text, or replace + text in one gslides_edit call.');
       }
+      if (hasBox) return writeBox(api, id, pid, { ...a, box: /^new$/i.test(String(a.box).trim()) ? 'new' : a.box }, mod);
       if (hasNotes) {
         if (a.slide != null) await goToSlide(api, id, a.slide);
         let st = await api.page(id, pageSlidesState);
@@ -552,7 +624,8 @@ export default {
   prompt: `Google Slides tools are loaded (slides render on SVG/canvas, so DOM snapshots miss slide text and notes):
 - Read slides cleanly with gslides_read (reads the deck via export, shows slide count, active slide and speaker notes; pass slides:"1-5" or query to focus). Never screenshot just to read slide text.
 - Manage slides with gslides_slide(action:"go", slide:3), action:"add" (optional layout), "duplicate", "delete", "move" (to:"up"|"down"|"start"|"end"|number), or "rename" (title).
-- Edit speaker notes with gslides_edit(notes:"...", slide:2) or find-and-replace text across the deck with gslides_edit(replace:"old", text:"new").`,
+- Edit speaker notes with gslides_edit(notes:"...", slide:2) or find-and-replace text across the deck with gslides_edit(replace:"old", text:"new").
+- Write one text box: gslides_read(boxes:true) numbers the open slide's boxes, then gslides_edit(box:"2", slide:3, text:"...") replaces that box's text; box:"new" adds a text box.`,
   icon(name, a = {}) {
     switch (name) {
       case 'gslides_read': return 'layers';
@@ -565,12 +638,13 @@ export default {
     switch (name) {
       case 'gslides_read': return a.slides ? `Reading slides ${a.slides}` : 'Reading presentation';
       case 'gslides_slide': return a.action === 'go' ? `Going to slide ${a.slide || ''}` : a.action === 'add' ? 'Adding slide' : a.action === 'delete' ? `Deleting slide ${a.slide || ''}` : a.action === 'rename' ? 'Renaming presentation' : 'Updating slides';
-      case 'gslides_edit': return a.notes != null ? 'Editing speaker notes' : 'Replacing text in slides';
+      case 'gslides_edit': return a.notes != null ? 'Editing speaker notes' : a.box != null ? 'Writing a text box' : 'Replacing text in slides';
       default: return name;
     }
   },
   tools: [
     fn('gslides_read', 'Read a Google Slides presentation from its export with slide numbers, titles, text, active slide and speaker notes.', {
+      boxes: { type: 'boolean', description: 'Also number the boxes on the open slide, with their places, for gslides_edit box' },
       format: { type: 'string', enum: ['outline', 'text', 'html'], description: 'Output detail; default outline' },
       max_chars: { type: 'integer', description: 'Character cap (default 12000, max 40000)' },
       query: { type: 'string', description: 'Optional space-separated terms to filter slides' },
@@ -585,14 +659,17 @@ export default {
       title: { type: 'string', description: 'New presentation title for action:"rename"' },
       to: { type: 'string', description: 'Destination for action:"move": "up", "down", "start", "end", or a 1-based slide number' },
     }, ['action']),
-    fn('gslides_edit', 'Set or append speaker notes on a slide, or find-and-replace text across the Google Slides deck with export verification.', {
+    fn('gslides_edit', 'Set or append speaker notes on a slide, write one text box or add one, or find-and-replace text across the Google Slides deck with export verification.', {
       append_notes: { type: 'boolean', description: 'Append to existing speaker notes instead of replacing them' },
+      box: { type: 'string', description: 'The box to write `text` into: its number from gslides_read boxes:true (all its text is replaced), or "new" for a new text box' },
+      left: { type: 'number', description: 'For box:"new": how far from the left of the slide, in percent (default 10)' },
       match_case: { type: 'boolean', description: 'Case-sensitive match for replace' },
       notes: { type: 'string', description: 'Speaker notes text to write on the current or specified slide' },
       replace: { type: 'string', description: 'Exact text to find across the presentation' },
-      slide: { type: 'integer', minimum: 1, description: 'Optional 1-based slide number for notes' },
+      slide: { type: 'integer', minimum: 1, description: 'Optional 1-based slide number for notes or box' },
       ...tabProp,
-      text: { type: 'string', description: 'Replacement text for replace' },
+      text: { type: 'string', description: 'Replacement text for replace, or the text of box' },
+      top: { type: 'number', description: 'For box:"new": how far from the top of the slide, in percent (default 40)' },
     }),
   ],
   exec: run,
