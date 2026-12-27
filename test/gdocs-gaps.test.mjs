@@ -812,3 +812,16 @@ test('gdocs_write with empty text and an occurrence deletes the passage', async 
   await gdocs.exec('gdocs_write', { replace: 'Section Two', occurrence: 2, text: '' }, h.api);
   assert.equal(h.keys.at(-1), 'Backspace');
 });
+
+test('gdocs_format checked leaves an item alone that is already so', async () => {
+  const md = '- [x] Buy milk\n- [ ] Call Ada\n- [x] Twice\n- [ ] Twice\n';
+  const press = async (text, checked) => {
+    const h = harness({ handlers: { pageExport: (fmt) => (fmt === 'md' ? { body: md } : { err: 'HTTP 403' }) } });
+    const r = await gdocs.exec('gdocs_format', { text, checked }, h.api);
+    return [h.keys.some((k) => /Alt\+Enter$/.test(k)), r.text];
+  };
+  assert.equal((await press('Buy milk', true))[0], false);
+  assert.equal((await press('Buy milk', false))[0], true);
+  assert.equal((await press('Call Ada', true))[0], true);
+  assert.match((await press('Twice', true))[1], /unknown/);
+});

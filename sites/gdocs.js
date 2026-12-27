@@ -645,6 +645,15 @@ export function markdownChecks(md) {
   }
   return out;
 }
+// Whether the checklist item with this text is checked; null when there is none, or several that differ.
+export function checkState(md, text) {
+  const want = listKey(text), seen = new Set();
+  for (const line of String(md || '').split('\n')) {
+    const [[key, on] = []] = markdownChecks(line);
+    if (key != null && key === want) seen.add(on);
+  }
+  return seen.size === 1 ? [...seen][0] : null;
+}
 // Text as gdocs_read prints it: comment and footnote markers ("[a]", "[1]") left out.
 const isRef = (n) => n.nodeType === 1 && n.matches('a[href^="#cmnt"], a[href^="#ftnt"]');
 const rawTextOf = (el) => {
@@ -3903,8 +3912,11 @@ async function run(name, a, api) {
         done.push(`${a.list} list`);
       }
       if (a.checked != null) {
-        await api.keys(id, `${M}+Alt+Enter`);
-        done.push(a.checked ? 'checked off' : 'unchecked');
+        // The shortcut only flips the box, so what it is now decides whether to press it.
+        const item = a.text ? lastPlace?.fullText || a.text : '';
+        const now = item ? checkState((await exportDoc(api, id, 'md', 2).catch(() => null))?.body, item) : null;
+        if (now !== !!a.checked) await api.keys(id, `${M}+Alt+Enter`);
+        done.push(`${a.checked ? 'checked off' : 'unchecked'}${now === !!a.checked ? ' (already was)' : now == null ? ' (toggled; what it was before is unknown)' : ''}`);
       }
       for (const [k, key, label] of [['bold', 'b', 'Bold'], ['italic', 'i', 'Italic'], ['underline', 'u', 'Underline']]) {
         if (a[k] == null) continue;
@@ -5062,7 +5074,7 @@ export default {
     fn('gdocs_format', 'Format a text match (or the current selection) in one call, or apply 1–50 format edits via edits:[{...}] (pre-validated before applying; pass dry_run:true to check matches only). Sets paragraph style, list, checked (check/uncheck a checklist item), bold/italic/underline (true/false: set, not toggled), strikethrough (toggles), font family (any Google font), size, text color, highlight, align, link URL, clear_formatting.', {
       align: { type: 'string', enum: ['left', 'center', 'right', 'justify'] },
       bold: { type: 'boolean' },
-      checked: { type: 'boolean', description: 'Check or uncheck a checklist item (toggles via shortcut)' },
+      checked: { type: 'boolean', description: 'Check or uncheck a checklist item (give its text)' },
       clear_formatting: { type: 'boolean' },
       color: { type: 'string', description: 'Text color: hex (#1155cc) or CSS name' },
       confirm_paragraph: { type: 'boolean', description: 'Allow style/list formatting when text is only part of a longer paragraph' },
