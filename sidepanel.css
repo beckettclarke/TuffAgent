@@ -576,30 +576,30 @@ main#scroll {
 }
 .bubble::selection { background: var(--selection); }
 
-/* Copy button under a message, on hover. It floats over what follows, so it takes no room
-   (its height, margins and the turn's 9px gap cancel out) and no clicks while unseen. */
+/* Copy button under a message, on hover: plain text, no box, short enough to sit in the
+   20px between messages. It takes no room (its height, margins and the turn's 9px gap
+   cancel out) and no clicks while unseen. */
 .copy {
   align-self: flex-end;
   position: relative;
   z-index: 2;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 7px;
-  margin: -7px 0 -26px;
-  border-radius: 7px;
-  background: var(--raise-2);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  gap: 5px;
+  height: 18px;
+  margin: -8px 2px -19px;
+  border-radius: 5px;
   pointer-events: none;
   font: 500 10.5px var(--font);
   color: var(--fg-3);
   opacity: 0;
-  transition: opacity .15s, color .15s, background .15s;
+  transition: opacity .15s, color .15s;
 }
 .copy i { font-size: 10.5px; }
+/* Between an answer and more steps the gap is only 9px: 7px more keeps it off the next row. */
+.turn > .copy:not(:last-child) { margin-bottom: -12px; }
 .msg-user:hover .copy, .md:hover + .copy, .copy:hover, .copy:focus-visible, .copy.done { opacity: 1; pointer-events: auto; }
-.copy:hover { color: var(--fg-strong); background: var(--selected); }
+.copy:hover { color: var(--fg-strong); }
 .copy.done { color: var(--focus-fg); }
 
 /* The entrance animations of what a run adds over and over (text, thinking,
@@ -3170,7 +3170,7 @@ body.running .composer.asking .activity { margin-right: -12px; }
 /* They float under the bubble; a message with versions keeps the row, as its ‹ 2/3 › always shows. */
 .msg-user { position: relative; }
 .msg-user:hover, .msg-user:focus-within { z-index: 2; }
-.msg-acts { position: absolute; top: 100%; right: 0; z-index: 2; display: flex; justify-content: flex-end; align-items: center; gap: 3px; padding-top: 2px; white-space: nowrap; }
+.msg-acts { position: absolute; top: 100%; right: 0; z-index: 2; display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 1px 6px 0 0; white-space: nowrap; }
 .msg-acts:has(.msg-ver) { position: static; margin-bottom: -10px; }
 .msg-user .msg-acts .copy { margin: 0; align-self: auto; }
 .msg-again { display: none; }
@@ -3179,9 +3179,9 @@ body.running .msg-edit, body.running .msg-again, body.elsewhere .msg-edit, body.
 /* "‹ 2/3 ›": versions of an edited message (versions.js). Not switchable during a run. */
 .msg-ver { display: inline-flex; align-items: center; font: 500 10.5px var(--font); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .msg-ver span { min-width: 24px; text-align: center; }
-.ver-btn { display: grid; place-items: center; width: 22px; height: 24px; border-radius: 7px; color: var(--fg-3); transition: color .15s, background .15s; }
+.ver-btn { display: grid; place-items: center; width: 22px; height: 24px; border-radius: 7px; color: var(--fg-3); transition: color .15s; }
 .ver-btn .ic { font-size: 10.5px; }
-.ver-btn:hover:not(:disabled) { color: var(--fg-strong); background: var(--hover); }
+.ver-btn:hover:not(:disabled) { color: var(--fg-strong); }
 .ver-btn:disabled { opacity: .35; cursor: default; }
 .ver-prev .ic { transform: scaleX(-1); }
 body.running .msg-ver, body.elsewhere .msg-ver { display: none; }
