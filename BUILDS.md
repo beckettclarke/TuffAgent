@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0al (2026-12-27)
+
+Nothing that affects a run. Unit tests pass, and real mouse drags in Chrome no longer pick the icons up. The attaching itself was reported in Tuff and wasn't reproduced in Chrome; not tried in Tuff.
+
+### Fixed
+- Icons in the panel's sheets, such as the Companion banner, could be dragged into the chat as attachments. Pictures in a chat can still be dragged.
+
 ## 1.39.0ak (2026-12-27)
 
 Looks only; nothing that affects a run. Unit tests and the `logins` part of `check-companion.mjs` (with the companion built earlier) pass, and the list was checked in Chrome, dark and light. Not tried in Tuff or Firefox.
