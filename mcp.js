@@ -131,8 +131,9 @@ export class McpClient {
 }
 
 // One server's tools as the agent's function definitions.
+export const namedTools = (tools) => (tools || []).filter((t) => t?.name);
 export function mcpToolDefs(server, tools) {
-  return (tools || []).filter((t) => t?.name).map((t) => {
+  return namedTools(tools).map((t) => {
     const schema = t.inputSchema && typeof t.inputSchema === 'object' ? { ...t.inputSchema } : {};
     if (schema.type !== 'object') { schema.type = 'object'; schema.properties ||= {}; }
     const desc = String(t.description || t.title || t.annotations?.title || '').replace(/\s+/g, ' ').trim();

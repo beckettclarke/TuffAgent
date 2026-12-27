@@ -28,7 +28,7 @@ import { createFrames, refPrefix, chainRule } from './frames.js';
 import { TableCollector, rowSpans } from './tables.js';
 import { debuggerClaims } from './shared.js';
 import { recallChats } from './chats.js';
-import { McpClient, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
+import { McpClient, namedTools, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
 import { NO_CHANGE, PanLog, SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
 import { cleanQuestions, answerText } from './ask.js';
 import { signInTool, signIn, scrub, forgetSecrets } from './signin.js';
@@ -5713,10 +5713,10 @@ export async function loadMcp(servers = [], { fresh = false, signal, onOauth } =
   mcpDefs = [];
   for (const r of results) {
     if (!r.tools) continue;
-    const defs = mcpToolDefs(r.server, r.tools);
-    defs.forEach((d, i) => { if (!mcpTools.has(d.function.name)) { mcpTools.set(d.function.name, { server: r.server, client: r.client, tool: r.tools[i] }); mcpDefs.push(d); } });
+    const defs = mcpToolDefs(r.server, r.tools), named = namedTools(r.tools);
+    defs.forEach((d, i) => { if (!mcpTools.has(d.function.name)) { mcpTools.set(d.function.name, { server: r.server, client: r.client, tool: named[i] }); mcpDefs.push(d); } });
   }
-  return results.map((r) => (r.error ? { name: r.server.name, error: r.error, ...(r.auth ? { auth: r.auth } : {}) } : { name: r.server.name, tools: r.tools.map((t) => t.name) }));
+  return results.map((r) => (r.error ? { name: r.server.name, error: r.error, ...(r.auth ? { auth: r.auth } : {}) } : { name: r.server.name, tools: namedTools(r.tools).map((t) => t.name) }));
 }
 export const mcpServerOf = (name) => mcpTools.get(name)?.server || null;
 async function runMcp(name, a) {
