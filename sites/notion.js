@@ -196,11 +196,41 @@ function pageNotionRead() {
 
   const contentRect = root.getBoundingClientRect();
   const lastBlock = blocks.at(-1);
+  // The read stops at 200 blocks; what is appended goes after the page's own last one.
+  const lastNode = blocks.length >= 200 ? blockNodes.at(-1) : null;
   const appendBox = lastBlock
-    ? { x: lastBlock.x, y: lastBlock.y, afterBlock: true }
+    ? { blockId: lastNode?.getAttribute('data-block-id') || lastBlock.blockId, afterBlock: true }
     : contentRect.width > 20 ? { x: Math.round(contentRect.left + 80), y: Math.round(contentRect.top + 40), afterBlock: false } : null;
 
   return { breadcrumbs, title, titleBox, properties, blocks, appendBox };
+}
+
+// Brings one part of a block (or the title) into view and says where to press it.
+// Reads give places as the page was then; a press off the screen goes nowhere.
+function pageNotionPoint(blockId, part) {
+  const visible = (el) => { const r = el?.getBoundingClientRect(); return !!r && r.width > 1 && r.height > 1; };
+  let el = null, dy = 16;
+  if (part === 'title') el = document.querySelector('.notion-page-block h1[contenteditable], .notion-page-block [placeholder="Untitled"], h1.notranslate[contenteditable="true"], [data-content-editable-root="true"][placeholder="Untitled"]');
+  else {
+    el = [...document.querySelectorAll('[data-block-id]')].find((b) => b.getAttribute('data-block-id') === blockId && visible(b)) || null;
+    if (el && part === 'check') el = el.querySelector('input[type="checkbox"], [role="checkbox"]');
+    if (el && part === 'toggle') el = el.querySelector('[role="button"]');
+  }
+  if (!visible(el)) return null;
+  if (part !== 'text') dy = 20;
+  el.scrollIntoView({ block: el.getBoundingClientRect().height > innerHeight * 0.8 ? 'start' : 'center', inline: 'nearest', behavior: 'instant' });
+  // A block taller than the window starts under Notion's own top bar.
+  const at = () => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left + Math.min(r.width / 2, 120)), y: Math.round(r.top + Math.min(r.height / 2, dy)) }; };
+  let p = at();
+  if (p.y < 60) { const sc = el.closest('.notion-scroller') || document.scrollingElement; sc?.scrollBy({ top: p.y - 120, behavior: 'instant' }); p = at(); }
+  return p.x >= 0 && p.y >= 0 && p.x < innerWidth && p.y < innerHeight ? p : null;
+}
+// Whether the caret is in that block: select-all anywhere else takes the whole page.
+function pageNotionCaretIn(blockId) {
+  const node = getSelection()?.anchorNode;
+  const el = node?.nodeType === 1 ? node : node?.parentElement;
+  const mine = (e) => e?.closest?.('[data-block-id]')?.getAttribute('data-block-id') === blockId;
+  return mine(el) || mine(document.activeElement);
 }
 
 function pageNotionQuickFindState() {
@@ -231,6 +261,12 @@ function pageNotionQuickFindState() {
 
 // ── Pack orchestration ──
 
+async function press(api, id, blockId, part, what) {
+  const p = await api.page(id, pageNotionPoint, [blockId, part]);
+  if (!p) throw new Error(`Could not bring ${what} into view, so nothing was clicked or changed. notion_read again.`);
+  await api.click(id, p.x, p.y);
+}
+
 async function run(name, a, api) {
   const id = await api.resolveTab(a);
   const tab = await chrome.tabs.get(id);
@@ -247,7 +283,7 @@ async function run(name, a, api) {
       if (a.expand_toggles && data?.blocks?.length) {
         const collapsed = data.blocks.filter((b) => b.kind === 'toggle' && !b.expanded && b.toggleBox);
         for (const t of collapsed.slice(0, 10)) {
-          await api.click(id, t.toggleBox.x, t.toggleBox.y);
+          await press(api, id, t.blockId, 'toggle', `toggle [${t.index}]`);
           await api.sleep(150);
         }
         if (collapsed.length) data = await api.page(id, pageNotionRead);
@@ -266,7 +302,7 @@ async function run(name, a, api) {
         const title = String(a.text ?? '').trim();
         if (!title) throw new Error('notion_write action:"set_title" needs text.');
         if (!data?.titleBox) throw new Error('Could not find the editable Notion page title.');
-        await api.click(id, data.titleBox.x, data.titleBox.y);
+        await press(api, id, '', 'title', 'the page title');
         await api.sleep(80);
         await api.keys(id, `${mod}+a`);
         await api.insertText(id, title);
@@ -285,7 +321,8 @@ async function run(name, a, api) {
         const plain = a.text != null ? String(a.text) : null;
         if (md == null && plain == null) throw new Error('notion_write action:"append" needs markdown or text.');
         if (!data?.appendBox) throw new Error('Could not find the Notion page content area to append to.');
-        await api.click(id, data.appendBox.x, data.appendBox.y);
+        if (data.appendBox.afterBlock) await press(api, id, data.appendBox.blockId, 'text', 'the end of the page');
+        else await api.click(id, data.appendBox.x, data.appendBox.y);
         await api.sleep(80);
         if (data.appendBox.afterBlock) {
           await api.keys(id, api.MAC ? 'Meta+ArrowDown' : 'Control+End');
@@ -331,7 +368,7 @@ async function run(name, a, api) {
         if (a.checked != null && hit.checked === !!a.checked) {
           return { text: `To-do [${hit.index}] "${clip(hit.text, 60)}" is already ${hit.checked ? 'checked' : 'unchecked'}.`, label: 'To-do already set' };
         }
-        await api.click(id, hit.checkBox.x, hit.checkBox.y);
+        await press(api, id, hit.blockId, 'check', `to-do [${hit.index}]`);
         await api.sleep(200);
         const after = await api.page(id, pageNotionRead);
         const now = (after?.blocks || []).find((b) => b.blockId === hit.blockId) || (after?.blocks || []).find((b) => b.index === hit.index);
@@ -345,8 +382,9 @@ async function run(name, a, api) {
       const md = a.markdown != null ? String(a.markdown) : null;
       const plain = a.text != null ? String(a.text) : null;
       if (md == null && plain == null) throw new Error('notion_write action:"replace_block" needs text or markdown.');
-      await api.click(id, hit.x, hit.y);
+      await press(api, id, hit.blockId, 'text', `block [${hit.index}]`);
       await api.sleep(80);
+      if (!await api.page(id, pageNotionCaretIn, [hit.blockId])) throw new Error(`Block [${hit.index}] did not take the caret, so nothing was replaced.`);
       await api.keys(id, `${mod}+a`);
       const payload = md ?? plain;
       if (md != null && api.paste && api.mdToHtml) {

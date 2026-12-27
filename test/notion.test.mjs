@@ -51,7 +51,7 @@ function makeNotionEnv() {
       { index: 2, blockId: 'b2', kind: 'todo', text: 'Ship v2', checked: false, x: 220, y: 240, checkBox: { x: 185, y: 240 } },
       { index: 3, blockId: 'b3', kind: 'text', text: 'Initial notes', x: 200, y: 280 },
     ],
-    appendBox: { x: 200, y: 280, afterBlock: true },
+    appendBox: { blockId: 'b3', afterBlock: true },
   };
   let focus = '';
   let qfOpen = false;
@@ -92,7 +92,14 @@ function makeNotionEnv() {
       else if (focus === 'b3') state.blocks[2].text = text;
       else if (focus === 'append') state.blocks.push({ index: state.blocks.length + 1, blockId: `b${state.blocks.length + 1}`, kind: 'text', text, x: 200, y: 320 });
     },
-    page: async (_id, fn) => {
+    page: async (_id, fn, args = []) => {
+      if (fn.name === 'pageNotionPoint') {
+        const [blockId, part] = args;
+        if (part === 'title') return { ...state.titleBox };
+        const b = state.blocks.find((x) => x.blockId === blockId);
+        return b ? (part === 'check' ? { ...b.checkBox } : { x: b.x, y: b.y }) : null;
+      }
+      if (fn.name === 'pageNotionCaretIn') return !state.lost && focus === args[0];
       if (fn.name === 'pageNotionRead') return structuredClone(state);
       if (fn.name === 'pageNotionQuickFindState') {
         if (!qfOpen) return null;
@@ -115,6 +122,13 @@ test('notion_read, notion_write and notion_navigate work end-to-end with readbac
 
   const rep = await notion.exec('notion_write', { action: 'replace_block', block: 3, text: 'Updated notes' }, env.api);
   assert.match(rep.text, /Updated block \[3\]: now reads "Updated notes"/);
+
+  // The caret didn't land in the block: select-all would take the whole page, so nothing is typed.
+  env.state.lost = true;
+  const before = env.log.length;
+  await assert.rejects(notion.exec('notion_write', { action: 'replace_block', block: 3, text: 'x' }, env.api), /did not take the caret/);
+  assert.ok(!env.log.slice(before).some((l) => l.op === 'keys' || l.op === 'insertText'));
+  env.state.lost = false;
 
   const app = await notion.exec('notion_write', { action: 'append', markdown: '- Follow up' }, env.api);
   assert.match(app.text, /Appended content.*Read back from page\./);
