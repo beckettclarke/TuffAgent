@@ -38,7 +38,7 @@ const EXPERT = {
 const NAMES = {
   'claude-haiku-5-5': 'Claude Haiku 5.5', 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5',
   'claude-fable-5-2': 'Claude Fable 5.2', 'gpt-6.1-terra': 'GPT-6.1 Terra', 'gpt-6.1-sol': 'GPT-6.1 Sol', 'kimi-k3': 'Kimi K3',
-  'qwen3.8-flash': 'Qwen3.8 Flash', 'deepseek-v4.1-flash': 'DeepSeek V4.1 Flash', 'subq-savant-latest': 'SubQ Savant',
+  'gemini-3.8-flash': 'Gemini 3.8 Flash', 'gemini-4-neon': 'Gemini 4 Neon', 'qwen3.8-flash': 'Qwen3.8 Flash', 'deepseek-v4.1-flash': 'DeepSeek V4.1 Flash', 'subq-savant-latest': 'SubQ Savant',
   'subq-savant-1.4': 'SubQ Savant 1.4',
 };
 

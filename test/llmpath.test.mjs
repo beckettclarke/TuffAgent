@@ -3,9 +3,9 @@
 // client's own cost. Run with: node --test test/llmpath.test.mjs (test/unit.mjs runs it too).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { complete, apiError, retryAfterOf, streamErrorStatus, refusalFix, forgetRefusals, leakScanner, leakedToolCall, originOf, warmTarget, warmConnection, WARM, RETRY_AFTER_MAX_S } from '../llm.js';
+import { complete, openaiParser, apiError, retryAfterOf, streamErrorStatus, refusalFix, forgetRefusals, leakScanner, leakedToolCall, originOf, warmTarget, warmConnection, WARM, RETRY_AFTER_MAX_S } from '../llm.js';
 import { toAnthropic, anthropicParser } from '../anthropic.js';
-import { BACKENDS, backendOf, canReason, cacheMarks, sessionKey, outputCap, OUTPUT_CAP, knownModel } from '../backends.js';
+import { BACKENDS, backendOf, canReason, withEfforts, effortsOf, cacheMarks, sessionKey, outputCap, OUTPUT_CAP, knownModel } from '../backends.js';
 import { trimCutoffs, trimBlock, deltaFloor, LONG_STEP, buildHistory, admitImages, fitEffort, MAX_SQUEEZE } from '../visual.js';
 
 // ── Helpers ──
@@ -249,8 +249,8 @@ test('effort: DeepSeek is sent the level that was chosen, under its own names', 
   assert.equal(canReason(deepseek, 'deepseek-flash', undefined), true);
   assert.equal(canReason(openai, 'gpt-6.1-terra', undefined), true);
   assert.equal(canReason(openai, 'some-other-model', undefined), false);
-  assert.equal(canReason(backendOf('moonshot', {}), 'kimi-k3', undefined), false);
   assert.equal(canReason(custom, 'deepseek-flash', undefined), false);
+  assert.equal(canReason(custom, 'deepseek-flash', undefined, true), true, 'a level the user picked is sent to a custom endpoint');
   forgetRefusals();
   const seen = fakeFetch(ok);
   const send = (be, effort) => complete({ backend: be, body: { model: 'deepseek-v4.1-flash', messages: [], max_tokens: 100, reasoning: { effort } } });
@@ -273,6 +273,52 @@ test('effort: DeepSeek refusing the field runs without it from then on', async (
   assert.deepEqual(r.adjusted, ['-reasoning_effort']);
   await complete({ backend: deepseek, body });
   assert.deepEqual(seen.map((x) => 'reasoning_effort' in x.body), [true, false, false]);
+});
+test('effort: Kimi, Qwen, Grok, Mistral and Gemini get only the levels each model takes', async () => {
+  const at = (id, model, want) => { const be = BACKENDS[id]; return canReason(be, model) ? fitEffort(want, withEfforts(be, model, { ctx: 1, efforts: ['none', 'medium'] })) : null; };
+  assert.deepEqual(['off', 'low', 'medium', 'xhigh', 'max'].map((w) => at('moonshot', 'kimi-k3', w)), ['low', 'low', 'high', 'max', 'max']);
+  assert.equal(at('moonshot', 'kimi-k3.2-flash', 'medium'), 'medium');
+  assert.equal(at('moonshot', 'kimi-k2.7-code', 'low'), null);
+  assert.equal(at('xai', 'grok-4.7', 'off'), 'low', '"none" is a 400 there');
+  assert.equal(at('xai', 'grok-4.3', 'off'), 'off');
+  assert.equal(at('xai', 'grok-3', 'low'), null);
+  assert.equal(at('mistral', 'mistral-large-4-0', 'max'), 'high');
+  assert.equal(at('mistral', 'codestral-latest', 'low'), null);
+  assert.equal(at('google', 'gemini-4-carbon', 'off'), 'low');
+  assert.equal(at('google', 'gemini-2.5-flash', 'off'), 'off');
+  assert.equal(at('google', 'gemini-4-neon', 'max'), 'xhigh');
+  assert.equal(at('qwen', 'qwen3.8-flash', 'off'), 'off');
+  assert.equal(at('qwen', 'qwen3.7-max-preview', 'off'), 'low', 'it always thinks');
+  assert.equal(effortsOf(BACKENDS.openai, 'gpt-6.1-sol'), null);
+  assert.deepEqual(withEfforts(BACKENDS.openai, 'x', { efforts: ['low'] }), { efforts: ['low'] });
+  forgetRefusals();
+  const seen = fakeFetch(ok);
+  const send = (id, model, effort) => complete({ backend: backendOf(id, { keys: { [id]: 'k' } }), body: { model, messages: [], max_tokens: 100, reasoning: { effort } } });
+  await send('qwen', 'qwen3.8-flash', 'low'); await send('qwen', 'qwen3.8-flash', 'none'); await send('qwen', 'qwen3.8-flash', 'high');
+  await send('moonshot', 'kimi-k3', 'max'); await send('google', 'gemini-3.8-flash', 'low');
+  assert.deepEqual(seen.map(({ body: b }) => [b.reasoning_effort, b.enable_thinking, b.thinking_budget]), [
+    [undefined, true, 2048], [undefined, false, undefined], [undefined, true, undefined], ['max', undefined, undefined], ['low', undefined, undefined]]);
+  assert.equal(seen.at(-1).url, 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+});
+test('Gemini: every reply’s first tool call goes back signed; other providers never see the field', async () => {
+  const seen = fakeFetch(ok);
+  const call = (id, sig) => ({ id, type: 'function', function: { name: 'wait', arguments: '{}' }, ...(sig ? { extra_content: { google: { thought_signature: sig } } } : {}) });
+  const messages = [{ role: 'assistant', content: '', tool_calls: [call('a', 'real'), call('b')] }, { role: 'assistant', content: '', tool_calls: [call('c')] }];
+  for (const id of ['google', 'openai']) await complete({ backend: backendOf(id, { keys: { [id]: 'k' } }), body: { model: 'm', messages, max_tokens: 100 } });
+  const sigs = (r) => r.body.messages.map((m) => m.tool_calls.map((c) => c.extra_content?.google.thought_signature));
+  assert.deepEqual(sigs(seen[0]), [['real', undefined], ['skip_thought_signature_validator']]);
+  assert.deepEqual(sigs(seen[1]), [[undefined, undefined], [undefined]]);
+  assert.equal(messages[0].tool_calls[0].extra_content.google.thought_signature, 'real', 'the history itself is untouched');
+});
+test('Mistral: thinking streamed as content parts is reasoning, not text', () => {
+  const p = openaiParser({}, BACKENDS.mistral);
+  const send = (content) => p.event({ choices: [{ delta: { content } }] });
+  send([{ type: 'thinking', thinking: [{ type: 'text', text: 'Hmm. ' }] }]);
+  send([{ type: 'thinking', thinking: [{ type: 'text', text: 'Yes.' }] }, { type: 'text', text: 'It is ' }]);
+  send('4.');
+  const r = p.result();
+  assert.equal(r.msg.content, 'It is 4.');
+  assert.equal(r.reasoning, 'Hmm. Yes.');
 });
 test('effort: SubQ Savant carries mandatory reasoning, 4M metadata, and maps none to low', async () => {
   assert.equal(canReason(subq, 'subq-savant-1.4', undefined), true);

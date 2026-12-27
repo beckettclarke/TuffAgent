@@ -40,6 +40,18 @@ export const BACKENDS = {
     suggest: ['gpt-6.1-terra', 'gpt-6.1-sol'],
     blurb: 'GPT models straight from OpenAI.',
   },
+  google: {
+    id: 'google', name: 'Google Gemini', kind: 'openai', base: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    keyUrl: 'https://aistudio.google.com/apikey', billUrl: 'https://aistudio.google.com/usage', keyHint: 'AIza…',
+    // Only 2.5 can turn thinking off; a level a model doesn't have is a 400 (aistudio.google.com/docs/openai, read 2026-12-26).
+    effort: 'reasoning_effort', efforts: [
+      [/^gemini-helium/, ['minimal', 'low', 'medium', 'high', 'xhigh']], [/^gemini-4-(neon|hydrogen)/, ['low', 'medium', 'high', 'xhigh']], [/^gemini-4/, ['low', 'medium', 'high']],
+      [/^gemini-3.*flash/, ['minimal', 'low', 'medium', 'high']], [/^gemini-3/, ['low', 'medium', 'high']],
+      [/^gemini-2[.-]5-pro/, ['low', 'medium', 'high']], [/^gemini-2[.-]5/, ['none', 'low', 'medium', 'high']],
+    ], maxParam: 'max_tokens', noParallel: true, signsCalls: true,
+    suggest: ['gemini-3.8-flash', 'gemini-4-neon'],
+    blurb: 'Gemini models straight from Google, with a key from AI Studio.',
+  },
   moonshot: {
     id: 'moonshot', name: 'Kimi (Moonshot)', kind: 'openai', base: 'https://api.moonshot.ai/v1',
     keyUrl: 'https://platform.moonshot.ai', billUrl: 'https://platform.moonshot.ai', keyHint: 'sk-…',

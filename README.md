@@ -9,7 +9,7 @@
 <br>
 
 **A fast browser agent that lives in your browser's sidebar, in Chrome or Firefox.**<br>
-It reads pages, clicks, types, drags and works your tabs, with any tool-calling model, from OpenRouter or straight from Claude, OpenAI, Kimi, Qwen and others.
+It reads pages, clicks, types, drags and works your tabs, with any tool-calling model, from OpenRouter or straight from Claude, OpenAI, Google Gemini, Kimi, Qwen and others.
 
 <br>
 
@@ -32,7 +32,7 @@ It reads pages, clicks, types, drags and works your tabs, with any tool-calling 
 <table>
   <tr>
     <td width="190"><b>Any model</b></td>
-    <td>Claude, GPT, Gemini, Grok, Qwen, Kimi and 300+ more through one OpenRouter key, or connect Claude, OpenAI, Kimi, Qwen Cloud, DeepSeek, xAI, Mistral or your own endpoint directly. Switch from the composer at any time.</td>
+    <td>Claude, GPT, Gemini, Grok, Qwen, Kimi and 300+ more through one OpenRouter key, or connect Claude, OpenAI, Google Gemini, Kimi, Qwen Cloud, DeepSeek, xAI, Mistral or your own endpoint directly. Switch from the composer at any time.</td>
   </tr>
   <tr>
     <td width="190"><b>Asks an expert</b></td>
@@ -341,7 +341,7 @@ The clock button opens your chat history. Search chats and their messages, click
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Providers | OpenRouter | Keys for OpenRouter, Claude (Anthropic), OpenAI, Kimi (Moonshot), Qwen Cloud, DeepSeek, xAI, Mistral or any OpenAI-compatible URL. Each takes an optional base URL (Qwen keys are regional). |
+| Providers | OpenRouter | Keys for OpenRouter, Claude (Anthropic), OpenAI, Google Gemini, Kimi (Moonshot), Qwen Cloud, DeepSeek, xAI, Mistral or any OpenAI-compatible URL. Each takes an optional base URL (Qwen keys are regional). |
 | Model | DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1017` on OpenRouter) | Any tool-calling model on a connected provider. The picker is also in the composer, with a tab per provider; type an id to use a model the list leaves out. |
 | Expert consult | Off | Lets the agent ask a stronger model, which can be on a different provider than the main one. Set its model, reasoning and a calls-per-run limit (10). Setup turns it on (on the main model's provider unless you pick another), with GPT-6.2 Sol, Claude Opus 5.5 and Gemini 4 Neon suggested on OpenRouter. **Keep to that level** stops the agent asking it to think harder than you set (off by default; a call at High can take minutes). A call that has not answered after three minutes is ended. |
 | Prices | — | For direct providers, prices come from known rates or OpenRouter's catalog; type your own for anything else. |

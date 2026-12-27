@@ -2,7 +2,7 @@
 
 _Last updated: December 15, 2026_
 
-TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose, through OpenRouter or directly from the provider you connect (Claude, OpenAI, Kimi, Qwen Cloud, DeepSeek, SubQ, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.
+TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose, through OpenRouter or directly from the provider you connect (Claude, OpenAI, Google Gemini, Kimi, Qwen Cloud, DeepSeek, SubQ, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.
 
 ## The short version
 
@@ -49,7 +49,7 @@ TuffAgent only sends this while it is working on a task you started. It does not
 
 TuffAgent also asks OpenRouter for the list of available models and checks your key when you connect it.
 
-**Other providers you connect.** If you connect Claude (api.anthropic.com), OpenAI, Kimi (api.moonshot.ai), Qwen Cloud (dashscope-intl.aliyuncs.com, or the region you set), DeepSeek, SubQ (api.subq.ai), xAI, Mistral or a custom endpoint, requests for that model go straight to that provider with the same content as above, using your key for that provider. Each provider's own privacy policy and terms apply. TuffAgent also asks the provider for its model list and uses it to check your key.
+**Other providers you connect.** If you connect Claude (api.anthropic.com), OpenAI, Google Gemini (generativelanguage.googleapis.com), Kimi (api.moonshot.ai), Qwen Cloud (dashscope-intl.aliyuncs.com, or the region you set), DeepSeek, SubQ (api.subq.ai), xAI, Mistral or a custom endpoint, requests for that model go straight to that provider with the same content as above, using your key for that provider. Each provider's own privacy policy and terms apply. TuffAgent also asks the provider for its model list and uses it to check your key.
 
 **Expert consult (off by default).** If you turn it on, the main model can ask a second, stronger model a question. That model's provider receives only what the main model attaches to the question: the question text, any extra context, and optionally cropped or full screenshots, the latest screenshot it already received, and page text. It is sent to the provider you chose for the expert, which can differ from the main model's. Page text is passed as data and the expert has no tools, so it cannot act on your browser.
 
