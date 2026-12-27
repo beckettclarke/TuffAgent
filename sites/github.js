@@ -317,35 +317,40 @@ async function pageGitHubFetch(path) {
   return { ok: res.ok, status: res.status, text };
 }
 
-function pageCommentControls() {
+// reveal: the control about to be pressed, brought into view first (a tall comment box pushes the buttons off).
+function pageCommentControls(reveal = 'box') {
   const box = document.querySelector('textarea#new_comment_field, textarea[name="comment[body]"], textarea[placeholder*="Add your comment" i], textarea[placeholder*="Leave a comment" i]');
   if (!box) return null;
-  box.scrollIntoView({ block: 'center', inline: 'nearest' });
-  const r = box.getBoundingClientRect();
   const form = box.closest('form') || box.closest('[data-testid="comment-composer"]') || document;
   const btns = [...form.querySelectorAll('button, [role=button]')];
+  const RE = { submit: /^comment$/i, close: /^close (?:issue|pull request|with comment)/i, reopen: /^reopen (?:issue|pull request|with comment)/i };
+  const byName = (re) => btns.find((x) => re.test((x.getAttribute('aria-label') || x.textContent || '').replace(/\s+/g, ' ').trim()));
+  const aim = (RE[reveal] && byName(RE[reveal])) || box;
+  aim.scrollIntoView({ block: aim === box && box.getBoundingClientRect().height > innerHeight * 0.8 ? 'start' : 'center', inline: 'nearest', behavior: 'instant' });
+  const r = box.getBoundingClientRect();
   const findBtn = (re) => {
-    const b = btns.find((x) => re.test((x.getAttribute('aria-label') || x.textContent || '').replace(/\s+/g, ' ').trim()));
+    const b = byName(re);
     if (!b) return null;
     const br = b.getBoundingClientRect();
     return br.width > 2 ? { x: Math.round(br.left + br.width / 2), y: Math.round(br.top + br.height / 2), label: (b.textContent || '').trim(), disabled: !!b.disabled } : null;
   };
   return {
     box: { x: Math.round(r.left + Math.min(r.width / 2, 120)), y: Math.round(r.top + Math.min(r.height / 2, 40)), value: box.value || '' },
-    submit: findBtn(/^comment$/i),
-    close: findBtn(/^close (?:issue|pull request|with comment)/i),
-    reopen: findBtn(/^reopen (?:issue|pull request|with comment)/i),
+    submit: findBtn(RE.submit),
+    close: findBtn(RE.close),
+    reopen: findBtn(RE.reopen),
   };
 }
 
-function pageNewIssueControls() {
+function pageNewIssueControls(reveal = 'title') {
   const title = document.querySelector('input#issue_title, input[name="issue[title]"], input[placeholder*="Title" i]');
   const body = document.querySelector('textarea#issue_body, textarea[name="issue[body]"], textarea[placeholder*="Type your description" i], textarea[placeholder*="Leave a comment" i]');
   if (!title) return null;
-  const tr = title.getBoundingClientRect();
-  const br = body ? body.getBoundingClientRect() : null;
   const btns = [...document.querySelectorAll('button[type="submit"], button[data-testid="create-issue-button"], button')];
   const sub = btns.find((b) => /^(?:create|submit new issue)$/i.test((b.textContent || '').replace(/\s+/g, ' ').trim()));
+  ({ title, body, submit: sub }[reveal] || title).scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  const tr = title.getBoundingClientRect();
+  const br = body ? body.getBoundingClientRect() : null;
   const sr = sub ? sub.getBoundingClientRect() : null;
   return {
     title: { x: Math.round(tr.left + Math.min(tr.width / 2, 120)), y: Math.round(tr.top + tr.height / 2) },
@@ -436,7 +441,7 @@ async function run(name, a, api) {
         await api.insertText(id, body);
         await api.sleep(150);
       }
-      const refreshed = await api.page(id, pageCommentControls);
+      const refreshed = await api.page(id, pageCommentControls, [stateAction || 'submit']);
       const targetBtn = stateAction === 'close' ? refreshed?.close : stateAction === 'reopen' ? refreshed?.reopen : refreshed?.submit;
       if (!targetBtn || targetBtn.disabled) {
         throw new Error(`Could not find an enabled "${stateAction || 'Comment'}" button. Nothing was submitted.`);
@@ -472,12 +477,13 @@ async function run(name, a, api) {
         await api.keys(id, `${mod}+a`);
         await api.insertText(id, title);
         if (a.body && form.body) {
-          await api.click(id, form.body.x, form.body.y);
+          const at = (await api.page(id, pageNewIssueControls, ['body']))?.body || form.body;
+          await api.click(id, at.x, at.y);
           await api.keys(id, `${mod}+a`);
           await api.insertText(id, String(a.body));
         }
         await api.sleep(150);
-        const ready = await api.page(id, pageNewIssueControls);
+        const ready = await api.page(id, pageNewIssueControls, ['submit']);
         if (!ready?.submit || ready.submit.disabled) throw new Error('Create issue button is not enabled. Nothing was submitted.');
         await api.click(id, ready.submit.x, ready.submit.y);
         await api.sleep(700);
