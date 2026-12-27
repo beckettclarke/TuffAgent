@@ -215,6 +215,50 @@ function pageDesign() {
   };
 }
 
+// Every page of the design that is in the document, top to bottom, and which one is being
+// worked on (the one most in view, as pageDesign picks it). Long designs show one page at a
+// time with a strip of "Page N" buttons; others stack their pages in one scrolling view.
+// go: bring that page of a stack into view. button: that control of the current page.
+function pagePages({ go = 0, button = '' } = {}) {
+  const seen = (r) => Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) * Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
+  const nameOf = (e) => (e.getAttribute('aria-label') || e.innerText || '').replace(/\s+/g, ' ').trim();
+  const strip = [...document.querySelectorAll('button,[role=button],[role=option],[role=tab]')].filter((e) => e.getClientRects().length).map((e) => ({ e, n: +(/^(?:Go to )?Page (\d+)\b/i.exec(nameOf(e)) || [])[1] })).filter((x) => x.n)
+    .filter((x, i, all) => all.findIndex((y) => y.n === x.n) === i).sort((a, b) => a.n - b.n);
+  let pages = [...document.querySelectorAll('div[style*="scale("]')].map((e) => {
+    const m = (e.getAttribute('style') || '').match(/width:\s*([\d.]+)px;\s*height:\s*([\d.]+)px;[^]*?scale\(([\d.]+)\)/);
+    return m && { e, s: +m[3], r: e.getBoundingClientRect() };
+  }).filter((p) => p && p.r.width > 2 && !p.e.parentElement.closest('div[style*="scale("]'));
+  const main = pages.reduce((a, b) => (!a || seen(b.r) > seen(a.r) ? b : a), null);
+  // The strip's own small pictures are scaled pages too.
+  pages = main ? pages.filter((p) => Math.abs(p.s - main.s) < main.s * 0.2) : [];
+  const on = (e) => ['aria-current', 'aria-selected', 'aria-pressed'].some((k) => /^(?:true|page)$/.test(e.getAttribute(k) || ''));
+  const byStrip = strip.length > 1 && pages.length <= 1;
+  const out = byStrip ? { total: strip.length, current: strip.find((x) => on(x.e))?.n || 0 } : { total: pages.length, current: pages.indexOf(main) + 1 };
+  if (go) {
+    if (byStrip) {
+      const e = strip.find((x) => x.n === go)?.e;
+      e?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      const r = e?.getBoundingClientRect();
+      if (r) out.press = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    } else {
+      pages[go - 1]?.e.scrollIntoView({ block: 'center', behavior: 'instant' });
+      out.scrolled = !!pages[go - 1];
+    }
+  }
+  if (button && main) {
+    // In a stack each page has its own row of buttons above it; "Add page" can also be below.
+    const re = new RegExp(`^${button}\\b`, 'i');
+    const hit = [...document.querySelectorAll('button,[role=button]')].filter((e) => e.getClientRects().length && re.test(nameOf(e)))
+      .map((e) => ({ e, r: e.getBoundingClientRect() })).sort((a, b) => Math.abs(a.r.bottom - main.r.top) - Math.abs(b.r.bottom - main.r.top))[0];
+    if (hit) {
+      hit.e.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      const r = hit.e.getBoundingClientRect();
+      out.button = { x: r.left + r.width / 2, y: r.top + r.height / 2, disabled: !!hit.e.disabled || hit.e.getAttribute('aria-disabled') === 'true' };
+    }
+  }
+  return out;
+}
+
 // ── Panel-side helpers ──
 // Per-operation cache for design() reads: invalidated on every mutation and
 // cleared when exec() returns, so stale design state never crosses model calls.
@@ -497,6 +541,18 @@ async function setText(api, id, el, text) {
   return `text "${clip(text.replace(/\n/g, ' ⏎ '), 60)}"`;
 }
 
+async function goToPage(api, id, n) {
+  const st = await api.page(id, pagePages, [{}]);
+  if (!(n >= 1 && n <= (st?.total || 0))) throw new Error(`Page ${n} is out of range (the editor shows ${st?.total || 0} page${st?.total === 1 ? '' : 's'}).`);
+  if (st.current === n) return st;
+  const go = await api.page(id, pagePages, [{ go: n }]);
+  if (go?.press) await clickAt(api, id, go.press);
+  invalidateDesign();
+  const now = await until(api, id, pagePages, (v) => v?.current === n, 2000, [{}]);
+  if (!now) throw new Error(`Went to page ${n}, but the editor does not show it as the current page.`);
+  return now;
+}
+
 // Downloads made by canva_download this session, by design id.
 const downloaded = new Map();
 
@@ -548,7 +604,8 @@ async function run(name, a, api) {
         else if (was?.page) await selectEl(api, id, 'background').catch(() => {});
       }
       const now = a.fonts === true ? await design(api, id) : d;
-      const head = `"${d.title}" — ${d.w}×${d.h} px design, background ${d.background || 'none'}`;
+      const pg = await api.page(id, pagePages, [{}]).catch(() => null);
+      const head = `"${d.title}" — ${d.w}×${d.h} px design, background ${d.background || 'none'}${pg?.total > 1 ? `; page ${pg.current || '?'} of ${pg.total} (the elements below are this page's; canva_page goes to another)` : ''}`;
       const body = d.elements.length ? d.elements.map((e) => '  ' + fmtEl(e)).join('\n') : '  (no elements)';
       return {
         text: `${head}\nElements, front to back${rows ? ' (Position › Layers order)' : ''}:\n${body}\n${selText(now)}${note}\nSizes and positions are design px read from the page (±1). Font sizes are what Canva's size box shows.${a.fonts === true ? '' : ' Font names omitted; pass fonts:true only when font enumeration is required.'}`,
@@ -655,6 +712,28 @@ async function run(name, a, api) {
       return { text: `Deleted ${fmtEl(el)}. ${after.elements.length} element${after.elements.length === 1 ? '' : 's'} left on this page.`, label: `Deleted ${el.id}` };
     }
 
+    case 'canva_page': {
+      const action = norm(a.action);
+      if (!['go', 'add', 'duplicate', 'delete'].includes(action)) throw new Error('canva_page action: go, add, duplicate or delete');
+      if (action === 'go' && a.page == null) throw new Error('canva_page go needs page, its number.');
+      const st = a.page != null ? await goToPage(api, id, Math.floor(+a.page)) : await api.page(id, pagePages, [{}]);
+      if (!st?.total) throw new Error('No Canva design page is on screen (is the editor open and loaded?).');
+      const at = st.current || 1;
+      if (action === 'go') return { text: `On page ${at} of ${st.total}. canva_read gives its elements.`, label: `Page ${at}` };
+      if (action === 'delete') {
+        if (st.total < 2) throw new Error('This design has one page, which can\'t be deleted.');
+        if (api.askMode?.() && api.askMode() !== 'off' && api.askUser) await api.askUser(id, `Delete page ${at} of this design`, 'The user denied deleting the page.');
+      }
+      const name = { add: 'Add (?:a )?(?:new )?page', duplicate: 'Duplicate page', delete: 'Delete page' }[action];
+      const b = (await api.page(id, pagePages, [{ button: name }]))?.button;
+      if (!b || b.disabled) throw new Error(`No "${action === 'add' ? 'Add page' : name}" button is on screen for page ${at}.`);
+      await clickAt(api, id, b);
+      const want = st.total + (action === 'delete' ? -1 : 1);
+      const now = await until(api, id, pagePages, (v) => v?.total === want, 4000, [{}]);
+      if (!now) throw new Error(`Pressed "${action} page", but the design does not show ${want} pages.`);
+      return { text: `${{ add: 'Added a page', duplicate: `Duplicated page ${at}`, delete: `Deleted page ${at}` }[action]}: ${want} pages now, page ${now.current || '?'} in view.`, label: `${{ add: 'Added', duplicate: 'Duplicated', delete: 'Deleted' }[action]} a page` };
+    }
+
     case 'canva_arrange': {
       const where = norm(a.where);
       const label = { front: 'To front', back: 'To back', forward: 'Forward', backward: 'Backward' }[where];
@@ -744,7 +823,7 @@ export default {
 - Size and place with canva_set w/h/x/y (Position › Arrange number fields). Never drag handles or tap arrow keys to move or size anything.
 - canva_set also sets fill and opacity, and for text: text (replaces what it says), font, size, bold, color and align, each read back. Put independent canva_set calls in ONE response.
 - The Layers list runs front to back. When the task says what must be on top or behind, set it with canva_arrange; don't infer it.
-- canva_delete removes one element.
+- canva_delete removes one element. canva_page goes to, adds, duplicates or deletes a page; the other tools work on the page in view.
 - Colors go in as hex through Canva's color search. Never click "Change all" (it recolors every element of that color on the page).
 - Canva keeps a hidden copy of every text for screen readers. TuffAgent's tools skip it; ignore duplicate text if you meet it elsewhere.
 - Typical task: canva_create(width, height) → canva_set id "background" fill → canva_add each element (text with its text, shape:rect, shape:circle) → canva_set each → canva_arrange → canva_rename → canva_download once (then downloads confirms it) → canva_read once to check everything.`,
@@ -764,6 +843,7 @@ export default {
         if (a.x != null || a.y != null) return 'up-down-left-right';
         return 'sliders';
       case 'canva_delete': return 'trash-2';
+      case 'canva_page': return { add: 'plus', delete: 'trash-2' }[a.action] || 'layers';
       case 'canva_arrange': return { front: 'bring-front', back: 'send-back', forward: 'bring-forward', backward: 'send-backward' }[a.where] || 'layer-group';
       case 'canva_rename': return 'tag';
       case 'canva_download': return { pdf: 'file-pdf', mp4: 'file-video', svg: 'file-code' }[a.format] || 'file-image';
@@ -790,6 +870,9 @@ export default {
       id: where, where: { type: 'string', enum: ['front', 'back', 'forward', 'backward'] },
     }, ['id', 'where']),
     fn('canva_delete', 'Delete one element, picked through Position › Layers, and check that only it went.', { id: where }, ['id']),
+    fn('canva_page', 'Pages of the design: go to one, add one after the current, duplicate or delete the current (or the given) page. Checks the page count.', {
+      action: { type: 'string', enum: ['go', 'add', 'duplicate', 'delete'] }, page: { type: 'integer', minimum: 1, description: '1-based page; default the one in view' },
+    }, ['action']),
     fn('canva_rename', 'Rename the design (checked against the title).', { title: { type: 'string' } }, ['title']),
     fn('canva_download', 'Download the design once (File › Download) and confirm the file in Chrome\'s downloads. Refuses a second download of the same design unless again is true.', {
       format: { type: 'string', enum: ['png', 'jpg', 'pdf', 'svg', 'mp4', 'gif'] }, again: { type: 'boolean', description: 'Only when the user asked for another download' },
@@ -804,6 +887,7 @@ export default {
       case 'canva_add': return `Adding ${a.kind || 'element'}`;
       case 'canva_set': return `Setting ${q(a.id)}`;
       case 'canva_delete': return `Deleting ${q(a.id)}`;
+      case 'canva_page': return { go: `Going to page ${a.page ?? ''}`, add: 'Adding a page', duplicate: 'Duplicating the page', delete: 'Deleting the page' }[a.action] || 'Changing pages';
       case 'canva_arrange': return `Moving ${q(a.id)} ${a.where || ''}`;
       case 'canva_rename': return `Renaming to ${q(a.title)}`;
       case 'canva_download': return `Downloading ${String(a.format || 'png').toUpperCase()}`;
