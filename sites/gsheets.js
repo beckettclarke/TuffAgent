@@ -5,7 +5,7 @@
 // pastes multi-row tables in one call, and verifies edits against the export.
 import { parseDelimited, readXlsxFormulas } from '../xlsx.js';
 import { control } from './controls.js';
-import { SWATCH, pageCustomColorBtn, pageHexBox, pageSwatch, toHex } from './gdocs.js';
+import { SWATCH, hexTaken, pageCustomColorBtn, pageHexBox, pageSwatch, toHex } from './gdocs.js';
 
 const SHEET_RE = /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/;
 const NEW_RE = /^https:\/\/(?:sheets\.new|docs\.google\.com\/spreadsheets\/create)\b/i;
@@ -446,6 +446,7 @@ async function setCellColor(api, id, button, value, mod) {
     await api.click(id, Math.round(box.x), Math.round(box.y));
     await api.keys(id, `${mod}+a`);
     await api.insertText(id, box.maxLength === 6 || (box.value && !box.value.startsWith('#')) ? hex.slice(1) : hex);
+    if (!(await hexTaken(api, id, hex))) await stop(`The custom colour dialog did not take ${hex}, so the colour was not changed.`);
     const ok = await control(api, id, { name: '^(?:ok|save)$' });
     if (!ok || ok.disabled) await stop('The custom colour could not be confirmed, so the colour was not changed.');
     await api.click(id, ok.x, ok.y);

@@ -11,7 +11,7 @@ import { pagesPdf } from './pdf/make.mjs';
 import { openPdf } from '../pdftext.js';
 
 globalThis.chrome = { tabs: { get: async () => ({ id: 7, url: 'https://docs.google.com/document/d/abc123/edit?tab=t.0#heading=h.x' }) } };
-const { default: gdocs, ownParagraphKeys, unwrapDocLinks, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck, parseClaimString, parseShareSnapshot } = await import('../sites/gdocs.js');
+const { default: gdocs, ownParagraphKeys, unwrapDocLinks, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck, parseClaimString, parseShareSnapshot, hexTaken } = await import('../sites/gdocs.js');
 
 // Lines of one PDF page, top down.
 const page = (...lines) => lines.map((l, i) => `BT /F1 12 Tf 72 ${740 - i * 20} Td (${l}) Tj ET`).join('\n');
@@ -392,6 +392,20 @@ test('comment: reports unmatched @mentions as plain text instead of silently omi
   h.api.keys = async (id, k) => { await keys(id, k); if (/Alt\+m$/.test(k)) { open = true; h.setFocus('field'); } };
   const r = await gdocs.exec('gdocs_comment', { text: 'Alpha', comment: 'Please check @nobody@example.com' }, h.api);
   assert.match(r.text, /@nobody@example\.com stayed plain text \(no matching contact in people list\)/);
+});
+
+test('custom color: OK only once the dialog has taken what was typed', async () => {
+  // Inserted text makes no key press: the dialog kept white, and OK set that (1.39.0bc, Sheets).
+  const taken = async (after) => {
+    let presses = 0;
+    const h = harness({ handlers: { pageRgb: () => (presses >= after ? [217, 226, 243] : [255, 255, 255]) } });
+    h.api.keys = async () => { presses++; };
+    return hexTaken(h.api, 7, '#d9e2f3');
+  };
+  assert.equal(await taken(1), true);
+  assert.equal(await taken(2), true);
+  assert.equal(await taken(3), false);
+  assert.equal(await hexTaken(harness().api, 7, '#d9e2f3'), true, 'a dialog without R, G and B can say nothing');
 });
 
 test('custom color: falls back to pageToolbarButton and pageHexBox (maxLength 6 strips #)', async () => {

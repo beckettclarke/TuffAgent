@@ -159,6 +159,28 @@ export function pageCustomColorBtn() {
     || els.find((e) => /^custom\.{0,3}$/i.test(labelOf(e)) && e.matches('button, [role=button], [role=menuitem], [role=option]'));
   return hit ? { ...at(hit), desc: labelOf(hit).slice(0, 60) } : null;
 }
+// What the Custom color dialog has taken from its Hex box: its R, G and B. null without them.
+export function pageRgb() {
+  const v = ['red', 'green', 'blue'].map((c) => {
+    const e = [...document.querySelectorAll(`input[class*="rgba-${c}"]`)].find((x) => x.getBoundingClientRect().width > 0);
+    return e && e.value !== '' ? +e.value : NaN;
+  });
+  return v.every((n) => n >= 0 && n <= 255) ? v : null;
+}
+// The dialog takes the box's text on a key press, and inserted text makes none: OK then set the
+// colour it opened with (white cells, reported as #d9e2f3). True once it shows this colour.
+export async function hexTaken(api, id, hex) {
+  const want = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join();
+  for (const key of ['ArrowRight', 'Tab']) {
+    await api.keys(id, key);
+    for (let k = 0; k < 5; k++) {
+      const got = await api.page(id, pageRgb);
+      if (!got || got.join() === want) return true;
+      await api.sleep(60);
+    }
+  }
+  return false;
+}
 // The Hex color input inside Docs' Custom color dialog.
 export function pageHexBox() {
   const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none'; };
@@ -3050,6 +3072,11 @@ async function setColor(api, id, button, value) {
   // Some Docs hex inputs have an external "#" prefix and maxLength=6: omit "#" so it isn't truncated.
   const typedHex = box.maxLength === 6 || (box.value && !box.value.startsWith('#') && /^[0-9a-f]{6}$/i.test(box.value.trim())) ? hex.slice(1) : hex;
   await api.insertText(id, typedHex);
+  if (!(await hexTaken(api, id, hex))) {
+    await api.keys(id, 'Escape').catch(() => {});
+    await closeMenus(api, id).catch(() => {});
+    throw new Error(`The custom color dialog did not take ${hex}, so the color was not changed.`);
+  }
   const confirm = (await findLabel(api, id, 'OK', ['button'], { wait: 400, exact: true }))
     || (await findLabel(api, id, 'Save', ['button'], { wait: 300, exact: true }));
   if (!confirm) {
