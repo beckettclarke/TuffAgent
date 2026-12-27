@@ -145,6 +145,30 @@ test('github_search, github_comment and github_issue execute with approval and r
   assert.match(cr.text, /Created issue #99 "Add dark mode"/);
 });
 
+test('github: Enterprise hosts get the pack and keep their own address', () => {
+  for (const u of ['https://github.com/a/b', 'https://acme.ghe.com/a/b', 'https://github.acme.com/a/b', 'https://ghe.corp.acme.io/a/b']) assert.equal(github.match(u), true, u);
+  for (const u of ['https://github.io/a', 'https://docs.github.com/en', 'https://gist.github.com/x', 'http://github.com/a/b', 'https://github.blog/x', 'https://notgithub.com/a/b', 'https://acme.ghe.com.evil/a', 'https://github.githubassets.com/x']) assert.equal(github.match(u), false, u);
+  assert.equal(parseGitHubUrl('https://github.acme.com/octo/app/pull/42/changes').tab, 'files');
+  assert.match(buildSearchUrl({ repo: 'o/r', query: 'x', origin: 'https://github.acme.com' }), /^https:\/\/github\.acme\.com\/o\/r\/issues/);
+});
+
+test('github_pr and label changes refuse what they cannot do, and ask before a review or a merge', async () => {
+  const env = makeGitHubEnv({ askMode: 'risky' });
+  await assert.rejects(github.exec('github_pr', { action: 'close' }, env.api), /must be "approve"/);
+  await assert.rejects(github.exec('github_pr', { action: 'merge', method: 'fast' }, env.api), /method must be/);
+  await assert.rejects(github.exec('github_pr', { action: 'request_changes' }, env.api), /needs body/);
+  // Nothing on this stand-in page is a merge button.
+  await assert.rejects(github.exec('github_pr', { action: 'merge', method: 'squash' }, env.api), /no merge button.*Nothing was merged/);
+  assert.ok(env.log.some((l) => l.op === 'askUser' && /Merge \(squash\) pull request octo\/app#42/.test(l.action)));
+  assert.match((await github.exec('github_issue', { action: 'add_labels', labels: ['Bug'] }, env.api)).text, /already has Bug/);
+  await assert.rejects(github.exec('github_issue', { action: 'add_labels', labels: ['new'] }, env.api), /Labels control/);
+  await assert.rejects(github.exec('github_issue', { action: 'add_labels' }, env.api), /needs labels/);
+  const other = makeGitHubEnv({ url: 'https://github.com/octo/app/issues/7' });
+  await assert.rejects(github.exec('github_pr', { action: 'approve' }, other.api), /needs an open GitHub pull request/);
+  assert.equal(mutates('github_pr', { action: 'approve' }), true);
+  assert.equal(isReadOnlyCall('github_pr', { action: 'approve' }), false);
+});
+
 test('github pack contracts: read-only guards, matching, and alphabetical tool schemas', () => {
   assert.equal(github.match('https://github.com/beckettclarke/TuffAgent/pulls'), true);
   assert.equal(github.match('https://gitlab.com/foo/bar'), false);

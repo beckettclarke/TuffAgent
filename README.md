@@ -211,7 +211,8 @@ After a click in a Canva design, the result says what got selected, for example 
 | --- | --- |
 | `github_read` | Reads issues, PRs (metadata, description, comments, CI checks, or full unified diff via `include:"diff"` / `file`), code files, directory trees and lists without page chrome. |
 | `github_search` | Jumps straight to filtered issues, PRs, code, repos or commits and returns the structured list in one call. |
-| `github_comment` · `github_issue` | Posts markdown comments, closes/reopens or creates issues with thread readback and Ask-before-acting approval. |
+| `github_comment` · `github_issue` | Posts markdown comments, closes/reopens or creates issues with thread readback and Ask-before-acting approval. `github_issue` also adds and removes labels on the open issue or pull request. |
+| `github_pr` | Reviews the open pull request (approve, request changes, comment) or merges it (merge, squash, rebase). Asks first unless Permission is on Full Access, and checks that GitHub took it. |
 
 </details>
 

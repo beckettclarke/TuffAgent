@@ -3,12 +3,19 @@
 // extracts issues, PRs, comments, CI checks, files and unified diffs cleanly,
 // jumps straight to filtered search views, and verifies comments and issue edits.
 
-const GH_RE = /^https:\/\/github\.com(?:\/|$)/i;
+import { control, escapeRe, pageFind } from './controls.js';
+
+// github.com, GitHub Enterprise Cloud on its own domain (acme.ghe.com), and a company's
+// own server where it goes by the usual name (github.acme.com, ghe.acme.com).
+const GH_HOST = /^(?:github\.com|[a-z0-9-]+\.ghe\.com|(?:github|ghe)\.(?:[a-z0-9-]+\.)+[a-z]{2,})$/i;
+const hostOf = (raw) => { try { const u = new URL(String(raw || '')); return u.protocol === 'https:' ? u.hostname.toLowerCase() : ''; } catch { return ''; } };
+export const isGitHub = (url) => GH_HOST.test(hostOf(url)) && !/^github\.(?:githubassets|githubusercontent)\./i.test(hostOf(url));
+const originOf = (url) => (isGitHub(url) ? new URL(url).origin : 'https://github.com');
 
 export function parseGitHubUrl(raw) {
   let u;
   try { u = new URL(String(raw || '')); } catch { return { kind: 'other', path: '' }; }
-  if (u.hostname.toLowerCase() !== 'github.com') return { kind: 'other', path: '' };
+  if (!isGitHub(u.href)) return { kind: 'other', path: '' };
   const parts = u.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
   if (!parts.length) return { kind: 'home', path: '/' };
   if (parts[0] === 'search') {
@@ -20,7 +27,7 @@ export function parseGitHubUrl(raw) {
   }
   if (!section) return { kind: 'repo', owner, repo };
   if (section === 'pull' && /^\d+$/.test(rest || '')) {
-    const tab = ['files', 'commits', 'checks'].includes(sub) ? sub : 'conversation';
+    const tab = sub === 'changes' ? 'files' : ['files', 'commits', 'checks'].includes(sub) ? sub : 'conversation';
     return { kind: 'pr', owner, repo, number: parseInt(rest, 10), tab };
   }
   if (section === 'issues' && /^\d+$/.test(rest || '')) {
@@ -97,7 +104,7 @@ export function formatDiff(files, { file = '', query = '', offset = 0, maxChars 
   return `${summary}\n\n${slice}${tail}`;
 }
 
-export function buildSearchUrl({ query = '', repo = '', type = 'issues', state = '', label = '', author = '' } = {}) {
+export function buildSearchUrl({ query = '', repo = '', type = 'issues', state = '', label = '', author = '', origin = 'https://github.com' } = {}) {
   const kind = String(type || 'issues').toLowerCase();
   const cleanRepo = String(repo || '').trim().replace(/^\/+|\/+$/g, '');
   const parts = [];
@@ -109,20 +116,20 @@ export function buildSearchUrl({ query = '', repo = '', type = 'issues', state =
       if (author) parts.push(`author:${author}`);
       if (query.trim()) parts.push(query.trim());
       const path = kind === 'prs' ? 'pulls' : 'issues';
-      return `https://github.com/${cleanRepo}/${path}?q=${encodeURIComponent(parts.join(' '))}`;
+      return `${origin}/${cleanRepo}/${path}?q=${encodeURIComponent(parts.join(' '))}`;
     }
     parts.push(kind === 'prs' ? 'is:pr' : 'is:issue');
     if (state && state !== 'all') parts.push(`is:${state}`);
     if (label) parts.push(`label:${/\s/.test(label) ? `"${label}"` : label}`);
     if (author) parts.push(`author:${author}`);
     if (query.trim()) parts.push(query.trim());
-    return `https://github.com/search?q=${encodeURIComponent(parts.join(' '))}&type=${kind === 'prs' ? 'pullrequests' : 'issues'}`;
+    return `${origin}/search?q=${encodeURIComponent(parts.join(' '))}&type=${kind === 'prs' ? 'pullrequests' : 'issues'}`;
   }
   if (cleanRepo) parts.push(`repo:${cleanRepo}`);
   if (author) parts.push(`author:${author}`);
   if (query.trim()) parts.push(query.trim());
   const ghType = { code: 'code', repos: 'repositories', commits: 'commits' }[kind] || 'repositories';
-  return `https://github.com/search?q=${encodeURIComponent(parts.join(' '))}&type=${ghType}`;
+  return `${origin}/search?q=${encodeURIComponent(parts.join(' '))}&type=${ghType}`;
 }
 
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
@@ -304,9 +311,9 @@ function pageGitHubRead(parsed) {
 
 // GitHub sends a .diff on to patch-diff.githubusercontent.com, which a page may
 // not read: the panel fetches it, with the page as the way back in.
-async function fetchDiff(api, id, path) {
+async function fetchDiff(api, id, path, origin) {
   try {
-    const res = await fetch(`https://github.com${path}`, { credentials: 'include' });
+    const res = await fetch(`${origin}${path}`, { credentials: 'include' });
     if (res.ok) return { ok: true, status: res.status, text: await res.text() };
   } catch {}
   return api.page(id, pageGitHubFetch, [path]);
@@ -370,17 +377,143 @@ function pageNewIssueControls(reveal = 'title') {
   };
 }
 
+// Why a pull request can't be merged now, in the page's own words.
+function pageMergeBox() {
+  const box = [...document.querySelectorAll('[data-testid*="mergebox" i], .merge-pr, #partial-pull-merging, [class*="MergeBox"]')].find((el) => el.getBoundingClientRect().height > 1);
+  return (box?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+}
+
 // ── Pack orchestration ──
+
+const REVIEWS = { approve: ['^approve', 'Approved'], request_changes: ['^request changes', 'Requested changes on'], review_comment: ['^comment', 'Left a review on'] };
+const MERGES = { merge: ['^merge pull request$', '^create a merge commit'], squash: ['^squash and merge$', '^squash and merge'], rebase: ['^rebase and merge$', '^rebase and merge'] };
+
+async function review(api, id, a, { parsed, origin }) {
+  const [radio, done] = REVIEWS[a.action], body = String(a.body ?? '').trim();
+  if (a.action !== 'approve' && !body) throw new Error(`github_pr action:"${a.action}" needs body, what the review says.`);
+  const open = { name: '^(?:review changes|submit review)\\b' };
+  let btn = parsed.tab === 'files' ? await control(api, id, open, 500) : null;
+  if (!btn) {
+    await api.exec('navigate', { url: `${origin}/${parsed.owner}/${parsed.repo}/pull/${parsed.number}/files`, tab_id: id });
+    btn = await control(api, id, open, 5000);
+  }
+  if (!btn) throw new Error('Could not find the "Review changes" button (are you signed in, with this pull request open?). Nothing was submitted.');
+  await api.click(id, btn.x, btn.y);
+  const pick = await control(api, id, { name: radio, roles: ['radio'], form: true });
+  if (!pick || pick.disabled) {
+    await api.keys(id, 'Escape');
+    throw new Error(`GitHub does not offer "${a.action.replace(/_/g, ' ')}" here${pick ? ' (nobody can approve or request changes on their own pull request)' : ''}. Nothing was submitted.`);
+  }
+  if (body) {
+    const box = await control(api, id, { roles: ['textbox'], form: true });
+    if (!box) throw new Error('Could not find the review\'s text box. Nothing was submitted.');
+    await api.click(id, box.x, box.y);
+    await api.keys(id, `${api.MAC ? 'Meta' : 'Control'}+a`);
+    await api.insertText(id, body);
+  }
+  const choice = await control(api, id, { name: radio, roles: ['radio'], form: true });
+  if (choice && !choice.on) await api.click(id, choice.x, choice.y);
+  await api.sleep(150);
+  const chosen = await control(api, id, { name: radio, roles: ['radio'], form: true }, 500);
+  if (!chosen?.on) throw new Error(`Could not choose "${a.action.replace(/_/g, ' ')}" in the review form. Nothing was submitted.`);
+  const send = await control(api, id, { name: '^submit review', form: true });
+  if (!send || send.disabled) throw new Error('The "Submit review" button is not enabled. Nothing was submitted.');
+  await api.click(id, send.x, send.y);
+  // The form closes once GitHub has taken the review.
+  for (let i = 0; i < 16; i++) {
+    await api.sleep(300);
+    if (!(await api.page(id, pageFind, [{ name: '^submit review', form: true }]))?.length) {
+      return { text: `${done} PR #${parsed.number} in ${parsed.owner}/${parsed.repo}${body ? ', with a comment' : ''}. The review form closed, so GitHub took it.`, label: `${done} #${parsed.number}` };
+    }
+  }
+  throw new Error('Pressed "Submit review", but the form is still open, so it was most likely not sent. Look at the page for what GitHub says.');
+}
+
+async function merge(api, id, a, { parsed, origin, pr }) {
+  if (parsed.tab !== 'conversation') await api.exec('navigate', { url: `${origin}/${parsed.owner}/${parsed.repo}/pull/${parsed.number}`, tab_id: id });
+  const here = { ...parsed, tab: 'conversation' };
+  const state = (await api.page(id, pageGitHubRead, [here]))?.state || '';
+  if (/merged|closed/i.test(state)) throw new Error(`PR #${parsed.number} is already ${state.toLowerCase()}. Nothing was changed.`);
+  const why = async (what) => new Error(`${what} Nothing was merged.${await api.page(id, pageMergeBox).then((t) => (t ? ` GitHub says: ${t}` : ''), () => '')}`);
+  const any = { name: Object.values(MERGES).map(([n]) => n).join('|') };
+  let btn = await control(api, id, any, 5000);
+  if (!btn) throw await why('There is no merge button on this pull request.');
+  const method = a.method || Object.keys(MERGES).find((k) => new RegExp(MERGES[k][0], 'i').test(btn.name));
+  if (!new RegExp(MERGES[method][0], 'i').test(btn.name)) {
+    const more = await control(api, id, { name: '(?:select|other|choose) merge (?:method|options?)|merge options' });
+    if (more) await api.click(id, more.x, more.y);
+    const item = more && await control(api, id, { name: MERGES[method][1], roles: ['menuitemradio', 'menuitem', 'option', 'radio', 'button'], scope: '[role=menu], [role=listbox], .select-menu-modal, .SelectMenu, [role=dialog]' });
+    if (!item || item.disabled) { await api.keys(id, 'Escape'); throw await why(`This repository does not offer "${method}" here (it shows "${btn.name}").`); }
+    await api.click(id, item.x, item.y);
+    await api.sleep(250);
+    btn = await control(api, id, { name: MERGES[method][0] });
+  }
+  if (!btn || btn.disabled) throw await why('The merge button is not enabled.');
+  await api.click(id, btn.x, btn.y);
+  const sure = await control(api, id, { name: '^confirm (?:merge|squash and merge|rebase and merge)$' }, 4000);
+  if (!sure || sure.disabled) throw await why('Pressed the merge button, but GitHub did not ask to confirm.');
+  await api.click(id, sure.x, sure.y);
+  for (let i = 0; i < 24; i++) {
+    await api.sleep(500);
+    if (/merged/i.test((await api.page(id, pageGitHubRead, [here]))?.state || '')) return { text: `Merged ${pr} (${method}). The page shows it as merged.`, label: `Merged #${parsed.number}` };
+  }
+  throw new Error(`Confirmed the merge of ${pr}, but the page does not show it as merged yet. Read it again before trying anything else.`);
+}
+
+// Adds or removes labels through the sidebar's own picker, then reads the sidebar back.
+async function setLabels(api, id, a, parsed) {
+  const add = a.action === 'add_labels', want = [...new Set((Array.isArray(a.labels) ? a.labels : String(a.labels || '').split(',')).map((s) => String(s).trim()).filter(Boolean))];
+  if (!want.length) throw new Error(`github_issue action:"${a.action}" needs labels, e.g. ["bug"].`);
+  const has = async () => ((await api.page(id, pageGitHubRead, [parsed]))?.labels || []).map((l) => l.toLowerCase());
+  const before = await has(), left = want.filter((l) => before.includes(l.toLowerCase()) !== add);
+  const on = `${parsed.owner}/${parsed.repo}#${parsed.number}`;
+  if (!left.length) return { text: `${on} already ${add ? 'has' : 'is without'} ${want.join(', ')}.`, label: 'Labels already set' };
+  const gear = await control(api, id, { name: '^(?:edit |select |apply )?labels\\b' });
+  if (!gear) throw new Error('Could not find the Labels control in the sidebar (it needs triage or write access). Nothing was changed.');
+  await api.click(id, gear.x, gear.y);
+  const missing = [];
+  for (const l of left) {
+    const box = await control(api, id, { name: 'label|filter', roles: ['textbox', 'combobox', 'searchbox'], scope: '[role=dialog], .select-menu-modal, .SelectMenu-modal, details[open]' });
+    if (!box) throw new Error('The label picker did not open. Nothing was changed.');
+    await api.click(id, box.x, box.y);
+    await api.keys(id, `${api.MAC ? 'Meta' : 'Control'}+a`);
+    await api.insertText(id, l);
+    await api.sleep(500);
+    // A row reads "bug Something isn't working": its name, then its description.
+    const rows = await api.page(id, pageFind, [{ name: `^${escapeRe(l)}(?:\\s|$)`, roles: ['option', 'menuitemcheckbox', 'checkbox'], scope: '[role=listbox], [role=menu], .select-menu-modal, .SelectMenu-modal', limit: 20 }]) || [];
+    // "bug" must not take "bug bash".
+    const row = rows.find((r) => [r.head, r.name].some((n) => n.toLowerCase() === l.toLowerCase()));
+    if (!row) { missing.push(l); continue; }
+    if (row.on !== add) { await api.click(id, row.x, row.y); await api.sleep(150); }
+  }
+  // Closing the picker saves the choice.
+  await api.keys(id, 'Escape');
+  let now = [], wrong = [];
+  for (let i = 0; i < 8; i++) {
+    await api.sleep(400);
+    now = await has();
+    wrong = left.filter((l) => !missing.includes(l) && now.includes(l.toLowerCase()) !== add);
+    if (!wrong.length) break;
+  }
+  const set = left.filter((l) => !missing.includes(l) && !wrong.includes(l));
+  const text = [
+    set.length ? `${add ? 'Added' : 'Removed'} ${set.join(', ')} on ${on}. Read back: ${now.join(', ') || 'no labels'}.` : `No label changed on ${on}.`,
+    missing.length ? `This repository has no label ${missing.map((m) => `"${m}"`).join(', ')}.` : '',
+    wrong.length ? `WARNING: ${wrong.join(', ')} did not read back as ${add ? 'added' : 'removed'}.` : '',
+  ].filter(Boolean).join(' ');
+  if (!set.length) throw new Error(text);
+  return { text, label: `${add ? 'Labelled' : 'Unlabelled'} #${parsed.number}` };
+}
 
 async function run(name, a, api) {
   const id = await api.resolveTab(a);
   const tab = await chrome.tabs.get(id);
-  const parsed = parseGitHubUrl(tab.url);
+  const parsed = parseGitHubUrl(tab.url), origin = originOf(tab.url);
   const mod = api.MAC ? 'Meta' : 'Control';
 
   switch (name) {
     case 'github_read': {
-      if (!GH_RE.test(tab.url || '')) throw new Error('This tab is not on GitHub.');
+      if (!isGitHub(tab.url)) throw new Error('This tab is not on GitHub.');
       const maxChars = Math.max(500, Math.min(40000, Math.floor(+a.max_chars || 14000)));
       const offset = Math.max(0, Math.floor(+a.offset || 0));
       const inc = String(a.include || 'auto').toLowerCase();
@@ -392,7 +525,7 @@ async function run(name, a, api) {
         const diffPath = parsed.kind === 'pr'
           ? `/${parsed.owner}/${parsed.repo}/pull/${parsed.number}.diff`
           : `/${parsed.owner}/${parsed.repo}/commit/${parsed.sha}.diff`;
-        const res = await fetchDiff(api, id, diffPath);
+        const res = await fetchDiff(api, id, diffPath, origin);
         if (!res?.ok) throw new Error(`Could not fetch diff from ${diffPath} (HTTP ${res?.status || '?'}).`);
         const files = parseDiffFiles(res.text);
         const header = parsed.kind === 'pr'
@@ -420,6 +553,7 @@ async function run(name, a, api) {
         state: a.state || '',
         label: a.label || '',
         author: a.author || '',
+        origin,
       });
       await api.exec('navigate', { url, tab_id: id });
       await api.sleep(300);
@@ -479,7 +613,7 @@ async function run(name, a, api) {
           await api.askUser(id, `Create GitHub issue “${clip(title, 50)}” in ${repo}`, 'The user denied creating the GitHub issue, so nothing was created.');
         }
         if (parsed.kind !== 'new_issue' || `${parsed.owner}/${parsed.repo}`.toLowerCase() !== repo.toLowerCase()) {
-          await api.exec('navigate', { url: `https://github.com/${repo}/issues/new`, tab_id: id });
+          await api.exec('navigate', { url: `${origin}/${repo}/issues/new`, tab_id: id });
           await api.sleep(400);
         }
         let form = await api.page(id, pageNewIssueControls);
@@ -519,7 +653,24 @@ async function run(name, a, api) {
       if (action === 'close' || action === 'reopen') {
         return run('github_comment', { state_action: action, body: a.body, tab_id: a.tab_id }, api);
       }
-      throw new Error('github_issue action must be "create", "close", or "reopen".');
+      if (action === 'add_labels' || action === 'remove_labels') {
+        if (parsed.kind !== 'issue' && parsed.kind !== 'pr') throw new Error(`github_issue action:"${action}" needs an open issue or pull request page.`);
+        if (api.askMode?.() === 'all' && api.askUser) await api.askUser(id, `Change the labels of ${parsed.owner}/${parsed.repo}#${parsed.number}`, 'The user denied changing the labels, so nothing was changed.');
+        return setLabels(api, id, { ...a, action }, parsed.kind === 'pr' ? { ...parsed, tab: 'conversation' } : parsed);
+      }
+      throw new Error('github_issue action must be "create", "close", "reopen", "add_labels", or "remove_labels".');
+    }
+
+    case 'github_pr': {
+      const action = String(a.action || '').toLowerCase();
+      if (parsed.kind !== 'pr') throw new Error('github_pr needs an open GitHub pull request page.');
+      if (action !== 'merge' && !REVIEWS[action]) throw new Error('github_pr action must be "approve", "request_changes", "review_comment", or "merge".');
+      if (a.method && !MERGES[a.method]) throw new Error('method must be "merge", "squash", or "rebase".');
+      const pr = `${parsed.owner}/${parsed.repo}#${parsed.number}`;
+      if (api.askMode?.() && api.askMode() !== 'off' && api.askUser) {
+        await api.askUser(id, `${action === 'merge' ? `Merge${a.method ? ` (${a.method})` : ''}` : action === 'approve' ? 'Approve' : 'Review'} pull request ${pr}`, `The user denied this on ${pr}, so nothing was changed.`);
+      }
+      return (action === 'merge' ? merge : review)(api, id, { ...a, action }, { parsed, origin, pr });
     }
 
     default:
@@ -537,17 +688,19 @@ const tabProp = { tab_id: { type: 'integer', description: 'Optional tab id; defa
 export default {
   id: 'github',
   title: 'GitHub',
-  match: (url) => GH_RE.test(String(url || '')),
+  match: isGitHub,
   prompt: `GitHub tools are loaded:
 - Read issues, PRs, code files, directories and lists cleanly with github_read (strips chrome; on a PR pass include:"diff" or file:"path" to fetch the full unified diff directly without scrolling).
 - Jump straight to filtered issues, PRs, code, repos or commits with github_search(query:"...", type:"prs").
-- Post comments or close/reopen an issue or PR with github_comment(body:"..."), or create a new issue with github_issue(action:"create", body:"...", title:"...").`,
+- Post comments or close/reopen an issue or PR with github_comment(body:"..."), create an issue with github_issue(action:"create", body:"...", title:"..."), or change labels with github_issue(action:"add_labels", labels:["bug"]).
+- Review or merge the open pull request with github_pr(action:"approve") or github_pr(action:"merge", method:"squash"), only when the user asked for that.`,
   icon(name) {
     switch (name) {
       case 'github_read': return 'file-code';
       case 'github_search': return 'search';
       case 'github_comment': return 'message-square-text';
       case 'github_issue': return 'circle-dot';
+      case 'github_pr': return 'circle-check';
       default: return 'code';
     }
   },
@@ -557,6 +710,7 @@ export default {
       case 'github_search': return `Searching GitHub ${a.type || 'issues'}`;
       case 'github_comment': return a.state_action ? `${a.state_action === 'close' ? 'Closing' : 'Reopening'} on GitHub` : 'Commenting on GitHub';
       case 'github_issue': return a.action === 'create' ? 'Creating GitHub issue' : 'Updating GitHub issue';
+      case 'github_pr': return a.action === 'merge' ? 'Merging pull request' : a.action === 'approve' ? 'Approving pull request' : 'Reviewing pull request';
       default: return name;
     }
   },
@@ -583,12 +737,19 @@ export default {
       state_action: { type: 'string', enum: ['close', 'reopen'], description: 'Optionally close or reopen the issue/PR' },
       ...tabProp,
     }),
-    fn('github_issue', 'Create a new GitHub issue or close/reopen the current issue.', {
-      action: { type: 'string', enum: ['create', 'close', 'reopen'], description: 'Issue action to perform' },
+    fn('github_issue', 'Create a new GitHub issue, close/reopen the current one, or add/remove labels on the open issue or pull request.', {
+      action: { type: 'string', enum: ['create', 'close', 'reopen', 'add_labels', 'remove_labels'], description: 'Issue action to perform' },
       body: { type: 'string', description: 'Markdown issue body (or closing comment)' },
+      labels: { type: 'array', items: { type: 'string' }, description: 'Label names for add_labels or remove_labels' },
       repo: { type: 'string', description: 'Optional "owner/repo" for create (defaults to current repo)' },
       ...tabProp,
       title: { type: 'string', description: 'Issue title for action:"create"' },
+    }, ['action']),
+    fn('github_pr', 'Submit a review on the open GitHub pull request (approve, request changes, or comment) or merge it, and check that GitHub took it.', {
+      action: { type: 'string', enum: ['approve', 'request_changes', 'review_comment', 'merge'], description: 'What to do' },
+      body: { type: 'string', description: 'Markdown review text (needed except for approve and merge)' },
+      method: { type: 'string', enum: ['merge', 'squash', 'rebase'], description: 'For merge: how (default: what the page offers first)' },
+      ...tabProp,
     }, ['action']),
   ],
   exec: run,
