@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
-import { tighten, runNote, answersFrom, runLink, askLogins, installCommand, systemOf, isOlder, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
+import { tighten, runNote, answersFrom, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
 
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fire: (...a) => fs.forEach((f) => f(...a)) }; };
@@ -287,15 +287,16 @@ test('companion: a beat from the program is answered, and looking for a missing 
   assert.deepEqual(w.hosts[1].sent, [{ beat: 1 }]);
 });
 
-test('companion: the command is one line for each system, and asks for the version this was made for', () => {
+test('companion: the command is one line for each system, and takes the companion from this version’s own release', () => {
   const id = 'abcdefghijklmnopabcdefghijklmnop';
   for (const system of ['mac', 'windows', 'linux']) {
-    const c = installCommand(system, id);
-    assert.ok(!c.includes('\n') && c.includes(`/releases/download/companion-v${COMPANION_VERSION}/install.`) && c.includes(id), c);
+    const c = installCommand(system, id, downloadsFor('1.40.0'));
+    assert.ok(!c.includes('\n') && c.includes('/TuffAgent/releases/download/v1.40.0/install.') && c.includes(id), c);
   }
+  assert.match(downloadsFor('1.40.0.3'), /\/releases\/latest\/download$/, 'a build between releases has none of its own');
   // Pasted into PowerShell it is read by that one first, which would fill in anything with a $.
-  assert.doesNotMatch(installCommand('windows', id), /\$/);
-  assert.match(installCommand('mac', '{a-1}'), / '\{a-1\}'$/);
+  assert.doesNotMatch(installCommand('windows', id, 'https://a.test'), /\$/);
+  assert.match(installCommand('mac', '{a-1}', 'https://a.test'), / '\{a-1\}'$/);
   assert.match(fs.readFileSync(new URL('../companion/support.go', import.meta.url), 'utf8'), new RegExp(`version += "${COMPANION_VERSION.replaceAll('.', '\\.')}"`), 'companion/support.go has another version');
   // Windows PowerShell 5 misreads anything else.
   assert.match(fs.readFileSync(new URL('../companion/install/install.ps1', import.meta.url), 'latin1'), /^[\x00-\x7f]*$/);

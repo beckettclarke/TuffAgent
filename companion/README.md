@@ -97,4 +97,6 @@ The second runs all of it in a throwaway browser profile with a scripted model a
 
 ### Releasing it
 
-It has its own version, in `support.go` and as `COMPANION_VERSION` in [`companion.js`](../companion.js). Change both when the program or the install scripts change. Pushing the tag `companion-v<version>` makes [a workflow](../.github/workflows/companion.yml) build it for every system, publish it as a GitHub release and try the real command on all three. Do that before publishing an extension that asks for that version.
+It is part of TuffAgent's own release: the [Release workflow](../.github/workflows/release.yml) builds it for every system, adds it beside the Chrome and Firefox zips, and tries the install command on all three systems before anything goes to a store. The command on the Companion page takes it from the release of the TuffAgent it is shown in. A build between releases takes it from the latest release.
+
+It keeps a version of its own, in `support.go` and as `COMPANION_VERSION` in [`companion.js`](../companion.js). Change both when the program changes: it is how someone with an older one is offered the update.

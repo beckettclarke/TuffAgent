@@ -3,7 +3,7 @@ import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel
 import { cleanServers, serverSlug } from './mcp.js';
 import { signIn } from './mcpauth.js';
 import { pickLogin } from './signin.js';
-import { tighten, runNote, answersFrom, runLink, askLogins, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS } from './companion.js';
+import { tighten, runNote, answersFrom, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS } from './companion.js';
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from './llm.js';
@@ -6001,7 +6001,7 @@ $('#companionClose').onclick = () => closeSheets();
 $('#companion .set-body').addEventListener('click', (e) => { const name = e.target.closest('.set-name'); if (name) flipItem(name); });
 // macOS, Windows and Linux: elsewhere there is nothing to install.
 $('#companionBtn').hidden = $('#companionSec').hidden = $('#setRail [data-cat="comp"]').hidden = $('#setLoginsRow').hidden = !COMPANION;
-$('#companionCmd').textContent = installCommand(SYSTEM, chrome.runtime.id);
+$('#companionCmd').textContent = installCommand(SYSTEM, chrome.runtime.id, downloadsFor(chrome.runtime.getManifest().version));
 $('#companionHow').textContent = TERMINALS[SYSTEM][1];
 const askNative = () => chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false);
 const NOT_ALLOWED = 'The browser wasn’t allowed to talk to the companion';

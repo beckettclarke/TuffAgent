@@ -56,8 +56,8 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
 
 7. **Installing.**
    - One pasted line, with nothing to install first: no Go, compiler or command line tools. `installCommand` (`companion.js`) makes it, for the shells each system comes with. It has to stay one that works in all of them (`scripts/check-companion-install.mjs`).
-   - The line names one version, `COMPANION_VERSION`, the same as in `support.go`. Its programs and scripts are a GitHub release of their own, tagged `companion-v<version>`, that never changes once published: an extension already in use goes on asking for it. A changed companion gets a new version, and that release has to be out before an extension that asks for it is.
-   - The script carries the checksums of its version's programs and installs nothing that doesn't match.
+   - The ready-made programs and scripts are part of TuffAgent's own GitHub release, and the line names that release (`downloadsFor`), so an extension installs the companion that came with it. The stores get a version only after the line has worked on all three systems. `COMPANION_VERSION` is the same as in `support.go` and goes up when the program changes.
+   - The script carries the checksums of its release's programs and installs nothing that doesn't match.
    - An older companion that still works is offered the same command as an update. The program in use is replaced on disk, and the extension then starts it again, never during a run.
    - Everything is in the user's own account: a folder of its own, and one entry for each browser (a file, or a registry key on Windows). `uninstall` takes all of it away.
    - Never create `~/.mozilla` on Linux. Since version 147 Firefox keeps profiles in `~/.config/mozilla` unless that old folder exists, so making it would seem to lose the user's profile.

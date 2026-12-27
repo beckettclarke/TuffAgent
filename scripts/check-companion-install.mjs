@@ -12,7 +12,7 @@ import os from 'node:os';
 import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { installCommand, COMPANION_VERSION, DOWNLOADS } from '../companion.js';
+import { installCommand, COMPANION_VERSION, downloadsFor } from '../companion.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WIN = process.platform === 'win32', MAC = process.platform === 'darwin', system = WIN ? 'windows' : MAC ? 'mac' : 'linux';
@@ -34,7 +34,7 @@ const server = http.createServer((q, r) => {
   r.end(data);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const from = published ? DOWNLOADS : `http://127.0.0.1:${server.address().port}`;
+const from = published ? downloadsFor(JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8')).version) : `http://127.0.0.1:${server.address().port}`;
 if (!published) execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-companion.mjs'), '--out', files, '--from', from, '--only', `${WIN ? 'windows' : process.platform}-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`], { stdio: ['ignore', 'ignore', 'inherit'] });
 
 // A home of its own, with a browser in it.
@@ -92,7 +92,7 @@ try {
   }
   if (MAC) {
     // Tuff's ID for an extension loaded from a folder can have brackets.
-    check(/ '\{a-1\}'$/.test(installCommand('mac', '{a-1}')), 'an unusual ID is quoted');
+    check(/ '\{a-1\}'$/.test(installCommand('mac', '{a-1}', from)), 'an unusual ID is quoted');
   }
   if (system === 'linux' && !published) {
     // Ubuntu comes with wget and no curl.

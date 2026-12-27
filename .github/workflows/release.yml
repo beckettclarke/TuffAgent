@@ -1,8 +1,12 @@
 name: Release
 
 # Turns a pushed version tag (v1.36.0) into a GitHub release: the Chrome and
-# Firefox zips from scripts/pack.mjs, with that version's CHANGELOG.md entry as
-# the notes. Runs only on tags, never on ordinary pushes.
+# Firefox zips from scripts/pack.mjs and the ready-made companion for macOS,
+# Windows and Linux, with that version's CHANGELOG.md entry as the notes. Runs
+# only on tags, never on ordinary pushes.
+#
+# The `companion` job then installs the companion with the command the panel
+# gives, on all three systems. The stores wait for it.
 #
 # Afterwards the `chrome`, `firefox` and `edge` jobs send the new version to
 # those stores and submit it for review. Set STORE_SUBMIT to 'false' in a job
@@ -39,13 +43,17 @@ jobs:
         run: |
           v=$(node -p "require('./manifest.json').version")
           [ "v$v" = "$TAG" ] || { echo "Tag $TAG but manifest.json says $v"; exit 1; }
-      - name: Check the companion it installs is published
-        # The Companion page's command downloads it. Its tag is pushed first (companion/README.md).
-        run: |
-          v=$(node --input-type=module -e "console.log((await import('./companion.js')).COMPANION_VERSION)")
-          gh release view "companion-v$v" >/dev/null || { echo "Push the tag companion-v$v first"; exit 1; }
       - name: Pack
         run: node scripts/pack.mjs
+      # Versions up to 1.39.0 have no ready-made companion.
+      - uses: actions/setup-go@v5
+        if: hashFiles('scripts/build-companion.mjs') != ''
+        with:
+          go-version-file: companion/go.mod
+          cache-dependency-path: companion/go.sum
+      - name: Build the companion
+        if: hashFiles('scripts/build-companion.mjs') != ''
+        run: go test -C companion . && node scripts/build-companion.mjs
       - name: Notes from CHANGELOG.md
         run: |
           v=${TAG#v}
@@ -54,15 +62,35 @@ jobs:
       - name: Create or update the release
         run: |
           v=${TAG#v}
+          files=$(ls dist/tuffagent-$v-*.zip dist/companion/* 2>/dev/null || true)
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/tuffagent-$v-*.zip --clobber
+            gh release upload "$TAG" $files --clobber
             gh release edit "$TAG" --notes-file notes.md
           else
-            gh release create "$TAG" dist/tuffagent-$v-*.zip --title "TuffAgent $v" --notes-file notes.md --verify-tag
+            gh release create "$TAG" $files --title "TuffAgent $v" --notes-file notes.md --verify-tag
           fi
 
-  chrome:
+  companion:
     needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install it with the command people paste
+        if: hashFiles('scripts/build-companion.mjs') != ''
+        run: node scripts/check-companion-install.mjs --published
+
+  chrome:
+    needs: [release, companion]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -101,7 +129,7 @@ jobs:
         run: npx --yes chrome-webstore-upload-cli@4 publish
 
   firefox:
-    needs: release
+    needs: [release, companion]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -126,7 +154,7 @@ jobs:
         run: node ci/scripts/upload-amo.mjs dist/tuffagent-${TAG#v}-firefox.zip ${{ env.STORE_SUBMIT == 'true' && '--submit' || '' }}
 
   edge:
-    needs: release
+    needs: [release, companion]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

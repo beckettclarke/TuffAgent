@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Builds what the Companion page's command downloads (companion.js installCommand): the companion
 // for every system, and the two install scripts with its address and checksums written in.
-// Needs Go. The companion workflow puts the result in a GitHub release.
+// Needs Go. The Release workflow adds the result to TuffAgent's GitHub release.
 //
 //   node scripts/build-companion.mjs [--out dist/companion] [--from <address>] [--only darwin-arm64,…]
 import path from 'node:path';
@@ -10,12 +10,12 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { COMPANION_VERSION, DOWNLOADS } from '../companion.js';
+import { COMPANION_VERSION, downloadsFor } from '../companion.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const opt = (k) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : null; };
 const ALL = ['darwin-arm64', 'darwin-amd64', 'linux-amd64', 'linux-arm64', 'windows-amd64', 'windows-arm64'];
-const out = path.resolve(opt('out') || path.join(ROOT, 'dist/companion')), from = opt('from') || DOWNLOADS;
+const out = path.resolve(opt('out') || path.join(ROOT, 'dist/companion')), from = opt('from') || downloadsFor(JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8')).version);
 
 const said = /version += "([\d.]+)"/.exec(fs.readFileSync(path.join(ROOT, 'companion/support.go'), 'utf8'))[1];
 if (said !== COMPANION_VERSION) { console.error(`companion/support.go says ${said}, companion.js says ${COMPANION_VERSION}`); process.exit(1); }

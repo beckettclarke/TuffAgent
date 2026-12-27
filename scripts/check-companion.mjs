@@ -21,7 +21,7 @@ import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { installCommand } from '../companion.js';
+import { installCommand, downloadsFor } from '../companion.js';
 import { findBrowser, launch, waitFor, extensionId, connectCdp, startStatic, startMockModel, openPanelWindow } from './bench-replay.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -166,7 +166,7 @@ try {
     await sleep(500);
     await shot(panel, 'companion-off');
     const command = await panel.evaluate('return document.querySelector("#companionCmd").textContent;');
-    check(command === installCommand(WIN ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux', extId), 'its button opens a page with the command for this system', command);
+    check(command === installCommand(WIN ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux', extId, downloadsFor(manifest.version)), 'its button opens a page with the command for this system', command);
     await panel.send('Runtime.evaluate', { expression: 'document.querySelector("#companionCopy").click()', userGesture: true });
     await waitFor(async () => (await status()).state === 'missing', { what: 'the missing companion to be noticed' });
     check(await waitFor(() => panel.evaluate('return /Waiting for the command/.test(document.querySelector("#companionState").textContent) && !document.querySelector("#companionSetup").hidden;'), { what: 'the page to wait' }), 'copying the command turns it on and waits for it to be installed');
