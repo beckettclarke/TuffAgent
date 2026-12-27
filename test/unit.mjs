@@ -2763,13 +2763,13 @@ await test('gdocs_write: an image Docs cannot fetch is undone; a banner left fro
   } finally { globalThis.chrome = oldChrome; }
 });
 
-await test('gdocs: cell ranges step over first cell text then 1 press per extra column; page orientation from export width', async () => {
-  const { cellSteps, orientationOf } = await import('../sites/gdocs.js');
-  const grid = [[{ paras: ['Name'] }, { paras: ['Value'] }, { paras: ['Notes'] }], [{ paras: ['Gamma'] }, { paras: ['43'] }, { paras: [''] }]];
-  assert.equal(cellSteps(grid, 2, 2, 3), 3, '"43" and the step out of it');
-  assert.equal(cellSteps(grid, 1, 1, 3), 6, '"Name" (4 chars) + 1 into col 2 + 1 cell step into col 3');
-  assert.equal(cellSteps(grid, 2, 3, 3), 0);
-  assert.equal(cellSteps([[{ paras: ['a', 'bc'] }, { paras: [] }]], 1, 1, 2), 5, 'a paragraph break is a step too');
+await test('gdocs: the start of a found text is reached from its end; page orientation from export width', async () => {
+  const { toStart, orientationOf } = await import('../sites/gdocs.js');
+  // ArrowLeft alone went on into the table cell before.
+  assert.equal(toStart('Name'), 'ArrowRight ArrowLeft*4');
+  assert.equal(toStart(' 👩‍👩‍👧é '), 'ArrowRight ArrowLeft*2', 'one press per character as the caret sees it');
+  assert.equal(toStart('x'), 'ArrowRight ArrowLeft');
+  assert.equal(toStart('x'.repeat(200)), 'ArrowLeft');
   assert.equal(orientationOf('"Doc"\nPage: 8.5in wide (Letter portrait), margins 1/1/1/1in'), 'portrait');
   assert.equal(orientationOf('Page: 11.69in wide (A4 landscape), margins'), 'landscape');
   assert.equal(orientationOf('no page line'), '');
@@ -2962,7 +2962,11 @@ await test('gdocs_table: cells are reached by their own text, or by Tab from the
   assert.throws(() => cellRoute(model, 2, 1, 1), /no table 2 \(the document has 1\)/);
   assert.throws(() => cellRoute(model, 1, 4, 1), /no cell r4 c1 \(it is 3×2\)/);
   const merged = { blocks, tables: [[[{ ...cell('Item'), span: 2 }], [cell('Pens'), cell('')]]] };
-  assert.throws(() => cellRoute(merged, 1, 2, 2), /merged cells/);
+  assert.deepEqual(cellRoute(merged, 1, 2, 2), { find: 'Pens', occurrence: 1, tabs: 1, select: false }, 'Tab goes over the cells a merge covers');
+  // Several paragraphs: no single text to select, but the cell can still be gone to.
+  const many = { blocks, tables: [[[cell('Item'), { ...cell('a'), paras: ['a', 'b'] }]]] };
+  assert.throws(() => cellRoute(many, 1, 1, 2), /has 2 paragraphs/);
+  assert.deepEqual(cellRoute(many, 1, 1, 2, { anywhere: true }), { find: 'Item', occurrence: 1, tabs: 1, select: false });
 });
 
 await test('gdocs tools: a failure says whether the document was touched', async () => {

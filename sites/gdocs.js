@@ -2131,7 +2131,8 @@ export function mergeCheck(before, after, row, col, r2, c2) {
 // How to put the caret in a cell: find its own text (select it, so typing
 // replaces it), or find a neighbour cell's text in the same table and Tab over.
 // Returns { find, occurrence, tabs, select } or throws (nothing changed yet).
-export function cellRoute({ blocks, tables }, table, row, col) {
+// anywhere: only to be in the cell (a merge, an unmerge), so one with several paragraphs will do.
+export function cellRoute({ blocks, tables }, table, row, col, { anywhere = false } = {}) {
   const grid = tables[table - 1];
   if (!grid) throw new Error(`There is no table ${table} (the document has ${tables.length}). gdocs_read lists them.`);
   const rowCells = grid[row - 1];
@@ -2146,9 +2147,9 @@ export function cellRoute({ blocks, tables }, table, row, col) {
     const i = at(row - 1, colIdx);
     return { find: cell.paras[0], occurrence: occurrenceOf(blocks, cell.paras[0], i), tabs: 0, select: true };
   }
-  if (cell.paras.some(Boolean)) throw new Error(`Cell r${row} c${col} of table ${table} has ${cell.paras.length} paragraphs or long text; replace its text with gdocs_write replace instead.`);
-  // An empty cell: Tab from the nearest cell with findable text, in reading order.
-  if (grid.some((r) => r.some((c) => c.span > 1))) throw new Error(`Table ${table} has merged cells, so its empty cell r${row} c${col} can't be reached by Tab. Click into it, then type.`);
+  if (!anywhere && cell.paras.some(Boolean)) throw new Error(`Cell r${row} c${col} of table ${table} has ${cell.paras.length} paragraphs or long text; replace its text with gdocs_write replace instead.`);
+  // An empty cell: Tab from the nearest cell with findable text, in reading order. Tab goes over
+  // the cells a merge covers, which the grid doesn't list either.
   const flat = grid.flatMap((r, ri) => r.map((c, ci) => ({ c, ri, ci })));
   const target = flat.findIndex((x) => x.ri === row - 1 && x.ci === colIdx);
   let best = null;
@@ -2214,16 +2215,15 @@ export function narrowEdit(oldText, newText, docText) {
   return pieces;
 }
 
-// Shift+ArrowRight presses from the start of cell c1 to cell c2 in row r1:
-// inside cell c1 they move one character (text length + 1 crosses into c1+1);
-// once Docs enters cell-selection mode, each additional column is one press.
-export function cellSteps(grid, r1, c1, c2) {
-  if (c2 <= c1) return 0;
-  const row = grid?.[r1 - 1] || [];
-  const cell = row.find((x) => x.vcol === c1) || (row.every((x) => x.vcol == null) ? row[c1 - 1] : null);
-  const firstLen = (cell?.paras || []).join('\n').length;
-  return firstLen + (c2 - c1);
+// From a found (selected) text to its start. ArrowLeft alone does that in a paragraph, but at the
+// start of a table cell it goes on into the cell before: from the end back by the text's length
+// is right in both. Long texts aren't cells' (and take a second), so those keep the one press.
+export function toStart(text) {
+  const s = String(text ?? '').trim();
+  const n = typeof Intl !== 'undefined' && Intl.Segmenter ? [...new Intl.Segmenter().segment(s)].length : [...s].length;
+  return n && n <= 120 ? `ArrowRight ArrowLeft${n > 1 ? `*${n}` : ''}` : 'ArrowLeft';
 }
+
 // Parse Google Docs' Share dialog (including inside its cross-origin Drive iframe) from a read_page snapshot.
 export function parseShareSnapshot(snapshotText) {
   const s = String(snapshotText || '');
@@ -2846,7 +2846,7 @@ async function selectMatch(api, id, text, n, cursor, { where = null, strict = fa
       }
     }
   }
-  if (cursor === 'start') await api.keys(id, 'ArrowLeft');
+  if (cursor === 'start') await api.keys(id, toStart(text));
   else if (cursor === 'end') await api.keys(id, 'ArrowRight');
   if (!(c?.total > 0)) return 'match';
   const at = headingShiftCheck ? headingShiftCheck.chosen : places?.[c.cur - 1];
@@ -4250,8 +4250,8 @@ async function run(name, a, api) {
         return docBlocks(r.body);
       };
       // Put the caret in a cell (its text selected when it has some).
-      const goTo = async (model, row, col) => {
-        const route = cellRoute(model, t, row, col);
+      const goTo = async (model, row, col, how) => {
+        const route = cellRoute(model, t, row, col, how);
         await select(api, id, route.find, route.occurrence, route.select ? 'select' : 'start', { map: false });
         if (route.tabs) await api.keys(id, `${route.tabs > 0 ? 'Tab' : 'Shift+Tab'}${Math.abs(route.tabs) > 1 ? `*${Math.abs(route.tabs)}` : ''}`);
         return route;
@@ -4331,20 +4331,19 @@ async function run(name, a, api) {
       if (!before) throw new Error(`Table ${t} does not exist (document has ${model.tables.length}). Nothing was changed.`);
       const maxCols = Math.max(0, ...before.map((r) => r.length));
 
-      // Helper to select a rectangular cell range starting at (r1, c1) through (r2, c2).
-      // When goTo selected the anchor cell's text (route.select), the selection already ends
-      // at the end of (r1, c1), so Shift+ArrowRight*(c2-c1) crosses directly into (r1, c1+1)
-      // without pressing ArrowLeft (which can step back into c1-1 if selection collapsed).
-      // fromStart:true falls back to stepping across the first cell's characters first.
-      const selectRange = async (r1, c1, r2, c2, { fromStart = false } = {}) => {
-        const route = await goTo(model, r1, c1);
+      // Select the cells (r1, c1) through (r2, c2). Find, and Tab into a cell, leave its text selected
+      // with the moving end at the start, so go to the text's end first (an empty cell is there
+      // already). Then one Shift+ArrowRight selects the cell itself, and each one more adds a column.
+      // more: presses added after a try that took too few columns (or, negative, too many).
+      const selectRange = async (r1, c1, r2, c2, more = 0) => {
+        await goTo(model, r1, c1, { anywhere: true });
         const dr = Math.max(0, r2 - r1);
         const dc = Math.max(0, c2 - c1);
-        const steps = fromStart ? cellSteps(model.tables[t - 1], r1, c1, c2) : dc;
-        if (steps) await api.keys(id, `Shift+ArrowRight${steps > 1 ? `*${steps}` : ''}`);
+        if ((cellAt(model.tables[t - 1], r1, c1).cell?.paras || []).some(Boolean)) await api.keys(id, 'ArrowRight');
+        const steps = (dc ? 1 + dc : 0) + more;
+        if (steps > 0) await api.keys(id, `Shift+ArrowRight${steps > 1 ? `*${steps}` : ''}`);
         if (dr) await api.keys(id, `Shift+ArrowDown${dr > 1 ? `*${dr}` : ''}`);
         await sleep(120);
-        return route;
       };
 
       if (action === 'merge' || action === 'unmerge') {
@@ -4386,17 +4385,8 @@ async function run(name, a, api) {
               label: `${cmd} (table ${t}, already merged)`,
             });
           }
-          let route = await selectRange(row, col, r2, c2);
-          let cmdErr = null;
-          try { await runTableCmd(); }
-          catch (e) { cmdErr = e; }
-          if (cmdErr && route.select && c2 > col) {
-            // Find may have left a caret at the start of (row, col) instead of selecting its text.
-            await selectRange(row, col, r2, c2, { fromStart: true });
-            await runTableCmd();
-            cmdErr = null;
-          }
-          if (cmdErr) throw cmdErr;
+          await selectRange(row, col, r2, c2);
+          await runTableCmd();
           markEdited(api);
           await saved(api, id);
           let exportErr = '';
@@ -4417,19 +4407,42 @@ async function run(name, a, api) {
             };
           }
           let bad = mergeCheck(before, now, row, col, r2, c2);
-          if (bad === 'the table is unchanged' && route.select && c2 > col) {
-            await selectRange(row, col, r2, c2, { fromStart: true });
+          // The export can be a moment behind the document.
+          const settled = async () => {
+            for (let k = 0; k < 2 && bad === 'the table is unchanged'; k++) {
+              await sleep(900);
+              invalidateExportCache(api);
+              afterModel = await readAfter();
+              now = afterModel?.tables?.[t - 1];
+              bad = now === undefined ? '' : mergeCheck(before, now, row, col, r2, c2);
+            }
+          };
+          await settled();
+          // Too few or too many columns taken: undone, then selected again by what the last try got.
+          for (let more = 0, tries = 0; bad && tries < 2; tries++) {
+            const got = cellAt(now, row, col).cell;
+            if (bad !== 'the table is unchanged') {
+              await focusDoc(api, id);
+              await api.keys(id, `${M}+z`);
+              markEdited(api);
+              await saved(api, id);
+            }
+            const off = wantCols - (got?.colspan ?? 1);
+            if (!got || !off) break;
+            more += off;
+            await selectRange(row, col, r2, c2, more);
             await runTableCmd();
             markEdited(api);
             await saved(api, id);
             afterModel = await readAfter();
             now = afterModel?.tables?.[t - 1];
-            bad = now !== undefined ? mergeCheck(before, now, row, col, r2, c2) : '';
+            bad = now === undefined ? '' : mergeCheck(before, now, row, col, r2, c2);
+            await settled();
           }
           if (bad) {
             const changed = bad !== 'the table is unchanged';
-            if (changed) { await focusDoc(api, id); await api.keys(id, `${M}+z`); }
-            throw new Error(`${cmd} on table ${t} r${row}c${col}..r${r2}c${c2} did not merge that range: ${bad}.${changed ? ` Undone (${M}+Z); gdocs_read to check.` : ''} If merge fails on this table again, delete and rewrite it via gdocs_table(action:"delete_table") + gdocs_write with HTML colspan/rowspan.`);
+            if (changed) { await focusDoc(api, id); await api.keys(id, `${M}+z`); markEdited(api); }
+            throw new Error(`${cmd} on table ${t} r${row}c${col}..r${r2}c${c2} did not merge that range: ${bad}.${changed ? ` Undone (${M}+Z).` : ''} gdocs_read to check the table, then try once more.`);
           }
           let rewriteNote = '';
           let finalGrid = now;
@@ -4449,8 +4462,7 @@ async function run(name, a, api) {
             label: `${cmd} (table ${t})`,
           });
         }
-        cellRoute(model, t, row, col);
-        await goTo(model, row, col);
+        await goTo(model, row, col, { anywhere: true });
         await runTableCmd();
         markEdited(api);
         await saved(api, id);
@@ -4576,8 +4588,7 @@ async function run(name, a, api) {
       const command = TABLE_COMMANDS[action];
       if (!command) throw new Error(`Unknown table action "${action}". Use set, format, merge, unmerge, ${Object.keys(TABLE_COMMANDS).join(', ')}. Nothing was changed.`);
       const count = action === 'delete_table' ? 1 : Math.max(1, Math.min(20, Math.round(+a.count || 1)));
-      cellRoute(model, t, row, col);
-      await goTo(model, row, col);
+      await goTo(model, row, col, { anywhere: true });
       let ran;
       for (let i = 0; i < count; i++) {
         ran = await run('gdocs_command', { tab_id: id, query: command, quiet: true }, api);
