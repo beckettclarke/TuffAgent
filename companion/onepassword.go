@@ -225,6 +225,13 @@ func matches(websites []website, page string) bool {
 			}
 			continue
 		}
+		// Bitwarden's rules for a path, kept to the host as well: a prefix alone can run on into another name.
+		if w.behavior == "StartsWith" || w.behavior == "Exact" {
+			if at == home && atPort == port && (page == saved || w.behavior == "StartsWith" && strings.HasPrefix(page, saved)) {
+				return true
+			}
+			continue
+		}
 		// On this machine each port is another program, unless none was saved.
 		if local(home) && atPort != port && hasPort(saved) {
 			continue

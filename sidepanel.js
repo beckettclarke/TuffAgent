@@ -2,7 +2,7 @@ import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, runView, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from './tools.js';
 import { cleanServers, serverSlug, localName, localUrl, parseHeaders, MAX_TOOLS as MCP_MAX } from './mcp.js';
 import { signIn } from './mcpauth.js';
-import { pickLogin } from './signin.js';
+import { pickLogin, findIn, whose } from './signin.js';
 import { tighten, runNote, answersFrom, filesFor, runLink, askLogins, localServers, addServerCommand, downloadsFor, installCommand, systemOf, isOlder, COMPANION_VERSION, HELP_MS } from './companion.js';
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, gapParts, sameTimes, pastRuns, KEEP_CHATS, TASK_LIMIT_MS } from './schedules.js';
 import { PACKS, packOf, packsForUrl } from './sites/index.js';
@@ -12,7 +12,7 @@ import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from '
 import { DEFAULT_MAX_CALLS } from './consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
-import { fa, toolIcon, providerIcon, ONEPASSWORD } from './icons.js';
+import { fa, toolIcon, providerIcon, ONEPASSWORD, BITWARDEN } from './icons.js';
 import { activity } from './activity.js';
 import { systemPrompt as buildPrompt, searchEngine } from './prompt.js';
 import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from './rules.js';
@@ -102,7 +102,7 @@ let lastEnding = '';
 // Full Access is the user's yes to their own tasks, scheduled ones too. A run another agent started
 // always asks before paying, sending and deleting (docs/invariants/companion.md).
 const confirmChoice = () => (BRIDGED && confirmMode(S.confirm) === 'off' ? 'risky' : confirmMode(S.confirm));
-// How long 1Password may keep a Full Access run waiting.
+// How long a password manager may keep a Full Access run waiting.
 const VAULT_MS = 90e3;
 const siteRulesNow = () => cleanSiteRules(S.siteRules);
 // Settings › Browsing › Search engine.
@@ -515,7 +515,11 @@ const consultLabel = () => {
   return name ? `Asking ${name}` : 'Consulting expert';
 };
 const stepLabel = (name, args) => (name === 'consult' ? consultLabel() : preLabel(name, args));
-const icon = (name, args, modelId) => (name === 'consult' ? providerIcon(consultModelId(modelId)) : name === 'sign_in' ? ONEPASSWORD : fa(toolIcon(name, args)));
+// The password managers that are on (the companion's sheet), and the mark sign_in has for them.
+const managersIn = (c) => [...(c?.op?.on && c.op.account ? [{ id: '1password', name: '1Password', icon: ONEPASSWORD }] : []), ...(c?.bw?.on ? [{ id: 'bitwarden', name: 'Bitwarden', icon: BITWARDEN }] : [])];
+let signIcon = ONEPASSWORD;
+const setSignIcon = (list) => { signIcon = list.length > 1 ? fa('key') : list[0]?.icon || ONEPASSWORD; };
+const icon = (name, args, modelId) => (name === 'consult' ? providerIcon(consultModelId(modelId)) : name === 'sign_in' ? signIcon : fa(toolIcon(name, args)));
 // An icon's name, or a logo's own markup.
 const iconOf = (x) => (x.startsWith('<') ? x : fa(x));
 // Steps shown as a chip with a logo.
@@ -1898,7 +1902,7 @@ function requestBody(effort = S.reasoning) {
   const body = {
     model: applyRoutingSuffix(be.id, curModel(), S.routing),
     messages: buildMessages(),
-    tools: toolsFor(info?.vision !== false, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: !!agent.logins }),
+    tools: toolsFor(info?.vision !== false, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: agent.logins?.name || false }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
     max_tokens: outputCap(info, moreOutput),
@@ -2182,38 +2186,48 @@ async function run({ resume = false } = {}) {
   const capBase = capLimits(S);
   let caps = capBase;
   const { daySpend, companion } = await chrome.storage.local.get(['daySpend', 'companion']).catch(() => ({}));
-  // Logins from 1Password (signin.js), for a run the user is there to agree to, or has with Full Access.
+  // Logins from 1Password and Bitwarden (signin.js), for a run the user is there to agree to, or has with Full Access.
   const full = () => confirmMode(agent.confirm) === 'off';
-  if (companion?.on && companion.op?.on && companion.op.account && (!TASK || BRIDGED || full())) {
+  const managers = companion?.on ? managersIn(companion) : [];
+  setSignIcon(managers);
+  if (managers.length && (!TASK || BRIDGED || full())) {
     const tries = new Map();
-    // 1Password can hold a question of its own (it is locked). With nobody there, that isn't waited on for ever.
-    const vault = async (method, params) => {
-      if (!full()) return askLogins(method, params, signal);
-      const late = AbortSignal.timeout(VAULT_MS);
-      try { return await askLogins(method, params, AbortSignal.any([signal, late])); }
-      catch (e) { if (late.aborted && !signal.aborted) throw new Error('1Password didn\'t answer: it is probably locked, and only the user can unlock it. Go on without the account, or request_help.'); throw e; }
+    // It can hold a question of its own (it is locked). With nobody there, that isn't waited on for ever.
+    const vault = async (m, method, params) => {
+      const stuck = (why) => Object.assign(new Error(`${m.name} ${why}, and only the user can unlock it, with the Companion button at the top of TuffAgent. Go on without the account, or request_help.`), { code: 'locked' });
+      const late = full() ? AbortSignal.timeout(VAULT_MS) : null;
+      try { return await askLogins(method, { ...params, from: m.id }, late ? AbortSignal.any([signal, late]) : signal); }
+      catch (e) {
+        if (late?.aborted && !signal.aborted) throw stuck('didn\'t answer: it is probably locked');
+        if (e.code === 'locked') throw stuck('is locked');
+        throw e;
+      }
     };
-    const held = async (text, fn) => {
+    const held = async (text, fn, mark = signIcon) => {
       watch.hold();
-      activity.set('wait', text, ONEPASSWORD);
+      activity.set('wait', text, mark);
       const h0 = startHold();
-      try { return await fn(); } finally { endHold(h0); activity.set('act', 'Signing in', ONEPASSWORD); }
+      try { return await fn(); } finally { endHold(h0); activity.set('act', 'Signing in', mark); }
     };
+    const ask = (m, method, params) => held(`Waiting for ${m.name}`, () => vault(m, method, params), m.icon);
+    const unlock = async (m) => !full() && held('Waiting for you to unlock Bitwarden', () => asking('approval', { text: `Unlock ${m.name}` }, () => askUnlock(turn, m, signal)), m.icon);
     agent.logins = {
-      some: !!companion.op.vaults,
-      find: async (urls) => (await held('Waiting for 1Password', () => vault('find', { urls }))).logins || [],
-      get: (login, urls, want) => held('Waiting for 1Password', () => vault('get', { login, urls, want })),
+      name: managers.map((m) => m.name).join(' or '),
+      some: !!companion.op?.vaults && managers[0].id === '1password',
+      find: (urls) => findIn(managers, urls, ask, unlock),
+      get: (id, urls, want) => { const { manager, login } = whose(managers, id); return ask(manager, 'get', { login, urls, want }); },
       choose: async (logins, where) => {
+        const froms = [...new Set(logins.map((l) => l.from))].join(' or ');
         if (full()) {
           const id = pickLogin(logins, where.site, tries);
-          log('approval', { action: 'Sign in with 1Password', site: where.site, ok: !!id, auto: true });
+          log('approval', { action: `Sign in with ${froms}`, site: where.site, ok: !!id, auto: true });
           return id;
         }
         const seq0 = holdSeq;
-        const id = await held('Waiting for your approval', () => asking('approval', { text: `Sign in with 1Password on ${where.site}` }, () => askLogin(turn, logins, where, signal)));
+        const id = await held('Waiting for your approval', () => asking('approval', { text: `Sign in with ${froms} on ${where.site}` }, () => askLogin(turn, logins, where, signal)));
         // Asked before the user took over: the page it was about may be another now.
         const ok = !!id && holdSeq === seq0;
-        log('approval', { action: 'Sign in with 1Password', site: where.site, ok });
+        log('approval', { action: `Sign in with ${froms}`, site: where.site, ok });
         return ok ? id : null;
       },
     };
@@ -3690,17 +3704,38 @@ async function askApproval(turn, { action, site }, signal) {
 // sign_in: which login goes into which site. Resolves the login's id, or null.
 async function askLogin(turn, logins, { site, inside }, signal) {
   const on = `on ${site}${inside ? `, inside ${inside}` : ''}`, name = (l) => l.username || l.title;
+  const froms = [...new Set(logins.map((l) => l.from))], only = froms.length === 1 ? froms[0] : '', mark = only === 'Bitwarden' ? BITWARDEN : only ? ONEPASSWORD : 'key';
   if (logins.length > 1) {
     const labels = logins.map((l, i) => (logins.some((x, j) => j !== i && name(x) === name(l)) ? `${name(l)} (${i + 1})` : name(l)));
-    const got = await askCard(turn, [{ question: `Sign in ${on} with which 1Password login?${bridge ? ` Asked by ${bridge.by}.` : ''}`, icon: ONEPASSWORD, title: 'Sign in with 1Password?', hint: 'Pick a login, or skip to not sign in.', multi: false, fixed: true, options: logins.map((l, i) => ({ label: labels[i], description: l.title })) }], signal);
+    const got = await askCard(turn, [{ question: `Sign in ${on} with which ${only ? `${only} ` : ''}login?${bridge ? ` Asked by ${bridge.by}.` : ''}`, icon: mark, title: only ? `Sign in with ${only}?` : 'Sign in with a saved login?', hint: 'Pick a login, or skip to not sign in.', multi: false, fixed: true, options: logins.map((l, i) => ({ label: labels[i], description: only ? l.title : `${l.title} · ${l.from}` })) }], signal);
     return logins[labels.indexOf(got?.[0]?.picked[0])]?.id || null;
   }
   const [l] = logins;
   const id = await turn.ask({
-    icon: ONEPASSWORD, title: 'Sign in with 1Password?', detail: l.username ? `${l.username} (${l.title})` : l.title, sub: [on, bridge && `asked by ${bridge.by}`].filter(Boolean).join(' · '),
+    icon: mark, title: `Sign in with ${only}?`, detail: l.username ? `${l.username} (${l.title})` : l.title, sub: [on, bridge && `asked by ${bridge.by}`].filter(Boolean).join(' · '),
     buttons: [{ id: 'deny', label: 'Deny', done: 'Denied' }, { id: 'ok', label: 'Sign in', done: 'Approved', primary: true }],
   }, signal);
   return id === 'ok' ? l.id : null;
+}
+
+// sign_in: a password manager that is locked. The user unlocks it in the companion's sheet, the
+// one place its password is typed. Resolves whether they did.
+async function askUnlock(turn, m, signal) {
+  const id = await turn.ask({
+    icon: m.icon, title: `Unlock ${m.name}?`, detail: `${m.name} is locked, so its logins can’t be used.`, sub: bridge ? `asked by ${bridge.by}` : '',
+    buttons: [{ id: 'deny', label: 'Not now', done: 'Left locked' }, { id: 'ok', label: 'Unlock', done: 'Unlocking', primary: true }],
+  }, signal);
+  if (id !== 'ok') return false;
+  bitwardenNow = null; // what was known may be old
+  openCompanion();
+  openItem($('#bitwardenRow'));
+  checkBitwarden();
+  // Until it is open, or the user closes the sheet.
+  while (!signal.aborted && bitwardenNow?.state !== 'unlocked' && $('#companion').classList.contains('show')) await new Promise((r) => setTimeout(r, 200));
+  signal.throwIfAborted();
+  const open = bitwardenNow?.state === 'unlocked';
+  if (open) closeSheets();
+  return open;
 }
 
 // ── Steering: messages typed while the agent works ──
@@ -5728,7 +5763,7 @@ function paintSetNav() {
     perm: list(money('#setCapRun', 'run') || 'No limit a run', money('#setCapDay', 'day'), count('#setRulesN', 'site rule')),
     web: list(picked('#setSearch'), { reject: 'Rejects cookies', accept: 'Accepts cookies', off: 'Leaves cookie banners' }[$('#setCookies').value]),
     know: list(count('#setNotesN', 'note'), count('#setFilesN', 'file'), count('#setPromptsN', 'prompt'), count('#setSchedN', 'task')) || 'Notes, files, prompts and tasks',
-    conn: list(COMPANION && linked('#setLoginsName') && '1Password', COMPANION && linked('#setCompanionName') && 'Companion', count('#setMcpN', 'MCP server')) || (COMPANION ? '1Password, companion, MCP servers' : 'MCP servers'),
+    conn: list(COMPANION && linked('#setLoginsName') && '1Password', COMPANION && linked('#setBitwardenName') && 'Bitwarden', COMPANION && linked('#setCompanionName') && 'Companion', count('#setMcpN', 'MCP server')) || (COMPANION ? '1Password, companion, MCP servers' : 'MCP servers'),
     look: list(`${picked('#setTheme')} theme`, `Notifications ${$('#setNotify').checked ? 'on' : 'off'}`),
     data: list(`${text('#setUsageN')} spent`, count('#setChatsN', 'chat')),
     sync: !$('#syncNote').hidden || !$('#syncListsNote').hidden ? 'Needs a look' : !$('#setSync').checked && !$('#setSyncLists').checked ? 'Off' : 'On',
@@ -6062,7 +6097,8 @@ async function runTask() {
   }
 }
 // ── Companion: a sheet of its own (companionbg.js holds the connection and what is stored) ──
-let companionPort = null, companionShown = '', companionLate = 0, companionNow = null;
+let companionPort = null, companionShown = '', companionLate = 0, companionNow = null, asksDone = false;
+chrome.storage.local.get('companion').then(({ companion }) => setSignIcon(managersIn(companion))).catch(() => {});
 // Until when what the copied command installs is waited for.
 let companionDue = 0;
 const companionAsked = [];
@@ -6123,6 +6159,7 @@ function paintCompanion(s) {
   $('#setCompanion').checked = s.on;
   $('#companionStateN').textContent = s.on ? (old && here ? 'Update ready' : COMPANION_WORDS[s.state] || '') : '';
   setValue('#setCompanionBtn', '#setCompanionName', s.on ? COMPANION_WORDS[s.state] || 'On' : 'Off', 'Companion', 'Open the companion');
+  setValue('#setBitwardenBtn', '#setBitwardenName', s.bw?.on ? 'On' : 'Off', 'Bitwarden', 'Open the companion');
   setValue('#setLoginsBtn', '#setLoginsName', s.op.on ? s.op.name || s.op.account || 'On' : 'Off', '1Password', 'Open the companion');
   paintSetNav();
   // The command: to install it, or for a newer one than is here.
@@ -6141,6 +6178,12 @@ function paintCompanion(s) {
   if (document.activeElement !== $('#loginsAccount') && (!was || was.op.name !== s.op.name || !$('#loginsAccount').value)) $('#loginsAccount').value = s.op.name || s.op.account;
   paintLoginsTest();
   paintVaults();
+  $('#setBitwarden').checked = !!s.bw?.on;
+  $('#bitwardenRow').hidden = !s.can?.includes('bitwarden') && !s.bw?.on;
+  paintBitwarden();
+  // Asked once it can answer: as the sheet opens, or when the companion connects under it.
+  if (!here) asksDone = false;
+  else if (!asksDone) { asksDone = true; checkBitwarden(); }
   paintLocal();
   const box = $('#companionList');
   box.innerHTML = '';
@@ -6156,14 +6199,15 @@ function openCompanion() {
   document.querySelectorAll('#companion .set-item').forEach((it) => openItem(it, false));
   $('#loginsState').textContent = '';
   companionShown = '';
+  asksDone = false;
   tellCompanion({ op: 'status' });
   openSheet('#companion');
 }
-$('#companionBtn').onclick = $('#setCompanionBtn').onclick = $('#setLoginsBtn').onclick = openCompanion;
+$('#companionBtn').onclick = $('#setCompanionBtn').onclick = $('#setLoginsBtn').onclick = $('#setBitwardenBtn').onclick = openCompanion;
 $('#companionClose').onclick = () => closeSheets();
 $('#companion .set-body').addEventListener('click', (e) => { const name = e.target.closest('.set-name'); if (name) flipItem(name); });
 // macOS, Windows and Linux: elsewhere there is nothing to install.
-$('#companionBtn').hidden = $('#setCompanionRow').hidden = $('#setLoginsRow').hidden = !COMPANION;
+$('#companionBtn').hidden = $('#setCompanionRow').hidden = $('#setLoginsRow').hidden = $('#setBitwardenRow').hidden = !COMPANION;
 $('#companionCmd').textContent = installCommand(SYSTEM, chrome.runtime.id, downloadsFor(chrome.runtime.getManifest().version));
 $('#companionHow').textContent = TERMINALS[SYSTEM][1];
 const askNative = () => chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false);
@@ -6299,6 +6343,58 @@ $('#loginsTest').onclick = () => {
   saveLogins(true, a);
   testLogins();
 };
+
+// ── Bitwarden, in the same sheet: its own command-line tool, which the companion runs ──
+let bitwardenNow = null, bitwardenAgain = 0, bitwardenBusy = ''; // { state: missing | out | locked | unlocked, email, said? }
+const TERMINAL = TERMINALS[SYSTEM][0];
+const BITWARDEN_STATES = {
+  missing: () => `Install Bitwarden’s command-line tool, then run <code>bw login</code> in ${TERMINAL}. This goes on by itself. <a class="set-link" href="https://bitwarden.com/help/cli/#download-and-install" target="_blank" rel="noopener">How to install it</a>`,
+  out: () => `Run <code>bw login</code> in ${TERMINAL} to log in. This goes on by itself once you have.`,
+  locked: () => 'Locked. Type your master password, or leave it empty to use the Bitwarden app’s fingerprint unlock.',
+  unlocked: () => 'Unlocked until you quit the browser or leave it unused for an hour.',
+};
+function paintBitwarden() {
+  const on = !!companionNow?.bw?.on, state = bitwardenNow?.state, say = $('#bitwardenState');
+  $('#bitwardenMore').hidden = !on;
+  $('#bitwardenForm').hidden = state !== 'locked';
+  $('#bitwardenUnlock').disabled = $('#bitwardenPass').disabled = !!bitwardenBusy;
+  $('#bitwardenLock').hidden = state !== 'unlocked';
+  if (bitwardenBusy || bitwardenNow?.said) say.textContent = bitwardenBusy || bitwardenNow.said;
+  else say.innerHTML = BITWARDEN_STATES[state]?.() || '';
+}
+async function askBitwarden(method, params, busy) {
+  clearTimeout(bitwardenAgain);
+  bitwardenBusy = busy;
+  paintBitwarden();
+  try { bitwardenNow = await askLogins(method, { ...params, from: 'bitwarden' }); }
+  catch (e) { bitwardenNow = { state: ['locked', 'wrong'].includes(e.code) ? 'locked' : e.code === 'out' || e.code === 'missing' ? e.code : '', ...(['locked', 'out', 'missing'].includes(e.code) ? {} : { said: e.message }) }; }
+  bitwardenBusy = '';
+  paintBitwarden();
+}
+async function checkBitwarden() {
+  if (!companionNow?.bw?.on || bitwardenBusy) return;
+  await askBitwarden('status', {}, bitwardenNow ? '' : 'Looking for Bitwarden…');
+  // Installed or logged in to over there, it goes on by itself.
+  if (['missing', 'out'].includes(bitwardenNow.state) && $('#companion').classList.contains('show')) bitwardenAgain = setTimeout(checkBitwarden, 4000);
+}
+$('#setBitwarden').onchange = async (e) => {
+  const on = e.target.checked;
+  clearTimeout(bitwardenAgain);
+  bitwardenNow = null;
+  companionNow = { ...companionNow, bw: { on } };
+  tellCompanion({ op: 'bitwarden', on });
+  if (on) openItem($('#bitwardenRow'));
+  paintBitwarden();
+  await checkBitwarden();
+  if (bitwardenNow?.state === 'locked') $('#bitwardenPass').focus();
+};
+$('#bitwardenForm').onsubmit = (e) => {
+  e.preventDefault();
+  const password = $('#bitwardenPass').value;
+  $('#bitwardenPass').value = '';
+  askBitwarden('unlock', password ? { password } : {}, password ? 'Unlocking…' : 'Waiting for the Bitwarden app…').then(() => { if (!password && bitwardenNow.state === 'locked' && !bitwardenNow.said) { bitwardenNow.said = 'The Bitwarden app didn’t unlock it. Type your master password.'; paintBitwarden(); } if (bitwardenNow.state === 'locked') $('#bitwardenPass').focus(); });
+};
+$('#bitwardenLock').onclick = async () => { await askLogins('lock', { from: 'bitwarden' }).catch(() => {}); checkBitwarden(); };
 
 // What this page does when an agent started it: works in a background tab of its own,
 // tells the agent how it stands, takes its orders, and closes.

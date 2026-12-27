@@ -6,6 +6,8 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/ebitengine/purego"
@@ -60,3 +62,31 @@ func openLibrary(path string) (uintptr, error) {
 	return purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_LOCAL)
 }
 func librarySymbol(library uintptr, name string) (uintptr, error) { return purego.Dlsym(library, name) }
+
+// Where people's command-line tools are, for a program a browser started: its PATH has next to none of them.
+func toolFolders() (all []string) {
+	all = []string{"/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin", "/run/current-system/sw/bin"}
+	for _, f := range []string{".local/bin", ".npm-global/bin", ".volta/bin", ".bun/bin", ".asdf/shims", ".local/share/mise/shims", ".nix-profile/bin", "Library/pnpm", ".local/share/pnpm"} {
+		all = append(all, filepath.Join(userHome(), f))
+	}
+	// Node's version managers have a folder for each version: the newest first, near enough.
+	for _, f := range []string{".nvm/versions/node/*/bin", ".local/share/fnm/node-versions/*/installation/bin", "Library/Application Support/fnm/node-versions/*/installation/bin"} {
+		found, _ := filepath.Glob(filepath.Join(userHome(), f))
+		slices.Reverse(found)
+		all = append(all, found...)
+	}
+	return all
+}
+
+// How to start Bitwarden's command-line tool; nil when it isn't here.
+func findBitwarden() []string {
+	if path, err := exec.LookPath("bw"); err == nil && filepath.IsAbs(path) {
+		return []string{path}
+	}
+	for _, f := range toolFolders() {
+		if path, err := exec.LookPath(filepath.Join(f, "bw")); err == nil {
+			return []string{path}
+		}
+	}
+	return nil
+}

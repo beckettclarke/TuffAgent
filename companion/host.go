@@ -18,8 +18,9 @@ import (
 // The native messaging host. The browser starts it when the companion is switched on in
 // TuffAgent's settings and ends it by closing its input. It passes messages between the
 // extension and the agents connected to its socket, and decides nothing there: who may ask,
-// and what they get, is the extension's business. It also asks 1Password for logins, for the
-// extension alone (onepassword.go), and runs the MCP servers the user added (servers.go).
+// and what they get, is the extension's business. It also asks 1Password and Bitwarden for logins,
+// for the extension alone (onepassword.go, bitwarden.go), and runs the MCP servers the user added
+// (servers.go).
 //
 // To the extension: { hello }, { c, m } (a message from connection c), { c, closed }, { op },
 // { beat }. From it: { c, m }, { op } (a question about logins or for an MCP server, answered with the same id), { beat }.
@@ -87,7 +88,7 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 		_, err = output.Write(packFrame(data))
 		return err == nil
 	}
-	if !tell(object{"hello": object{"version": version, "wire": wire, "can": []string{"1password", "accounts", "vaults", "mcp"}, "onepassword": onePasswordHere()}}) {
+	if !tell(object{"hello": object{"version": version, "wire": wire, "can": []string{"1password", "accounts", "vaults", "mcp", "bitwarden"}, "onepassword": onePasswordHere()}}) {
 		return nil
 	}
 
@@ -166,6 +167,8 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 	}
 	// 1Password answers only once the user has said yes, so its questions wait apart from the rest.
 	var logins logins
+	// So does Bitwarden, and neither waits for the other.
+	bitwarden := newBitwarden()
 	// So do the MCP servers on this computer. They end with us.
 	var local servers
 	defer local.close("", "", true)
@@ -205,9 +208,12 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 			} else if m.Op != nil {
 				go func() {
 					var reply object
-					if strings.HasPrefix(text(m.Op, "method"), "mcp.") {
+					switch kind, _, _ := strings.Cut(text(m.Op, "method"), "."); kind {
+					case "mcp":
 						reply = local.answer(m.Op)
-					} else {
+					case "bw":
+						reply = bitwarden.answer(m.Op)
+					default:
 						reply = logins.answer(m.Op)
 					}
 					reply["id"] = m.Op["id"]

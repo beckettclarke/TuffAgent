@@ -3,7 +3,7 @@
 import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { signIn, scrub, forgetSecrets, offered, pickLogin, settled, loginName } from '../signin.js';
+import { signIn, scrub, forgetSecrets, offered, pickLogin, settled, loginName, findIn, whose } from '../signin.js';
 import { mutates } from '../safety.js';
 
 const { toolsFor, agent, exec } = await import('../tools.js');
@@ -175,4 +175,42 @@ test('sign_in: a password that turns up in a result is taken out, until the next
     await signIn({}, site(['password'], { values: { username: 'ada', password } }).api);
     assert.match(scrub(shown), /•••/, shown);
   }
+});
+
+test('sign_in names the password managers that are on', async () => {
+  const about = (signIn) => toolsFor(true, [], { signIn }).find((t) => t.function.name === 'sign_in').function.description;
+  assert.match(about('Bitwarden'), /this site in Bitwarden: /);
+  assert.match(about('1Password or Bitwarden'), /in 1Password or Bitwarden: /);
+  const w = site(['password'], { logins: [{ ...ADA, from: 'Bitwarden' }], values: { username: 'ada' } });
+  w.api.logins.name = '1Password or Bitwarden';
+  await assert.rejects(signIn({}, w.api), /The login in Bitwarden has no password/);
+  const none = site(['password'], { logins: [] });
+  none.api.logins.name = '1Password or Bitwarden';
+  await assert.rejects(signIn({}, none.api), /no login saved for a\.test in 1Password or Bitwarden\./);
+});
+
+test('logins come from every manager that is on, and one is unlocked only when nothing else has any', async () => {
+  const ONE = { id: '1password', name: '1Password' }, BIT = { id: 'bitwarden', name: 'Bitwarden' }, both = [ONE, BIT];
+  const locked = () => { throw Object.assign(new Error('is locked'), { code: 'locked' }); };
+  const run = async (has, opens = false) => {
+    const w = { asked: 0, calls: [] };
+    w.got = await findIn(both, ['https://a.test'], async (m, method, p) => { w.calls.push([m.id, method, p.urls[0]]); const r = has[m.id]; return { logins: typeof r === 'function' ? r() : r }; },
+      async (m) => { w.asked++; assert.equal(m, BIT); if (opens) has.bitwarden = opens; return !!opens; }).catch((e) => { w.error = e; });
+    return w;
+  };
+  let w = await run({ '1password': [{ id: 'v/a', title: 'A' }], bitwarden: [{ id: 'x-1', title: 'B' }] });
+  assert.deepEqual(w.got.map((l) => [l.id, l.from]), [['1password:v/a', '1Password'], ['bitwarden:x-1', 'Bitwarden']]);
+  assert.deepEqual(whose(both, w.got[1].id), { manager: BIT, login: 'x-1' });
+  assert.equal(whose(both, 'other:x').manager, undefined);
+  w = await run({ '1password': [{ id: 'v/a' }], bitwarden: locked });
+  assert.ok(w.got.length === 1 && !w.asked, 'what is there is enough');
+  w = await run({ '1password': [], bitwarden: locked }, [{ id: 'x' }]);
+  assert.ok(w.asked === 1 && w.got[0].id === 'bitwarden:x');
+  w = await run({ '1password': [], bitwarden: locked });
+  assert.match(w.error.message, /locked/);
+  // One that failed isn't passed off as having none.
+  w = await run({ '1password': () => { throw new Error('is off'); }, bitwarden: locked }, []);
+  assert.match(w.error.message, /is off/);
+  w = await run({ '1password': [], bitwarden: () => { throw new DOMException('Stopped', 'AbortError'); } });
+  assert.equal(w.error.name, 'AbortError');
 });

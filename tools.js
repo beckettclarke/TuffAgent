@@ -70,7 +70,7 @@ export const agent = {
   // when the user skipped them. The run waits on the user. null (tests, no
   // panel): ask_user is refused.
   ask: null,
-  // { find, get, choose }: logins from 1Password, through the optional companion
+  // { name, find, get, choose }: logins from 1Password or Bitwarden, through the optional companion
   // (signin.js; set by the panel per run). null: sign_in isn't offered.
   logins: null,
   // Settings › Permissions and limits › Permission: 'off' | 'risky' | 'all' (safety.js).
@@ -3686,7 +3686,7 @@ export const contextTool = (names) => fn('read_context', 'Read a file the user a
 export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false, ask = null, signIn: canSignIn = false } = {}) => {
   const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name) && (runJs || t.function.name !== 'run_js'));
   const core = vision ? enabled : enabled.filter((t) => t.function.name !== 'screenshot');
-  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => packTools(p, ask)), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(canSignIn ? [signInTool(tabId)] : []), ...(mcp ? mcpDefs : [])];
+  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => packTools(p, ask)), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(canSignIn ? [signInTool(tabId, canSignIn === true ? undefined : canSignIn)] : []), ...(mcp ? mcpDefs : [])];
   if (!singleTab) return all;
   return all.filter((t) => !BROWSER_ONLY_TOOLS.has(t.function.name)).map(stripTabId);
 };
@@ -3744,7 +3744,7 @@ export function preLabel(name, a = {}) {
     case 'clipboard': return { copy: `Copying${at}`, read: 'Reading clipboard', write: 'Writing clipboard', paste: `Pasting${at}`, clear: 'Clearing clipboard' }[a.action] || 'Clipboard';
     case 'table': return a.action === 'write' ? `Editing table${a.table ? ` ${a.table}` : ''}` : `Reading table${a.table ? ` ${a.table}` : ''}`;
     case 'request_help': return 'Waiting for user';
-    case 'sign_in': return 'Signing in with 1Password';
+    case 'sign_in': return `Signing in with ${agent.logins?.name || '1Password'}`;
     case 'ask_user': { const n = Array.isArray(a.questions) ? a.questions.length : 1; return n > 1 ? `Asking you ${n} questions` : 'Asking you a question'; }
     case 'surface_inspect': return `Inspecting ${a.operation || 'surface'}`;
     case 'run_js': return 'Running JavaScript';
@@ -5698,7 +5698,7 @@ async function run(name, a, hooks = {}) {
 // ── sign_in (signin.js) ──
 let signingIn = false;
 async function signInStep(a, t0) {
-  if (!agent.logins) throw new Error('sign_in is off: the user hasn\'t connected 1Password. request_help if they must sign in.');
+  if (!agent.logins) throw new Error('sign_in is off: the user hasn\'t connected 1Password or Bitwarden. request_help if they must sign in.');
   const id = await resolveTab(a), state = { tabId: id };
   const urlOf = async () => (await chrome.tabs.get(id)).url || '';
   let r;

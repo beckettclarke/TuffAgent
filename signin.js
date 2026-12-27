@@ -1,16 +1,17 @@
-// The sign_in tool: fills in a login the user keeps in 1Password, through the optional
-// companion (docs/invariants/companion.md). Offered only while the user has that on.
+// The sign_in tool: fills in a login the user keeps in 1Password or Bitwarden, through the optional
+// companion (docs/invariants/companion.md). Offered only while the user has one of them on.
 //
-// The values go from 1Password to the page and nowhere else: never into the tool's
+// The values go from there to the page and nowhere else: never into the tool's
 // arguments or result, the log or the chat. One call fills, submits and waits for the form
 // to go; when it doesn't, or the run is stopped, the password is out of the page again
 // before anything else can read it.
 
-export const signInTool = (tabId) => ({
+// where: the password managers that are on, as "1Password or Bitwarden".
+export const signInTool = (tabId, where = '1Password') => ({
   type: 'function',
   function: {
     name: 'sign_in',
-    description: 'Sign in on the open sign-in page with the login the user keeps for this site in 1Password: fills, submits and enters a one-time code. You never see the password. Use it when the task needs an account, before request_help and instead of typing a password. Not for creating accounts.',
+    description: `Sign in on the open sign-in page with the login the user keeps for this site in ${where}: fills, submits and enters a one-time code. You never see the password. Use it when the task needs an account, before request_help and instead of typing a password. Not for creating accounts.`,
     parameters: {
       type: 'object',
       properties: {
@@ -56,6 +57,27 @@ export function offered(logins, account) {
   return near.length ? near : logins;
 }
 
+// The logins for a page from every password manager that is on, each with where it is `from` and an
+// id that says so too. managers: [{ id, name }]; ask(manager, method, params); unlock(manager)
+// resolves whether the user opened one that was locked: asked only when no other had anything.
+export async function findIn(managers, urls, ask, unlock) {
+  const found = [], errors = new Map();
+  const look = async (m) => {
+    errors.delete(m);
+    try { for (const l of (await ask(m, 'find', { urls })).logins || []) found.push({ ...l, id: `${m.id}:${l.id}`, from: m.name }); }
+    catch (e) { if (e?.name === 'AbortError') throw e; errors.set(m, e); }
+  };
+  for (const m of managers) await look(m);
+  if (!found.length) for (const [m, e] of [...errors]) if (e.code === 'locked' && await unlock(m)) await look(m);
+  if (!found.length && errors.size) throw [...errors.values()][0];
+  return found;
+}
+// The manager a login found there is from, and its id in it.
+export function whose(managers, id) {
+  const [, m, own] = /^([^:]*):(.*)$/s.exec(id) || [];
+  return { manager: managers.find((x) => x.id === m), login: own };
+}
+
 // A login as the model is shown it, and may name it: one line, however it was saved.
 const tidy = (s, max = 120) => String(s ?? '').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, max);
 export const loginName = (l) => { const u = tidy(l.username), t = tidy(l.title); return u && t && u !== t ? `${u} (${t})` : u || t; };
@@ -87,10 +109,11 @@ export function pickLogin(logins, site, tries) {
 
 // api: places() → where a form may be (the tab, then its frames); urls(at) → the addresses
 // from the page down to that document; page(at, method, …) ; loading(); sleep(ms);
-// logins { find, get, choose } (sidepanel.js); allowed: a Set kept for the run;
+// logins { name, find, get, choose } (sidepanel.js), where each login's `from` is what it is kept in; allowed: a Set kept for the run;
 // unattended: Full Access, so nobody is there to ask for a code.
 export async function signIn(a, api) {
   const { logins, allowed, unattended } = api, touched = new Set();
+  const everywhere = logins.name || '1Password', from = (l) => l.from || everywhere;
   const page = (at, method, ...args) => api.page(at, method, ...args);
   // The form showing now: null when there is none, undefined when the page can't say yet.
   const look = async () => {
@@ -133,7 +156,7 @@ export async function signIn(a, api) {
       if (!login) {
         site = here;
         const all = await logins.find(urls);
-        if (!all.length) throw new Error(`1Password has no login saved for ${site}${urls.length > 1 ? ` inside ${hostOf(urls[0])}` : ''}${logins.some ? ' in the vaults the user lets TuffAgent use' : ''}. ${HELP}`);
+        if (!all.length) throw new Error(`There is no login saved for ${site}${urls.length > 1 ? ` inside ${hostOf(urls[0])}` : ''} in ${everywhere}${logins.some ? ', in the vaults the user lets TuffAgent use' : ''}. ${HELP}`);
         const ok = (l) => allowed.has(`${l.id} ${site}`);
         let list = offered(all, a.account);
         if (unattended) {
@@ -143,7 +166,7 @@ export async function signIn(a, api) {
           if (!list) {
             const names = [...new Set(all.map(loginName))];
             return {
-              text: `Nothing was filled in yet. ${tidy(a.account) ? `“${tidy(a.account)}” doesn't settle on one login. ` : ''}1Password has ${names.length === 1 ? 'this login' : 'these logins'} for ${site}:\n${names.map((n) => `- ${n}`).join('\n')}\nCall sign_in again with account set to the one that fits the task, written as above. If nothing says which, make the most sensible choice and tell the user at the end.`,
+              text: `Nothing was filled in yet. ${tidy(a.account) ? `“${tidy(a.account)}” doesn't settle on one login. ` : ''}${everywhere} has ${names.length === 1 ? 'this login' : 'these logins'} for ${site}:\n${names.map((n) => `- ${n}`).join('\n')}\nCall sign_in again with account set to the one that fits the task, written as above. If nothing says which, make the most sensible choice and tell the user at the end.`,
               label: `Found ${names.length} login${names.length === 1 ? '' : 's'} for ${site}`, done: false,
             };
           }
@@ -161,15 +184,15 @@ export async function signIn(a, api) {
         if (!form || form.kind === 'new' || hostOf((await api.urls(form.at)).at(-1)) !== site) throw new Error('The sign-in form went away while the user was asked. Nothing was filled in.');
       }
       if (form.kind === 'code' && form.sent) {
-        return { text: `The site sent the user a code (by message or email), which 1Password doesn't have. ${askCode}`, label: 'The site sent a code', done: false };
+        return { text: `The site sent the user a code (by message or email), which ${from(login)} doesn't have. ${askCode}`, label: 'The site sent a code', done: false };
       }
       const now = await api.urls(form.at);
       const got = await logins.get(login.id, now, [...(form.user ? ['username'] : []), ...(form.pass ? ['password'] : []), ...(form.code ? ['code'] : [])]);
       remember(got.password);
       if (/^\w{6,10}$/.test(got.code || '')) usedCodes.add(got.code);
-      if (form.kind === 'code' && !got.code) return { text: `The site asks for a one-time code, and the login in 1Password has none. ${askCode}`, label: 'A code is needed', done: false };
-      if (form.pass && !got.password) throw new Error(`The login in 1Password has no password. ${HELP}`);
-      if (form.kind === 'username' && !got.username) throw new Error(`The login in 1Password has no username. ${HELP}`);
+      if (form.kind === 'code' && !got.code) return { text: `The site asks for a one-time code, and the login in ${from(login)} has none. ${askCode}`, label: 'A code is needed', done: false };
+      if (form.pass && !got.password) throw new Error(`The login in ${from(login)} has no password. ${HELP}`);
+      if (form.kind === 'username' && !got.username) throw new Error(`The login in ${from(login)} has no username. ${HELP}`);
       touched.add(form.at);
       const put = await page(form.at, 'signInFill', got, new URL(now.at(-1)).origin);
       if (!put) throw new Error('The sign-in form changed while it was being filled in. Try sign_in once more.');

@@ -308,3 +308,39 @@ func openLibrary(path string) (uintptr, error) {
 func librarySymbol(library uintptr, name string) (uintptr, error) {
 	return windows.GetProcAddress(windows.Handle(library), name)
 }
+
+// Where people's command-line tools are, for a program a browser started.
+func toolFolders() (all []string) {
+	for name, folder := range map[string]string{"ProgramFiles": "nodejs", "APPDATA": "npm", "ProgramData": `chocolatey\bin`, "USERPROFILE": `scoop\shims`, "LOCALAPPDATA": `Microsoft\WinGet\Links`} {
+		if set := os.Getenv(name); filepath.IsAbs(set) {
+			all = append(all, filepath.Join(set, folder))
+		}
+	}
+	return all
+}
+
+func findTool(name string) string {
+	if path, err := exec.LookPath(name); err == nil && filepath.IsAbs(path) {
+		return path
+	}
+	for _, f := range toolFolders() {
+		if path := filepath.Join(f, name); exists(path) {
+			return path
+		}
+	}
+	return ""
+}
+
+// How to start Bitwarden's command-line tool; nil when it isn't here. Never npm's bw.cmd: a
+// script like that is run by Command Prompt, and a page's address could carry a command to it.
+func findBitwarden() []string {
+	if program := findTool("bw.exe"); program != "" {
+		return []string{program}
+	}
+	node := findTool("node.exe")
+	script := filepath.Join(os.Getenv("APPDATA"), `npm\node_modules\@bitwarden\cli\build\bw.js`)
+	if node == "" || !filepath.IsAbs(script) || !exists(script) {
+		return nil
+	}
+	return []string{node, script}
+}

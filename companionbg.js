@@ -3,13 +3,15 @@
 // questions. Off unless the user turns it on; off, this file does nothing but read that.
 // The rules it keeps are in docs/invariants/companion.md.
 //
-// It can also read logins from 1Password for the sign_in tool (signin.js): a switch of its own.
+// It can also read logins from 1Password and Bitwarden for the sign_in tool (signin.js), each with a
+// switch of its own.
 // And it runs MCP servers that are programs on this computer (mcp.js), which the user adds twice:
 // to the companion, with the command, and in Settings, by name.
 //
-// storage.local "companion": { on, instance, agents: [{ id, name, hash, at }], op: { on, account, name, vaults? } }
+// storage.local "companion": { on, instance, agents: [{ id, name, hash, at }], op: { on, account, name, vaults? }, bw: { on } }
 // (account is what 1Password is given: an account's ID, or the name the user typed; name is shown.
-// op.vaults: [{ id, name }], the only vaults to use; absent for all).
+// op.vaults: [{ id, name }], the only vaults to use; absent for all. bw is Bitwarden, whose own tool
+// knows the account. Its master password only passes through here, on its way to the companion).
 // storage.session "companionRuns": what is known of the runs, for a restarted worker.
 // storage.session "companionFiles:<run>": { name: { mime, data (base64) } }, what a run made, put there by its page.
 // The native host sends { hello }, { c, m } (a message from connection c), { c, closed } and
@@ -29,7 +31,7 @@
 
   // ── What is kept ──
   let turn = Promise.resolve();
-  const read = async () => ({ on: false, instance: '', agents: [], op: { on: false, account: '', name: '' }, ...((await chrome.storage.local.get(KEY))[KEY] || {}) });
+  const read = async () => ({ on: false, instance: '', agents: [], op: { on: false, account: '', name: '' }, bw: { on: false }, ...((await chrome.storage.local.get(KEY))[KEY] || {}) });
   // One change at a time, each made to what is stored then.
   const edit = (fn) => (turn = turn.catch(() => {}).then(async () => { const c = await read(); fn(c); await chrome.storage.local.set({ [KEY]: c }); return c; }));
   const token = () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -40,7 +42,7 @@
   const panels = new Set(); // Settings pages showing how it stands
   async function status() {
     const c = await read();
-    return { ...link, on: c.on, op: c.op, agents: c.agents.map(({ id, name, at }) => ({ id, name, at })) };
+    return { ...link, on: c.on, op: c.op, bw: c.bw, agents: c.agents.map(({ id, name, at }) => ({ id, name, at })) };
   }
   async function setLink(next) {
     link = next;
@@ -142,7 +144,7 @@
     return METHODS[method](agent, params, c);
   }
 
-  // ── Logins from 1Password (signin.js): asked by the extension's own pages, never by agents ──
+  // ── Logins (signin.js): asked by the extension's own pages, never by agents ──
   const questions = new Map(); // id → what to do with the answer
   function dropLogins() { for (const q of [...questions.values()]) q({ error: { code: 'lost', message: 'The companion went away.' } }); questions.clear(); }
   // Asks the program something, once it is there, and hands on { result } or { error }. Ends early with the port.
@@ -166,10 +168,15 @@
     port.onDisconnect.addListener(forget);
     try { host.postMessage({ op: { ...op, id } }); } catch { end({ error: { code: 'gone', message: 'The companion went away.' } }); }
   }
+  const BITWARDEN = ['status', 'unlock', 'lock', 'find', 'get'];
   async function loginsPage(port, m) {
     const done = (r) => { try { port.postMessage(r.error ? { error: r.error } : { result: r.result }); } catch {} };
     // After any change to the settings still being written.
-    const { on, op } = await turn.catch(() => {}).then(read);
+    const { on, op, bw } = await turn.catch(() => {}).then(read);
+    if (m.from === 'bitwarden') {
+      if (!on || !bw.on || !BITWARDEN.includes(m.method)) return done({ error: { message: 'Bitwarden is off. The Companion button at the top of TuffAgent turns it on.' } });
+      return askHost(port, 'bitwarden', { method: `bw.${m.method}`, urls: m.urls, login: m.login, want: m.want, password: m.password }, LOGIN_MS, 'Bitwarden wasn’t unlocked in time.', done);
+    }
     // The accounts can be asked for before one is chosen: that is how it is.
     if (!on || !op.on || !(op.account || m.method === 'accounts')) return done({ error: { message: '1Password is off. The Companion button at the top of TuffAgent turns it on.' } });
     // A companion that doesn't know of vaults would use them all.
@@ -392,6 +399,10 @@
         const vaults = Array.isArray(given) && given.map((v) => ({ id: String(v?.id ?? ''), name: String(v?.name ?? '').slice(0, 100) })).filter((v) => v.id);
         c.op = { on: m.on === true, account, name: String(m.name ?? '').trim().slice(0, 100) || account, ...(vaults ? { vaults } : {}) };
       });
+    } else if (m.op === 'bitwarden') {
+      await edit((c) => { c.bw = { on: m.on === true }; });
+      // Off, the companion forgets the key to it.
+      if (m.on !== true) try { host?.postMessage({ op: { id: '', method: 'bw.lock' } }); } catch {}
     } else if (m.op === 'forget') {
       await edit((c) => { c.agents = c.agents.filter((a) => a.id !== m.id); });
       for (const r of runs.values()) if (r.agent === m.id) end(r).catch(() => {});

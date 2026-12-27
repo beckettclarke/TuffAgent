@@ -1,5 +1,5 @@
 // tuffagent lets other agents on this computer use TuffAgent in your browser, and lets
-// TuffAgent sign in with 1Password. Optional. One program for macOS, Windows and Linux: what
+// TuffAgent sign in with 1Password or Bitwarden. Optional. One program for macOS, Windows and Linux: what
 // differs between them is in the files that end in their names.
 package main
 

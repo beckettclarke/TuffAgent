@@ -1,6 +1,6 @@
 # Invariants: Companion
 
-The companion is a small program for macOS, Windows and Linux (`companion/`, Go) that lets other agents on the same computer, such as Claude Code, start and watch TuffAgent runs, lets TuffAgent sign in with logins from 1Password, and runs local MCP servers for it. All are optional.
+The companion is a small program for macOS, Windows and Linux (`companion/`, Go) that lets other agents on the same computer, such as Claude Code, start and watch TuffAgent runs, lets TuffAgent sign in with logins from 1Password and Bitwarden, and runs local MCP servers for it. All are optional.
 
 ```
 Claude Code ─MCP─ tuffagent mcp ─┐
@@ -12,13 +12,14 @@ The browser starts the native host itself when the switch is on, and it ends wit
 What differs between the systems is in the files that end in their names (`os_darwin.go`, `os_linux.go`, `os_windows.go`). Everything else is shared, and it uses no cgo, so any machine can build it for all three. Its only dependencies are purego (calls 1Password's library without cgo) and `golang.org/x`.
 
 ```
-sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent (onepassword.go) ─ 1Password app
+sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent ─┬─ onepassword.go ─ 1Password app
+                                                                             └─ bitwarden.go ─ bw
 ```
 
 1. **Off means off.**
    - The switch (in the sheet behind the Companion button at the top of the panel) is off by default; **Copy command** in the same sheet turns it on. Off, there is no native port, no alarm and no `nativeMessaging` permission; ordinary runs take no code path of the companion's.
    - Turning it off stops the runs other agents started, disconnects and gives the permission back.
-   - A missing or broken companion is only ever reported in that sheet, never during a run. The one exception is `sign_in`'s own result, which exists only once the user has turned 1Password on.
+   - A missing or broken companion is only ever reported in that sheet, never during a run. The one exception is `sign_in`'s own result, which exists only once the user has turned 1Password or Bitwarden on.
 
 2. **Who may ask.**
    - The socket is a file, not a network port, in a folder only the user can open, and the host refuses a peer that belongs to another user. All three systems have such sockets and can say whose the peer is.
@@ -58,7 +59,17 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - Only 1Password's own library is loaded. macOS and Windows check who signed it. Linux has no such signature, so there it must be a file only root could have put in place. The stand-in used by the checks is taken only by a build made with `-tags standin`.
    - Left alone: forms that create an account or set a new password, codes the site sent by message, passkeys.
 
-7. **MCP servers on this computer** (`servers.go`).
+7. **Logins from Bitwarden** (`bitwarden.go`). Everything above holds here too, except how the logins are reached.
+   - **Its own switch**, which never turns on by itself. Off, `bw` is never started. Turning it off, or the companion ending, forgets the session key.
+   - **`bw` does the work**: the user installs it and logs in to it. No signature is checked, as npm's and Homebrew's have none, so it is as trustworthy as the user's own PATH.
+   - **The master password** is typed in the companion's sheet and nowhere else. The field is emptied as it is sent. It goes to `bw` in a variable, never as a word on a command line, and is never stored or logged. It is not asked for in a run's card: the card opens the sheet.
+   - **The session key** stays in the companion's memory, for an hour after its last use at most. The extension is only told whether it is unlocked.
+   - **Two rules, and both must agree**: `bw` lists what it would offer for the page (for a form in a frame, for each page around it too), and `matches` then holds that to the rule 1Password's logins are held to. Regular expressions count for nothing.
+   - **A login set to ask for the master password again** is never used. `bw` hands it over without asking, so this is ours to keep.
+   - **A page's address** goes to `bw` without its query and fragment, which other users of the computer could read there. On Windows `bw.cmd` is never run: Command Prompt would take parts of an address for commands.
+   - With both managers on, both are looked in. A locked one is only brought up when the other had nothing, and never with Full Access, where nobody may be there.
+
+8. **MCP servers on this computer** (`servers.go`).
    - The user adds each one twice: to the companion, in a terminal, with the command; and in Settings, by name. The extension can't add one, change one or see its command: it sends a name, so a bug or a stolen page can only start what the user already chose.
    - The commands are in `servers.json`, readable by this user alone, as they can hold keys.
    - The extension's own pages alone can ask. The socket has no method for it.
@@ -66,7 +77,7 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - Each client has a process of its own, started by `initialize` and nothing else, so no message reaches a server that hasn't been greeted. A message that never arrived is sent again; one that may have been carried out isn't.
    - A server ends with the page that started it, and with the companion: its input is closed, and after two seconds it and what it started are killed.
 
-8. **Installing.**
+9. **Installing.**
    - One pasted line, with nothing to install first: no Go, compiler or command line tools. `installCommand` (`companion.js`) makes it, for the shells each system comes with. It has to stay one that works in all of them (`scripts/check-companion-install.mjs`).
    - The ready-made programs and scripts are part of TuffAgent's own GitHub release, and the line names that release (`downloadsFor`), so an extension installs the companion that came with it. The stores get a version only after the line has worked on all three systems. `COMPANION_VERSION` is the same as in `support.go` and goes up when the program changes.
    - The script carries the checksums of its release's programs and installs nothing that doesn't match.

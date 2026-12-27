@@ -6,11 +6,12 @@
 // native hosts in the registry: there the entries of an installed companion are replaced, then
 // removed, so install yours again afterwards.
 //
-//   node scripts/check-companion.mjs [--chrome /path] [--skip-build] [--shots /dir] [--part pairing|asking|control|survive|logins|local]
+//   node scripts/check-companion.mjs [--chrome /path] [--skip-build] [--shots /dir] [--part pairing|asking|control|survive|logins|local|bitwarden]
 //
-// 1Password is played by scripts/fake-1password.c: the app itself is never touched.
+// 1Password is played by scripts/fake-1password.c and Bitwarden's tool by scripts/fake-bw.mjs: the
+// real ones are never touched.
 //
-// Six parts, each with a browser and folders of its own, at the same time (one after another on
+// Seven parts, each with a browser and folders of its own, at the same time (one after another on
 // Windows, for the one registry they share); --part runs one.
 //
 // The browser gets a copy of the extension that already has `nativeMessaging`: nobody is
@@ -41,7 +42,7 @@ if (!process.argv.includes('--skip-build')) {
   execFileSync(process.env.CC || (WIN ? 'gcc' : 'cc'), ['-shared', ...(WIN ? [] : ['-fPIC']), '-o', vault, path.join(ROOT, 'scripts/fake-1password.c')], loud);
 }
 
-const PARTS = ['pairing', 'asking', 'control', 'survive', 'logins', 'local'];
+const PARTS = ['pairing', 'asking', 'control', 'survive', 'logins', 'local', 'bitwarden'];
 const part = opt('part');
 if (!part) {
   const run = (name) => new Promise((done) => {
@@ -64,6 +65,11 @@ process.env.TUFFAGENT_HOME = home;
 process.env.TUFFAGENT_FAKE_1PASSWORD = vault;
 // The list of accounts the 1Password app keeps; the key in it must never leave it.
 process.env.TUFFAGENT_FAKE_ACCOUNTS = path.join(temp, '1password.sqlite');
+// What Bitwarden's tool would keep in its data folder: nobody is logged in to it yet.
+const bitwarden = path.join(temp, 'bitwarden.json');
+const bitwardenIs = (change) => fs.writeFileSync(bitwarden, JSON.stringify({ in: false, session: '', log: [], ...(fs.existsSync(bitwarden) ? JSON.parse(fs.readFileSync(bitwarden, 'utf8')) : {}), ...change }));
+bitwardenIs({});
+process.env.TUFFAGENT_FAKE_BITWARDEN = JSON.stringify([process.execPath, path.join(ROOT, 'scripts/fake-bw.mjs'), bitwarden]);
 const accountsAre = (...all) => {
   const db = new DatabaseSync(process.env.TUFFAGENT_FAKE_ACCOUNTS);
   db.exec('DROP TABLE IF EXISTS accounts; CREATE TABLE accounts (account_uuid TEXT PRIMARY KEY NOT NULL, data BLOB NOT NULL)');
@@ -356,33 +362,37 @@ try {
     const back = await pairAs(cc, () => cc.use('browser_run', { task: 'Hello again', url: shop }));
     check(back.status === 'done', 'a removed agent has to be allowed afresh', back.text);
   }
+  // ── Signing in, for the two parts about it ──
+  const SECRETS = ['Corr3ct!horse&battery', 'wr0ng-Passw0rd', '246810'];
+  const at = (m, host = '127.0.0.1') => files.base.replace('127.0.0.1', host) + `/test/signin.html?m=${m}`;
+  const tools = () => JSON.parse(mock.state.requests.at(-1).raw).tools.map((t) => t.function.name);
+  // One run: sign_in, then an answer made of its result. choose: what the user presses, or null.
+  const signIn = async (url, { account, choose = 'Sign in', times = 1, look, stopAfter } = {}) => {
+    const results = [];
+    steps = [...Array.from({ length: times }, () => (ctx) => { results.push(ctx.last); return { calls: [{ name: 'sign_in', args: account ? { account } : {} }] }; }), (ctx) => { results.push(ctx.last); return { content: 'Finished.' }; }];
+    let r = await cc.use('browser_run', { task: 'See my orders', url, keep_tab: true });
+    const asked = r.status === 'approval' ? r.text : '';
+    let card = '';
+    if (asked) {
+      const run = await page(`run=${r.id}`, 'the run’s page');
+      card = await run.evaluate('return document.querySelector("#dockCard").innerText;');
+      if (look) await shot(run, look);
+      if (choose === 'stop') { await cc.use('browser_control', { run_id: r.id, action: 'stop' }); }
+      else await run.evaluate(`setTimeout(() => { const b = [...document.querySelectorAll('#dockCard button')].find((x) => x.textContent.includes(${JSON.stringify(choose)})); b.click(); document.querySelector('#dockCard .aq-next')?.click(); }, 50); return true;`);
+      if (stopAfter) { await sleep(stopAfter); await cc.use('browser_control', { run_id: r.id, action: 'stop' }); }
+      r = await cc.use('browser_wait', { run_id: r.id });
+    }
+    const t = (await list()).filter((x) => x.type === 'page' && x.url === url).at(-1);
+    const c = t && await connectCdp(t.webSocketDebuggerUrl);
+    const left = c && await c.evaluate('return { tries: window.tries, fields: [...document.querySelectorAll("input")].map((i) => i.value).join("|"), text: document.querySelector("main").innerText };');
+    if (c) { c.close?.(); await fetch(`http://127.0.0.1:${b.port}/json/close/${t.id}`); }
+    return { ...r, asked, card, said: results.slice(1).join('\n'), left };
+  };
+  // Everything the browser keeps, as text.
+  const keptNow = () => panel.evaluate(`const s = await chrome.storage.local.get(null), t = await chrome.storage.session.get(null); let db = '';
+    for (const { name } of await indexedDB.databases()) { const d = await new Promise((r) => { const q = indexedDB.open(name); q.onsuccess = () => r(q.result); }); for (const o of d.objectStoreNames) db += JSON.stringify(await new Promise((r) => { const q = d.transaction(o).objectStore(o).getAll(); q.onsuccess = () => r(q.result); })); d.close(); }
+    return JSON.stringify(s) + JSON.stringify(t) + db;`);
   if (part === 'logins') {
-    const SECRETS = ['Corr3ct!horse&battery', 'wr0ng-Passw0rd', '246810'];
-    const at = (m, host = '127.0.0.1') => files.base.replace('127.0.0.1', host) + `/test/signin.html?m=${m}`;
-    const tools = () => JSON.parse(mock.state.requests.at(-1).raw).tools.map((t) => t.function.name);
-    // One run: sign_in, then an answer made of its result. choose: what the user presses, or null.
-    const signIn = async (url, { account, choose = 'Sign in', times = 1, look, stopAfter } = {}) => {
-      const results = [];
-      steps = [...Array.from({ length: times }, () => (ctx) => { results.push(ctx.last); return { calls: [{ name: 'sign_in', args: account ? { account } : {} }] }; }), (ctx) => { results.push(ctx.last); return { content: 'Finished.' }; }];
-      let r = await cc.use('browser_run', { task: 'See my orders', url, keep_tab: true });
-      const asked = r.status === 'approval' ? r.text : '';
-      let card = '';
-      if (asked) {
-        const run = await page(`run=${r.id}`, 'the run’s page');
-        card = await run.evaluate('return document.querySelector("#dockCard").innerText;');
-        if (look) await shot(run, look);
-        if (choose === 'stop') { await cc.use('browser_control', { run_id: r.id, action: 'stop' }); }
-        else await run.evaluate(`setTimeout(() => { const b = [...document.querySelectorAll('#dockCard button')].find((x) => x.textContent.includes(${JSON.stringify(choose)})); b.click(); document.querySelector('#dockCard .aq-next')?.click(); }, 50); return true;`);
-        if (stopAfter) { await sleep(stopAfter); await cc.use('browser_control', { run_id: r.id, action: 'stop' }); }
-        r = await cc.use('browser_wait', { run_id: r.id });
-      }
-      const t = (await list()).filter((x) => x.type === 'page' && x.url === url).at(-1);
-      const c = t && await connectCdp(t.webSocketDebuggerUrl);
-      const left = c && await c.evaluate('return { tries: window.tries, fields: [...document.querySelectorAll("input")].map((i) => i.value).join("|"), text: document.querySelector("main").innerText };');
-      if (c) { c.close?.(); await fetch(`http://127.0.0.1:${b.port}/json/close/${t.id}`); }
-      return { ...r, asked, card, said: results.slice(1).join('\n'), left };
-    };
-
     // ── Off ──
     const off = await signIn(at('one'));
     check(!tools().includes('sign_in') && !off.asked && !off.left.tries.length, 'with 1Password off, sign_in isn’t offered and doesn’t work', off.said);
@@ -473,17 +483,82 @@ try {
     const said = await only('Family');
     if (shots) { await panel.evaluate(`document.querySelector('#loginsRow .set-more').hidden = false; document.querySelector('#loginsVaults').open = true; return true;`); await sleep(300); await shot(panel, 'vaults'); }
     const family = await signIn(at('one'));
-    check(said === 'Uses only Family' && /no login saved for [^ ]+ in the vaults the user lets/.test(family.said) && !family.asked && !family.left.tries.length, 'kept to one vault, logins in another aren’t used', said + family.said);
+    check(said === 'Uses only Family' && /no login saved for [^ ]+ in 1Password, in the vaults the user lets/.test(family.said) && !family.asked && !family.left.tries.length, 'kept to one vault, logins in another aren’t used', said + family.said);
     const both = await only('Personal Family'), again = await signIn(at('one'), { account: 'ada' });
     check(both === 'Uses every vault' && /form is gone/.test(again.said), 'and with both they are', both + again.said);
 
     // ── Nowhere else ──
-    const kept = await panel.evaluate(`const s = await chrome.storage.local.get(null), t = await chrome.storage.session.get(null); let db = '';
-      for (const { name } of await indexedDB.databases()) { const d = await new Promise((r) => { const q = indexedDB.open(name); q.onsuccess = () => r(q.result); }); for (const o of d.objectStoreNames) db += JSON.stringify(await new Promise((r) => { const q = d.transaction(o).objectStore(o).getAll(); q.onsuccess = () => r(q.result); })); d.close(); }
-      return JSON.stringify(s) + JSON.stringify(t) + db;`);
+    const kept = await keptNow();
     check(kept.includes('See my orders') && !SECRETS.some((s) => kept.includes(s) || kept.includes(JSON.stringify(s).slice(1, -1))), 'no password or code is in anything the browser keeps', SECRETS.filter((s) => kept.includes(s)).join(' '));
     const sent = mock.state.requests.map((r) => r.raw).join('');
     check(!SECRETS.some((s) => sent.includes(s)) && !/clinic/i.test(sent), 'nor in anything a model was sent', SECRETS.filter((s) => sent.includes(s)).join(' '));
+  }
+  if (part === 'bitwarden') {
+    const MASTER = 'correct horse battery', log = () => JSON.parse(fs.readFileSync(bitwarden, 'utf8')).log;
+    const says = (what) => waitFor(() => panel.evaluate(`return document.querySelector('#bitwardenState').textContent.includes(${JSON.stringify(what)});`), { what: `Bitwarden’s row to say “${what}”`, timeout: 15000 });
+    // ── Turning it on ──
+    await panel.evaluate('document.querySelector("#companionBtn").click(); return true;');
+    await waitFor(() => panel.evaluate('return !document.querySelector("#companionMore").hidden && !document.querySelector("#bitwardenRow").hidden;'), { what: 'Bitwarden’s row' });
+    check(!log().length, 'off, Bitwarden’s tool is never started');
+    await panel.evaluate('document.querySelector("#setBitwarden").click(); return true;');
+    await says('bw login');
+    await shot(panel, 'bitwarden-out');
+    bitwardenIs({ in: true });
+    await says('Locked');
+    check(await panel.evaluate('return !document.querySelector("#bitwardenForm").hidden;'), 'logged in to elsewhere, it goes on by itself to unlocking');
+    await shot(panel, 'bitwarden-locked');
+    await panel.evaluate('document.querySelector("#companionClose").click(); return true;');
+
+    // ── A task finds it locked ──
+    const later = await signIn(at('one'), { account: 'ada', choose: 'Not now' });
+    check(/Unlock Bitwarden/.test(later.asked) && /Bitwarden is locked, and only the user/.test(later.said) && later.left.fields === '||', 'locked, the user is asked to unlock it, and can say no', later.asked + later.said);
+    steps = [() => ({ calls: [{ name: 'sign_in', args: {} }] }), (ctx) => ({ content: `Finished: ${ctx.last}` })];
+    let r = await cc.use('browser_run', { task: 'See my orders', url: at('one') });
+    const run = await page(`run=${r.id}`, 'the run’s page');
+    const press = (label) => run.evaluate(`const b = [...document.querySelectorAll('#dockCard button')].find((x) => x.textContent.includes(${JSON.stringify(label)})); b?.click(); return !!b;`);
+    await shot(run, 'bitwarden-ask');
+    await press('Unlock');
+    await waitFor(() => run.evaluate('return document.querySelector("#companion").classList.contains("show") && !document.querySelector("#bitwardenForm").hidden && !document.querySelector("#bitwardenPass").disabled;'), { what: 'the place to unlock it' });
+    await sleep(500);
+    await shot(run, 'bitwarden-unlock');
+    const type = (password) => run.evaluate(`document.querySelector('#bitwardenPass').value = ${JSON.stringify(password)}; document.querySelector('#bitwardenUnlock').click(); return document.querySelector('#bitwardenPass').value;`);
+    await type('not it');
+    await waitFor(() => run.evaluate('return /Check the master password/.test(document.querySelector("#bitwardenState").textContent);'), { what: 'a wrong password to be told' });
+    check(await type(MASTER) === '', 'a wrong master password is told, and the field is emptied at once');
+    r = await waitFor(async () => { const now = await cc.use('browser_wait', { run_id: r.id, seconds: 2 }); return /Sign in with Bitwarden/.test(now.text) && now; }, { what: 'the task to go on by itself' });
+    check(!/ada@/.test(r.text) && await run.evaluate('return !document.querySelector("#companion").classList.contains("show") && /ada@example\\.test/.test(document.querySelector("#dockCard").innerText);'), 'unlocked, the task goes on and asks to sign in with Bitwarden', r.text);
+    await shot(run, 'bitwarden-card');
+    await press('Sign in');
+    r = await cc.use('browser_wait', { run_id: r.id });
+    check(r.status === 'done' && /form is gone/.test(r.text), 'and signs in', r.text);
+
+    // ── Open ──
+    const many = await signIn(at('steps'), { account: 'ada' });
+    check(/form is gone/.test(many.said) && JSON.stringify(many.left.tries) === JSON.stringify(['ada@example.test', ['ada@example.test', SECRETS[0]], '246810']), 'username, password and a code, without unlocking again', JSON.stringify(many.left) + many.said);
+    check(!/guard@|clinic/i.test(many.card + many.said), 'a login that asks for the master password each time isn’t offered', many.card);
+    const other = await signIn(at('one', 'localhost'), { account: 'ada' });
+    check(!other.asked && /no login saved for localhost:\d+ in Bitwarden\./.test(other.said), 'another site gets nothing', other.said);
+    // With both on, the user sees which one each login is from.
+    await panel.evaluate(`const p = chrome.runtime.connect({ name: 'companion' }); p.postMessage({ op: '1password', on: true, account: 'TESTACCOUNT', name: 'Ada' }); await new Promise((r) => setTimeout(r, 500)); p.disconnect(); return true;`);
+    const both = await signIn(at('one'), { choose: 'Shop · Bitwarden', look: 'bitwarden-both' });
+    check(/· 1Password/.test(both.card) && /form is gone/.test(both.said), 'with 1Password on too, the card says which each login is from', both.card + both.said);
+
+    // ── Nowhere else ──
+    const kept = await keptNow(), sent = mock.state.requests.map((x) => x.raw).join(''), words = log().join('\n');
+    const all = [...SECRETS, MASTER, JSON.parse(fs.readFileSync(bitwarden, 'utf8')).session];
+    check(kept.includes('See my orders') && !all.some((x) => kept.includes(x) || sent.includes(x) || kept.includes(JSON.stringify(x).slice(1, -1))), 'no password, code or key is kept by the browser or sent to a model', all.filter((x) => kept.includes(x) || sent.includes(x)).join(' '));
+    check(/list items --url/.test(words) && !all.some((x) => words.includes(x)) && !words.includes('m=one'), 'nor on a command line, where the page’s address goes without its query', words);
+    await panel.evaluate('document.querySelector("#companionBtn").click(); return true;');
+    await says('Unlocked');
+    await shot(panel, 'bitwarden-open');
+    await panel.evaluate('document.querySelector("#bitwardenLock").click(); return true;');
+    await says('Locked');
+    check(true, 'Lock now locks it');
+
+    await panel.evaluate('document.querySelector("#setBitwarden").click(); return true;');
+    await panel.evaluate(`const p = chrome.runtime.connect({ name: 'companion' }); p.postMessage({ op: '1password', on: false }); await new Promise((r) => setTimeout(r, 500)); p.disconnect(); return true;`);
+    await signIn(at('one'));
+    check(!tools().includes('sign_in'), 'off again, sign_in isn’t offered');
   }
   if (part === 'local') {
     // ── An MCP server that is a program on this computer ──

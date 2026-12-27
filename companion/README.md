@@ -1,6 +1,6 @@
 # TuffAgent companion
 
-Optional, for macOS, Windows and Linux. Lets other agents on your computer, such as Claude Code, give TuffAgent tasks in your own browser, follow them, and answer its questions. It can also let TuffAgent sign in with your 1Password logins, and use MCP servers that run on your computer. TuffAgent works the same without it.
+Optional, for macOS, Windows and Linux. Lets other agents on your computer, such as Claude Code, give TuffAgent tasks in your own browser, follow them, and answer its questions. It can also let TuffAgent sign in with your [1Password](#1password) or [Bitwarden](#bitwarden) logins, and use MCP servers that run on your computer. TuffAgent works the same without it.
 
 ## Set up
 
@@ -60,6 +60,26 @@ A login is used only on the websites saved in it, and it follows each website's 
 
 The 1Password app has to be installed the usual way. On Linux that means under `/opt/1Password`, from 1Password's package or archive, not as a Snap or Flatpak.
 
+## Bitwarden
+
+This uses `bw`, Bitwarden's own command-line tool.
+
+1. [Install it](https://bitwarden.com/help/cli/#download-and-install), for example with `npm install -g @bitwarden/cli`, and run `bw login` in a terminal. For a server of your own, run `bw config server https://…` first.
+2. Turn on **Bitwarden** on the Companion page and unlock it: with your master password, or with your fingerprint if the Bitwarden app is set up to unlock its command-line tool.
+
+From there it works as [1Password](#1password) does: TuffAgent asks which login to use, fills it in and enters the code, and the model never sees either. If Bitwarden is locked when a task needs it, TuffAgent asks you to unlock it. With both password managers on, it looks in both.
+
+It stays unlocked until you quit the browser, press **Lock now** or leave it unused for an hour. Your master password goes to `bw` and isn't kept. Unlocking `bw` in a terminal, or here, locks it in the other place: it has one key at a time.
+
+A login is used on the websites saved in it and their subdomains, and it follows each website's match detection, with these differences:
+
+- A login for `accounts.example.com` isn't used on `shop.example.com`, which Bitwarden itself would allow.
+- **Regular expression** matches aren't used.
+- **Exact** and **Starts with** matches that include a `?` aren't found: the part of a page's address after it can be private, so `bw` isn't given it.
+- Logins set to ask for the master password again are left for you to fill in.
+
+One-time codes need whatever plan Bitwarden asks for them.
+
 ## MCP servers on this computer
 
 TuffAgent can use MCP servers that are programs, like the ones other agents start. Tell the companion what to run, in a terminal:
@@ -112,7 +132,7 @@ node scripts/check-companion.mjs
 node scripts/check-companion-install.mjs
 ```
 
-The second runs all of it in a throwaway browser profile with a scripted model and a stand-in for 1Password, and the third runs the install command in your system's shells. The Tests workflow does all three on macOS, Windows and Linux.
+The second runs all of it in a throwaway browser profile with a scripted model and stand-ins for 1Password and Bitwarden, and the third runs the install command in your system's shells. The Tests workflow does all three on macOS, Windows and Linux.
 
 ### Releasing it
 

@@ -1,6 +1,6 @@
 // The panel's side of the optional companion (companionbg.js, docs/invariants/companion.md):
 // a run started by another agent, as its page (sidepanel.html?run=<id>) reports it, and
-// questions to 1Password for the sign_in tool, and the MCP servers it runs on this computer.
+// questions to 1Password and Bitwarden for the sign_in tool, and the MCP servers it runs on this computer.
 import { capLimits } from './runlife.js';
 
 // The companion that comes with this version of TuffAgent; the same as `version` in companion/support.go.
@@ -108,7 +108,8 @@ export function runLink(id, order, { connect = () => chrome.runtime.connect({ na
 }
 
 // One question about logins: accounts, check, find { urls } or get { login, urls, want }. The user may
-// have to unlock 1Password first, so it can take a while.
+// have to unlock 1Password first, so it can take a while. With from: 'bitwarden', it is asked instead:
+// status, unlock { password? }, lock, find or get.
 export function askLogins(method, params = {}, signal, connect = () => chrome.runtime.connect({ name: 'companion-logins' })) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(new DOMException('Stopped', 'AbortError')); return; }
