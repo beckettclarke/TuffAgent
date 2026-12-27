@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ebitengine/purego"
 )
@@ -60,7 +61,18 @@ type sqlite struct {
 	finalize func(statement uintptr) int32
 }
 
+// Loaded once: each load would otherwise stay open until the program ends.
+var sqliteLoaded struct {
+	sync.Mutex
+	it *sqlite
+}
+
 func loadSQLite() (*sqlite, error) {
+	sqliteLoaded.Lock()
+	defer sqliteLoaded.Unlock()
+	if sqliteLoaded.it != nil {
+		return sqliteLoaded.it, nil
+	}
 	for _, name := range sqliteLibraries {
 		library, err := openLibrary(name)
 		if err != nil {
@@ -77,6 +89,7 @@ func loadSQLite() (*sqlite, error) {
 			}
 			purego.RegisterFunc(to, at)
 		}
+		sqliteLoaded.it = s
 		return s, nil
 	}
 	return nil, errNoAccountNames
