@@ -861,3 +861,27 @@ test('a box that never takes the keyboard is not typed in: the document has it',
   assert.match(await err(gdocs.exec('gdocs_rename', { title: 'New name' }, h.api)), /title box did not take the keyboard/);
   assert.ok(!h.keys.some((k) => /\+a/.test(k)));
 });
+
+test('page setup and image width: inches are typed in the account\'s own unit', async () => {
+  const boxes = { top: '2.54', bottom: '2,54', left: '2.54', right: '2.54' };
+  let open = false, side = '';
+  const h = harness({
+    handlers: {
+      pageSetupDialog: () => (open ? { open: true, orientation: 'portrait', paperText: 'Letter', perInch: 2.54, margins: Object.fromEntries(Object.entries(boxes).map(([k, value], i) => [k, { value, x: 100 + i, y: 50 }])), ok: { x: 1, y: 1 } } : { open: false }),
+      pageWidthPerInch: () => 2.54,
+    },
+    cs: { menuFind: (q) => (q.label === 'Image options' ? { x: 1, y: 1, exact: true } : q.label === 'Width' ? { x: 2, y: 2, exact: true, desc: 'spinbutton value="5.08"' } : q.label === 'Page setup' ? { x: 3, y: 3, exact: true, desc: 'Page setup' } : null) },
+  });
+  const { click, insertText } = h.api;
+  h.api.click = async (id, x, y) => { await click(id, x, y); if (x >= 100) side = Object.keys(boxes)[x - 100]; if (x === 3) open = true; if (x === 1) open = false; };
+  h.api.insertText = async (id, t) => { await insertText(id, t); if (side) boxes[side] = t; };
+  open = true;
+  const r = await gdocs.exec('gdocs_page_setup', { margin_top: 1, margin_left: 0.75 }, h.api);
+  assert.match(r.text, /margin_left=0\.75in/);
+  assert.equal(boxes.left, '1,91');
+  assert.equal(boxes.top, '2.54', 'one inch already');
+  side = '';
+  const i = await gdocs.exec('gdocs_image', { width: 2 }, h.api);
+  assert.ok(h.texts.includes('5.08'));
+  assert.match(i.text, /width 2in \(box shows 5\.08 cm\)/);
+});

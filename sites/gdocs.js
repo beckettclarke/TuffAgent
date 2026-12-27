@@ -376,6 +376,12 @@ function pageTitleBox() {
   const r = el?.getBoundingClientRect();
   return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
 }
+// Units per inch in Image options' Width box, which holds the account's own unit ("cm").
+function pageWidthPerInch() {
+  const said = (e, at) => (e.getAttribute(at) || '').split(/\s+/).filter(Boolean).map((x) => document.getElementById(x)?.innerText || '').join(' ').trim();
+  const box = [...document.querySelectorAll('input')].find((e) => e.getClientRects().length && /^width$/i.test(said(e, 'aria-labelledby') || e.getAttribute('aria-label') || ''));
+  return box && /^(?:cm|cent)/i.test(said(box, 'aria-describedby')) ? 2.54 : 1;
+}
 // Open "Name current version" modal dialog (File › Version history › Name current version).
 function pageNameVersionDialog() {
   const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none'; };
@@ -453,6 +459,8 @@ function pageSetupDialog() {
     paperText: paper ? (paper.innerText || paper.value || '').replace(/\s+/g, ' ').trim() : '',
     paper: paper ? at(paper) : null,
     margins,
+    // Accounts outside the US work in centimetres: "Margins (centimeters)".
+    perInch: /margins?\s*\(\s*cent/i.test(dlg.innerText || '') ? 2.54 : 1,
     ok: ok ? at(ok) : null,
     cancel: cancel ? at(cancel) : null,
   };
@@ -3333,6 +3341,12 @@ async function run(name, a, api) {
       let dlg = await until(api, id, pageSetupDialog, (d) => d?.open, 2000);
       if (!dlg?.open) throw new Error('The Page setup dialog did not open. Nothing was changed.');
       const changed = [], verified = [];
+      // The boxes hold the account's own unit, and its own decimal mark.
+      const inches = (box) => parseFloat(String(box?.value ?? '').replace(',', '.')) / (dlg.perInch || 1);
+      const typed = (num) => {
+        const v = String(+(num * (dlg.perInch || 1)).toFixed(2));
+        return Object.values(dlg.margins).some((m) => /\d,\d/.test(m.value)) ? v.replace('.', ',') : v;
+      };
       try {
         // A dialog whose orientation radios can't be read: the export's page width says
         // which way the page lies. One run failed here on a page that was already portrait.
@@ -3362,14 +3376,14 @@ async function run(name, a, api) {
           dlg = await api.page(id, pageSetupDialog);
           const cur = dlg?.margins?.[side];
           if (!cur) throw new Error(`Could not find the ${side} margin input in Page setup.`);
-          if (Math.abs(parseFloat(cur.value) - num) < 0.005) {
+          if (Math.abs(inches(cur) - num) < 0.005) {
             verified.push(`margin_${side}=${num}in (already set)`);
             continue;
           }
           await clickFound(api, id, cur);
           await sleep(50);
-          await api.keys(id, `${M}+a Backspace`);
-          await api.insertText(id, String(num));
+          await selectInBox(api, id, `The ${side} margin box`, { erase: true });
+          await api.insertText(id, typed(num));
           await sleep(80);
           changed.push(`margin_${side}=${num}in`);
         }
@@ -3382,7 +3396,7 @@ async function run(name, a, api) {
           throw new Error(`Paper size shows "${check.paperText}" instead of "${wantPaper}" before OK.`);
         }
         for (const [side, num] of Object.entries(wantMargins)) {
-          const got = parseFloat(check?.margins?.[side]?.value);
+          const got = inches(check?.margins?.[side]);
           if (Number.isFinite(got) && Math.abs(got - num) >= 0.02) {
             throw new Error(`Margin ${side} shows ${got} instead of ${num} before OK.`);
           }
@@ -3496,13 +3510,14 @@ async function run(name, a, api) {
         if (!box) { await clickLabel(api, id, 'Size & rotation', ['button', 'tab', 'heading'], { offscreen: true }); box = await widthBox(); }
         if (!box) throw new Error('The Width box did not show in Image options › Size & rotation.');
         await clickFound(api, id, box);
-        await api.keys(id, `${M}+a`);
-        await api.insertText(id, String(+a.width));
+        await selectInBox(api, id, 'The Width box');
+        const perInch = (await api.page(id, pageWidthPerInch)) || 1;
+        await api.insertText(id, String(+(a.width * perInch).toFixed(2)));
         await api.keys(id, 'Enter');
         await api.cs(id, 'quiet', 60, 500);
         const shown = ((await widthBox())?.desc || '').match(/value="([^"]*)"/)?.[1];
         const wantW = +a.width;
-        const gotW = shown != null ? parseFloat(String(shown).replace(/,/g, '.')) : NaN;
+        const gotW = shown != null ? parseFloat(String(shown).replace(/,/g, '.')) / perInch : NaN;
         if (Number.isFinite(gotW) && Math.abs(gotW - wantW) > Math.max(0.05, wantW * 0.03)) {
           throw new Error(`Set image width to ${wantW}in, but the Width box still shows "${shown}".`);
         }
@@ -3511,7 +3526,7 @@ async function run(name, a, api) {
           const close = await findLabel(api, id, 'Close side sheet', ['button'], { wait: 300 });
           if (close) { await clickFound(api, id, close); await api.cs(id, 'quiet', 60, 400); sideSheetOpen = false; }
         }
-        out.push(`width ${a.width}in${shown ? ` (box shows ${shown})` : ''}`);
+        out.push(`width ${a.width}in${shown ? ` (box shows ${shown}${perInch === 1 ? '' : ' cm'})` : ''}`);
       }
       if (a.alt != null) {
         // Alt text: the Image options side sheet's Alt text section (scrolled into view via
