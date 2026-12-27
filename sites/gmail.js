@@ -194,22 +194,51 @@ function pageGmailRead() {
 }
 
 function pageGmailExpandThread() {
+  // Off the screen or under something else: bring it into view, or the press lands elsewhere.
+  const show = (el) => {
+    const r = el.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!at || !(el.contains(at) || at.contains(el))) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  };
   const btn = document.querySelector('button[aria-label*="Expand all" i]');
   if (btn && btn.getBoundingClientRect().width > 2) {
+    show(btn);
     const r = btn.getBoundingClientRect();
     return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), kind: 'expand_all' };
   }
   const collapsed = [...document.querySelectorAll('.kv, .kQ')].filter((el) => el.getBoundingClientRect().width > 2);
   if (collapsed.length) {
+    show(collapsed[0]);
     const r = collapsed[0].getBoundingClientRect();
     return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), kind: 'one', remaining: collapsed.length };
   }
   return null;
 }
 
+// Where to press a row of the list now: the read's own places are as old as the read.
+function pageGmailRowPoint(index) {
+  // Off the screen or under something else: bring it into view, or the press lands elsewhere.
+  const show = (el) => {
+    const r = el.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!at || !(el.contains(at) || at.contains(el))) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  };
+  const tr = [...document.querySelectorAll('div[role="main"] tr.zA, tr.zA')].filter((el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 2 && r.height > 2 && getComputedStyle(el).visibility !== 'hidden';
+  })[index - 1];
+  if (!tr) return null;
+  show(tr);
+  const r = tr.getBoundingClientRect();
+  return { x: Math.round(r.left + Math.min(r.width * 0.45, 280)), y: Math.round(r.top + r.height / 2) };
+}
+
 function pageGmailComposeTrigger(mode) {
+  // Off the screen or under something else: bring it into view, or the press lands elsewhere.
+  const show = (el) => {
+    const r = el.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!at || !(el.contains(at) || at.contains(el))) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  };
   const visible = (el) => el && el.getBoundingClientRect().width > 2 && el.getBoundingClientRect().height > 2;
-  const center = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; };
+  const center = (el) => { show(el); const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; };
   if (mode === 'new') {
     const btn = [...document.querySelectorAll('div[role="button"], button')].find((b) => visible(b) && /^compose$/i.test((b.textContent || '').trim()));
     return btn ? center(btn) : null;
@@ -219,7 +248,13 @@ function pageGmailComposeTrigger(mode) {
   return btn ? center(btn) : null;
 }
 
-function pageGmailComposeControls() {
+// reveal: the control about to be pressed, brought into view before any place is read.
+function pageGmailComposeControls(reveal = 'body') {
+  // Off the screen or under something else: bring it into view, or the press lands elsewhere.
+  const show = (el) => {
+    const r = el.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!at || !(el.contains(at) || at.contains(el))) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  };
   const visible = (el) => el && el.getBoundingClientRect().width > 2 && el.getBoundingClientRect().height > 2;
   const center = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left + Math.min(r.width / 2, 120)), y: Math.round(r.top + Math.min(r.height / 2, 30)) }; };
   const bodies = [...document.querySelectorAll('div[role="textbox"][aria-label*="Message Body" i], div.Am.Al.editable')].filter(visible);
@@ -233,6 +268,8 @@ function pageGmailComposeControls() {
   const bccToggle = [...dlg.querySelectorAll('span[role="link"], button')].find((x) => visible(x) && /^bcc$/i.test((x.textContent || '').trim()));
   const subjEl = dlg.querySelector('input[name="subjectbox"]');
   const sendBtn = [...dlg.querySelectorAll('div[role="button"], button')].find((b) => visible(b) && /^send\b/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()));
+  const aim = { to: toEl, cc: ccEl, bcc: bccEl, ccToggle, bccToggle, subject: subjEl, send: sendBtn, body: bodyEl }[reveal];
+  show(aim && visible(aim) ? aim : bodyEl);
   const toChips = [...dlg.querySelectorAll('[data-hovercard-id], span[email]')].map((x) => x.getAttribute('email') || x.getAttribute('data-hovercard-id') || '').filter(Boolean);
   return {
     to: toEl && visible(toEl) ? { ...center(toEl), value: toEl.value || '' } : null,
@@ -256,6 +293,11 @@ function pageGmailActionButton(action) {
     star: /^(?:add star|not starred)$/i,
     unstar: /^(?:remove star|starred)$/i,
   };
+  // Off the screen or under something else: bring it into view, or the press lands elsewhere.
+  const show = (el) => {
+    const r = el.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!at || !(el.contains(at) || at.contains(el))) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  };
   const re = patterns[action];
   if (!re) return null;
   const btns = [...document.querySelectorAll('div[role="button"], button, span[role="button"]')];
@@ -266,6 +308,7 @@ function pageGmailActionButton(action) {
     return re.test(lbl);
   });
   if (!hit) return null;
+  show(hit);
   const r = hit.getBoundingClientRect();
   return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), label: (hit.getAttribute('aria-label') || hit.getAttribute('data-tooltip') || '').trim() };
 }
@@ -276,6 +319,12 @@ function pageGmailRowCheckbox(index) {
   if (!tr) return null;
   const cb = tr.querySelector('div[role="checkbox"]');
   if (!cb) return null;
+  // Off the screen or under something else: bring it into view, or the press lands elsewhere.
+  const show = (el) => {
+    const r = el.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!at || !(el.contains(at) || at.contains(el))) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  };
+  show(cb);
   const r = cb.getBoundingClientRect();
   return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), checked: cb.getAttribute('aria-checked') === 'true' };
 }
@@ -363,7 +412,8 @@ async function run(name, a, api) {
       } else {
         throw new Error('gmail_open needs index (1-based row) or match (sender/subject words).');
       }
-      await api.click(id, hit.x, hit.y);
+      const at = await api.page(id, pageGmailRowPoint, [hit.index]) || hit;
+      await api.click(id, at.x, at.y);
       await api.sleep(450);
       if (a.expand !== false) await expandIfRequested(api, id, true);
       const thread = await api.page(id, pageGmailRead);
@@ -399,12 +449,14 @@ async function run(name, a, api) {
         if (ctl?.bcc) await enterAddresses(api, id, ctl.bcc, a.bcc);
       }
       if (a.subject != null && ctl?.subject) {
-        await api.click(id, ctl.subject.x, ctl.subject.y);
+        const at = (await api.page(id, pageGmailComposeControls, ['subject']))?.subject || ctl.subject;
+        await api.click(id, at.x, at.y);
         await api.keys(id, `${mod}+a`);
         await api.insertText(id, String(a.subject));
       }
       if (a.markdown != null || a.body != null) {
-        await api.click(id, ctl.body.x, ctl.body.y);
+        const at = (await api.page(id, pageGmailComposeControls, ['body']))?.body || ctl.body;
+        await api.click(id, at.x, at.y);
         if (a.markdown != null && api.paste && api.mdToHtml) {
           await api.paste(id, { html: api.mdToHtml(String(a.markdown)), text: String(a.markdown) });
         } else {
@@ -412,7 +464,7 @@ async function run(name, a, api) {
         }
       }
       await api.sleep(200);
-      const after = await api.page(id, pageGmailComposeControls);
+      const after = await api.page(id, pageGmailComposeControls, ['send']);
       const toSummary = after?.recipients?.length ? after.recipients.join(', ') : (a.to || '(existing recipients)');
       const subjSummary = after?.subject?.value || a.subject || '(current thread)';
 
