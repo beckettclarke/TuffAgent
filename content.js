@@ -3673,12 +3673,13 @@
   const signInHint = (el) => spaced([el.name, el.id, nameOf(el, roleOf(el)), el.placeholder].filter(Boolean).join(' '));
   const autofills = (el) => (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
   const buttonName = (b) => clean(nameOf(b, roleOf(b)) || b.value || b.innerText || '').slice(0, 60);
+  const above = (el) => el.parentElement || el.getRootNode().host || null;
   // The button that goes on. An eye or a "Sign in with…" inside the form is a submit button too.
   function signInButton(form, last) {
-    const good = (root) => [...root.querySelectorAll('button, input[type=submit], input[type=image], [role=button]')].filter(visible)
+    const good = (root) => [...elements(root)].filter((b) => b.matches('button, input[type=submit], input[type=image], [role=button]') && visible(b))
       .find((b) => { const n = buttonName(b); return !OTHER_WAY.test(n) && (SIGN_IN_WORDS.test(n) || GO_ON_WORDS.test(n)); });
     if (form) return good(form) || defaultButton(form);
-    for (let p = last.parentElement, k = 0; p && k < 8; p = p.parentElement, k++) { const b = good(p); if (b) return b; }
+    for (let p = above(last), k = 0; p && k < 8; p = above(p), k++) { const b = good(p); if (b) return b; }
     return null;
   }
   function signInPart(form, fields) {
