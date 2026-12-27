@@ -597,7 +597,7 @@ try {
   }
   if (part === 'local') {
     // ── An older companion ──
-    const look = () => panel.evaluate(`const q = (x) => document.querySelector(x), seen = (x) => !!q(x).getClientRects().length; return { dot: seen('#companionDot'), title: q('#companionBtn').title, banner: q('#companion').classList.contains('show') && seen('#companionSetup'), text: q('#companionSetup').innerText, cmd: q('#companionCmd').textContent, first: q('#companionSetup').getBoundingClientRect().top < q('.comp-apps').getBoundingClientRect().top };`);
+    const look = () => panel.evaluate(`const q = (x) => document.querySelector(x), seen = (x) => !!q(x).getClientRects().length; return { dot: seen('#companionDot'), title: q('#companionBtn').title, banner: q('#companion').classList.contains('show') && seen('#companionUpdate'), text: q('#companionUpdate').innerText, setup: seen('#companionSetup'), cmd: q('#companionCmd').textContent };`);
     // Opens the panel anew, told that the companion is as given.
     const reopen = async (as) => {
       const { identifier } = as ? await panel.send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = chrome.runtime.connect.bind(chrome.runtime); chrome.runtime.connect = (...a) => { const p = real(...a); if (a.at(-1)?.name === 'companion') { const add = p.onMessage.addListener.bind(p.onMessage); p.onMessage.addListener = (f) => add((m) => f(m.status?.state === 'connected' ? { status: { ...m.status, ...${JSON.stringify(as)} } } : m)); } return p; }; }` }) : {};
@@ -611,10 +611,15 @@ try {
     check(!closed.banner && /update available/.test(closed.title), 'with an older companion, its button has a dot as soon as the panel opens', JSON.stringify(closed));
     await shot(panel, 'update-dot');
     await panel.evaluate('document.querySelector("#companionBtn").click(); return true;');
-    const opened = await waitFor(async () => { const x = await look(); return x.banner && x; }, { what: 'the banner' });
-    check(!opened.dot && opened.first && opened.text.includes(`Adds Bitwarden${process.platform === 'linux' ? '.' : ' and Raycast.'}`) && (manifest.version.split('.').length > 3 ? opened.cmd.startsWith('go run -C companion') : opened.cmd === installCommand(WIN ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux', extId, downloadsFor(manifest.version))), 'opened, a banner says so in place of the dot, with the command', JSON.stringify(opened));
+    const opened = await waitFor(async () => { const x = await look(); return x.banner && x; }, { what: 'the update row' });
+    check(!opened.dot && !opened.setup && /^Update available\s+Copy command$/.test(opened.text) && (manifest.version.split('.').length > 3 ? opened.cmd.startsWith('go run -C companion') : opened.cmd === installCommand(WIN ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux', extId, downloadsFor(manifest.version))), 'opened, a row says so in place of the dot, with the command to copy', JSON.stringify(opened));
     await sleep(500);
     await shot(panel, 'update-banner');
+    await panel.send('Runtime.evaluate', { expression: 'document.querySelector("#companionUpdateBtn").click()', userGesture: true });
+    await waitFor(() => panel.evaluate('return /^Paste it into /.test(document.querySelector("#companionState").innerText);'), { what: 'where to paste it' });
+    check((await look()).banner && !(await look()).setup, 'copied, it says where to paste it');
+    await sleep(300);
+    await shot(panel, 'update-copied');
     await panel.evaluate('document.querySelector("#companionClose").click(); return true;');
     check((await look()).dot, 'closed again, the dot is back');
     await reopen();

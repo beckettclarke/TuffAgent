@@ -355,9 +355,11 @@
           <img src="icons/apps/claude.png" alt=""><img src="icons/apps/chatgpt.png" alt=""><img src="icons/apps/t3code.png" alt=""><i></i><img class="us" src="icons/128.png" alt=""><i></i><img src="icons/apps/1password.png" alt=""><img src="icons/apps/bitwarden.png" alt=""><img src="icons/apps/raycast.png" alt="">
         </div>
         <small class="set-note">An optional program that lets TuffAgent sign in with 1Password or Bitwarden, and lets Raycast and other agents on this computer, like Claude Code, give it tasks.</small>
+        <div class="set-card" id="companionUpdate" hidden>
+          <div class="set-line"><span class="upd-dot" aria-hidden="true"></span><b>Update available</b><button type="button" class="btn ghost sm" id="companionUpdateBtn">Copy command</button></div>
+        </div>
         <div id="companionSetup" class="comp-setup">
           <b id="companionHead"></b>
-          <small class="set-note" id="companionWhat" hidden></small>
           <code id="companionCmd"></code>
           <button type="button" class="btn primary" id="companionCopy">Copy command</button>
           <small class="set-note" id="companionHow"></small>

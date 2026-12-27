@@ -39,18 +39,16 @@ export function isOlder(a, b) {
   return i >= 0 && (x[i] || 0) < y[i];
 }
 
-// What this version's companion can do, as its hello lists it (companion/host.go), and what the
-// panel calls it. Builds between releases share a version, so an older one is also known by what it lacks.
-export const COMPANION_CAN = { '1password': '1Password', accounts: '', vaults: '', mcp: 'MCP servers on this computer', bitwarden: 'Bitwarden', raycast: 'Raycast' };
-// null, or what the panel says of the update: s is how the companion stands (companionbg.js status).
-export function companionUpdate(s, system) {
-  if (!s?.on) return null;
-  if (s.state === 'version') return s.older ? { adds: '' } : null;
-  if (s.state !== 'connected') return null;
+// What this version's companion can do, as its hello lists it (companion/host.go).
+// Builds between releases share a version, so an older one is also known by what it lacks.
+export const COMPANION_CAN = ['1password', 'accounts', 'vaults', 'mcp', 'bitwarden', 'raycast'];
+// Whether there is a newer companion than the one here: s is how it stands (companionbg.js status).
+export function isOutdated(s, system) {
+  if (!s?.on) return false;
+  if (s.state === 'version') return !!s.older;
+  if (s.state !== 'connected' || isOlder(COMPANION_VERSION, s.version)) return false;
   // There is no Raycast for Linux.
-  const lacks = Object.keys(COMPANION_CAN).filter((k) => !s.can?.includes(k) && !(k === 'raycast' && system === 'linux'));
-  if (!lacks.length && !isOlder(s.version, COMPANION_VERSION) || isOlder(COMPANION_VERSION, s.version)) return null;
-  return { adds: new Intl.ListFormat('en').format(lacks.map((k) => COMPANION_CAN[k]).filter(Boolean)) };
+  return isOlder(s.version, COMPANION_VERSION) || COMPANION_CAN.some((k) => !s.can?.includes(k) && !(k === 'raycast' && system === 'linux'));
 }
 // A build between releases has no ready-made companion newer than the last release's: it is built
 // from the same copy of the source.

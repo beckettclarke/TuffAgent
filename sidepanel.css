@@ -451,7 +451,7 @@ svg { flex: none; }
 .icon-btn:active { background: var(--raise-2); color: var(--fg-strong); }
 .icon-btn i { font-size: 13px; }
 /* An update for the companion. Not while a sheet is over the header. */
-.upd-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--upd); }
+.upd-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--upd); }
 #companionBtn { position: relative; }
 #companionBtn .upd-dot { position: absolute; top: 4px; right: 3px; box-shadow: 0 0 0 2px var(--canvas); }
 #companionBtn .upd-dot[hidden], [inert] .upd-dot { display: none; }
@@ -2751,7 +2751,9 @@ button.sched-run:hover { background: var(--hover); color: var(--fg); }
 .companion-cmd code { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px; background: var(--code-inline-bg); color: var(--code-inline); font: 11px/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; }
 #raycastState:empty { display: none; }
 #companion .set-body { display: flex; flex-direction: column; gap: 14px; padding: 0 16px 20px; }
-#companion .set-card { flex: none; }
+#companion .set-card { flex: none; margin: 0; }
+#companionUpdate .set-line { padding: 4px 12px; }
+#companionUpdate b { flex: 1; font-weight: 450; font-size: 13px; color: var(--fg-strong); }
 #companionAllow { align-self: flex-start; }
 /* The apps the companion links: agents, TuffAgent, then the apps it uses. The banner has no box:
    the icons' own colours wash the top of the sheet and fade into it. */
@@ -2778,10 +2780,6 @@ button.sched-run:hover { background: var(--hover); color: var(--fg); }
 .comp-setup b { font-weight: 550; font-size: 13px; line-height: 1.35; color: var(--fg-strong); }
 .comp-setup code { padding: 10px 12px; border-radius: 10px; background: var(--code-inline-bg); color: var(--code-inline); font: 11px/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; }
 .comp-setup .btn.primary { margin: 0; }
-/* For an update it is a banner, above all else. */
-.comp-setup.update { order: -1; padding: 12px; border: 1px solid color-mix(in srgb, var(--upd) 38%, transparent); border-radius: 14px; background: color-mix(in srgb, var(--upd) 9%, var(--surface)); }
-.comp-setup.update b { display: flex; align-items: center; gap: 8px; }
-.comp-setup.update b::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--upd); }
 .comp-state { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; line-height: 1.45; color: var(--fg-2); }
 .comp-state:not(.busy) .spin { display: none; }
 .comp-state .spin { flex: none; width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .6s linear infinite; }
