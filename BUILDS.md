@@ -2,6 +2,19 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ag (2026-12-27)
+
+Settings reorganised, for the user to try before it is pushed. No benchmark was run. Unit tests and `check-companion.mjs` (with the companion built earlier) pass, and the Settings pages were clicked through in Chrome with demo data. Not tried in Tuff or Firefox.
+
+### Agent behaviour
+- Only wording: what the agent is told about blocked and read-only sites, `run_js` being off and the form-fill profile names the settings' new places.
+
+### Changed
+- Settings opens on a menu of seven pages and Shortcuts, instead of 13 sections on one scroll. Each row shows what is set now. Rarely needed settings are under Advanced on their page; search covers them all.
+- The expert's settings and the two sync switches have pages of their own, under Model and under Usage and data. Suggest notes after runs is inside Notes for specific sites.
+- Activity rows and Technical details are one setting, Step detail: Compact, Verbose or Technical (`density` and `technical` are still what is stored).
+- The menu's Model row shows the icon of the model's maker.
+
 ## 1.39.0af (2026-12-27)
 
 A review's list of feature gaps and additions, one commit each. No benchmark was run. Unit tests, the companion's Go tests (macOS; vetted for Linux and Windows) and `check-companion.mjs` pass. Browser suites pass in Chrome except three virtual-list checks in `dynamic`, which ran out of time while a game was using the computer; 1.39.0ae fails them on it too. Site tools were tried on stand-in pages only. Not tried in Tuff or Firefox, on the live sites, with real provider APIs or with the real 1Password app.
