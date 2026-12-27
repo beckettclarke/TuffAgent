@@ -4867,7 +4867,9 @@ async function run(name, a, hooks = {}) {
         s = `Hovered ${p.desc}` + diff + (p.title || '') + hint;
       } else {
         await FR.watch(at);
-        s = await cs(at, 'hover', a) + await FR.aroundReport(id);
+        const said = await cs(at, 'hover', a);
+        if (said == null) throw new Error('Page is navigating; try again.');
+        s = said + await FR.aroundReport(id);
       }
       return { text: s, label: firstLine(s) };
     }
@@ -4884,7 +4886,8 @@ async function run(name, a, hooks = {}) {
         if (!info) throw new Error('Page is navigating; try again.');
         if (!info.native) s = await selectCustomTrusted(id, a, info, t0);
       }
-      s ??= await cs(at, 'selectOption', a);
+      // No answer: choosing it sent the page (or its frame) to another document.
+      s ??= await cs(at, 'selectOption', a) ?? `Selecting “${clip(String(a.value ?? ''), 60)}” started a page load, so the choice could not be read back.`;
       return { text: await afterAction(id, t0, s), label: firstLine(s) };
     }
 
