@@ -178,7 +178,7 @@ window.runGdocsForensicsChecks = async () => {
   await check('write: before a heading by kind lands on the heading', async () => {
     const h = harness();
     const r = await gdocs.exec('gdocs_write', { before: 'Section Two', in: 'heading', html: '<hr>' }, h.api);
-    return both(has(r.text, 'match 3 of 3', '¶9 Heading 1'), h.keys.includes('ArrowLeft') || { detail: 'caret not put before the match' });
+    return both(has(r.text, 'match 3 of 3', '¶9 Heading 1'), h.keys.some((k) => /^(?:ArrowRight )?ArrowLeft/.test(k)) || { detail: 'caret not put before the match' });
   });
   await check('comment: "Name" is a bullet and a table cell; in:"table" anchors it on the table', async () => {
     const h = harness({ total: 2 });
