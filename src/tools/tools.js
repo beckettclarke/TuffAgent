@@ -3218,22 +3218,25 @@ async function clickBurst(id, a, burst, t0) {
   await approveCanvas(id);
   const baseline = keptBaseline || (view && !view.origin ? view : views.latest(id, meta, { full: true }));
   const clicks = Math.max(1, Math.min(3, +a.clicks || 1));
-  let settleMs;
+  let settleMs, diff = '';
   if (agent.trusted) {
     for (let i = 0; i < checked.length; i++) {
       const p = checked[i];
       await cdpClick(id, p.x, p.y, p.clicks ?? clicks, mouseMods(a.modifiers));
       if (i < checked.length - 1 && navStartedSince(id, t0)) throw new Error(`Click burst stopped after ${i + 1} of ${checked.length} because the page navigated; the rest were not sent and no completed click was retried.`);
     }
-    settleMs = await cs(id, 'paintSettle', burst.settle_ms);
+    settleMs = await cs(id, 'paintSettle', burst.settle_ms, true);
+    const rawDiff = await after(cs(id, 'changes', true));
+    if (typeof rawDiff === 'string') diff = rawDiff;
   } else {
     const r = await cs(id, 'clickBurst', { points: checked, clicks, modifiers: a.modifiers, settle_ms: burst.settle_ms, validated: true });
     settleMs = r.settleMs;
+    if (typeof r.diff === 'string') diff = r.diff;
   }
   noteClick(id, meta?.url, meta?.scroll, checked);
   const state = { tabId: id };
   const bv = basisView({ view, options: burst, kept: keptNote });
-  let text = await afterAction(id, t0, `Clicked ${checked.length} independent canvas point${checked.length === 1 ? '' : 's'} in one burst (input basis ${burst.space}).`, state) + inputBasis({ view, options: burst, kept: keptNote });
+  let text = await afterAction(id, t0, `Clicked ${checked.length} independent canvas point${checked.length === 1 ? '' : 's'} in one burst (input basis ${burst.space}).` + diff, state) + inputBasis({ view, options: burst, kept: keptNote });
   const finalId = state.tabId || id;
   const out = await finishView(finalId, { ...a, view: burst.view }, { spatial: true, surface: true, baseline, regions: checked, settleMs });
   const pixel = out.pixel?.changed ?? null;
@@ -4438,10 +4441,16 @@ async function run(name, a, hooks = {}) {
           if (r && typeof r === 'object') { settleMs = r.settleMs; if (r.coordinate) clickedCoord = { x: r.x, y: r.y }; }
         } else {
           await cdpClick(id, p.x, p.y, Math.max(1, Math.min(3, +a.clicks || (a.double ? 2 : 1))), mouseMods(a.modifiers));
-          if (surface) settleMs = await after(cs(at, 'paintSettle', prepared.options.settle_ms)) || 0;
-          const q0 = performance.now();
-          const diff = surface ? '' : await settleAfter(at, t0);
-          if (!surface) settleMs = Math.round(performance.now() - q0);
+          let diff = '';
+          if (surface) {
+            settleMs = await after(cs(at, 'paintSettle', prepared.options.settle_ms, true)) || 0;
+            const rawDiff = await after(cs(at, 'changes', true));
+            if (typeof rawDiff === 'string') diff = rawDiff;
+          } else {
+            const q0 = performance.now();
+            diff = await settleAfter(at, t0);
+            settleMs = Math.round(performance.now() - q0);
+          }
           // The press went to another element (the page shifted, or something came up under the mouse).
           missed = diff.startsWith(MISSED);
           text = (missed ? `Click missed: aimed at ${p.desc}` : `Clicked ${p.desc}`) + diff;
@@ -4605,12 +4614,14 @@ async function run(name, a, hooks = {}) {
         const how = await cdpDrag(id, await FR.dragToTop(at, p), mouseMods(a.modifiers), a.hold);
         const note = how === 'dropped' ? ' (drag-and-drop: dropped)' : how === 'refused' ? ' (drag-and-drop: target did not accept the drop)' : '';
         if (surface) {
-          settleMs = await after(cs(at, 'paintSettle', prepared.options.settle_ms)) || 0;
+          settleMs = await after(cs(at, 'paintSettle', prepared.options.settle_ms, true)) || 0;
           // In an SVG drawing: what the drag drew, once the app has committed it
           // ("a new line now joins the two"). Without it a batch of connections
           // comes back as seven bare "Dragged" lines and a picture of crossing lines.
           const drew = p.drawing ? (await after(cs(at, 'drawn'))) || '' : '';
-          text = `Dragged ${p.desc}${note}${drew}`;
+          const rawDiff = await after(cs(at, 'changes', true));
+          const diff = typeof rawDiff === 'string' ? rawDiff : '';
+          text = `Dragged ${p.desc}${note}${drew}${diff}`;
         } else {
           const q0 = performance.now();
           // Parts of a drawing that are controls (a role of their own) join up late too.

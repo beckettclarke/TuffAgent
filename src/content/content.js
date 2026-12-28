@@ -2056,8 +2056,10 @@
   };
   let addedControls = [];
   // Leads with where a real click landed, when that was not its target.
-  const changes = () => missed() + changed();
-  function changed() {
+  // keepNew: when no full-context snapshot follows (surface actions), keep
+  // "New on screen" even on a large DOM change and clear majorChange.
+  const changes = (keepNew = false) => missed() + changed(keepNew);
+  function changed(keepNew = false) {
     const before = watch;
     watch = null;
     // The row an action was aimed at may read differently now (its count, its
@@ -2100,9 +2102,11 @@
     const routed = routeBefore != null && routeKey() !== routeBefore;
     routeBefore = null;
     majorChange = headingChanged || routed || (fresh.length >= 2 && gone >= 4) || (fresh.length >= 3 && gone >= 3) || (fresh.length >= 10 && gone >= 2);
+    const hideNew = majorChange && !keepNew;
+    if (keepNew) majorChange = false;
     // When majorChange appends a full viewport snapshot ("Page context after major update"),
     // skip dumping a redundant 50-line "New on screen" list right above it.
-    const textOut = (majorChange ? '' : list('New on screen', fresh, 50)) + list('Changed', changed, 15) + text +
+    const textOut = (hideNew ? '' : list('New on screen', fresh, 50)) + list('Changed', changed, 15) + text +
       (gone ? `\n(${gone} element${gone === 1 ? '' : 's'} left the screen)` : '');
     return textOut;
   }
@@ -2970,7 +2974,7 @@
   }
 
   function burstPoints({ points = [] } = {}) {
-    return points.map((p, i) => {
+    const out = points.map((p, i) => {
       const x = +p.x, y = +p.y;
       if (!(x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight)) throw new Error(`Point ${i + 1} (${x}, ${y}) is outside the ${innerWidth}×${innerHeight} viewport; no input was sent.`);
       const surface = opaqueAt(x, y);
@@ -2981,14 +2985,18 @@
       }
       return { x, y, ...(p.clicks != null ? { clicks: p.clicks } : {}), surface: true, desc: `(${x}, ${y}) on ${describe(surface)}` };
     });
+    begin();
+    return out;
   }
 
   async function clickBurst(t = {}) {
     const points = t.validated ? t.points : burstPoints(t);
+    if (t.validated && !watch) begin();
     const texts = [];
     for (const p of points) texts.push(await click({ ...p, clicks: p.clicks ?? t.clicks, modifiers: t.modifiers, defer: true }));
-    const settleMs = await paintSettle(t.settle_ms);
-    return { points, texts, settleMs };
+    const settleMs = await paintSettle(t.settle_ms, true);
+    const diff = changes(true);
+    return { points, texts, diff, settleMs };
   }
   async function clickRepeat(t = {}) {
     const repeat = +t.repeat;
@@ -3125,7 +3133,7 @@
       if (a.block) throw new Error(a.block);
     }
     if (t.x == null && isDisabled(a.el)) a = await enabledAgain(t, a);
-    begin();
+    if (!t.defer) begin();
     let { el } = a;
     if (t.singleTab) keepInTab(el);
     const doc = el.ownerDocument;
@@ -3157,9 +3165,9 @@
       : `${hold ? `Pressed and held (${hold} ms)` : 'Clicked'} ${a.desc}${a.covered ? ' — sent the click to the element itself' : ''}${selectHint(el)}`);
     if (t.defer) return text;
     if (a.coordinate && opaqueSurface(el)) {
-      endWatch();
-      const settleMs = await paintSettle(t.settle_ms);
-      return t.report ? { text, surface: true, settleMs, coordinate: true, x: a.x, y: a.y } : text;
+      const settleMs = await paintSettle(t.settle_ms, true);
+      const diff = changes(true);
+      return t.report ? { text: text + diff, surface: true, settleMs, coordinate: true, x: a.x, y: a.y } : text + diff;
     }
     const q0 = performance.now(), changed = await finish();
     return t.report ? { text: text + changed, surface: false, settleMs: Math.round(performance.now() - q0), coordinate: !!a.coordinate, x: a.x, y: a.y } : text + changed;
@@ -3365,8 +3373,8 @@
   function dragPoints(t) {
     const { from, to } = dragEnds(t);
     const surfaceEl = opaqueSurface(from.el);
-    // The panel reads no change report after a drag on a surface.
-    if (surfaceEl) { dragged = null; endWatch(); }
+    // Keep the watch alive so surface drags can still report surrounding DOM text updates.
+    if (surfaceEl) dragged = null;
     return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, desc: `${from.desc} to ${to.desc}`, coordinate: t.x != null || t.to_x != null, surface: !!surfaceEl,
       draggable: !!dragSource(from.el), drawing: !!wired };
   }
@@ -3477,9 +3485,13 @@
     const how = dt ? (dropped ? ' (drag-and-drop: dropped)' : ' (drag-and-drop: target did not accept the drop)') : '';
     if (surface) {
       dragged = null;
-      endWatch();
-      const settleMs = t.deferSurface ? 0 : await paintSettle(t.settle_ms);
-      const text = `Dragged ${from.desc} to ${to.desc}${how}${await drawn()}`;
+      if (t.deferSurface) {
+        endWatch();
+        const text = `Dragged ${from.desc} to ${to.desc}${how}${await drawn()}`;
+        return t.report ? { text, surface: true, settleMs: 0 } : text;
+      }
+      const settleMs = await paintSettle(t.settle_ms, true);
+      const text = `Dragged ${from.desc} to ${to.desc}${how}${await drawn()}` + changes(true);
       return t.report ? { text, surface: true, settleMs } : text;
     }
     const q0 = performance.now(), drew = await drawn(), diff = await finish(100, 900);
@@ -5377,9 +5389,10 @@
     return { w: innerWidth, h: innerHeight, dpr: devicePixelRatio };
   }
 
-  // Only actions on a drawing surface wait this way, and no change report follows.
-  async function paintSettle(ms) {
-    endWatch();
+  // Only actions on a drawing surface wait this way; keepWatch preserves the DOM
+  // observer for an immediate non-blocking changes() check right after paint settles.
+  async function paintSettle(ms, keepWatch = false) {
+    if (!keepWatch) endWatch();
     const started = performance.now();
     if (ms != null) {
       const delay = Math.max(0, Math.min(400, +ms || 0));

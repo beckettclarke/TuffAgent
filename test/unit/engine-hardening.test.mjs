@@ -699,3 +699,46 @@ test('batch coordinate drags report the requested view_id once, keep its baselin
     agent.tabId = null;
   }
 });
+
+test('surface click_points and drag report surrounding DOM changes without waiting for settleAfter', async () => {
+  const oldChrome = globalThis.chrome;
+  const stub = makeBitmapCanvasStub({ pixelFill: () => 120 });
+  const vp = { w: 1000, h: 800, dpr: 1 };
+  const calls = [];
+  globalThis.chrome = {
+    tabs: {
+      get: async () => ({ id: 52, windowId: 1, active: true, title: 'Lasso', url: 'https://lasso.test/' }),
+      captureVisibleTab: async () => 'data:image/jpeg;base64,AA==',
+    },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method, values] = args || [];
+        calls.push([method, values]);
+        if (method === 'capturePrep') return [{ result: { v: { vp, scroll: { x: 0, y: 0 }, url: 'https://lasso.test/', documentId: 'd1', layout: 'l1', legend: '' } } }];
+        if (method === 'viewMeta') return [{ result: { v: { viewport: vp, scroll: { x: 0, y: 0 }, url: 'https://lasso.test/', documentId: 'd1', layout: 'l1' } } }];
+        if (method === 'viewport') return [{ result: { v: vp } }];
+        if (method === 'burstPoints') return [{ result: { v: values[0].points } }];
+        if (method === 'clickBurst') return [{ result: { v: { settleMs: 12, diff: '\n\nNew text:\n· Route: 10 roads · 86 min' } } }];
+        if (method === 'drag') return [{ result: { v: { text: 'Dragged (100, 100) on [e1] canvas to (300, 250)\n\nNew text:\n· Selected: 7 shapes', surface: true, settleMs: 15 } } }];
+        if (method === 'paintSettle') return [{ result: { v: 10 } }];
+        return [{ result: { v: true } }];
+      },
+    },
+  };
+  agent.tabId = 52; agent.trusted = false; agent.overlay = false;
+  try {
+    resetCallGuard();
+    const burst = await exec('click_points', { points: [{ x: 100, y: 100 }], space: 'css', view: 'none' });
+    assert.match(burst.text, /Route: 10 roads · 86 min/);
+    assert.ok(!calls.some(([m]) => m === 'settle' || m === 'changeReport'), 'surface click_points does not block on settleAfter');
+
+    resetCallGuard();
+    const dragRes = await exec('drag', { start_x: 100, start_y: 100, to_x: 300, to_y: 250, space: 'css', view: 'none' });
+    assert.match(dragRes.text, /Selected: 7 shapes/);
+    assert.ok(!calls.some(([m]) => m === 'settle' || m === 'changeReport'), 'surface drag does not block on settleAfter');
+  } finally {
+    stub.restore();
+    globalThis.chrome = oldChrome;
+    agent.tabId = null;
+  }
+});
