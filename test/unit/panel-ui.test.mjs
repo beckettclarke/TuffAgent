@@ -360,10 +360,11 @@ test('companion button: shows a green connected circle when connected without an
   assert.match(js, /\$\('#companionConnDot'\)\.hidden = !here \|\| old;/);
 });
 
-test('composer: becomes glassy and blurred over a background wallpaper without blocking nested menus', () => {
+test('composer: uses a blurred background over a wallpaper without a gradient overlay or blocking nested menus', () => {
   const css = read('src/panel/sidepanel.css');
   assert.match(css, /\[data-wall\] \.composer \{[^}]*background: transparent;/);
-  assert.match(css, /\[data-wall\] \.composer::before \{[^}]*backdrop-filter: var\(--glass-blur\);/);
-  assert.match(css, /\[data-wall\]\[data-mode="light"\] \.composer::before \{/);
+  const before = css.match(/\[data-wall\] \.composer::before \{([^}]*)\}/)?.[1] || '';
+  assert.match(before, /backdrop-filter: var\(--glass-blur\);/);
+  assert.doesNotMatch(before, /linear-gradient/);
   assert.match(css, /prefers-reduced-transparency: reduce[\s\S]*?\[data-wall\] \.composer::before \{[^}]*backdrop-filter: none !important;/);
 });

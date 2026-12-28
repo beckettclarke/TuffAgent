@@ -386,54 +386,40 @@ svg { flex: none; }
 [data-wall] .top { background: none; border-bottom-color: transparent; }
 [data-wall] .dock::before { display: none; }
 [data-wall] main#scroll { -webkit-mask-image: linear-gradient(transparent, #000 16px calc(100% - var(--fade)), transparent); mask-image: linear-gradient(transparent, #000 16px calc(100% - var(--fade)), transparent); }
-/* Glassy composer over a background photo; ::before holds the blur so popup menus inside
+/* Blurred composer over a background photo; ::before holds the blur so popup menus inside
    .composer keep their own backdrop-filter over the photo instead of stopping at a Backdrop Root. */
 [data-wall] .composer {
   background: transparent;
-  border-color: rgb(255 255 255 / .11);
-  border-top-color: rgb(255 255 255 / .22);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), 0 14px 36px -14px rgb(0 0 0 / .75);
+  border-color: rgb(255 255 255 / .14);
 }
+[data-wall][data-mode="light"] .composer { border-color: rgb(0 0 0 / .12); }
 [data-wall] .composer::before {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: calc(var(--r-composer) - 1px);
-  background:
-    linear-gradient(180deg, rgb(255 255 255 / .08), rgb(255 255 255 / .02) 48%, transparent),
-    color-mix(in srgb, var(--raise) 50%, transparent);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   z-index: -1;
   pointer-events: none;
 }
-[data-wall][data-mode="light"] .composer {
-  border-color: rgb(0 0 0 / .1);
-  border-top-color: rgb(255 255 255 / .8);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .85), 0 12px 32px -14px rgb(15 23 42 / .18), 0 2px 8px -2px rgb(15 23 42 / .08);
-}
-[data-wall][data-mode="light"] .composer::before {
-  background:
-    linear-gradient(180deg, rgb(255 255 255 / .38), rgb(255 255 255 / .14)),
-    color-mix(in srgb, var(--raise) 42%, transparent);
-}
 [data-wall] .mode-btn:not(.monitor):not(.locked),
 [data-wall] .pin-btn {
   background: var(--hover);
-  border-color: rgb(255 255 255 / .11);
+  border-color: rgb(255 255 255 / .14);
 }
 [data-wall][data-mode="light"] .mode-btn:not(.monitor):not(.locked),
 [data-wall][data-mode="light"] .pin-btn {
-  border-color: rgb(0 0 0 / .1);
+  border-color: rgb(0 0 0 / .12);
 }
 [data-wall] .mode-btn:not(.monitor):not(.locked):hover,
 [data-wall] .pin-btn:hover {
   background: color-mix(in srgb, var(--selected) 70%, transparent);
-  border-color: rgb(255 255 255 / .2);
+  border-color: rgb(255 255 255 / .22);
 }
 [data-wall][data-mode="light"] .mode-btn:not(.monitor):not(.locked):hover,
 [data-wall][data-mode="light"] .pin-btn:hover {
-  border-color: rgb(0 0 0 / .18);
+  border-color: rgb(0 0 0 / .2);
 }
 
 /* Mono section labels */
