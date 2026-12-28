@@ -274,6 +274,30 @@ test('coordinate drags measured on one view run in one batch, mapped before the 
   } finally { agent.vision = false; await s.restore(); }
 });
 
+test('coordinate-start DOM drags in a batch stop after moving a DOM item instead of grabbing shifted siblings', async () => {
+  let drags = 0;
+  const s = stubPage({ viewport: { w: 1300, h: 800, dpr: 1 }, refsGone: [], selection: '',
+    viewMeta: { url: 'https://app.test/mail', documentId: 'd', viewport: { w: 1300, h: 800, dpr: 1 }, scroll: { x: 0, y: 0 }, layout: 'l' },
+    drag: () => { drags++; return { text: 'Dragged [e85] div "Mail 1" to (500, 400) (moved to a new container: now inside [e94] div "SUPPORT")', surface: false, settleMs: 5 }; } });
+  agent.trusted = false; agent.vision = true;
+  try {
+    const r = await exec('batch', { actions: [
+      { action: 'drag', start_x: 100, start_y: 100, to_x: 500, to_y: 400 },
+      { action: 'drag', start_x: 200, start_y: 100, to_x: 600, to_y: 400 },
+    ] });
+    assert.equal(drags, 1, 'second coordinate-start drag must not run after DOM reflow');
+    assert.match(r.text, /Stopped after step 1 of 2: the drag moved a DOM item and shifted the layout; drag remaining items by ref/);
+    // Drags aimed by ref still all run in one batch even after DOM moves.
+    drags = 0;
+    const byRef = await exec('batch', { actions: [
+      { action: 'drag', ref: 'e85', to_ref: 'e91' },
+      { action: 'drag', ref: 'e86', to_ref: 'e90' },
+    ] });
+    assert.equal(drags, 2);
+    assert.match(byRef.text, /^Ran 2 of 2 actions in order:/);
+  } finally { agent.vision = false; await s.restore(); }
+});
+
 test('coordinate drags in a batch: other steps may follow them, and one that comes too late is cut, not refused', async () => {
   let drew = ' (a new line now joins the two)', n = 0;
   const s = stubPage({ viewport: { w: 1300, h: 800, dpr: 1 }, refsGone: [], paintSettle: 5, selection: '',

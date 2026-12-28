@@ -4488,11 +4488,15 @@ async function run(name, a, hooks = {}) {
         labels.push(r.label || preLabel(name, step));
         if (end) break;
         if (name === 'drag' && NO_CHANGE.test(r.text || '')) idle ||= k + 1;
+        // A DOM drag that moved an item out of its container or reordered its list
+        // shifts sibling coordinates, so any later coordinate-start drag would grab the wrong item.
+        const domShifted = name === 'drag' && /\(moved (?:to a new container|from position \d+ to \d+)/.test(r.text || '') && plan[k + 1][0] === 'drag' && plan[k + 1][1].x != null;
         // The rest of the plan was written for the page as it was.
         const why = BATCH_BREAK.test(r.text || '') ? 'the page navigated or opened a tab' : dialogSince(id, stepAt) ? 'a dialog opened'
-          : k < lastMeasured && !await measured.holds() ? 'the page scrolled or changed size, so the measured points no longer fit'
-            // What follows the drags (usually Submit) was meant for what they should have done.
-            : idle && plan[k + 1][0] !== 'drag' ? `the drag in step ${idle} changed nothing` : '';
+          : domShifted ? 'the drag moved a DOM item and shifted the layout; drag remaining items by ref (to_ref works on tray or column headings too)'
+            : k < lastMeasured && !await measured.holds() ? 'the page scrolled or changed size, so the measured points no longer fit'
+              // What follows the drags (usually Submit) was meant for what they should have done.
+              : idle && plan[k + 1][0] !== 'drag' ? `the drag in step ${idle} changed nothing` : '';
         if (why) {
           lines.push(`Stopped after step ${k + 1} of ${plan.length}: ${why}. Steps ${k + 2}–${plan.length} did not run; check the new state and send what is still needed.`);
           break;
