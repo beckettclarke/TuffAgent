@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bu (2026-12-28)
+
+Unit tests pass. Hard benchmark measured on `1.39.0br`: 100% (140/140, 01:23, 14 steps, $0.054, 1 run — 26 s faster than Claude in Chrome's 01:49 on seed `zephyr-delta-968`; Task 4 dropped from 02:28 → 00:27, while pre-consult self-solving/image transcription across Tasks 1–4 still cost ~25 s of main-model reasoning plus ~2.5 s of extra expert trace output on Task 3).
+
+### Agent behaviour
+- `surfaceShot` (`src/tools/tools.js`): when a seeing expert (`agent.consult?.vision`) is active, append a one-line just-in-time reminder on newly appearing canvas captures to call `consult(last_view:true)` immediately without analyzing or transcribing the image first if the task needs consult.
+- `consultPrompt` (`src/agent/prompt.js`) and `consultTool` (`src/llm/consult.js`): clarify that with `last_view:true` the expert already sees the image, so `context` should be omitted unless facts are not visible there (never transcribe tiles/nodes/edges or pre-solve first), and explicitly forbid asking for traces, steps, or edge lists to verify the expert's answer.
+
 ## 1.39.0bt (2026-12-28)
 
 Unit tests pass. No benchmark was run.
