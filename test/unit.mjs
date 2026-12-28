@@ -3736,6 +3736,7 @@ await test('memory suggestions & OpenRouter routing suffix helpers', async () =>
   assert.equal(applyRoutingSuffix(OPENROUTER, 'deepseek/deepseek-v4.1-flash', 'floor'), 'deepseek/deepseek-v4.1-flash:floor');
   assert.equal(applyRoutingSuffix(OPENROUTER, 'deepseek/deepseek-v4.1-flash:free', 'nitro'), 'deepseek/deepseek-v4.1-flash:free');
   assert.equal(applyRoutingSuffix(OPENROUTER, 'deepseek/deepseek-v4.1-flash', 'default'), 'deepseek/deepseek-v4.1-flash');
+  assert.equal(applyRoutingSuffix(OPENROUTER, 'deepseek/deepseek-v4.1-flash', 'latency'), 'deepseek/deepseek-v4.1-flash');
   assert.equal(applyRoutingSuffix('anthropic', 'claude-sonnet-5.5', 'nitro'), 'claude-sonnet-5.5');
 });
 
@@ -3822,6 +3823,13 @@ await test('routing: one sort per request, the price cap and left-out hosts ride
   assert.deepEqual(providerRouting({ backendId: 'openrouter', model: 'a/b', fast: true, order: ['wafer', 'inference-net'] }), { order: ['wafer', 'inference-net'] });
   assert.equal(providerRouting({ backendId: 'openrouter', model: 'a/b', fast: true, routing: 'nitro', order: ['wafer'] }), undefined);
   assert.equal(providerRouting({ backendId: 'openrouter', model: 'a/b', fast: false, order: ['wafer'] }), undefined);
+  // Lowest latency sends sort:latency directly (not order), with the price cap and avoided hosts.
+  assert.deepEqual(providerRouting({ backendId: 'openrouter', model: 'a/b', fast: false, routing: 'latency' }), { sort: 'latency' });
+  assert.deepEqual(providerRouting({ backendId: 'openrouter', model: 'a/b', fast: true, routing: 'latency', cap: { prompt: 0.2, completion: 0.8 }, avoid: ['inference-net'], order: ['wafer'] }),
+    { sort: 'latency', max_price: { prompt: 0.2, completion: 0.8 }, ignore: ['inference-net'] });
+  assert.deepEqual(providerRouting({ backendId: 'openrouter', model: 'a/b:free', fast: true, routing: 'latency', cap: { prompt: 0.2, completion: 0.8 } }),
+    { max_price: { prompt: 0.2, completion: 0.8 } });
+  assert.equal(providerRouting({ backendId: 'openai', model: 'gpt', fast: false, routing: 'latency' }), undefined);
 });
 
 await test('routing: a run starts on the hosts whose whole round is shortest, wait and writing together', async () => {

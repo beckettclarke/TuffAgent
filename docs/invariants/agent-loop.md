@@ -36,7 +36,7 @@ Rules that must hold across `sidepanel.js`, `tools.js`, `guard.js`, `plan.js`, `
    - A request refused while hosts are left out is resent once without the list (`giveUp`) before the price cap or the retry budget is touched.
    - The same is done for writing: a host whose streamed tokens come at under 1/`SLOW_FACTOR` of the model's stored speed after `MIN_SAMPLES` replies is left (`slow writing`). Every reply counts there, pictures or not. "No faster" compares the whole round (wait + writing) when both speeds are known.
    - A run's first hosts (`pickHosts` → `provider.order`) are ranked by a typical whole round, from OpenRouter's half-hour medians and this browser's own runs (`routeBase[model].hosts`), within the price cap. They are picked once, before the first request, and never re-ranked mid-run: a change would leave the prompt cache behind. The host the chat was on in the last 10 minutes gets a head start for the same reason. With fewer than two hosts known, nothing is ordered.
-   - One way of choosing per request (`providerRouting`): a `:nitro` / `:floor` suffix, else `order`, else `sort:"latency"`; never two of them. OpenRouter does no sticky routing under `order`, but the first host answers every request it can, so the cache is held there.
+   - One way of choosing per request (`providerRouting`): a `:nitro` / `:floor` suffix, else `sort:"latency"` (when set to Lowest latency, or when Fastest has fewer than two ranked hosts), else `order`; never two of them. OpenRouter does no sticky routing under `order`, but the first host answers every request it can, so the cache is held there.
    - The baseline (`routeBase` in storage, per model) moves quickly toward a faster run and slowly toward a slower one.
 
 7. **Waiting for the next step.**

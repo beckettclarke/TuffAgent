@@ -2312,7 +2312,7 @@ async function run({ resume = false } = {}) {
   if (be.id === OPENROUTER) {
     const { routeBase = {} } = await chrome.storage.local.get('routeBase').catch(() => ({}));
     const hosts = hostCache.get(S.model);
-    route = new HostRouter({ base: routeBase[baseKey]?.ms || 0, tps: routeBase[baseKey]?.tps || 0, hosts: Array.isArray(hosts) ? hosts : [] });
+    route = new HostRouter({ base: routeBase[baseKey]?.ms || 0, tps: hostChoice() === 'latency' ? 0 : (routeBase[baseKey]?.tps || 0), hosts: Array.isArray(hosts) ? hosts : [] });
     hostStats = routeBase[baseKey]?.hosts || {};
     if (hosts?.then) hosts.then((h) => { if (route) route.hosts = h; }, () => {});
   }
@@ -2392,7 +2392,7 @@ async function run({ resume = false } = {}) {
   log('run', {
     prompt: messages.findLast(typed)?._display, model: S.model, backend: S.backend, version: VERSION,
     consult: consultCfg ? { backend: S.consult.backend, model: ci.model, effort: consultCfg.effort, maxCalls: ci.max } : null,
-    settings: { reasoning: S.reasoning, resolvedReasoning: effort, fast: S.fast, capPrice: S.capPrice, trusted: S.trusted, overlay: S.overlay, cookies: cookieChoice(), search: searchChoice(), mode: S.mode, maxSteps: S.unlimited ? 'unlimited' : S.maxSteps },
+    settings: { reasoning: S.reasoning, resolvedReasoning: effort, fast: S.fast, routing: hostChoice(), capPrice: S.capPrice, trusted: S.trusted, overlay: S.overlay, cookies: cookieChoice(), search: searchChoice(), mode: S.mode, maxSteps: S.unlimited ? 'unlimited' : S.maxSteps },
   });
   const nudge = (text) => { messages.push({ role: 'user', content: text, _hidden: true }); nudges--; };
   // Abortable pause between retries (also wakes immediately on "Send now").
@@ -2475,7 +2475,7 @@ async function run({ resume = false } = {}) {
   try {
     await capReady;
     // The hosts this run goes to first, picked once: a change later would leave the prompt cache behind.
-    if (route && S.fast) {
+    if (route && hostChoice() === 'fastest') {
       const hosts = await Promise.race([hostCache.get(S.model), new Promise((r) => setTimeout(r, 500))]);
       const last = chatLog.slice(0, logStart).findLast((e) => e.type === 'llm' && e.provider);
       const stay = last?.requested_model === S.model && Date.now() - (last.t || 0) < PICK.STAY_MS ? last.provider : '';
@@ -5799,8 +5799,8 @@ function paintSetNav() {
   const hosted = [S.backend, expert.enabled && expert.backend, fallback?.backend].includes(OPENROUTER);
   const says = {
     expert: !expert.enabled ? 'Expert, off' : $('#consultWarn').hidden ? 'Expert' : expert.model ? 'Expert, not connected' : 'Expert, not chosen',
-    route: hosted ? { fastest: 'Fastest', nitro: 'Nitro', floor: 'Lowest price', default: 'OpenRouter’s pick' }[hostChoice()] : fallback ? modelName(fallback.model, fallback.backend) : 'No fallback',
-    hosts: { fastest: 'Soonest done with a whole step', nitro: `Quickest at writing${S.capPrice ? '. Its fastest hosts need Block pricey hosts off' : ', whatever it costs'}`, floor: 'Cheapest first', default: 'OpenRouter decides' }[hostChoice()],
+    route: hosted ? { fastest: 'Fastest', latency: 'Lowest latency', nitro: 'Nitro', floor: 'Lowest price', default: 'OpenRouter’s pick' }[hostChoice()] : fallback ? modelName(fallback.model, fallback.backend) : 'No fallback',
+    hosts: { fastest: 'Soonest done with a whole step', latency: `Quickest first token${S.capPrice ? ', within the price cap' : ', whatever it costs'}`, nitro: `Quickest at writing${S.capPrice ? '. Its fastest hosts need Block pricey hosts off' : ', whatever it costs'}`, floor: 'Cheapest first', default: 'OpenRouter decides' }[hostChoice()],
     look: list(S.tone !== 'obsidian' && TONES[S.tone], { light: 'Light', dark: 'Dark' }[S.theme] || 'System'),
     tone: TONES[pickOf(TONES, S.tone, 'obsidian')],
     accent: ACCENTS[pickOf(ACCENTS, S.accent, 'mono')].name,
@@ -5907,11 +5907,11 @@ $('#setQ').addEventListener('input', (e) => filterSettings(e.target.value));
 $('#setQClear').addEventListener('click', () => { $('#setQ').value = ''; filterSettings(''); $('#setQ').focus(); });
 $('#setReasoning').onchange = (e) => { S.reasoning = e.target.value; paintEffort(); save(); };
 $('#setCapPrice').onchange = (e) => { S.capPrice = e.target.checked; save(); paintSetNav(); };
-// Two settings in one menu: a Nitro or Floor suffix is a sort of its own, so it always won over fast.
-const hostChoice = () => (['nitro', 'floor'].includes(S.routing) ? S.routing : S.fast ? 'fastest' : 'default');
+// Two settings in one menu: Latency, Nitro and Floor are sorts of their own, so they always win over fast.
+const hostChoice = () => (['latency', 'nitro', 'floor'].includes(S.routing) ? S.routing : S.fast ? 'fastest' : 'default');
 $('#setHosts').onchange = (e) => {
   const v = e.target.value;
-  S.routing = ['nitro', 'floor'].includes(v) ? v : 'default';
+  S.routing = ['latency', 'nitro', 'floor'].includes(v) ? v : 'default';
   if (S.routing === 'default') S.fast = v === 'fastest';
   save();
   paintSetNav();
