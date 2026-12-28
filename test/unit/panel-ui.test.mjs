@@ -360,7 +360,7 @@ test('companion button: shows a green connected circle when connected without an
   assert.match(js, /\$\('#companionConnDot'\)\.hidden = !here \|\| old;/);
 });
 
-test('composer & boxed chips: use a blurred background over a wallpaper without a gradient overlay or blocking nested menus', () => {
+test('composer, boxed chips & user bubbles: use a blurred background over a wallpaper without a gradient overlay or blocking nested menus', () => {
   const css = read('src/panel/sidepanel.css');
   assert.match(css, /\[data-wall\] main#scroll \{[^}]*var\(--wall\) center \/ cover fixed/);
   assert.match(css, /\[data-wall\] \.composer \{[^}]*background: transparent;/);
@@ -371,7 +371,12 @@ test('composer & boxed chips: use a blurred background over a wallpaper without 
   assert.match(chip, /background: transparent;/);
   assert.match(chip, /backdrop-filter: var\(--glass-blur\);/);
   assert.doesNotMatch(chip, /linear-gradient/);
+  const bubble = css.match(/\[data-wall\] \.bubble \{([^}]*)\}/)?.[1] || '';
+  assert.match(bubble, /background: transparent;/);
+  assert.match(bubble, /backdrop-filter: var\(--glass-blur\);/);
+  assert.doesNotMatch(bubble, /linear-gradient/);
   assert.match(css, /prefers-reduced-transparency: reduce[\s\S]*?\[data-wall\] \.composer::before, \[data-wall\] \.step\.boxed \{[^}]*backdrop-filter: none !important;/);
+  assert.match(css, /prefers-reduced-transparency: reduce[\s\S]*?\[data-wall\] \.bubble \{[^}]*backdrop-filter: none !important;/);
 });
 
 test('slash palette: uses a borderless selected highlight with no keystroke hint footer', () => {

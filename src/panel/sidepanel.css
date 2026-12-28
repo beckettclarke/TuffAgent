@@ -391,8 +391,8 @@ svg { flex: none; }
   -webkit-mask-image: linear-gradient(transparent, #000 16px calc(100% - var(--fade)), transparent);
   mask-image: linear-gradient(transparent, #000 16px calc(100% - var(--fade)), transparent);
 }
-/* Blurred composer & chips (expert consult, 1Password) over a background photo; .composer uses
-   ::before for the blur so popup menus inside it keep their own backdrop-filter over the photo. */
+/* Blurred composer, chips (expert consult, 1Password) & user bubbles over a background photo;
+   .composer uses ::before so popup menus inside it keep their own backdrop-filter over the photo. */
 [data-wall] .composer {
   background: transparent;
   border-color: rgb(255 255 255 / .14);
@@ -414,6 +414,13 @@ svg { flex: none; }
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
 }
+[data-wall] .bubble {
+  background: transparent;
+  --bubble-shadow: inset 0 0 0 1px rgb(255 255 255 / .14);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+[data-wall][data-mode="light"] .bubble { --bubble-shadow: inset 0 0 0 1px rgb(0 0 0 / .12); }
 [data-wall] .step.boxed:not(.fail) { border-color: rgb(255 255 255 / .14); }
 [data-wall][data-mode="light"] .step.boxed:not(.fail) { border-color: rgb(0 0 0 / .12); }
 [data-wall] .step.boxed.open .step-body > div { border-top-color: rgb(255 255 255 / .1); }
@@ -2419,6 +2426,11 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
     background: var(--raise) !important;
+  }
+  [data-wall] .bubble {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: var(--bubble) !important;
   }
 }
 
