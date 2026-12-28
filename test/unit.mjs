@@ -2450,7 +2450,7 @@ await test('consult: a call captures what was asked for, bills the expert on its
   assert.match(r.text, /^Sonnet 5\.5 answered:\nB\n\n\(Act on this answer directly/);
   assert.ok(Math.abs(r.consult.cost - (1000 * 2e-6 + 200 * 1e-5)) < 1e-12);
   assert.equal(r.consult.tokens, 1200); assert.equal(r.metrics.consult_images, 2); assert.equal(r.metrics.consult_questions, 2);
-  assert.match(r.label, /^Consulted Sonnet 5\.5 · ≈\$0\.004/);
+  assert.match(r.label, /^Asked Sonnet 5\.5 · ≈\$0\.004/);
   assert.equal(r.preview, 'data:image/jpeg;base64,QQ==');
   assert.equal(cfg.stats.calls, 1); assert.equal(cfg.stats.tokens, 1200);
   // lastImage() may also supply its capture caption so crop origins stay consistent.

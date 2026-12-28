@@ -328,7 +328,7 @@ export async function runConsult(a, env) {
       ? `${cfg.name} answered, but was cut off after ${minutes(res.cut)} (the time allowed for one call), so the end may be missing:\n${answer}\n\n(Use the parts that are complete. Decide the rest with what you have, or ask one narrower question.)`
       : off ? `${cfg.name} answered:\n${answer}\n\n(The list has ${off.listed} positions but the total says ${off.said}, so this count is not settled. Look at a detail:"high" crop yourself, or ask once more with one attached, before you submit it.)`
       : `${cfg.name} answered:\n${answer}\n\n(Act on this answer directly — do not re-count, re-derive, or re-consult unless the page rejects it.)`) + views,
-    label: `Consulted ${cfg.name}${unpriced ? '' : ` · ${estimated ? '≈' : ''}${money(cost)}`}`,
+    label: `Asked ${cfg.name}${unpriced ? '' : ` · ${estimated ? '≈' : ''}${money(cost)}`}`,
     preview: images[0]?.url,
     consult, metrics,
   };
