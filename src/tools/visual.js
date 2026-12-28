@@ -395,7 +395,7 @@ export function fitEffort(want, { efforts, mandatory } = {}) {
 // changed, and whenever the last full one is about to fall behind the point
 // where old tool results are cut to 300 characters (floor, from the panel), so
 // a delta never points at text the model can no longer see.
-export const DELTA = { every: 20, churn: 0.65, minLines: 12, maxAdded: 20 };
+export const DELTA = { every: 20, churn: 0.65, minLines: 12, maxAdded: 30 };
 const POPUP_LINE = /^\s*\[(?:f\d+)?e\d+\]\s+(?:dialog|alertdialog|menu|menuitem|menuitemcheckbox|menuitemradio|listbox|option|tooltip|alert|status)\b|\b(?:dialog|popup|modal|menu)\b/i;
 const offless = (l) => l.replace(/ ·off\b/g, '');
 // Google Docs moves its #heading= fragment with the caret; the page is the same.

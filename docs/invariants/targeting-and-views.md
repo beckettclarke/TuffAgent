@@ -19,7 +19,7 @@ Rules that must hold across `visual.js`, `tools.js`, `content.js`, and `expect.j
 
 4. **Bounded snapshot deltas.**
    - `SnapshotDeltas` prints full snapshots on navigation, every 20 views, on >65% churn, or when the base falls behind the panel's trim floor.
-   - Delta views prioritize newly opened popup/dialog/menu controls and cap added lines at `DELTA.maxAdded` (20) with an explicit omission count.
+   - Delta views prioritize newly opened popup/dialog/menu controls and cap added lines at `DELTA.maxAdded` (30) with an explicit omission count.
 
 5. **Viewport settle after first debugger attach.**
    - Attaching `chrome.debugger` displays Chrome's infobar and shrinks the viewport. `ready()` samples `viewport()` across consecutive gaps up to `VIEWPORT_SETTLE_MS` (500ms) so coordinates are measured after the resize settles.

@@ -3351,11 +3351,11 @@ await test('visual: full-page caps, multi-region validation, and bounded popup-f
   assert.throws(() => checkedFullPageSize(4000, 10000), /CAPTURE_TOO_LARGE/);
   assert.equal(validateRegions([[0, 0, 100, 100], [100, 100, 80, 80]]).length, 2);
   assert.throws(() => validateRegions(Array.from({ length: 7 }, () => [0, 0, 50, 50])), /INVALID_ARGUMENT/);
-  // Bounded delta keeps at most 20 added lines and puts popup/dialog controls first.
+  // Bounded delta keeps at most 30 added lines and puts popup/dialog controls first.
   const d = new SnapshotDeltas();
-  const base = ['App — https://a.test', 'viewport 800×600, scroll 0/0', '', ...Array.from({ length: 60 }, (_, i) => `[e${i + 1}] link "L${i + 1}"`)].join('\n');
+  const base = ['App — https://a.test', 'viewport 800×600, scroll 0/0', '', ...Array.from({ length: 80 }, (_, i) => `[e${i + 1}] link "L${i + 1}"`)].join('\n');
   d.apply('k', base, { ordinal: 0, floor: 0 });
-  const extra = [...Array.from({ length: 24 }, (_, i) => `[e${100 + i}] button "Item ${i}"`), '[e200] dialog "Confirm delete"', '[e201] menuitem "Archive"'];
+  const extra = [...Array.from({ length: 34 }, (_, i) => `[e${100 + i}] button "Item ${i}"`), '[e200] dialog "Confirm delete"', '[e201] menuitem "Archive"'];
   const next = d.apply('k', base + '\n' + extra.join('\n'), { ordinal: 1, floor: 0 });
   assert.match(next, /new or changed lines follow\]\n\[e200\] dialog "Confirm delete"\n\[e201\] menuitem "Archive"/);
   assert.match(next, /… \(6 more new\/changed lines omitted\)$/);
