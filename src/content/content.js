@@ -1959,10 +1959,20 @@
     tailStart('action');
     return true;
   }
-  const RECORD = { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: REVEAL_ATTRS, attributeOldValue: true };
+  const RECORD = { subtree: true, childList: true, characterData: true, characterDataOldValue: true, attributes: true, attributeFilter: REVEAL_ATTRS, attributeOldValue: true };
+  // A running stopwatch or clock ("01:04" → "01:05", "12:34:56") ticking on its
+  // own is not a reaction to an action: skip it so diffs report real status updates
+  // instead of timer spam on every canvas click or drag.
+  const CLOCK_TEXT = /^\s*\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?\s*$/;
+  const isClockTick = (was, now) => CLOCK_TEXT.test(was || '') && CLOCK_TEXT.test(now || '');
+  const isClockMutation = (m) => (m.type === 'characterData' && isClockTick(m.oldValue, m.target.data))
+    || (m.type === 'childList' && m.addedNodes.length === 1 && m.removedNodes.length === 1
+      && m.addedNodes[0].nodeType === 3 && m.removedNodes[0].nodeType === 3
+      && isClockTick(m.removedNodes[0].data, m.addedNodes[0].data));
   function record(ms) {
     for (const m of ms) {
       if (m.type === 'attributes') { reveal(m); continue; }
+      if (isClockMutation(m)) continue;
       if (added.size > 2000) continue;
       if (m.type === 'childList') m.addedNodes.forEach((n) => added.add(n));
       else added.add(m.target);
