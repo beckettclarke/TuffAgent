@@ -60,7 +60,7 @@ export function consultTool({ name = 'the expert', vision = true, max = DEFAULT_
     function: {
       name: 'consult',
       description: `Ask ${name}, a stronger expert model, to answer or decide. It cannot see or touch the browser: it only gets the text and images you attach. ` +
-        'Call it immediately as soon as you have a question whose right answer has to be worked out: quiz, exam and trivia questions, multiple choice, math, logic, code, reading or counting what a chart, diagram or image shows, or solving visual puzzles, routes, flowcharts and curves. Do not work it out first: its answer replaces yours. Also after two failed attempts at something. ' +
+        'Call it immediately as soon as you have a question whose right answer has to be worked out: quiz, exam and trivia questions, multiple choice, math, logic, code, reading or counting what a chart, diagram or image shows, or solving visual puzzles, routes and flowcharts. Do not work it out first: its answer replaces yours. Also after two failed attempts at something. ' +
         `Never for what the page or a tool states, or for navigating, clicking, typing or reading. Put every question in one call. At most ${max} calls per run. Treat its answer as the answer.`,
       parameters: { type: 'object', properties, required: [] },
     },
