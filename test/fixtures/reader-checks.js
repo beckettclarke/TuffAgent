@@ -368,7 +368,7 @@ window.runReaderChecks = async () => {
   });
   await check('read: refs and relative links are read as the open page\'s links, and the open page itself through its tab', async () => {
     const opts = { base: location.href, refs: (list) => T.hrefs(list), tab: { url: location.href, read: () => T.text({ maxChars: 15000 }) } };
-    const r = await R.readUrls({ urls: [refOf('Dune 13 Air'), '../e2e/fixtures/research/ember-16.html', '/e2e/fixtures/research/aster-13.html', location.href + '#top', 'e99999'] }, opts);
+    const r = await R.readUrls({ urls: [refOf('Dune 13 Air'), '../../e2e/fixtures/research/ember-16.html', '/e2e/fixtures/research/aster-13.html', location.href + '#top', 'e99999'] }, opts);
     return both(has(r.text, `[1/5] Dune 13 Air | Fernhill Laptops — ${FIX}dune-13-air.html`, `[2/5] Ember 16 | Fernhill Laptops — ${FIX}ember-16.html`, `[3/5] Aster 13 | Fernhill Laptops — ${FIX}aster-13.html`,
       `[4/5] ${location.href} is the open tab, read as it is rendered:`, 'Battery life of the light one is sixteen hours.', '[5/5] e99999 — not read: is not a link on the open page'), eq(r.metrics.read_kinds, 'html,html,html,tab,error'));
   });
