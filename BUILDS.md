@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bq (2026-12-28)
+
+Unit tests pass. Hard benchmark measured on `1.39.0bn`: 100% (140/140, 03:19, 34 steps, 1 run; Tasks 1/2/3/5 combined 00:45 vs Claude in Chrome's 01:20 on the same seed, Task 4 alone 02:28 after `consult` swapped the two curve handles and `finishView` zoomed out to full viewport after each drag, triggering 9 follow-up zoom screenshots and 7 manual `run_js` curve fits).
+
+### Agent behaviour
+- `finishView` (`src/tools/tools.js`): for `view:"auto"` surface clicks/drags/bursts on a small drawing surface (`< SURFACE_CROP_BELOW` = `0.5` of the viewport, matching `surfaceShot`, with no interactive overlays), keep the post-action `Fresh view` cropped to that canvas at native resolution instead of zooming back out to the full viewport, while computing `pixel_changed` and pan-edge checks against the whole-viewport `fullView` thumbnail saved by `saveFullBaseline`. Explicit `view:"full"` still captures the full viewport.
+- `consultPrompt` (`src/agent/prompt.js`): when a canvas/drawing/curve drag is still visually off after one small tweak, instruct the agent to ask one follow-up `consult(last_view:true)` on the cropped fresh view rather than looping on extra crops or manual math.
+- `CONSULT_SYSTEM` (`src/llm/consult.js`): for drags or movable handles, instruct the expert to pair each current `(x, y)` with its own target `(x, y)` and verify which anchor/stem connects to each handle so handles are not swapped.
+
 ## 1.39.0bp (2026-12-28)
 
 Unit tests pass. No benchmark was run.
