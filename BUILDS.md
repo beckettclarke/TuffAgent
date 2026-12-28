@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bt (2026-12-28)
+
+Unit tests pass. No benchmark was run.
+
+### Changed
+- Applied the plain blurred background (`backdrop-filter`) to sent user message bubbles (`.bubble`) when a wallpaper is set, with a reduced-transparency fallback.
+
 ## 1.39.0bs (2026-12-28)
 
 Unit tests pass. No benchmark was run.
