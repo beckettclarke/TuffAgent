@@ -377,17 +377,22 @@ svg { flex: none; }
 
 [data-wall] #app {
   --over: color-mix(in srgb, var(--canvas) var(--dim), transparent);
-  background: linear-gradient(var(--over), var(--over)), var(--wall) center / cover;
+  background: linear-gradient(var(--over), var(--over)), var(--wall) center / cover fixed var(--canvas);
 }
 [data-wall] #app:has(#empty:not([hidden])) { --over: color-mix(in srgb, var(--canvas) var(--dim-home), transparent); }
 [data-wall] #empty { --fg-2: var(--fg); --fg-3: var(--fg); --line: color-mix(in srgb, var(--fg) 22%, transparent); }
 /* The photo runs on behind the header, with no edge to it. The composer's fade is canvas, which
-   would cover the photo. So the chat itself fades out at both ends instead. */
+   would cover the photo. So the chat itself fades out at both ends instead. Painting the same
+   fixed photo on main#scroll lets backdrop-filter inside the masked scroller blur the wallpaper. */
 [data-wall] .top { background: none; border-bottom-color: transparent; }
 [data-wall] .dock::before { display: none; }
-[data-wall] main#scroll { -webkit-mask-image: linear-gradient(transparent, #000 16px calc(100% - var(--fade)), transparent); mask-image: linear-gradient(transparent, #000 16px calc(100% - var(--fade)), transparent); }
-/* Blurred composer over a background photo; ::before holds the blur so popup menus inside
-   .composer keep their own backdrop-filter over the photo instead of stopping at a Backdrop Root. */
+[data-wall] main#scroll {
+  background: linear-gradient(var(--over), var(--over)), var(--wall) center / cover fixed var(--canvas);
+  -webkit-mask-image: linear-gradient(transparent, #000 16px calc(100% - var(--fade)), transparent);
+  mask-image: linear-gradient(transparent, #000 16px calc(100% - var(--fade)), transparent);
+}
+/* Blurred composer & chips (expert consult, 1Password) over a background photo; .composer uses
+   ::before for the blur so popup menus inside it keep their own backdrop-filter over the photo. */
 [data-wall] .composer {
   background: transparent;
   border-color: rgb(255 255 255 / .14);
@@ -403,13 +408,25 @@ svg { flex: none; }
   z-index: -1;
   pointer-events: none;
 }
+[data-wall] .step.boxed {
+  background: transparent;
+  box-shadow: var(--card-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+[data-wall] .step.boxed:not(.fail) { border-color: rgb(255 255 255 / .14); }
+[data-wall][data-mode="light"] .step.boxed:not(.fail) { border-color: rgb(0 0 0 / .12); }
+[data-wall] .step.boxed.open .step-body > div { border-top-color: rgb(255 255 255 / .1); }
+[data-wall][data-mode="light"] .step.boxed.open .step-body > div { border-top-color: rgb(0 0 0 / .08); }
 [data-wall] .mode-btn:not(.monitor):not(.locked),
-[data-wall] .pin-btn {
+[data-wall] .pin-btn,
+[data-wall] .step.boxed .sicon {
   background: var(--hover);
   border-color: rgb(255 255 255 / .14);
 }
 [data-wall][data-mode="light"] .mode-btn:not(.monitor):not(.locked),
-[data-wall][data-mode="light"] .pin-btn {
+[data-wall][data-mode="light"] .pin-btn,
+[data-wall][data-mode="light"] .step.boxed .sicon {
   border-color: rgb(0 0 0 / .12);
 }
 [data-wall] .mode-btn:not(.monitor):not(.locked):hover,
@@ -2400,7 +2417,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
     backdrop-filter: none !important;
     background: var(--surface-overlay) !important;
   }
-  [data-wall] .composer::before {
+  [data-wall] .composer::before, [data-wall] .step.boxed {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
     background: var(--raise) !important;
