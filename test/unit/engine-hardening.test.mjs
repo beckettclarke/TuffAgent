@@ -788,3 +788,62 @@ test('cropped captureView retains a whole-viewport pixel baseline for the very n
     agent.tabId = null;
   }
 });
+
+test('post-action Fresh view stays cropped to a small drawing surface and keeps pixel_changed accurate', async () => {
+  const oldChrome = globalThis.chrome;
+  let pixelVal = 80;
+  let overlays = [];
+  const stub = makeBitmapCanvasStub({ pixelFill: () => pixelVal });
+  const vp = { w: 1400, h: 1000, dpr: 1 };
+  const rect = { x: 300, y: 250, w: 600, h: 400 }; // 240k / 1.4M = 17% < 50%
+  globalThis.chrome = {
+    tabs: {
+      get: async () => ({ id: 54, windowId: 1, active: true, title: 'Curve', url: 'https://curve.test/' }),
+      captureVisibleTab: async () => 'data:image/jpeg;base64,AA==',
+    },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method] = args || [];
+        if (method === 'capturePrep') return [{ result: { v: { vp, scroll: { x: 0, y: 0 }, url: 'https://curve.test/', documentId: 'd1', layout: 'l1', legend: '' } } }];
+        if (method === 'viewMeta') return [{ result: { v: { viewport: vp, scroll: { x: 0, y: 0 }, url: 'https://curve.test/', documentId: 'd1', layout: 'l1' } } }];
+        if (method === 'viewport') return [{ result: { v: vp } }];
+        if (method === 'surfaceAppeared') return [{ result: { v: { key: 'k-curve', desc: '[e1] canvas', rect, viewport: vp, ...(overlays.length ? { overlays, overlayCount: overlays.length } : {}) } } }];
+        if (method === 'drag') return [{ result: { v: { text: 'Dragged (400, 350) on [e1] canvas to (520, 420)', surface: true, settleMs: 10 } } }];
+        if (method === 'paintSettle') return [{ result: { v: 10 } }];
+        return [{ result: { v: true } }];
+      },
+    },
+  };
+  agent.tabId = 54; agent.trusted = false; agent.overlay = false;
+  try {
+    const initial = await captureView(54, { detail: 'normal', labels: false, crop: rect });
+    pixelVal = 190;
+    resetCallGuard();
+    const moved = await exec('drag', { start_x: 100, start_y: 100, to_x: 220, to_y: 170, space: 'image', view_id: initial.view_id });
+    assert.match(moved.text, /Area screenshot of Curve/);
+    assert.match(moved.text, /Crop origin \(300, 250\), 600×400 CSS pixels/);
+    assert.equal(moved.metrics?.pixel_changed, true);
+
+    // Follow-up no-op drag measured on the cropped fresh view stays cropped and detects pixel_changed: false.
+    resetCallGuard();
+    const still = await exec('drag', { start_x: 220, start_y: 170, to_x: 260, to_y: 200, space: 'image', view_id: moved.metrics.view_id });
+    assert.match(still.text, /Area screenshot of Curve/);
+    assert.equal(still.metrics?.pixel_changed, false);
+
+    // Explicit view:"full" still returns a full-viewport screenshot.
+    resetCallGuard();
+    const full = await exec('drag', { start_x: 220, start_y: 170, to_x: 260, to_y: 200, space: 'image', view_id: still.metrics.view_id, view: 'full' });
+    assert.match(full.text, /Fresh view:\nScreenshot of Curve/);
+    assert.doesNotMatch(full.text, /Crop origin/);
+
+    // Surfaces with interactive overlays fall back to a labelled full-viewport capture.
+    overlays = ['e20'];
+    resetCallGuard();
+    const withPins = await exec('drag', { start_x: 400, start_y: 350, to_x: 520, to_y: 420, space: 'css' });
+    assert.match(withPins.text, /Fresh view:\nScreenshot of Curve/);
+  } finally {
+    stub.restore();
+    globalThis.chrome = oldChrome;
+    agent.tabId = null;
+  }
+});

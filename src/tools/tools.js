@@ -2546,13 +2546,15 @@ function saveFullBaseline(tabId, bmp, { url, prep, vp }) {
     tc.drawImage(bmp, 0, 0, tw, th);
     const imgData = tc.getImageData(0, 0, tw, th);
     if (!imgData?.data || imgData.data.length !== tw * th * 4) return;
-    fullBaselines.set(tabId, {
+    const entry = {
       tabId, url, documentId: prep.documentId, layout: prep.layout,
       viewport: vp, scroll: prep.scroll, width: fw, height: fh,
       scale: { x: vp.w / fw, y: vp.h / fh }, origin: null,
       thumb: { w: tw, h: th, data: imgData.data },
-    });
-  } catch {}
+    };
+    fullBaselines.set(tabId, entry);
+    return entry;
+  } catch { return null; }
 }
 function fullBaseline(tabId, meta) {
   const b = fullBaselines.get(tabId);
@@ -2897,7 +2899,8 @@ export async function captureView(tabId, a = {}) {
   ctx.drawImage(bmp, rx, ry, rw, rh, 0, 0, w, h);
   const register = a.register !== false;
   const url = prep.url || tab.url || '';
-  if (register && crop && !scaled) saveFullBaseline(id, bmp, { url, prep, vp });
+  let fullView = null;
+  if (register && crop && !scaled) fullView = saveFullBaseline(id, bmp, { url, prep, vp });
   else if (register && !crop) fullBaselines.delete(id);
   bmp.close();
   const clean = await blobToDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: spec.encode }));
@@ -2949,7 +2952,7 @@ export async function captureView(tabId, a = {}) {
     // deltas:false when the legend won't reach the model (a refusal's fresh view), so
     // later legends never say "unchanged since" a view it didn't see.
     text: `${savedLead}${head}${aids}${prep.legend && a.deltas !== false ? `\nTagged elements:\n${await deltaSnapshot(id, 'legend', prep.legend, a.ordinal != null ? { ordinal: a.ordinal } : {})}` : ''}`,
-    image, imageText: head, view: entry, view_id: entry.view_id,
+    image, imageText: head, view: entry, view_id: entry.view_id, ...(fullView ? { fullView } : {}),
     metrics: { view_mode: detail, view_id: entry.view_id, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) },
     label: outputFile ? `Saved ${outputFile.name} (${outputFile.width}×${outputFile.height})` : `Captured view ${entry.view_id}`,
     ...(outputFile ? { outputFile, preview: outputFile.dataUrl } : {}),
@@ -3054,20 +3057,35 @@ async function pixelEvidence(before, after, regions, { anyLayout = false } = {})
   } catch { return null; }
 }
 
-async function finishView(id, a, { spatial = false, surface = false, baseline = null, regions = null, settleMs = 0, unchangedHint = null } = {}) {
+// Keep post-action fresh views cropped to a small drawing surface (matching
+// surfaceShot) so follow-up aims and consults stay at native canvas resolution
+// instead of zooming back out to the full viewport after every canvas drag/click.
+async function surfaceCropFor(id, points) {
+  if (!points?.length) return null;
+  const s = await cs(id, 'surfaceAppeared').catch(() => null);
+  if (!s?.rect || !s?.viewport || s.overlays?.length) return null;
+  if (!(s.rect.w * s.rect.h < SURFACE_CROP_BELOW * s.viewport.w * s.viewport.h)) return null;
+  const r = s.rect;
+  if (!points.every((p) => p.x >= r.x - 24 && p.x <= r.x + r.w + 24 && p.y >= r.y - 24 && p.y <= r.y + r.h + 24)) return null;
+  return r;
+}
+
+async function finishView(id, a, { spatial = false, surface = false, surfaceCrop = false, baseline = null, regions = null, cropPoints = null, settleMs = 0, unchangedHint = null } = {}) {
   const mode = a.view || 'auto';
   if (mode === 'none') {
     const skipped = skippedView(regions || []);
     return { text: `\nscreenshotSkipped=true; pixel_changed=null${surface ? '; application outcome unknown without structural or visual evidence' : ''}`, metrics: { view_mode: mode, view_id: null, settle_ms: settleMs, pixel_changed: null }, skipped };
   }
   if (mode === 'compact' || (mode === 'auto' && !spatial)) return { text: '', metrics: { view_mode: mode, settle_ms: settleMs, pixel_changed: null } };
-  const shot = await captureView(id, { detail: 'normal', labels: true });
-  const pixel = await pixelEvidence(baseline, shot.view, regions);
+  const crop = mode === 'auto' && surface && surfaceCrop ? await surfaceCropFor(id, cropPoints || regions) : null;
+  const shot = await captureView(id, crop ? { detail: 'normal', labels: false, crop } : { detail: 'normal', labels: true });
+  const afterView = crop ? shot.fullView : shot.view;
+  const pixel = await pixelEvidence(baseline, afterView, regions);
   const diagnostic = pixel == null ? 'null (no compatible baseline)' : `${pixel.changed} (mean delta ${pixel.mean_delta}, changed fraction ${pixel.changed_fraction})`;
   const unchangedNote = pixel?.changed === false ? `\nNote: pixel_changed=false — ${unchangedHint || 'visual surface did not change (may have hit a pan/zoom limit or missed target).'}` : '';
   return {
     text: `${unchangedNote}\n\nFresh view:\n${shot.text}\npixel_changed: ${diagnostic}. Pixels are diagnostic only, not proof of application success.`,
-    image: shot.image, imageText: shot.imageText, view_id: shot.view_id,
+    image: shot.image, imageText: shot.imageText, view_id: shot.view_id, fullView: afterView,
     metrics: { ...shot.metrics, view_mode: mode, settle_ms: settleMs, pixel_changed: pixel?.changed ?? null },
     pixel,
   };
@@ -3272,7 +3290,7 @@ async function clickBurst(id, a, burst, t0) {
   const bv = basisView({ view, options: burst, kept: keptNote });
   let text = await afterAction(id, t0, `Clicked ${checked.length} independent canvas point${checked.length === 1 ? '' : 's'} in one burst (input basis ${burst.space}).` + diff, state) + inputBasis({ view, options: burst, kept: keptNote });
   const finalId = state.tabId || id;
-  const out = await finishView(finalId, { ...a, view: burst.view }, { spatial: true, surface: true, baseline, regions: checked, settleMs });
+  const out = await finishView(finalId, { ...a, view: burst.view }, { spatial: true, surface: true, surfaceCrop: true, baseline, regions: checked, settleMs });
   const pixel = out.pixel?.changed ?? null;
   text += `\nBurst points (pixel outcome is for the whole burst, not individual clicks):\n${checked.map((p) => {
     const n = p.clicks ?? clicks;
@@ -3402,7 +3420,7 @@ async function dragPathBurst(id, a, burst, t0, hooks = {}) {
   let text = await afterAction(id, t0, `Executed ${checked.length} independent surface drag path${checked.length === 1 ? '' : 's'} in one burst.\n${texts.join('\n')}`, state) + inputBasis({ view, options: burst, kept: keptNote });
   // A frame's points are its own, not the page's.
   const regions = at === id ? checked.flatMap((p) => [{ x: p.x1, y: p.y1 }, { x: p.x2, y: p.y2 }]) : null;
-  const out = await finishView(state.tabId || id, { ...a, view: burst.view }, { spatial: true, surface: true, baseline, regions, settleMs });
+  const out = await finishView(state.tabId || id, { ...a, view: burst.view }, { spatial: true, surface: true, surfaceCrop: at === id, baseline, regions, settleMs });
   const pixel = out.pixel?.changed ?? null;
   text += `\n${allJoined(texts, paths.length) || `Whole-burst pixel_changed=${pixel}; this is diagnostic and not proof of individual connections.`}`;
   return { text: text + out.text, image: out.image, imageText: out.imageText,
@@ -4503,7 +4521,7 @@ async function run(name, a, hooks = {}) {
       // A failure, so a batch stops here; what the stray click did is in the message.
       if (missed) throw new Error(`${text}\nSee what that did before clicking again.`);
       const finalId = state.tabId || id;
-      const out = await finishView(finalId, a, { spatial: prepared.options.space === 'image' || !!clickedCoord || surface, surface, baseline: prepared.baseline, regions: clickedCoord ? [clickedCoord] : null, settleMs });
+      const out = await finishView(finalId, a, { spatial: prepared.options.space === 'image' || !!clickedCoord || surface, surface, surfaceCrop: at === id, baseline: prepared.baseline, regions: clickedCoord ? [clickedCoord] : null, settleMs });
       const expNote = await finishExpect(finalId, exp, out.pixel?.changed ?? null);
       const bv = basisView(prepared);
       return { text: text + (hooks._measured ? '' : inputBasis(prepared)) + out.text + expNote + await selectionNote(finalId), image: out.image, imageText: out.imageText,
@@ -4676,13 +4694,15 @@ async function run(name, a, hooks = {}) {
       // The drag is known to have started on the surface, so "missed target" is
       // the wrong hint; an unmoved pan usually means the view is at its edge.
       const unchangedHint = surface ? 'the drag started on the surface but nothing moved. If you were panning, the view is probably already at its edge in that direction, so there is nothing more that way. Otherwise the drag may have missed a small handle/target, or this surface may not respond to a plain drag.' : null;
-      const out = await finishView(finalId, a, { spatial: a.x != null || a.to_x != null || surface, surface, baseline: prepared.baseline,
-        regions: a.x != null && a.to_x != null ? [{ x: a.x, y: a.y }, { x: a.to_x, y: a.to_y }] : null, settleMs, unchangedHint });
+      const dragRegions = a.x != null && a.to_x != null ? [{ x: a.x, y: a.y }, { x: a.to_x, y: a.to_y }] : null;
+      const cropPoints = dragRegions || (a.x != null && a.y != null ? [{ x: a.x, y: a.y }] : null);
+      const out = await finishView(finalId, a, { spatial: a.x != null || a.to_x != null || surface, surface, surfaceCrop: at === id, baseline: prepared.baseline,
+        regions: dragRegions, cropPoints, settleMs, unchangedHint });
       // A drag that began on the drawing itself, not on something in it, may be a pan.
       const pad = !hooks._inBatch && out.pixel && text.match(/^Dragged \([^)]*\) on (\[\w+\] (?:canvas|img|svg|application|region|figure)\b)/)?.[1];
       // The evidence is of the area round the two ends, which may be plain background:
       // it is an edge only when nothing in the whole view moved either.
-      const still = pad && out.pixel.changed === false && (await pixelEvidence(prepared.baseline, views.get(finalId, out.view_id), null))?.changed === false;
+      const still = pad && out.pixel.changed === false && (await pixelEvidence(prepared.baseline, out.fullView || views.get(finalId, out.view_id), null))?.changed === false;
       const pan = pad ? pans.note(finalId, pad, { dx: a.to_x != null ? a.to_x - a.x : +a.dx || 0, dy: a.to_y != null ? a.to_y - a.y : +a.dy || 0, changed: !still }) : '';
       const bv = basisView(prepared);
       return { text: text + (hooks._measured ? '' : inputBasis(prepared)) + out.text + pan + await selectionNote(finalId), image: out.image, imageText: out.imageText,
