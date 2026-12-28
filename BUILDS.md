@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bi (2026-12-28)
+
+Unit and browser checks pass; the chip was checked in the real panel in Chrome against a fake OpenRouter stream, not yet against GPT-6.2 Sol itself. No benchmark was run.
+
+### Agent behaviour
+- Expert calls to `openai/*` models on OpenRouter now send `reasoning.summary: "detailed"` (`wantsSummary` in `consult.js`). Without it these models streamed nothing until the answer: one logged Sol call took 50.4 s with its first piece at 48.1 s. `consult_first_ms` can now be the first piece of the summary, so it is not comparable with earlier builds for these models. A model that refuses the field is asked again without it (`refusalFix`), and the effort is kept.
+
+### Added
+- The expert's chip shows the latest three lines of its thinking while it thinks and closes them when the answer starts. Clicking them opens the step, which has all of it. This works for any expert that streams its thinking.
+
 ## 1.39.0bh (2026-12-28)
 
 Unit tests pass. No benchmark was run.
