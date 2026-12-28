@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bp (2026-12-28)
+
+Unit tests pass. No benchmark was run.
+
+### Changed
+- Made the bottom message composer glassy and blurred (`backdrop-filter`) when a background wallpaper is set, using a `::before` layer so popup menus inside the composer keep their blur, with dark/light theme tuning and reduced-transparency fallback.
+
 ## 1.39.0bo (2026-12-28)
 
 Unit tests pass. No benchmark was run.
