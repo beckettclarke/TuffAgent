@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bm (2026-12-28)
+
+Unit tests pass. Hard benchmark measured on `1.39.0bl`: 100% (140/140, 02:20, 21 steps, $0.057, 1 run; Tasks 1/2/3/5 combined 00:51, consult 17.5 s across 3 calls; Task 4 alone 01:24 after eyeballing two drags + crop before calling `run_js` and running two extra `run_js` checks after finding the fit).
+
+### Agent behaviour
+- `systemPrompt` (`src/agent/prompt.js`): promoted precision canvas alignment (curves, paths, marquees) into its own dedicated first-call bullet requiring ONE `run_js` `getImageData` call before any drag (detecting target pixels, endpoints, and handles paired by tangent/proximity, solving the fit, returning page CSS drag coords via `getBoundingClientRect()`, trusting control points outside the curve, and dragging immediately without extra pre-drag `run_js` checks), and explicitly allowed canvas pixel measurement in the `run_js` scope rule.
+
 ## 1.39.0bl (2026-12-28)
 
 Unit tests pass. Hard benchmark measured on `1.39.0bj`: 100% (140/140, 03:20, 29 steps, 1 run; Tasks 1/2/3/5 combined 00:52, Task 4 alone 02:24 due to `effort:"high"` consults, discarded consult after resolution mismatch, and 12 iterative `run_js` calls).
