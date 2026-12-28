@@ -508,7 +508,7 @@ chrome.webNavigation.onErrorOccurred.addListener((d) => {
 });
 chrome.webNavigation.onCompleted.addListener(navDone);
 chrome.tabs.onRemoved.addListener((id) => {
-  navDone({ tabId: id, frameId: 0 }); nav.delete(id); agent.touched.delete(id); views.clear(id);
+  navDone({ tabId: id, frameId: 0 }); nav.delete(id); agent.touched.delete(id); views.clear(id); fullBaselines.delete(id);
   forgetTab(id);
 });
 // Single-page apps change the URL without loading a page.
@@ -838,6 +838,7 @@ export async function resumeTools(tabIds = []) {
   await pausing;
   await settled(5000);
   views.tabs.clear();
+  fullBaselines.clear();
   resetSnapshots();
   pillLocks.clear();
   for (const id of tabIds) lookFirst.add(id);
@@ -2529,6 +2530,34 @@ function blobToDataURL(blob) {
 
 // ── Viewport captures and coordinate identity ──
 const views = new ViewRegistry(8);
+// Whole-viewport pixel baseline kept when captureView encodes a crop (surfaceShot
+// or screenshot(region/regions)): the full frame was already captured to crop from,
+// so storing its small RGBA thumb gives the next canvas action a real pixel_changed
+// baseline without consuming a ViewRegistry slot or taking another screenshot.
+const fullBaselines = new Map();
+function saveFullBaseline(tabId, bmp, { url, prep, vp }) {
+  try {
+    const { w: fw, h: fh } = captureOutputSize(bmp.width, bmp.height, { originW: vp.w, specWidth: DETAIL.normal.width, detail: 'normal', cropped: false });
+    const tw = Math.max(1, Math.min(fw, 480));
+    const th = Math.max(1, Math.round(fh * (tw / fw)));
+    const tc = new OffscreenCanvas(tw, th).getContext('2d', { willReadFrequently: true });
+    if (!tc) return;
+    tc.drawImage(bmp, 0, 0, tw, th);
+    const imgData = tc.getImageData?.(0, 0, tw, th);
+    if (!imgData?.data || imgData.data.length !== tw * th * 4) return;
+    fullBaselines.set(tabId, {
+      tabId, url, documentId: prep.documentId, layout: prep.layout,
+      viewport: vp, scroll: prep.scroll, width: fw, height: fh,
+      scale: { x: vp.w / fw, y: vp.h / fh }, origin: null,
+      thumb: { w: tw, h: th, data: imgData.data },
+    });
+  } catch {}
+}
+function fullBaseline(tabId, meta) {
+  const b = fullBaselines.get(tabId);
+  if (b && (!meta || sameView(b, { ...meta, tabId }))) return b;
+  return views.latest(tabId, meta, { full: true });
+}
 const DETAIL = {
   fast: { width: 640, quality: 50, encode: 0.5 },
   normal: { width: 1440, quality: 88, encode: 0.85 },
@@ -2795,6 +2824,7 @@ export async function captureView(tabId, a = {}) {
     const e0 = performance.now();
     const bmp = await bitmap(raw);
     const url = prep.url || tab.url || '';
+    if (a.register !== false && !scaled) saveFullBaseline(id, bmp, { url, prep, vp });
     const outImages = [];
     const lines = [`Captured ${crops.length} regions from one frame of ${tab.title} (${vp.w}×${vp.h} CSS viewport, scroll ${Math.round(prep.scroll.x)},${Math.round(prep.scroll.y)}):${masked.note}`];
     for (let i = 0; i < crops.length; i++) {
@@ -2864,6 +2894,10 @@ export async function captureView(tabId, a = {}) {
   const ctx = canvas.getContext('2d');
   if (crop && w > rw * 1.5 && ctx) ctx.imageSmoothingEnabled = false;
   ctx.drawImage(bmp, rx, ry, rw, rh, 0, 0, w, h);
+  const register = a.register !== false;
+  const url = prep.url || tab.url || '';
+  if (register && crop && !scaled) saveFullBaseline(id, bmp, { url, prep, vp });
+  else if (register && !crop) fullBaselines.delete(id);
   bmp.close();
   const clean = await blobToDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: spec.encode }));
   const scale = { x: origin.w / w, y: origin.h / h };
@@ -2872,7 +2906,6 @@ export async function captureView(tabId, a = {}) {
   // against scaled images, whereas space:"image" + view_id maps image pixels directly.
   // register:false (the expert's attachments) leaves the agent's views, click
   // rings and snapshot deltas exactly as they were.
-  const register = a.register !== false;
   // Keep a small decoded thumbnail on full-frame entries so pixelEvidence compares
   // RGBA buffers directly instead of decoding two JPEGs on every spatial action.
   let thumb = null;
@@ -2887,7 +2920,6 @@ export async function captureView(tabId, a = {}) {
     } catch {}
   }
   const last = register && !saveSpec ? lastClicks.get(id) : null;
-  const url = prep.url || tab.url || '';
   const points = last && last.url === url && Math.abs((last.scroll?.x || 0) - prep.scroll.x) < 1 && Math.abs((last.scroll?.y || 0) - prep.scroll.y) < 1 ? last.points : [];
   if (last) lastClicks.delete(id);
   let image = clean;
@@ -3057,12 +3089,12 @@ async function prepareCoordinates(id, a) {
   const options = validateViewArgs(a);
   const hasPoint = a.x != null || a.y != null;
   if (options.space === 'image' && !hasPoint) throw visualError('INVALID_ARGUMENT', 'space:"image" requires coordinate input.');
-  if (!hasPoint && options.view_id == null) return { a, options, baseline: views.latest(id, null, { full: true }), view: null };
+  if (!hasPoint && options.view_id == null) return { a, options, baseline: fullBaseline(id, null), view: null };
   const build = (view, meta) => {
     const mapped = hasPoint ? { ...a, ...mapPoint(a, view, options.space, meta) } : { ...a };
     // Measured on a screenshot: click exactly there, never snapped to a nearby control.
     if (hasPoint && options.space === 'image') mapped.exact = true;
-    return { a: mapped, options, meta, view, baseline: view && !view.origin ? view : views.latest(id, meta, { full: true }) };
+    return { a: mapped, options, meta, view, baseline: view && !view.origin ? view : fullBaseline(id, meta) };
   };
   let meta;
   try {
@@ -3101,7 +3133,7 @@ async function prepareDrag(id, a) {
   const from = a.x != null || a.y != null, to = !hasToEl && (a.to_x != null || a.to_y != null), offset = a.dx != null || a.dy != null;
   if (options.space === 'image' && !from && !to && !offset) throw visualError('INVALID_ARGUMENT', 'space:"image" requires a coordinate endpoint or offset.');
   const measured = from || to || (offset && options.space === 'image');
-  if (!measured && options.view_id == null) return { a, options, baseline: views.latest(id, null, { full: true }), view: null };
+  if (!measured && options.view_id == null) return { a, options, baseline: fullBaseline(id, null), view: null };
   const build = (view, meta) => {
     const mapped = { ...a };
     if (from) Object.assign(mapped, mapPoint(a, view, options.space, meta, ['start_x', 'start_y']));
@@ -3114,7 +3146,7 @@ async function prepareDrag(id, a) {
       if (a.dx != null) mapped.dx = Math.round(+a.dx * view.scale.x * 10) / 10;
       if (a.dy != null) mapped.dy = Math.round(+a.dy * view.scale.y * 10) / 10;
     }
-    return { a: mapped, options, meta, view, baseline: view && !view.origin ? view : views.latest(id, meta, { full: true }) };
+    return { a: mapped, options, meta, view, baseline: view && !view.origin ? view : fullBaseline(id, meta) };
   };
   let meta;
   try {
@@ -3169,7 +3201,7 @@ async function measureCoords(id, a, plan) {
   }
   const was = { ...meta, tabId: id };
   const steps = new Set(points.map(([, s]) => s));
-  const baseline = keptBaseline || (view && !view.origin ? view : views.latest(id, meta, { full: true }));
+  const baseline = keptBaseline || (view && !view.origin ? view : fullBaseline(id, meta));
   const bv = basisView({ view, options, kept });
   return {
     basis: inputBasis({ view, options, kept }),
@@ -3216,7 +3248,7 @@ async function clickBurst(id, a, burst, t0) {
   if (!checked) throw new Error('Page is navigating; no burst input was sent.');
   // Every point checked: with asking set to 'all', the burst waits for the user (once per site).
   await approveCanvas(id);
-  const baseline = keptBaseline || (view && !view.origin ? view : views.latest(id, meta, { full: true }));
+  const baseline = keptBaseline || (view && !view.origin ? view : fullBaseline(id, meta));
   const clicks = Math.max(1, Math.min(3, +a.clicks || 1));
   let settleMs, diff = '';
   if (agent.trusted) {
@@ -3339,7 +3371,7 @@ async function dragPathBurst(id, a, burst, t0, hooks = {}) {
     const now = await cs(id, 'viewMeta');
     if (now?.scroll && meta?.scroll && (now.scroll.x !== meta.scroll.x || now.scroll.y !== meta.scroll.y)) return refuseWithView(id, visualError('STALE_VIEW', 'A ref in paths was off screen, and bringing it into view moved the points measured before. No input was sent; measure them again.'));
   }
-  const baseline = keptBaseline || (view && !view.origin ? view : views.latest(id, meta, { full: true })), texts = [];
+  const baseline = keptBaseline || (view && !view.origin ? view : fullBaseline(id, meta)), texts = [];
   let settleMs = 0;
   if (agent.trusted) {
     for (let i = 0; i < paths.length; i++) {

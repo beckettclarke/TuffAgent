@@ -742,3 +742,48 @@ test('surface click_points and drag report surrounding DOM changes without waiti
     agent.tabId = null;
   }
 });
+
+test('cropped captureView retains a whole-viewport pixel baseline for the very next canvas action', async () => {
+  const oldChrome = globalThis.chrome;
+  let pixelVal = 80;
+  const stub = makeBitmapCanvasStub({ pixelFill: () => pixelVal });
+  const vp = { w: 1000, h: 800, dpr: 1 };
+  globalThis.chrome = {
+    tabs: {
+      get: async () => ({ id: 53, windowId: 1, active: true, title: 'Curve', url: 'https://curve.test/' }),
+      captureVisibleTab: async () => 'data:image/jpeg;base64,AA==',
+    },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method, values] = args || [];
+        if (method === 'capturePrep') return [{ result: { v: { vp, scroll: { x: 0, y: 0 }, url: 'https://curve.test/', documentId: 'd1', layout: 'l1', legend: '' } } }];
+        if (method === 'viewMeta') return [{ result: { v: { viewport: vp, scroll: { x: 0, y: 0 }, url: 'https://curve.test/', documentId: 'd1', layout: 'l1' } } }];
+        if (method === 'viewport') return [{ result: { v: vp } }];
+        if (method === 'burstPoints') return [{ result: { v: values[0].points } }];
+        if (method === 'clickBurst') { pixelVal = 190; return [{ result: { v: { settleMs: 10, diff: '' } } }]; }
+        if (method === 'drag') return [{ result: { v: { text: 'Dragged (150, 150) on [e1] canvas to (250, 200)', surface: true, settleMs: 10 } } }];
+        if (method === 'paintSettle') return [{ result: { v: 10 } }];
+        return [{ result: { v: true } }];
+      },
+    },
+  };
+  agent.tabId = 53; agent.trusted = false; agent.overlay = false;
+  try {
+    // Take ONLY a cropped capture (as surfaceShot does for a small canvas), with no prior full view.
+    const crop = await captureView(53, { detail: 'normal', labels: false, crop: { x: 100, y: 100, w: 400, h: 300 } });
+    // First action on the canvas gets real pixel_changed: true (not null).
+    resetCallGuard();
+    const moved = await exec('click_points', { points: [{ x: 100, y: 100 }], space: 'image', view_id: crop.view_id });
+    assert.equal(moved.metrics?.pixel_changed, true);
+
+    // Another crop, followed by a no-op drag -> pixel_changed: false.
+    const crop2 = await captureView(53, { detail: 'normal', labels: false, crop: { x: 100, y: 100, w: 400, h: 300 } });
+    resetCallGuard();
+    const still = await exec('drag', { start_x: 50, start_y: 50, to_x: 150, to_y: 120, space: 'image', view_id: crop2.view_id });
+    assert.equal(still.metrics?.pixel_changed, false);
+  } finally {
+    stub.restore();
+    globalThis.chrome = oldChrome;
+    agent.tabId = null;
+  }
+});
