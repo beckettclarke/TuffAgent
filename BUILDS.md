@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bk (2026-12-28)
+
+Unit tests pass. No benchmark was run.
+
+### Agent behaviour
+- Expert calls to `openai/*` models on OpenRouter no longer ask for `reasoning.summary` (added in 1.39.0bi), so `consult_first_ms` is comparable with builds up to 1.39.0bh again.
+
+### Removed
+- The live thinking preview in the expert's chip (added in 1.39.0bi): the user found it neither useful nor reliable. Opening the step still shows the thinking of experts that stream it.
+
 ## 1.39.0bj (2026-12-28)
 
 Unit tests pass. Hard benchmark measured on `1.39.0bh`: 100% (140/140, 02:23, 21 steps, 1 run); on `1.39.0bi`: 93% (130/140, 04:15, 42 steps, 1 run).
