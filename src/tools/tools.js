@@ -455,6 +455,7 @@ export function bindRun(signal) {
   viewCtx = null; // the last run's final tool position means nothing to this one
   agent.gdocsSelectAllTab = null;
   callGuard.reset();
+  autoShots.clear();
   canvasOk.clear();
   crossSite.clear();
   crossOk.clear();
@@ -5399,7 +5400,12 @@ async function run(name, a, hooks = {}) {
         // had guessed. Only the registry gains an entry: no click rings are drawn
         // on the expert's copy and no snapshot delta leans on it.
         const view_id = shot.view ? views.add(shot.view, shot.image).view_id : undefined;
-        return { url: shot.image, caption: `${crop ? 'area screenshot of' : 'screenshot of'} ${what}${dim}`, view_id };
+        return {
+          url: shot.image,
+          caption: `${crop ? 'area screenshot of' : 'screenshot of'} ${what}${dim}`,
+          view_id,
+          ...(shot.view ? { width: shot.view.width, height: shot.view.height } : {}),
+        };
       };
       const pageText = async ({ selector, maxChars, meta } = {}) => {
         const id = await resolveTab({ [TOOL]: 'consult' });

@@ -164,6 +164,12 @@ test('fresh attachments come back as views the expert\'s pixel coordinates can b
   const r = await runConsult({ question: 'Where is A?', screenshots: [{ region: [322, 240, 754, 521] }, { region: [322, 240, 377, 260] }], last_view: true }, env);
   assert.match(r.text, /\n\nImages it saw: image 1 = view_id 41, image 2 = view_id 42\. Where it gives a pixel \(x, y\) in one of them, aim there with space:"image" and that view_id; no conversion\.$/);
   assert.equal(r.metrics.consult_images, 3);
+  // When capture supplies pixel dimensions, they are named alongside view_id so the model does not distrust a different resolution.
+  const sized = await runConsult({ question: 'Where is A?', screenshots: [{ ref: 'e111' }] }, {
+    ...env,
+    capture: async () => ({ url: 'data:image/jpeg;base64,QQ==', caption: 'area screenshot (1520×880 image)', view_id: 43, width: 1520, height: 880 }),
+  });
+  assert.match(sized.text, /\n\nImages it saw: image 1 = view_id 43 \(1520×880\)\. Where it gives a pixel \(x, y\) in one of them, aim there with space:"image" and that view_id; no conversion\.$/);
   // The agent's own last view already has an id it knows: nothing to add.
   const own = await runConsult({ question: 'Where is A?', last_view: true }, env);
   assert.doesNotMatch(own.text, /Images it saw/);

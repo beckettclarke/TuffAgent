@@ -243,7 +243,11 @@ export async function runConsult(a, env) {
   for (const spec of args.shots) images.push(await env.capture(spec));
   // Fresh captures the agent has never seen: the expert answers in their pixels,
   // so the agent is told which view each one is (see the note on the result).
-  const fresh = images.map((im, i) => (im?.view_id != null ? `image ${i + 1} = view_id ${im.view_id}` : '')).filter(Boolean);
+  const fresh = images.map((im, i) => (
+    im?.view_id != null
+      ? `image ${i + 1} = view_id ${im.view_id}${im.width && im.height ? ` (${im.width}×${im.height})` : ''}`
+      : ''
+  )).filter(Boolean);
   if (args.lastView) {
     const last = cfg.lastImage?.();
     if (typeof last === 'string') images.push({ url: last, caption: 'the latest screenshot the agent received' });
