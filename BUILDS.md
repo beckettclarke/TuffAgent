@@ -2,6 +2,19 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bh (2026-12-28)
+
+Unit tests pass. No benchmark was run.
+
+### Agent behaviour
+- `StallWatch` `same-page` now also counts ineffective actions (`changedSomething === false`, matching both `pixel_changed: false` and `pixel_changed=false`) and newly painted page rejections in `New text:` (`samePageSetbacks: 3` over `samePageMs` 150 s), with updated strategy-switch advice so long stuck stretches with `ok: true` calls still get an advisory.
+- `click_points` accepts optional per-point `clicks` (`1–3`) in each `points` item so mixed single/multi-click canvas bursts run in one call.
+- Unchanged surface-drag hints (`pixel_changed: false`) now mention missing a small handle/target alongside panning edges.
+
+### Fixed
+- `batch` coordinate steps no longer re-resolve `coordinateView` against the latest crop after `measureCoords`; the requested `Input view_id`/scale prints once at the top, `metrics.input_view_id`/`input_scale` reflect that view, and the pre-batch full-frame baseline is preserved for pixel evidence.
+- `click_points`, `drag_paths`, `click`, `drag` and `scroll` with `space: "css"` and no explicit `view_id` no longer report an unrelated crop's `Input view_id` and scale.
+
 ## 1.39.0bg (2026-12-28)
 
 Unit tests pass. No benchmark was run.
