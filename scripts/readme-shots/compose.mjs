@@ -18,7 +18,7 @@ const OUT = path.resolve(arg('out', path.join(ROOT, '.github/assets')));
 const bin = findBrowser();
 if (!bin) throw new Error('No Chrome for Testing found (npx playwright install chromium).');
 
-const MARK = fs.readFileSync(path.join(ROOT, 'logo.svg'), 'utf8').match(/<path d="([^"]+)"/)[1];
+const MARK = fs.readFileSync(path.join(ROOT, 'branding/logo/logo.svg'), 'utf8').match(/<path d="([^"]+)"/)[1];
 const img = (name, theme) => pathToFileURL(path.join(FROM, `${name}-${theme}.png`)).href;
 
 const THEME = {

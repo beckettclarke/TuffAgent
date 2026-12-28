@@ -5,10 +5,10 @@ Everything needed to submit TuffAgent to the Chrome Web Store, Microsoft Edge Ad
 ## 1. Build the uploads
 
 ```bash
-node scripts/pack.mjs
+node scripts/release/pack.mjs
 ```
 
-This writes `dist/tuffagent-<version>-chrome.zip`, `-edge.zip` and `-firefox.zip` (`node scripts/pack.mjs edge` builds just one). Each has the source as-is (no bundling or minifying, so AMO doesn't need a separate source upload) and a manifest trimmed for its browser:
+This writes `dist/tuffagent-<version>-chrome.zip`, `-edge.zip` and `-firefox.zip` (`node scripts/release/pack.mjs edge` builds just one). Each has the source as-is (no bundling or minifying, so AMO doesn't need a separate source upload) and a manifest trimmed for its browser:
 
 | | Chrome and Edge zips | Firefox zip |
 | --- | --- | --- |
@@ -24,8 +24,8 @@ Bump `version` in `manifest.json` before each upload. Every store rejects a vers
 Pushing a `v*.*.*` tag also runs the `chrome`, `firefox` and `edge` jobs in `.github/workflows/release.yml` (you can re-run them with the workflow's manual trigger and an existing tag). They wait until the ready-made companion for macOS, Windows and Linux is in the same GitHub release and its install command has worked on all three (the `companion` job).
 
 - **Chrome:** `chrome-webstore-upload-cli` uploads the zip. With `STORE_SUBMIT: 'true'` (the setting now) it also submits for review; with `'false'` it stays a draft in the dashboard. It can't upload while an earlier version is still in review.
-- **Firefox:** `scripts/upload-amo.mjs` uploads the zip and waits for AMO's validation. With `STORE_SUBMIT: 'true'` (the setting now) it creates the version, which goes straight to review; with `'false'` it stops after validation.
-- **Edge:** `scripts/upload-edge.mjs` replaces the draft's package through the Partner Center API. With `STORE_SUBMIT: 'true'` (the setting now) it publishes the draft, which goes to review; with `'false'` you press Publish in Partner Center. It can't upload while an earlier submission is in review.
+- **Firefox:** `scripts/release/upload-amo.mjs` uploads the zip and waits for AMO's validation. With `STORE_SUBMIT: 'true'` (the setting now) it creates the version, which goes straight to review; with `'false'` it stops after validation.
+- **Edge:** `scripts/release/upload-edge.mjs` replaces the draft's package through the Partner Center API. With `STORE_SUBMIT: 'true'` (the setting now) it publishes the draft, which goes to review; with `'false'` you press Publish in Partner Center. It can't upload while an earlier submission is in review.
 - `STORE_SUBMIT` is set per job in `release.yml`. Re-running the workflow against a tag submits that version too.
 - Repository secrets: `CHROME_EXTENSION_ID`, `CHROME_PUBLISHER_ID` (the first ID in the dashboard URL, `.../devconsole/<publisher>/<extension>/...`), `CHROME_CLIENT_ID`, `CHROME_CLIENT_SECRET`, `CHROME_REFRESH_TOKEN`, `AMO_JWT_ISSUER`, `AMO_JWT_SECRET`, `EDGE_PRODUCT_ID` (the product ID in the Partner Center URL), `EDGE_CLIENT_ID`, `EDGE_API_KEY` (Partner Center › Publish API).
 - Listing text, screenshots and the first submission of a store stay manual.
@@ -163,7 +163,7 @@ Review usually takes up to 7 business days. Updates go through the same page: up
 ## 9. Lint before submitting
 
 ```bash
-node scripts/pack.mjs firefox
+node scripts/release/pack.mjs firefox
 mkdir -p /tmp/tuff-ff && unzip -oq dist/tuffagent-*-firefox.zip -d /tmp/tuff-ff
 npx web-ext lint --source-dir /tmp/tuff-ff
 ```

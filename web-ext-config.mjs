@@ -3,6 +3,6 @@ export default {
   ignoreFiles: [
     'site/**', 'branding/**', 'dist/**', 'node_modules/**',
     'bench/**', 'companion/**', 'docs/**', 'e2e/**', 'scripts/**', 'test/**',
-    '*.md', 'favicon.png', 'logo.svg', 'LICENSE',
+    '*.md', 'favicon.png', 'LICENSE',
   ],
 };

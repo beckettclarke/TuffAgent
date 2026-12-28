@@ -1,6 +1,6 @@
 # E2E Scenario Baselines
 
-Recorded outputs from [`scripts/model-eval.mjs`](../../scripts/model-eval.mjs) live here as `<scenario-id>-v<version>-<timestamp>.json`.
+Recorded outputs from [`scripts/bench/model-eval.mjs`](../../scripts/bench/model-eval.mjs) live here as `<scenario-id>-v<version>-<timestamp>.json`.
 
 ## Format
 
@@ -15,11 +15,11 @@ Each baseline JSON stores:
 
 ```bash
 # List available scenarios
-node scripts/model-eval.mjs --list
+node scripts/bench/model-eval.mjs --list
 
 # Score a live Chrome run or exported state JSON
-node scripts/model-eval.mjs --scenario table-inventory --state-json path/to/state.json --export path/to/chat-export.json
+node scripts/bench/model-eval.mjs --scenario table-inventory --state-json path/to/state.json --export path/to/chat-export.json
 
 # Compare two recorded baselines
-node scripts/model-eval.mjs --compare e2e/baselines/old.json e2e/baselines/new.json
+node scripts/bench/model-eval.mjs --compare e2e/baselines/old.json e2e/baselines/new.json
 ```

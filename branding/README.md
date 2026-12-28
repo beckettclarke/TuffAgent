@@ -1,6 +1,6 @@
 # Branding and store images
 
-Everything here is rendered from the real side panel (`sidepanel.html` with demo data) and the HTML layouts in [`src/`](src). The pages inside the browser window are real sites (Hacker News, Wikipedia, OpenRouter and this repo on GitHub), captured into [`src/captures/`](src/captures). The chats quote what those pages actually said when they were captured, and the model picker shows OpenRouter's real model list.
+Everything here is rendered from the real side panel (`src/panel/sidepanel.html` with demo data) and the HTML layouts in [`src/`](src). The pages inside the browser window are real sites (Hacker News, Wikipedia, OpenRouter and this repo on GitHub), captured into [`src/captures/`](src/captures). The chats quote what those pages actually said when they were captured, and the model picker shows OpenRouter's real model list.
 
 ## What to upload where
 
@@ -43,7 +43,7 @@ The screenshot captions:
 4. Use Claude, GPT, Gemini or any of 300+ models.
 5. No account, no servers, no analytics.
 
-The logo is `favicon.png` at the repository root (the extension's `icons/` are made from it). The SVG marks in `logo/` redraw it with the T from `logo.svg`, the same glyph the panel uses.
+The logo is `favicon.png` at the repository root (the extension's `icons/` are made from it). The SVG marks in `logo/` redraw it with the T from `logo/logo.svg`, the same glyph the panel uses.
 
 ## Regenerating
 

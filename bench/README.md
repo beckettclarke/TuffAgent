@@ -2,7 +2,7 @@
 
 Gives TuffAgent real tasks, in the browser it is installed in, with the model it is set to, and then checks the results without asking the agent. It is for finding out what to fix, and whether a change helped.
 
-It costs model credits. It is not part of the extension: `scripts/pack.mjs` doesn't pack it, and nothing in the extension needs it.
+It costs model credits. It is not part of the extension: `scripts/release/pack.mjs` doesn't pack it, and nothing in the extension needs it.
 
 ```bash
 node bench/run.mjs --list
