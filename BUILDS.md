@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bn (2026-12-28)
+
+Unit tests pass. Hard benchmark measured on `1.39.0bm`: 100% (140/140, 04:59, 38 steps, $0.095, 1 run; the `1.39.0bm` `run_js getImageData` prompt caused Task 2 to skip `consult` and build a 12-call OCR script taking 02:07, and Task 4 to run 10 `run_js` scripts taking 02:04).
+
+### Agent behaviour
+- Reverted the `1.39.0bm` `run_js getImageData` canvas-alignment rule in `systemPrompt` (`src/agent/prompt.js`) and explicitly barred writing `run_js getImageData` pixel-scanning, OCR, or curve-fitting scripts on canvases when a seeing expert is available.
+- Restored `curves` to `consultPrompt` and `consultTool` (`src/llm/consult.js`), instructing the agent to consult with `last_view:true` for target/handle pixel `(x, y)`, act immediately with `space:"image"` and that `view_id`, and submit right away if the fresh view matches (without extra crops or `run_js` verification scripts).
+- Tightened `consultPrompt` and `CONSULT_SYSTEM` to request and emit ultra-brief answers/coordinates only (no step-by-step traces, tables, or prose unless counting positions), cutting 3–4 s of expert generation time per call.
+
 ## 1.39.0bm (2026-12-28)
 
 Unit tests pass. Hard benchmark measured on `1.39.0bl`: 100% (140/140, 02:20, 21 steps, $0.057, 1 run; Tasks 1/2/3/5 combined 00:51, consult 17.5 s across 3 calls; Task 4 alone 01:24 after eyeballing two drags + crop before calling `run_js` and running two extra `run_js` checks after finding the fit).
