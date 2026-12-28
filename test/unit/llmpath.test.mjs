@@ -365,6 +365,19 @@ test('refusal: a field the provider does not take is left out, the request sent 
   await complete({ backend: custom, body: { ...body, model: 'other' } });
   assert.equal(seen.length, 5);
 });
+test('refusal: a thinking summary the model does not give is dropped and the effort kept', async () => {
+  forgetRefusals();
+  const seen = fakeFetch((url, init, body) => (body.reasoning?.summary
+    ? new Response(JSON.stringify({ error: { message: 'Provider returned error', metadata: { raw: "Unsupported parameter: 'reasoning.summary' is not supported with this model." } } }), { status: 400 }) : ok()));
+  const body = { model: 'openai/x', messages: [], max_tokens: 100, reasoning: { effort: 'high', summary: 'detailed' } };
+  const backend = backendOf('openrouter', { keys: { openrouter: 'k' } });
+  assert.deepEqual((await complete({ backend, body })).adjusted, ['-reasoning.summary']);
+  assert.deepEqual(seen[1].body.reasoning, { effort: 'high' });
+  assert.deepEqual(body.reasoning, { effort: 'high', summary: 'detailed' }, 'the caller\'s body is left alone');
+  await complete({ backend, body: { ...body, reasoning: { summary: 'detailed' } } });
+  assert.equal(seen.length, 3);
+  assert.ok(!('reasoning' in seen[2].body));
+});
 test('refusal: two fields in a row are both handled; a third party\'s field is not', async () => {
   forgetRefusals();
   const xai = backendOf('xai', { keys: { xai: 'k' } });

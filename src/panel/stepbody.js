@@ -5,6 +5,17 @@
 // the page for the browser to lay out and keep, nearly all of them never looked at.
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
+// The thinking as the running chip shows it: a few plain lines. Summaries come as
+// sections, "**Heading**\n\ntext", which can follow one another with no break between.
+export function peekText(reasoning) {
+  return String(reasoning ?? '')
+    .replace(/\*\*([^*\n]+)\*\*(?=\s*(?:\n|$))/g, '\n$1\n')
+    .replace(/\*\*/g, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[ \t]*\n\s*/g, '\n')
+    .trim();
+}
+
 export const STEP_RESULT_CHARS = 6000;
 
 export function stepBodyHtml({ ok, args, result, reasoning } = {}) {

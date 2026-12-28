@@ -160,6 +160,10 @@ export function consultEffort(cfg, asked) {
   if (cfg.strict) return cfg.effort;
   return asked && RANK.indexOf(asked) > RANK.indexOf(cfg.effort) ? asked : cfg.effort;
 }
+// OpenAI's models think out of sight: unless a summary is asked for, nothing arrives
+// until the answer does (50 s of silence in a logged GPT-6.2 Sol call). OpenRouter
+// passes the request on; the direct API's chat completions has no such field.
+export const wantsSummary = (cfg) => cfg.backend?.id === 'openrouter' && /^openai\//.test(cfg.model || '') && cfg.canReason !== false;
 const RETRY_AFTER_MAX = 15000;
 
 const minutes = (ms) => { const m = ms / 60000; return m >= 1 ? `${+m.toFixed(1)} minute${m === 1 ? '' : 's'}` : `${Math.round(ms / 1000)} seconds`; };
@@ -171,6 +175,7 @@ async function ask(cfg, messages, effort, signal, onProgress, how = { attempts: 
   // Fitted to the levels its model takes, as the agent's own model's is; off is "none" on the wire.
   const sent = fitEffort(effort, cfg.efforts || {});
   if (sent) body.reasoning = { effort: sent === 'off' ? 'none' : sent };
+  if (sent !== 'off' && wantsSummary(cfg)) body.reasoning = { ...body.reasoning, summary: 'detailed' };
   // The whole call, retries included, has one time budget.
   const budget = cfg.timeoutMs > 0 ? cfg.timeoutMs : CONSULT_TIMEOUT_MS;
   const limit = new AbortController();

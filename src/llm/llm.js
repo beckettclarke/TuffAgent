@@ -283,6 +283,8 @@ export function refusalFix(payload, err, be = null) {
   if (!payload || ![400, 422].includes(err?.status)) return null;
   const msg = String(err.message || '');
   for (const f of OPTIONAL_FIELDS) if (payload[f] !== undefined && named(msg, f)) return { drop: f };
+  // The expert's thinking summary (consult.js) is only for show: never worth a failed call.
+  if (payload.reasoning?.summary && /summar(?:y|ies)/i.test(msg)) return { drop: 'reasoning.summary' };
   const limit = OUTPUT_LIMITS.find((f) => payload[f] != null);
   if (!limit) return null;
   // Claude's API knows one spelling (its error may name the other field all the same).
@@ -310,6 +312,11 @@ export function refusalFix(payload, err, be = null) {
 function applyRefusal(payload, r) {
   if (!r || !payload) return;
   for (const f of r.drop) delete payload[f];
+  if (r.drop.has('reasoning.summary') && payload.reasoning) {
+    // A copy: the object is the caller's own.
+    const { summary, ...rest } = payload.reasoning;
+    if (Object.keys(rest).length) payload.reasoning = rest; else delete payload.reasoning;
+  }
   if (r.rename && payload[r.rename[0]] != null) { payload[r.rename[1]] = payload[r.rename[0]]; delete payload[r.rename[0]]; }
   if (r.max) for (const f of OUTPUT_LIMITS) if (payload[f] > r.max) payload[f] = r.max;
 }
