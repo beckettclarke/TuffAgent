@@ -14,7 +14,7 @@
 // the page, the prompt or the user is printed: only counts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { trimCutoffs, staleImages } from '../visual.js';
+import { trimCutoffs, staleImages } from '../src/tools/visual.js';
 
 // Rough characters per token for each kind of text (snapshot lines are dense
 // with brackets, refs and short words, so they tokenize worse than prose).
@@ -169,7 +169,7 @@ async function toolDefinitionChars(packs = []) {
   try {
     globalThis.chrome ??= new Proxy({}, { get: () => new Proxy({}, { get: (_, k) => (/^on[A-Z]/.test(k) ? { addListener() {}, removeListener() {} } : () => Promise.resolve()) }) });
     globalThis.navigator ??= { platform: 'MacIntel' };
-    const { toolsFor } = await import('../tools.js');
+    const { toolsFor } = await import('../src/tools/tools.js');
     return JSON.stringify(toolsFor(true, packs)).length;
   } catch { return 0; }
 }

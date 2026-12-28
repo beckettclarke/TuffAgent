@@ -3,7 +3,7 @@
 // base URLs never go into a backup and are never replaced by one: they stay
 // on this device (as in a chat export). Pure helpers; the panel reads and
 // writes chrome.storage.local.
-import { fallbackRef, parseRef } from './backends.js';
+import { fallbackRef, parseRef } from '../llm/backends.js';
 
 // Settings that are about the provider connection, not preferences.
 const CONNECTION = ['keys', 'apiKey', 'bases', 'mcp'];

@@ -215,7 +215,7 @@
     const ok = await new Promise((done) => {
       asking = { id, c, name, reload, done, win: null };
       timer = setTimeout(() => done(false), PAIR_MS);
-      const url = chrome.runtime.getURL(`pair.html?ask=${id}`);
+      const url = chrome.runtime.getURL(`src/panel/pair.html?ask=${id}`);
       chrome.windows.create({ url, type: 'popup', width: 420, height: 300, focused: true })
         .then((w) => { if (asking?.id === id) asking.win = w?.id ?? null; else if (w?.id != null) chrome.windows.remove(w.id).catch(() => {}); }, () => done(false));
     });
@@ -319,7 +319,7 @@
       runs.set(r.id, r);
       keep();
       try {
-        const page = chrome.runtime.getURL(`sidepanel.html?run=${r.id}`);
+        const page = chrome.runtime.getURL(`src/panel/sidepanel.html?run=${r.id}`);
         const win = await homeWindow();
         if (win) r.page = (await chrome.tabs.create({ url: page, active: false, windowId: win.id }))?.id;
         else r.page = (await chrome.windows.create({ url: page, focused: false }))?.tabs?.[0]?.id;

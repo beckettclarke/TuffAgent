@@ -171,8 +171,8 @@
         return s;
       },
       async after() {
-        const { fa, toolIcon } = await import('/icons.js');
-        const { activity } = await import('/activity.js');
+        const { fa, toolIcon } = await import('/src/panel/icons.js');
+        const { activity } = await import('/src/panel/activity.js');
         const label = `Clicking “${HN[0]?.commentsText}”`;
         const ico = fa(toolIcon('click', { target: 'x' }));
         const turn = $('#thread .turn:last-of-type') || $('.turn:last-of-type');

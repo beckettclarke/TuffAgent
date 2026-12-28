@@ -6,9 +6,9 @@
 // panel makes no outside request for them. Callers name icons the way they
 // always have (Font Awesome names such as 'trash-can' or 'clock-rotate-left');
 // ALIAS maps those to the Lucide symbol. A Lucide name works directly too.
-import { normalize } from './tools.js';
-import { outputIcon } from './outputs.js';
-import { packOf } from './sites/index.js';
+import { normalize } from '../tools/tools.js';
+import { outputIcon } from '../formats/outputs.js';
+import { packOf } from '../../sites/index.js';
 import { PROVIDER_SVGS } from './providers.js';
 import { SYMBOLS } from './iconset.js';
 

@@ -98,14 +98,14 @@ try {
       capPrice: false, overlay: true, trusted: true, confirm: false, mode: 'tab', unlimited: true, maxSteps: 100, instructions: '', memSuggest: false, syncSettings: false, v: 4, ...extra };
     // The last part's debugger goes before the panel reloads: a session the old page
     // still held, ending after the new page attached, would leave the new one unaware of its own.
-    await panel.evaluate(`const m = await import(chrome.runtime.getURL('tools.js')); await m.detachAll(); return true;`).catch(() => {});
+    await panel.evaluate(`const m = await import(chrome.runtime.getURL('src/tools/tools.js')); await m.detachAll(); return true;`).catch(() => {});
     await sleep(300);
     // Synced settings would put the last part's choices back.
     await panel.evaluate(`await chrome.storage.sync.clear(); await chrome.storage.local.clear(); await chrome.storage.local.set({ settings: ${JSON.stringify(settings)} }); location.reload(); return true;`).catch(() => {});
     await sleep(400);
     await waitFor(() => panel.evaluate('return document.readyState === "complete" && !!document.querySelector("#sendBtn") && document.querySelector("#onboard").hidden;'), { what: 'the panel to reload' });
     await sleep(400);
-    const tab = await panel.evaluate(`const t = (await chrome.tabs.query({})).find((x) => (x.url || '').includes('/test/takeover')); const m = await import(chrome.runtime.getURL('tools.js')); await m.setLockedTab(t.id); return t.id;`);
+    const tab = await panel.evaluate(`const t = (await chrome.tabs.query({})).find((x) => (x.url || '').includes('/test/takeover')); const m = await import(chrome.runtime.getURL('src/tools/tools.js')); await m.setLockedTab(t.id); return t.id;`);
     return tab;
   };
   const running = () => panel.evaluate('return document.body.classList.contains("running");');
@@ -123,7 +123,7 @@ try {
   const debuggerOn = (tabId) => panel.evaluate(`return chrome.debugger.sendCommand({ tabId: ${tabId} }, 'Runtime.evaluate', { expression: '1' }).then(() => true, (e) => !/not attached/i.test(e.message));`);
   // Where a button of the pill sits while it says `label` (the pill's width follows its label).
   const spot = async (which, name, args) => {
-    const label = await panel.evaluate(`const m = await import(chrome.runtime.getURL('tools.js')); return m.preLabel(${JSON.stringify(name)}, ${JSON.stringify(args)});`);
+    const label = await panel.evaluate(`const m = await import(chrome.runtime.getURL('src/tools/tools.js')); return m.preLabel(${JSON.stringify(name)}, ${JSON.stringify(args)});`);
     await pg.iso(`window.__tuff.overlay(true, ${JSON.stringify(label)}, { key: 'probe' })`);
     await sleep(700);
     const p = await pg.pill();

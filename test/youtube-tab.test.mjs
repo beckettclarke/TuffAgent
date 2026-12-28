@@ -6,8 +6,8 @@ import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { exec, agent, bindRun, resetCallGuard } = await import('../tools.js');
-const { fetchYouTubeTranscript } = await import('../youtube.js');
+const { exec, agent, bindRun, resetCallGuard } = await import('../src/tools/tools.js');
+const { fetchYouTubeTranscript } = await import('../src/tools/youtube.js');
 
 const player = {
   videoDetails: { videoId: 'dQw4w9WgXcQ', title: 'Demo Talk', author: 'Speaker', lengthSeconds: '90' },

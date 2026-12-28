@@ -5,9 +5,9 @@ import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { exec, agent, detachAll, TOOLS, resetCallGuard } = await import('../tools.js');
-const { StallWatch, changedSomething } = await import('../stall.js');
-const { mapPoint } = await import('../visual.js');
+const { exec, agent, detachAll, TOOLS, resetCallGuard } = await import('../src/tools/tools.js');
+const { StallWatch, changedSomething } = await import('../src/agent/stall.js');
+const { mapPoint } = await import('../src/tools/visual.js');
 const { classifyRounds, analyzeRounds, formatRoundReport, errorClass, WASTED } = await import('../scripts/analyze-rounds.mjs');
 
 // ── scripts/analyze-rounds.mjs ──

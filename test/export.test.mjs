@@ -2,9 +2,9 @@
 // and nothing typed into the form-fill profile (backup.js exportSettings / scrubExport).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { exportSettings, settingSecrets, scrubExport, scrubText, REMOVED } from '../backup.js';
-import { profileBlock } from '../profile.js';
-import { chatMarkdown } from '../chats.js';
+import { exportSettings, settingSecrets, scrubExport, scrubText, REMOVED } from '../src/storage/backup.js';
+import { profileBlock } from '../src/agent/profile.js';
+import { chatMarkdown } from '../src/storage/chats.js';
 
 const S = {
   backend: 'custom', model: 'm', keys: { custom: 'sk-provider-secret-1' }, apiKey: 'legacy-key-123', recent: ['x'],

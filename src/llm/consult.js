@@ -3,7 +3,7 @@
 // the page: it sees only the text and images the main model attaches, and its
 // answer comes back as the tool result. Pure logic; the browser captures and the
 // network call are passed in, so it runs the same in tests.
-import { validateRegion, fitEffort } from './visual.js';
+import { validateRegion, fitEffort } from '../tools/visual.js';
 import { usageCost } from './backends.js';
 
 export const CONSULT_MAX_TOKENS = 8192;

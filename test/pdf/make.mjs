@@ -1,7 +1,7 @@
 // Writes small PDFs for test/pdf.test.mjs: each object is given as its body, and
 // the cross-reference section (table or stream), trailer and offsets are worked out.
 import zlib from 'node:zlib';
-import { md5, rc4 } from '../../pdftext.js';
+import { md5, rc4 } from '../../src/formats/pdftext.js';
 
 const B = (s) => (typeof s === 'string' ? Buffer.from(s, 'latin1') : Buffer.from(s));
 export const stream = (dict, data, { flate = false } = {}) => {

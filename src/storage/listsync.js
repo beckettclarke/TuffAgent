@@ -11,9 +11,9 @@
 // What a task has done, and whether it is on, stay here: one that arrives is off, or two
 // browsers would both do it. Pure helpers; the panel does the storage calls.
 
-import { validateNote, looksSecret, MEMORY_MAX_ENTRIES } from './memory.js';
-import { validatePrompt, PROMPT_MAX } from './prompts.js';
-import { validateSchedule, sameTimes, nextRun, SCHEDULE_MAX } from './schedules.js';
+import { validateNote, looksSecret, MEMORY_MAX_ENTRIES } from '../agent/memory.js';
+import { validatePrompt, PROMPT_MAX } from '../agent/prompts.js';
+import { validateSchedule, sameTimes, nextRun, SCHEDULE_MAX } from '../agent/schedules.js';
 import { ITEM_BYTES, TOTAL_BYTES } from './settingsync.js';
 
 export const LISTS = ['memory', 'savedPrompts', 'schedules'];

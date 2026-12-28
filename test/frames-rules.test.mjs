@@ -8,8 +8,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { shop } from './frames-world.mjs';
 
-const { exec, agent, detachAll, resetCallGuard, resetSnapshots, _dialogs } = await import('../tools.js');
-const { chainRule } = await import('../frames.js');
+const { exec, agent, detachAll, resetCallGuard, resetSnapshots, _dialogs } = await import('../src/tools/tools.js');
+const { chainRule } = await import('../src/tools/frames.js');
 
 let tabSeq = 700;
 // probe: answers for frames.js's own probes (focusProbe, pointProbe), by frame id.

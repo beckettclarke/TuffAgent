@@ -1,7 +1,7 @@
 // The extension-API stand-in test/unit.mjs uses, for test/*.test.mjs files that load
 // tools.js or another module touching chrome.* at import time:
 //   import './stub-chrome.mjs';   // first import
-//   const { exec } = await import('../tools.js');
+//   const { exec } = await import('../src/tools/tools.js');
 // Every chrome.x.y() resolves to undefined and every chrome.x.onY is a listener
 // registry; a test replaces what it needs (globalThis.chrome.tabs = {...}).
 const listeners = {};

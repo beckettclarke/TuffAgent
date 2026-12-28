@@ -7,12 +7,12 @@ import {
   fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, validateUserFile, readableKind, readableUserFiles,
   selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery,
   referencedTabsBlock, pickedElementBlock, DRAFT_MAX, SELECTION_MAX_CHARS, USER_FILE_MAX_BYTES, USER_FILE_MAX_COUNT,
-} from '../inputs.js';
-import { promptName, promptParams, nextSlot, fillPrompt, validatePrompt, exportPrompts, importPrompts, matchPrompts, fillPageVars, parseRun, applyRun, promptsForUrl } from '../prompts.js';
-import { COMMANDS, slashQuery, matchSlash, exactSlash } from '../slash.js';
-import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatSection, chatWhen, chatMarkdown, chatSlug } from '../chats.js';
-import { cleanSettings, makeBackup, readBackup, importSettings, resetSettings } from '../backup.js';
-import { buildHistory } from '../visual.js';
+} from '../src/panel/inputs.js';
+import { promptName, promptParams, nextSlot, fillPrompt, validatePrompt, exportPrompts, importPrompts, matchPrompts, fillPageVars, parseRun, applyRun, promptsForUrl } from '../src/agent/prompts.js';
+import { COMMANDS, slashQuery, matchSlash, exactSlash } from '../src/panel/slash.js';
+import { chatTotals, chatText, chatMatches, sortChats, shownTitle, chatSection, chatWhen, chatMarkdown, chatSlug } from '../src/storage/chats.js';
+import { cleanSettings, makeBackup, readBackup, importSettings, resetSettings } from '../src/storage/backup.js';
+import { buildHistory } from '../src/tools/visual.js';
 
 const IMG = 'data:image/png;base64,iVBORw0KGgo=';
 

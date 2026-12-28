@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { TONES, ACCENTS, WALLS, wallUrl, wallAt, greyRange, wallDim, pickOf } from '../looks.js';
+import { TONES, ACCENTS, WALLS, wallUrl, wallAt, greyRange, wallDim, pickOf } from '../src/panel/looks.js';
 
 test('looks: a background is an https link and nothing else', () => {
   assert.equal(wallUrl(' https://a.example/b.jpg '), 'https://a.example/b.jpg');
@@ -33,7 +33,7 @@ test('looks: the dimmed picture leaves 4.5:1 for the faintest text, at its worst
     }
     assert.ok(dim.home <= dim.chat && dim.chat < 1);
   }
-  const css = readFileSync(new URL('../sidepanel.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/panel/sidepanel.css', import.meta.url), 'utf8');
   assert.match(css, /:root\[data-wall\]\[data-mode="dark"\] \{[^}]*--fg-3: oklch\(\.75 /);
   assert.match(css, /:root\[data-wall\]\[data-mode="light"\] \{[^}]*--fg-3: oklch\(\.36 /);
   // A picture whose brightness was never read counts as the worst.
@@ -47,7 +47,7 @@ test('looks: greyRange finds the dark and bright ends', () => {
 });
 
 test('looks: every theme and accent has its colours, and an unknown one falls back', () => {
-  const css = readFileSync(new URL('../sidepanel.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/panel/sidepanel.css', import.meta.url), 'utf8');
   for (const id of Object.keys(TONES)) assert.ok(css.includes(`[data-tone="${id}"] { --tl:`), id);
   for (const id of Object.keys(ACCENTS)) if (id !== 'mono') assert.ok(css.includes(`[data-accent="${id}"] { --ah:`), id);
   for (const a of Object.values(ACCENTS)) assert.match(a.glow, /^\d{1,3} \d{1,3} \d{1,3}$/);

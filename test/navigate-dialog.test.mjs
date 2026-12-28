@@ -5,7 +5,7 @@ import { listeners } from './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { exec, agent, bindRun, resetCallGuard, _dialogs } = await import('../tools.js');
+const { exec, agent, bindRun, resetCallGuard, _dialogs } = await import('../src/tools/tools.js');
 const fire = (key, ...a) => (listeners[key] || []).forEach((f) => f(...a));
 
 test('navigate that raises a leave-page dialog reports it at once, once', async () => {

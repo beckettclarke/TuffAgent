@@ -6,11 +6,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const S = await import('../safety.js');
+const S = await import('../src/agent/safety.js');
 const { crossSiteTracker, outgoingText } = S;
-const { exec, agent, toolsFor, setUserFiles, detachAll, bindRun } = await import('../tools.js');
-const { readUrls } = await import('../reader.js');
-const { systemPrompt } = await import('../prompt.js');
+const { exec, agent, toolsFor, setUserFiles, detachAll, bindRun } = await import('../src/tools/tools.js');
+const { readUrls } = await import('../src/tools/reader.js');
+const { systemPrompt } = await import('../src/agent/prompt.js');
 
 test('confirm mode: the old switch migrates (on → all, off stays off); unknown is the new default', () => {
   assert.equal(S.confirmMode(true), 'all');
@@ -32,7 +32,7 @@ test('labels: risky asks before pay/send/delete; all adds submit, save, confirm,
 });
 
 test('content.js mirrors the label lists in safety.js', () => {
-  const src = readFileSync(new URL('../content.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/content/content.js', import.meta.url), 'utf8');
   const get = (name) => src.match(new RegExp(`const ${name} = /(.*)/i;`))?.[1];
   assert.equal(get('ASK_RISKY'), S.RISKY.source);
   assert.equal(get('ASK_COMMITS'), S.COMMITS.source);

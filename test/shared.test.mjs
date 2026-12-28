@@ -2,7 +2,7 @@
 // back apart from another window's panel, and takes the other panel's in.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sharedWrites, mergeDrafts, lockFor, debuggerClaims, runClaims } from '../shared.js';
+import { sharedWrites, mergeDrafts, lockFor, debuggerClaims, runClaims } from '../src/storage/shared.js';
 
 test('shared: this panel’s own writes coming back are not taken for another panel’s', () => {
   const w = sharedWrites();

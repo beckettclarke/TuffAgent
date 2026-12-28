@@ -4,15 +4,15 @@ import './stub-chrome.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { md, mdBlocks, MdStream } from '../md.js';
-import { slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary, MAX_SAVED_THUMBS } from '../chats.js';
-import { sortModels } from '../modelsort.js';
-import { shortModelName } from '../backends.js';
-import { endpointReport, probeEndpoint, toolSupport } from '../endpoint.js';
+import { md, mdBlocks, MdStream } from '../src/panel/md.js';
+import { slimMessagesForStorage, replaySlices, replayWindowStart, hiddenReplaySummary, MAX_SAVED_THUMBS } from '../src/storage/chats.js';
+import { sortModels } from '../src/panel/modelsort.js';
+import { shortModelName } from '../src/llm/backends.js';
+import { endpointReport, probeEndpoint, toolSupport } from '../src/llm/endpoint.js';
 
-const { fa, iconName, ALIAS, toolIcon, providerIcon } = await import('../icons.js');
-const { SYMBOLS } = await import('../iconset.js');
-const { COMMANDS } = await import('../slash.js');
+const { fa, iconName, ALIAS, toolIcon, providerIcon } = await import('../src/panel/icons.js');
+const { SYMBOLS } = await import('../src/panel/iconset.js');
+const { COMMANDS } = await import('../src/panel/slash.js');
 const root = new URL('../', import.meta.url);
 const read = (f) => readFileSync(new URL(f, root), 'utf8');
 
@@ -85,7 +85,7 @@ test('md: inline and display math render cleanly without breaking currency or co
 test('icons: every name the panel uses draws a bundled symbol', () => {
   const names = new Set();
   const add = (re, src) => { for (const m of src.matchAll(re)) names.add(m[1]); };
-  const icons = read('icons.js');
+  const icons = read('src/panel/icons.js');
   add(/'([a-z0-9-]+)'/g, icons.slice(icons.indexOf('const KEY')));
   for (const f of ['sites/gdocs.js', 'sites/gsheets.js', 'sites/canva.js']) {
     const s = read(f);
@@ -93,12 +93,12 @@ test('icons: every name the panel uses draws a bundled symbol', () => {
     add(/'([a-z0-9-]+)'/g, s.slice(at, s.indexOf('tools: [', at)));
   }
   for (const a of ['left', 'center', 'right', 'justify']) names.add(`align-${a}`);
-  const sp = read('sidepanel.js');
+  const sp = read('src/panel/sidepanel.js');
   add(/\bfa\('([a-z0-9-]+)'/g, sp);
   add(/icon: '([a-z0-9-]+)'/g, sp);
-  add(/icon: '([a-z0-9-]+)'/g, read('inputs.js'));
+  add(/icon: '([a-z0-9-]+)'/g, read('src/panel/inputs.js'));
   add(/, '([a-z0-9-]+)'\],/g, sp.slice(sp.indexOf('const SUGGESTIONS'), sp.indexOf('const SUGGESTIONS') + 4000));
-  add(/: '([a-z0-9-]+)'/g, read('activity.js').match(/const ICONS = \{[^}]*\}/)[0]);
+  add(/: '([a-z0-9-]+)'/g, read('src/panel/activity.js').match(/const ICONS = \{[^}]*\}/)[0]);
   for (const c of COMMANDS) names.add(c.icon);
   // Tool names that are switch cases, not icons.
   const cases = new Set([...icons.matchAll(/case '([a-z_]+)'/g)].map((m) => m[1]));
@@ -106,7 +106,7 @@ test('icons: every name the panel uses draws a bundled symbol', () => {
   assert.deepEqual(missing.filter((n) => !['interactive', 'dismiss', 'select', 'navigate', 'find', 'click', 'batch', 'drag', 'reorder', 'hover', 'screenshot', 'bookmarks', 'downloads', 'consult', 'checklist', 'dialog', 'wait'].includes(n)), []);
   for (const v of Object.values(ALIAS)) assert.ok(SYMBOLS[v], `alias target ${v} is bundled`);
   // Static markup only points at bundled symbols (plus the logo).
-  for (const [, id] of read('sidepanel.html').matchAll(/href="#i-([a-z0-9-]+)"/g)) assert.ok(id === 'mark' || SYMBOLS[id], `#i-${id}`);
+  for (const [, id] of read('src/panel/sidepanel.html').matchAll(/href="#i-([a-z0-9-]+)"/g)) assert.ok(id === 'mark' || SYMBOLS[id], `#i-${id}`);
   assert.equal(iconName(toolIcon('click', { ref: 'e1' })), 'mouse-pointer-2');
   assert.equal(iconName('no-such-icon'), 'file');
   assert.match(providerIcon('subq'), /data-provider="subq"/);
@@ -114,13 +114,13 @@ test('icons: every name the panel uses draws a bundled symbol', () => {
 });
 
 test('styles: every comment is whole (a stray end of one makes the browser drop the next rule)', () => {
-  const css = read('sidepanel.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const css = read('src/panel/sidepanel.css').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(!css.includes('*/') && !css.includes('/*'));
   assert.match(css, /\n\.step\.boxed \{/);
 });
 
 test('settings: every page has a row that opens it, every setting says what it does, and pointers name real places', () => {
-  const html = read('sidepanel.html');
+  const html = read('src/panel/sidepanel.html');
   const sheet = html.slice(html.indexOf('<section id="settings"'), html.indexOf('<div id="live"'));
   const cats = (re) => [...sheet.matchAll(re)].map((m) => m[1]);
   // Sections with data-find are only for the search: the menu itself sets what is in them.
@@ -151,7 +151,7 @@ test('settings: every page has a row that opens it, every setting says what it d
   for (const w of ['fastest providers', 'routing', 'trusted input', 'no step limit', 'max steps', 'spending cap', 'time cap', 'memory', 'misc', 'technical details', 'activity rows', 'ask an expert']) assert.ok(words.includes(w), w);
   // "Settings › Section › Setting" anywhere in the app is a section, and a setting in it.
   const secs = new Map(sheet.split('<section class="set-sec"').slice(1).map((s) => [s.match(/<\/i>([^<]+)<\/h3>/)[1], [...s.matchAll(/<b>([^<]+)<\/b>/g)].map((m) => m[1])]));
-  for (const f of ['sidepanel.html', 'sidepanel.js', 'safety.js', 'tools.js', 'mcp.js', 'context.js', 'consult.js', 'profile.js', 'companionbg.js', 'pair.html', 'PRIVACY.md', 'README.md', 'STORE.md', 'companion/README.md']) {
+  for (const f of ['src/panel/sidepanel.html', 'src/panel/sidepanel.js', 'src/agent/safety.js', 'src/tools/tools.js', 'src/agent/mcp.js', 'src/agent/context.js', 'src/llm/consult.js', 'src/agent/profile.js', 'src/background/companionbg.js', 'src/panel/pair.html', 'PRIVACY.md', 'README.md', 'STORE.md', 'companion/README.md']) {
     for (const [, rest] of read(f).matchAll(/Settings › ((?!Developer)[^\n]{0,80})/g)) {
       const sec = [...secs.keys()].find((k) => rest.startsWith(k));
       assert.ok(sec, `${f}: Settings › ${rest}`);
@@ -162,9 +162,9 @@ test('settings: every page has a row that opens it, every setting says what it d
 });
 
 test('icons: no remote icon stylesheet, no Font Awesome classes left', () => {
-  const html = read('sidepanel.html');
+  const html = read('src/panel/sidepanel.html');
   assert.ok(!/<link[^>]+https?:/i.test(html), 'no remote stylesheet');
-  for (const f of ['sidepanel.html', 'sidepanel.js', 'activity.js', 'icons.js', 'sidepanel.css']) assert.ok(!/fa-(sharp|regular|solid)/.test(read(f)), f);
+  for (const f of ['src/panel/sidepanel.html', 'src/panel/sidepanel.js', 'src/panel/activity.js', 'src/panel/icons.js', 'src/panel/sidepanel.css']) assert.ok(!/fa-(sharp|regular|solid)/.test(read(f)), f);
   assert.equal(fa('xmark', 'x1'), '<i class="ic x1" aria-hidden="true"><svg><use href="#i-x"/></svg></i>');
   for (const body of Object.values(SYMBOLS)) assert.ok(!/<script|on\w+=|href=/i.test(body));
 });
@@ -245,7 +245,7 @@ test('chats: virtualized replay slices and windowing bound upfront DOM work for 
 });
 
 test('chats: recall finds earlier chats by most of the query, with the answer and steps by site', async () => {
-  const { recallChats } = await import('../chats.js');
+  const { recallChats } = await import('../src/storage/chats.js');
   const chats = [
     { id: 'a', title: 'Book a table at Luigi', updated: Date.UTC(2026, 11, 1), messages: [
       { role: 'user', content: 'Book a table at Luigi for 2 at 7pm', _display: 'Book a table at Luigi for 2 at 7pm' },

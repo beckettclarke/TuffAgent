@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
-import { pdfText, pdfScans, openPdf, PdfError, parseCMap } from '../pdftext.js';
+import { pdfText, pdfScans, openPdf, PdfError, parseCMap } from '../src/formats/pdftext.js';
 import { makePdf, pagesPdf, stream, encryptRc4 } from './pdf/make.mjs';
 
 const invoice = fs.readFileSync(new URL('./pdf/invoice.pdf', import.meta.url));
@@ -158,8 +158,8 @@ test('openPdf reads pages on demand, and a page out of range is a RangeError', a
 });
 
 // ── pdftab.js: what the tools return on a PDF tab ──
-const { isPdfTab, pdfGetText, pdfView, resetPdfCache, grep } = await import('../pdftab.js');
-const { exec, agent, initialView, resetSnapshots } = await import('../tools.js');
+const { isPdfTab, pdfGetText, pdfView, resetPdfCache, grep } = await import('../src/formats/pdftab.js');
+const { exec, agent, initialView, resetSnapshots } = await import('../src/tools/tools.js');
 function fakeBrowser({ contentType = 'application/pdf', bytes = invoice, status = 200, fileAccess = true } = {}) {
   const calls = { fetch: 0, script: 0 };
   globalThis.chrome = {
@@ -243,7 +243,7 @@ test('tools: get_text, read_page and find on a PDF tab answer from the file, not
 });
 
 test('an attached scanned PDF: read_context returns its pages as pictures, and says so', async () => {
-  const { setUserFiles } = await import('../tools.js');
+  const { setUserFiles } = await import('../src/tools/tools.js');
   const page = stream('/Type /XObject /Subtype /Image /Width 1700 /Height 2200 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode', JPEG);
   const scan = pagesPdf(['q 612 0 0 792 0 0 cm /Im1 Do Q', 'q 612 0 0 792 0 0 cm /Im1 Do Q'], { resources: '/XObject << /Im1 4 0 R >>', extra: { 4: page } });
   setUserFiles([{ name: 'lease.pdf', type: 'application/pdf', data: Buffer.from(scan).toString('base64') }]);

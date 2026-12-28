@@ -8,9 +8,9 @@ import { readFileSync } from 'node:fs';
 import {
   READ, MARK, wantedUrls, resolveUrl, sniffCharset, decodeBytes, kindOf, sniffKind, prettyJson, loneLinks, renderLine, renderLines, linksLeftOut,
   grepLines, shareBudget, budgetFor, slicePage, diagnose, loginUrl, ldFacts, formatPage, formatAll, readUrls, setPdfExtractor,
-} from '../reader.js';
+} from '../src/tools/reader.js';
 
-const { exec, normalize, preLabel, toolsFor, TOOLS, BROWSER_ONLY_TOOLS, bindRun, agent, setLockedTab } = await import('../tools.js');
+const { exec, normalize, preLabel, toolsFor, TOOLS, BROWSER_ONLY_TOOLS, bindRun, agent, setLockedTab } = await import('../src/tools/tools.js');
 // tools.js connects the PDF extractor on import; these tests start without one and connect their own.
 setPdfExtractor(null);
 
@@ -167,11 +167,11 @@ test('query: get_text\'s own rules and wording, kept in step with content.js', (
   assert.match(grepLines(lines, 'weight webcam', 5000, true), /\n---\n/);
   assert.throws(() => grepLines(lines, 'a', 5000), /Empty query/);
   // The messages are content.js's own, so a tab and a URL answer a query alike.
-  const page = readFileSync(new URL('../content.js', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../src/content/content.js', import.meta.url), 'utf8');
   for (const said of ['No lines mention "${query}". Try other words, or read the page.', 'No line contains every query term for "${query}" (${terms.length} terms). Partial matches are omitted; use any:true explicitly for a partial-word search.',
     ' (explicit any:true; no line has every word, showing lines with ${need}+ of ${terms.length})', 'const need = any && top < terms.length ? Math.max(1, Math.ceil(terms.length / 2)) : top;', '.slice(0, 30)']) {
     assert.ok(page.includes(said), `content.js no longer says: ${said}`);
-    assert.ok(readFileSync(new URL('../reader.js', import.meta.url), 'utf8').includes(said), `reader.js no longer says: ${said}`);
+    assert.ok(readFileSync(new URL('../src/tools/reader.js', import.meta.url), 'utf8').includes(said), `reader.js no longer says: ${said}`);
   }
 });
 
@@ -736,8 +736,8 @@ test('tool: stopping the run ends a read in flight', async () => {
 });
 
 test('loop: reads run in parallel with other reads, and a background read is not a read of the page for the final check', () => {
-  const panel = readFileSync(new URL('../sidepanel.js', import.meta.url), 'utf8');
-  const life = readFileSync(new URL('../runlife.js', import.meta.url), 'utf8');
+  const panel = readFileSync(new URL('../src/panel/sidepanel.js', import.meta.url), 'utf8');
+  const life = readFileSync(new URL('../src/agent/runlife.js', import.meta.url), 'utf8');
   const parallel = /const PARALLEL = new Set\(\[([^\]]*)\]\)/.exec(life)?.[1] || '';
   assert.match(parallel, /'get_text'/);
   assert.match(panel, /const isUrlRead = name === 'get_text' && wantedUrls\(args\)\.length > 0;/);
@@ -745,7 +745,7 @@ test('loop: reads run in parallel with other reads, and a background read is not
 });
 
 test('prompt: one clause says when to read in the background, in both modes, and it fits the budget', async () => {
-  const { systemPrompt } = await import('../prompt.js');
+  const { systemPrompt } = await import('../src/agent/prompt.js');
   const clause = ' To only read other pages, get_text urls takes up to 6 at once with no tab; JS-built or interactive pages need a tab.';
   for (const o of [{}, { single: true }, { vision: false }]) assert.ok(systemPrompt(o).includes(clause), JSON.stringify(o));
   assert.ok(clause.includes(`up to ${READ.MAX_URLS} at once`));

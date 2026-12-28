@@ -6,9 +6,9 @@
 import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TableCollector } from '../tables.js';
+import { TableCollector } from '../src/tools/tables.js';
 
-const { collectTable, TABLE_COLLECT } = await import('../tools.js');
+const { collectTable, TABLE_COLLECT } = await import('../src/tools/tools.js');
 
 // A grid that draws only the rows in view, as tableSlice reports it.
 // how: 'index' (aria-rowindex), 'key' (row ids) or 'none'.

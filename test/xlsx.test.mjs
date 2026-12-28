@@ -1,8 +1,8 @@
 // Zero-dependency OOXML .xlsx generator (xlsx.js) and output_file integration (outputs.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { colLetter, crc32, parseDelimited, parseTabularInput, buildXlsxBytes, xlsxPreviewText, XLSX_MIME } from '../xlsx.js';
-import { validateTextOutput, outputBlob, slimOutputsForExport, outputIcon } from '../outputs.js';
+import { colLetter, crc32, parseDelimited, parseTabularInput, buildXlsxBytes, xlsxPreviewText, XLSX_MIME } from '../src/formats/xlsx.js';
+import { validateTextOutput, outputBlob, slimOutputsForExport, outputIcon } from '../src/formats/outputs.js';
 
 // Minimal ZIP reader to verify every local entry, CRC-32, and central directory record.
 function readZipEntries(bytes) {

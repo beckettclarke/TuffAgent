@@ -3,8 +3,8 @@
 // opened or one with a hole nobody is told about.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planChat, commitChat, readChat, assembleChat, cacheFromRead, migrateChat, chatKeys, chatDigest, headKey, segPrefix, keysOf, SEG, STORE } from '../chatstore.js';
-import { slimMessagesForStorage, recallChats, chatText } from '../chats.js';
+import { planChat, commitChat, readChat, assembleChat, cacheFromRead, migrateChat, chatKeys, chatDigest, headKey, segPrefix, keysOf, SEG, STORE } from '../src/storage/chatstore.js';
+import { slimMessagesForStorage, recallChats, chatText } from '../src/storage/chats.js';
 
 // chrome.storage.local in memory. failAt: fail the n-th set() from now (a crash or a full disk).
 function memArea() {

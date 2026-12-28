@@ -201,7 +201,8 @@ async function openBuild(bin, ext, scenario) {
   }, { what: 'the extension to load', timeout: 15000 * SLOW });
   const pageT = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' })).json();
   const page = await connectCdp(pageT.webSocketDebuggerUrl); open.push(page);
-  const { targetId } = await root.send('Target.createTarget', { url: `chrome-extension://${want}/sidepanel.html`, newWindow: true, width: 420, height: 900 });
+  const panelPath = fs.existsSync(path.join(ext, 'src/panel/sidepanel.html')) ? 'src/panel/sidepanel.html' : 'sidepanel.html';
+  const { targetId } = await root.send('Target.createTarget', { url: `chrome-extension://${want}/${panelPath}`, newWindow: true, width: 420, height: 900 });
   const panelT = await waitFor(async () => (await targets(port)).find((t) => t.id === targetId && t.webSocketDebuggerUrl), { what: 'the panel page', timeout: 15000 * SLOW });
   const panel = await connectCdp(panelT.webSocketDebuggerUrl); open.push(panel);
   await waitFor(() => panel.evaluate('return !!document.querySelector("#input") && !!chrome?.storage;'), { what: 'the panel to load', timeout: 15000 * SLOW });
@@ -297,7 +298,8 @@ async function runOnce(b, scenario, { pace, chunk, profile, restores, trace, idl
       const tabs = await chrome.tabs.query({});
       const t = tabs.find((x) => (x.url || '').startsWith(${JSON.stringify(sc.url.split('?')[0])}));
       if (!t) return null;
-      const m = await import(chrome.runtime.getURL('tools.js'));
+      const toolsPath = ${JSON.stringify(fs.existsSync(path.join(b.ext, 'src/tools/tools.js')) ? 'src/tools/tools.js' : 'tools.js')};
+      const m = await import(chrome.runtime.getURL(toolsPath));
       await m.setLockedTab(t.id);
       return t.id;`);
     if (tabId == null) throw new Error('The panel could not find the scenario tab');

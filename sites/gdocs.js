@@ -3,9 +3,9 @@
 // formatted sections, find text to select it, use Docs' own shortcuts and menu
 // search, and read the document back from its HTML export.
 
-import { CAN_DEBUG } from '../compat.js';
-import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor } from '../expect.js';
-import { openPdf } from '../pdftext.js';
+import { CAN_DEBUG } from '../src/panel/compat.js';
+import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor } from '../src/agent/expect.js';
+import { openPdf } from '../src/formats/pdftext.js';
 import { shareFile, shareTool } from './gshare.js';
 import { pageDocModel, readDocModel, suggestionLine } from './gdocmodel.js';
 

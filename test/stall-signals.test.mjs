@@ -6,7 +6,7 @@
 // Run with: node --test test/stall-signals.test.mjs (test/unit.mjs runs it too).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { StallWatch, changedSomething, advisoryText, isSelectionKeys } from '../stall.js';
+import { StallWatch, changedSomething, advisoryText, isSelectionKeys } from '../src/agent/stall.js';
 
 const feed = (w, calls) => { let last = null; for (const [name, text = 'ok', args = {}] of calls) last = w.finish({ name, args: { ...args, n: Math.random() }, ok: true, text }) || last; return w.pending; };
 const shot = ['screenshot', 'Area screenshot of Page — view_id 3; 1024×720 image'];

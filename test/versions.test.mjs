@@ -1,9 +1,9 @@
 // Earlier versions of edited messages (versions.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cutVersion, switchVersion, pruneVersions, versionOf } from '../versions.js';
-import { buildHistory } from '../visual.js';
-import { readChatExport } from '../chatimport.js';
+import { cutVersion, switchVersion, pruneVersions, versionOf } from '../src/panel/versions.js';
+import { buildHistory } from '../src/tools/visual.js';
+import { readChatExport } from '../src/storage/chatimport.js';
 
 let k = 0;
 const id = () => `v${++k}`;

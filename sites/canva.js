@@ -4,7 +4,7 @@
 // (clicks on the canvas often select the page background or start text
 // editing), and set size, position, colour and type through Canva's own number
 // fields and colour search, reading every value back.
-import { CAN_DEBUG } from '../compat.js';
+import { CAN_DEBUG } from '../src/panel/compat.js';
 import { toHex } from './gdocs.js';
 
 const MAC = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform);

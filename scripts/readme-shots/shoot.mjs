@@ -77,7 +77,7 @@ async function main() {
 
     // A page tab for the agent, then the panel in a window of its own.
     const pageT = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent('http://www.bestbuy.com/')}`, { method: 'PUT' })).json();
-    const { targetId } = await root.send('Target.createTarget', { url: `chrome-extension://${extId}/sidepanel.html`, newWindow: true, width: W, height: H + 80 });
+    const { targetId } = await root.send('Target.createTarget', { url: `chrome-extension://${extId}/src/panel/sidepanel.html`, newWindow: true, width: W, height: H + 80 });
     const panelT = await waitFor(async () => (await targets(port)).find((t) => t.id === targetId && t.webSocketDebuggerUrl), { what: 'the panel' });
     const panel = await connectCdp(panelT.webSocketDebuggerUrl); open.push(panel);
     await panel.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 2, mobile: false });
@@ -142,7 +142,7 @@ async function main() {
     const useTab = () => ev(`
       const tabs = await chrome.tabs.query({});
       const t = tabs.find((x) => /^https?:\\/\\/www\\./.test(x.url || ''));
-      const m = await import(chrome.runtime.getURL('tools.js'));
+      const m = await import(chrome.runtime.getURL('src/tools/tools.js'));
       m.agent.tabId = t.id; m.agent.windowId = t.windowId;
       return t.id;`);
     const send = async (text) => {

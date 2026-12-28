@@ -22,7 +22,7 @@ import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { installCommand, downloadsFor } from '../companion.js';
+import { installCommand, downloadsFor } from '../src/agent/companion.js';
 import { findBrowser, launch, waitFor, extensionId, connectCdp, startStatic, startMockModel, openPanelWindow } from './bench-replay.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -79,7 +79,7 @@ const accountsAre = (...all) => {
 accountsAre(['TESTACCOUNT', 'Ada Lovelace']);
 const ext = path.join(temp, 'ext');
 fs.mkdirSync(ext);
-for (const f of [...fs.readdirSync(ROOT).filter((x) => /\.(js|html|css)$/.test(x)), 'icons', 'sites']) fs.cpSync(path.join(ROOT, f), path.join(ext, f), { recursive: true });
+for (const f of ['src', 'icons', 'sites']) fs.cpSync(path.join(ROOT, f), path.join(ext, f), { recursive: true });
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
 manifest.permissions.push('nativeMessaging');
 manifest.optional_permissions = manifest.optional_permissions.filter((p) => p !== 'nativeMessaging');
@@ -464,7 +464,7 @@ try {
       const results = [];
       const go = (ctx) => { results.push(ctx.last); if (results.length < 5 && !/form is gone|sign_in is off/.test(ctx.last)) { steps.unshift(go); return { calls: [{ name: 'sign_in', args: /these logins/.test(ctx.last) ? { account: 'ada@example.test' } : {} }] }; } return { content: 'Finished alone.' }; };
       steps = [go];
-      await panel.evaluate(`const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, confirm: ${JSON.stringify(confirm)} }, schedules: [{ id: 'alone', prompt: 'See my orders alone', url: ${JSON.stringify(url)}, every: 'day', time: '08:00', on: true, next: Date.now() + 36e5, chats: [] }] }); chrome.tabs.create({ url: chrome.runtime.getURL('sidepanel.html?task=alone'), active: false }); return true;`);
+      await panel.evaluate(`const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, confirm: ${JSON.stringify(confirm)} }, schedules: [{ id: 'alone', prompt: 'See my orders alone', url: ${JSON.stringify(url)}, every: 'day', time: '08:00', on: true, next: Date.now() + 36e5, chats: [] }] }); chrome.tabs.create({ url: chrome.runtime.getURL('src/panel/sidepanel.html?task=alone'), active: false }); return true;`);
       const last = await waitFor(async () => (await panel.evaluate(`return (await chrome.storage.local.get('schedules')).schedules[0].last || null;`)), { what: 'the scheduled task to finish', timeout: 60000 });
       return { last, said: results.slice(1).join('\n'), tries: results.length - 1, offered: tools().includes('sign_in') };
     };

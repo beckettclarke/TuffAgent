@@ -11,8 +11,8 @@ const listeners = {};
 const ev = (key) => ({ addListener(fn) { (listeners[key] ||= []).push(fn); }, removeListener() {} });
 globalThis.chrome = new Proxy({}, { get: (_, ns) => (ns === 'debugger' ? undefined : new Proxy({}, { get: (_, k) => (/^on[A-Z]/.test(k) ? ev(`${String(ns)}.${String(k)}`) : () => Promise.resolve()) })) });
 globalThis.navigator ??= { platform: 'MacIntel' };
-const { CAN_DEBUG } = await import('../compat.js');
-const { exec, agent, detachAll, resetCallGuard, resetSnapshots } = await import('../tools.js');
+const { CAN_DEBUG } = await import('../src/panel/compat.js');
+const { exec, agent, detachAll, resetCallGuard, resetSnapshots } = await import('../src/tools/tools.js');
 
 const fire = (key, d) => (listeners[key] || []).forEach((f) => f(d));
 let tabSeq = 500;

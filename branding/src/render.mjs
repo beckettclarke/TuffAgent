@@ -74,7 +74,7 @@ async function load(url, theme) {
 
 // The agent's real on-page overlay (content.js): frame, pill and cursor.
 async function overlay(page, label, selector) {
-  const src = await Promise.all(['keys.js', 'obstacles.js', 'content.js'].map((f) => readFile(join(root, f), 'utf8')));
+  const src = await Promise.all(['src/content/keys.js', 'src/content/obstacles.js', 'src/content/content.js'].map((f) => readFile(join(root, f), 'utf8')));
   await page.evaluate(() => {
     const ev = { addListener() {}, removeListener() {} };
     globalThis.chrome = { runtime: { id: 'tuffagent', onMessage: ev, onConnect: ev, sendMessage: () => Promise.resolve(), connect: () => ({ onMessage: ev, onDisconnect: ev, postMessage() {} }), getURL: (p) => p }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: ev } };
@@ -156,7 +156,7 @@ async function panel(name, [scene, w, h], theme) {
   await ctx.addInitScript(INIT);
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.warn(`  [${name}/${theme}] ${e.message}`));
-  await page.goto(`${origin}/sidepanel.html?scene=${scene}&theme=${theme}`, { waitUntil: 'networkidle' });
+  await page.goto(`${origin}/src/panel/sidepanel.html?scene=${scene}&theme=${theme}`, { waitUntil: 'networkidle' });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(500);
   await page.evaluate((s) => globalThis.__TUFF_SCENES[s].after?.(), scene);

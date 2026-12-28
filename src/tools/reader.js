@@ -11,7 +11,7 @@
 // the browser gate.
 
 import { youtubeVideoId, fetchYouTubeTranscript } from './youtube.js';
-import { OFFICE_NAMES, officeKind } from './office.js';
+import { OFFICE_NAMES, officeKind } from '../formats/office.js';
 
 export const READ = {
   MAX_URLS: 6,

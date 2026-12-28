@@ -3,8 +3,8 @@
 // test/obstacles.html + obstacles-checks.js, run by scripts/run-browser-checks.mjs.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import '../obstacles.js'
-import { systemPrompt as buildPrompt } from '../prompt.js'
+import '../src/content/obstacles.js'
+import { systemPrompt as buildPrompt } from '../src/agent/prompt.js'
 
 const OB = globalThis.TuffObstacles
 

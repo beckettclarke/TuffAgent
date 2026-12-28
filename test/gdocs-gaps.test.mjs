@@ -8,7 +8,7 @@ import { virtualClock } from './virtual-clock.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pagesPdf } from './pdf/make.mjs';
-import { openPdf } from '../pdftext.js';
+import { openPdf } from '../src/formats/pdftext.js';
 
 globalThis.chrome = { tabs: { get: async () => ({ id: 7, url: 'https://docs.google.com/document/d/abc123/edit?tab=t.0#heading=h.x' }) } };
 const { default: gdocs, ownParagraphKeys, unwrapDocLinks, pageReport, normWhere, sameItem, commandKind, commandMeasure, mergeCheck, parseClaimString, hexTaken } = await import('../sites/gdocs.js');

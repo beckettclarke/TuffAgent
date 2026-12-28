@@ -2,7 +2,7 @@
 // (callKind; also what PlanStore.noteEdit counts for C5), feeds every finished
 // round to verifyRound, and adds the short note it may return to the end of
 // that round's newest result, hidden from the user. Nothing here stops a run.
-import './keys.js';
+import '../content/keys.js';
 import { editsBookmarks } from './safety.js';
 
 export const CONVERGE = Object.freeze({

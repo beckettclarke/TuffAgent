@@ -9,8 +9,8 @@ import { listeners } from './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { exec, agent, detachAll, preLabel, TOOLS, STABLE, resetCallGuard } = await import('../tools.js');
-const { planBatch } = await import('../batch.js');
+const { exec, agent, detachAll, preLabel, TOOLS, STABLE, resetCallGuard } = await import('../src/tools/tools.js');
+const { planBatch } = await import('../src/agent/batch.js');
 
 // A page whose stable waits answer from a script, and a debugger whose network
 // events the test fires by hand.

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, parseCron, gapParts, sameTimes, pastRuns, SCHEDULE_MAX } from '../schedules.js';
+import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, parseCron, gapParts, sameTimes, pastRuns, SCHEDULE_MAX } from '../src/agent/schedules.js';
 
 const at = (...a) => +new Date(...a);
 
@@ -109,7 +109,7 @@ function background({ schedules, session = {}, win = { id: 3 } }) {
     windows: { getLastFocused: async () => { if (!win) throw new Error('no window'); return win; }, create: async (o) => w.windows.push(o) },
     tabs: { create: async (o) => w.tabs.push(o) },
   };
-  vm.runInNewContext(fs.readFileSync(new URL('../background.js', import.meta.url), 'utf8'), { chrome, navigator: { locks: { request: async (_n, f) => f() } }, Date, structuredClone, encodeURIComponent });
+  vm.runInNewContext(fs.readFileSync(new URL('../src/background/background.js', import.meta.url), 'utf8'), { chrome, navigator: { locks: { request: async (_n, f) => f() } }, Date, structuredClone, encodeURIComponent });
   const fire = async (k, arg) => { for (const f of on[k]) f(arg); await new Promise((r) => setTimeout(r, 10)); };
   return Object.assign(w, { go: () => fire('alarm', { name: 'schedules' }), startup: () => fire('startup') });
 }
@@ -119,7 +119,7 @@ test('background: a due task opens one background tab, the soonest first, and is
   const now = Date.now();
   const w = background({ schedules: [{ id: 'b', on: true, next: now - 1 }, { id: 'a', on: true, next: now - 9 }, { id: 'c', on: false, next: 1 }] });
   await w.go();
-  assert.deepEqual(w.tabs.map((t) => [t.url, t.active, t.windowId]), [['ext://sidepanel.html?task=a', false, 3]]);
+  assert.deepEqual(w.tabs.map((t) => [t.url, t.active, t.windowId]), [['ext://src/panel/sidepanel.html?task=a', false, 3]]);
   assert.ok(near(w.store.schedules.find((s) => s.id === 'a').next, now + 30 * min));
   assert.ok(near(w.alarms.at(-1), now + 2 * min), 'back for b');
 });

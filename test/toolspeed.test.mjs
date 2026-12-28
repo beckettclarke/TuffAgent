@@ -4,7 +4,7 @@ import { listeners } from './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { exec, agent, detachAll, resetCallGuard, awaited, answered, traceText } = await import('../tools.js');
+const { exec, agent, detachAll, resetCallGuard, awaited, answered, traceText } = await import('../src/tools/tools.js');
 
 // ── What counts as a request the page is still waiting for ──
 test('network wait: a request with no answer yet is waited for', () => {

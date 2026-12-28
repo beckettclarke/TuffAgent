@@ -3,7 +3,7 @@
 // none of the cells. This pack reads sheets cleanly through Sheets' own
 // TSV/CSV export endpoints, navigates exact A1 ranges through the DOM Name Box,
 // pastes multi-row tables in one call, and verifies edits against the export.
-import { parseDelimited, readXlsxCharts, readXlsxFormulas } from '../xlsx.js';
+import { parseDelimited, readXlsxCharts, readXlsxFormulas } from '../src/formats/xlsx.js';
 import { control } from './controls.js';
 import { shareFile, shareTool } from './gshare.js';
 import { SWATCH, hexTaken, pageCustomColorBtn, pageHexBox, pageSwatch, toHex } from './gdocs.js';

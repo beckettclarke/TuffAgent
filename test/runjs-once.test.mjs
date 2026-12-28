@@ -6,7 +6,7 @@ import './stub-chrome.mjs';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { exec, agent, bindRun, detachAll, CDP_TIMEOUT_MS } = await import('../tools.js');
+const { exec, agent, bindRun, detachAll, CDP_TIMEOUT_MS } = await import('../src/tools/tools.js');
 
 function browser({ evalMs = 0, evalFails = null, attachFails = false } = {}) {
   const runs = { cdp: 0, inject: 0 };

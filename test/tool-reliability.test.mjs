@@ -6,9 +6,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const stubChrome = globalThis.chrome;
-const { exec, agent, detachAll, resetCallGuard, CLIPBOARD_TIMEOUT_MS } = await import('../tools.js');
-const { ViewRegistry, coordinateView, staleButUnchanged, sameViewExceptLayout } = await import('../visual.js');
-const { systemPrompt, searchUrl, searchEngine, SEARCH_ENGINES } = await import('../prompt.js');
+const { exec, agent, detachAll, resetCallGuard, CLIPBOARD_TIMEOUT_MS } = await import('../src/tools/tools.js');
+const { ViewRegistry, coordinateView, staleButUnchanged, sameViewExceptLayout } = await import('../src/tools/visual.js');
+const { systemPrompt, searchUrl, searchEngine, SEARCH_ENGINES } = await import('../src/agent/prompt.js');
 
 const meta = (over = {}) => ({ url: 'https://docs.test/d/1', documentId: 'doc', layout: 'L1', viewport: { w: 800, h: 600, dpr: 1 }, scroll: { x: 0, y: 0 }, ...over });
 const settleWithTimers = async (p, t) => {
@@ -195,7 +195,7 @@ test('E4: navigate with plain text searches on the chosen engine', async () => {
 });
 
 test('opening view: a run that starts on a document gets its text, whole when short, else the outline of all of it', async () => {
-  const { openingRead, OPENING_READ } = await import('../tools.js');
+  const { openingRead, OPENING_READ } = await import('../src/tools/tools.js');
   const { packOf } = await import('../sites/index.js');
   const gdocs = packOf('gdocs_read');
   const calls = [];

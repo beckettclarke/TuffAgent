@@ -5,9 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { decodeFax, BitmapError } from '../fax.js';
-import { decodeJbig2 } from '../jbig2.js';
-import { pdfScans } from '../pdftext.js';
+import { decodeFax, BitmapError } from '../src/formats/fax.js';
+import { decodeJbig2 } from '../src/formats/jbig2.js';
+import { pdfScans } from '../src/formats/pdftext.js';
 import { pagesPdf, stream } from './pdf/make.mjs';
 
 const F = JSON.parse(fs.readFileSync(new URL('./pdf/bilevel.json', import.meta.url), 'utf8'));

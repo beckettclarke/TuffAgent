@@ -3,8 +3,8 @@ import './stub-chrome.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import notion, { parseNotionUrl, formatNotionPage } from '../sites/notion.js';
-import { isReadOnlyCall } from '../guard.js';
-import { mutates } from '../safety.js';
+import { isReadOnlyCall } from '../src/agent/guard.js';
+import { mutates } from '../src/agent/safety.js';
 
 test('parseNotionUrl parses notion.so and *.notion.site URLs and page/view IDs', () => {
   const a = parseNotionUrl('https://www.notion.so/myteam/Roadmap-0123456789abcdef0123456789abcdef?v=fedcba9876543210fedcba9876543210');

@@ -99,7 +99,7 @@ async function main() {
     const root = await connectCdp((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl); open.push(root);
     const extId = [...createHash('sha256').update(fs.realpathSync(ext)).digest('hex').slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
     await waitFor(async () => (await root.send('Target.getTargets')).targetInfos.some((t) => t.url.includes(extId)), 'the extension to load');
-    const { targetId } = await root.send('Target.createTarget', { url: `chrome-extension://${extId}/sidepanel.html`, newWindow: true, width: 420, height: 900 });
+    const { targetId } = await root.send('Target.createTarget', { url: `chrome-extension://${extId}/src/panel/sidepanel.html`, newWindow: true, width: 420, height: 900 });
     const target = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.id === targetId && t.webSocketDebuggerUrl), 'the panel page');
     const panel = await connectCdp(target.webSocketDebuggerUrl); open.push(panel);
     await waitFor(() => panel.evaluate('return !!document.querySelector("#input") && !!chrome?.storage;'), 'the panel to load');

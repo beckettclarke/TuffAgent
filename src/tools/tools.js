@@ -1,24 +1,24 @@
 // Browser tools. Everything here runs in the side panel and talks to Chrome
 // APIs directly, so each action is a single round trip. 
-import { CAN_DEBUG, FIREFOX } from './compat.js';
-import './keys.js';
-import { mdToHtml, htmlToText } from './docmd.js';
-import { PACKS, packOf, packsForUrl, packTools, isMore, unwrapMore, moreText } from './sites/index.js';
-import { callKind } from './converge.js';
-import { consultTool, runConsult } from './consult.js';
-import { findFile, readText, cleanText, CONTEXT_MAX_CHARS } from './context.js';
-import { validateTextOutput, normalizeImageFilename, formatBytes } from './outputs.js';
-import { planBatch, batchRefs, dragPoints, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from './batch.js';
-import { createCallGuard, isReadOnlyCall } from './guard.js';
-import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor, expectBatchStepSchema } from './expect.js';
-import { PlanStore, PLAN_LIMITS } from './plan.js';
-import { searchUrl } from './prompt.js';
+import { CAN_DEBUG, FIREFOX } from '../panel/compat.js';
+import '../content/keys.js';
+import { mdToHtml, htmlToText } from '../formats/docmd.js';
+import { PACKS, packOf, packsForUrl, packTools, isMore, unwrapMore, moreText } from '../../sites/index.js';
+import { callKind } from '../agent/converge.js';
+import { consultTool, runConsult } from '../llm/consult.js';
+import { findFile, readText, cleanText, CONTEXT_MAX_CHARS } from '../agent/context.js';
+import { validateTextOutput, normalizeImageFilename, formatBytes } from '../formats/outputs.js';
+import { planBatch, batchRefs, dragPoints, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from '../agent/batch.js';
+import { createCallGuard, isReadOnlyCall } from '../agent/guard.js';
+import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor, expectBatchStepSchema } from '../agent/expect.js';
+import { PlanStore, PLAN_LIMITS } from '../agent/plan.js';
+import { searchUrl } from '../agent/prompt.js';
 import { readUrls, wantedUrls, READ, setPdfExtractor, setOfficeExtractor, pageBody } from './reader.js';
 import { youtubeVideoId, fetchYouTubeTranscript, readTranscriptPanel } from './youtube.js';
-import { pdfText, pdfScans } from './pdftext.js';
-import { readableKind } from './inputs.js';
-import { officeKind, officeText } from './office.js';
-import { isPdfTab, pdfGetText, pdfView, resetPdfCache } from './pdftab.js';
+import { pdfText, pdfScans } from '../formats/pdftext.js';
+import { readableKind } from '../panel/inputs.js';
+import { officeKind, officeText } from '../formats/office.js';
+import { isPdfTab, pdfGetText, pdfView, resetPdfCache } from '../formats/pdftab.js';
 // get_text urls reads PDFs with the same extractor as PDF tabs, page-marked the same way.
 setPdfExtractor(async (bytes, { signal }) => {
   const { pages, info } = await pdfText(bytes, { maxPages: 200, signal });
@@ -28,14 +28,14 @@ setPdfExtractor(async (bytes, { signal }) => {
 setOfficeExtractor(officeText);
 import { createFrames, refPrefix, chainRule } from './frames.js';
 import { TableCollector, rowSpans } from './tables.js';
-import { debuggerClaims } from './shared.js';
-import { recallChats } from './chats.js';
-import { localTransport } from './companion.js';
-import { McpClient, localName, LOCAL_CALL_MS, LOCAL_FIRST_MS, namedTools, offeredTools, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from './mcp.js';
+import { debuggerClaims } from '../storage/shared.js';
+import { recallChats } from '../storage/chats.js';
+import { localTransport } from '../agent/companion.js';
+import { McpClient, localName, LOCAL_CALL_MS, LOCAL_FIRST_MS, namedTools, offeredTools, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from '../agent/mcp.js';
 import { NO_CHANGE, PanLog, SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
-import { cleanQuestions, answerText } from './ask.js';
-import { signInTool, signIn, scrub, forgetSecrets } from './signin.js';
-import { confirmMode, labelAsks, enterAsks, keyChunks, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from './safety.js';
+import { cleanQuestions, answerText } from '../agent/ask.js';
+import { signInTool, signIn, scrub, forgetSecrets } from '../agent/signin.js';
+import { confirmMode, labelAsks, enterAsks, keyChunks, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from '../agent/safety.js';
 
 export const agent = {
   tabId: null,
@@ -711,7 +711,7 @@ async function csCall(at, method, args) {
   if (res?.missing) {
     // Another document sits in the frame now: its refs are stale (FRAME_GONE).
     if (fr?.prefix) throw FR.gone(fr);
-    try { await within(chrome.scripting.executeScript({ target, files: ['keys.js', 'obstacles.js', 'content.js'] }), CS_TIMEOUT); }
+    try { await within(chrome.scripting.executeScript({ target, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/content.js'] }), CS_TIMEOUT); }
     catch (e) { if (e.late) throw new Error('The page did not respond (frozen or busy).'); const f = friendly(e); if (f) throw f; return null; }
     res = await attempt();
   }
@@ -802,7 +802,7 @@ export async function pillState({ paused = false } = {}, tabIds = [...agent.touc
     const call = () => chrome.scripting.executeScript({ target: { tabId }, func: (l, c) => (window.__tuff ? window.__tuff.overlay(true, l, c) : 'missing'), args: [label, ctl] });
     let r = await within(call(), 3000).catch(() => null);
     if (r?.[0]?.result !== 'missing') return;
-    await within(chrome.scripting.executeScript({ target: { tabId }, files: ['keys.js', 'obstacles.js', 'content.js'] }), 3000).catch(() => {});
+    await within(chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/content.js'] }), 3000).catch(() => {});
     r = await within(call(), 3000).catch(() => null);
   }));
 }
@@ -5841,7 +5841,7 @@ export async function pickElementOnTab(tabId) {
   }).catch(() => null);
   if (!check) return null;
   if (!check[0]?.result) {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['keys.js', 'obstacles.js', 'content.js'] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/content.js'] });
   }
   const [res] = await chrome.scripting.executeScript({
     target: { tabId }, func: () => window.__tuff?.pickElement?.(),

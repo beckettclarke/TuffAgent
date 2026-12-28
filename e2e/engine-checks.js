@@ -7,8 +7,8 @@
 // Written for the browser the panel is in: where Chrome uses the DevTools protocol and
 // Firefox a stand-in, a check says what each should do. A check that cannot apply to
 // this browser returns a row with `skipped` and the reason.
-import { CAN_DEBUG, FIREFOX } from '../compat.js';
-import * as T from '../tools.js';
+import { CAN_DEBUG, FIREFOX } from '../src/panel/compat.js';
+import * as T from '../src/tools/tools.js';
 import { scenarioById } from './scenarios.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

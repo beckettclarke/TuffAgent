@@ -3,9 +3,9 @@
 // Run with: node --test test/converge.test.mjs (test/unit.mjs runs it too).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CONVERGE, callKind, keysOnlyLook, verifyRound, verifyStart } from '../converge.js';
-import { PlanStore, PLAN_LIMITS } from '../plan.js';
-import { BatchHint } from '../batch.js';
+import { CONVERGE, callKind, keysOnlyLook, verifyRound, verifyStart } from '../src/agent/converge.js';
+import { PlanStore, PLAN_LIMITS } from '../src/agent/plan.js';
+import { BatchHint } from '../src/agent/batch.js';
 
 // Feed rounds ('E' edit, 'r' look, 'n' neutral, 'A' nothing) and collect [round, note] pairs.
 function run(seq, plan = null, state = verifyStart()) {

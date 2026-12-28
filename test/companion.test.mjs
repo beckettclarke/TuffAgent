@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
-import { McpClient } from '../mcp.js';
-import { tighten, runNote, answersFrom, filesFor, logFile, LOG_FILE, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, isOutdated, sourceCommand, COMPANION_CAN, adAfterLaunch, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../companion.js';
+import { McpClient } from '../src/agent/mcp.js';
+import { tighten, runNote, answersFrom, filesFor, logFile, LOG_FILE, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, isOutdated, sourceCommand, COMPANION_CAN, adAfterLaunch, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../src/agent/companion.js';
 
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fire: (...a) => fs.forEach((f) => f(...a)) }; };
@@ -29,7 +29,7 @@ function browser({ companion, native = true, granted = true, store = false } = {
     windows: { onRemoved: event(), getLastFocused: async () => ({ id: w.front ?? 1 }), getAll: async () => [{ id: w.front ?? 1 }, { id: 1 }], create: async (o) => { w.windows.push(o); return { id: 50 + w.windows.length }; }, remove: async () => {} },
     tabs: { create: async (o) => { w.tabs.push(o); return { id: 90 + w.tabs.length }; } },
   };
-  vm.runInNewContext(fs.readFileSync(new URL('../companionbg.js', import.meta.url), 'utf8'), { chrome, navigator: { userAgent: 'Chrome' }, crypto: webcrypto, TextEncoder, URL, setTimeout: (f, ms) => setTimeout(f, ms).unref(), clearTimeout, console });
+  vm.runInNewContext(fs.readFileSync(new URL('../src/background/companionbg.js', import.meta.url), 'utf8'), { chrome, navigator: { userAgent: 'Chrome' }, crypto: webcrypto, TextEncoder, URL, setTimeout: (f, ms) => setTimeout(f, ms).unref(), clearTimeout, console });
   const page = (name, url = 'chrome-extension://me/sidepanel.html') => { const p = pipe(name, { id: 'me', url }); onConnect.fire(p); return p; };
   let n = 0;
   const ask = async (method, params = {}, { token, name = 'Claude Code', c = 1 } = {}) => {
@@ -66,9 +66,9 @@ test('companion: off, it opens nothing, sets no alarm and stores nothing', async
 test('companion: its permission is optional, and what it stores stays out of the settings (which sync and are backed up)', () => {
   const m = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
   assert.ok(m.optional_permissions.includes('nativeMessaging') && !m.permissions.includes('nativeMessaging'));
-  assert.deepEqual(m.background.scripts, ['companionbg.js', 'background.js']);
-  assert.doesNotMatch(fs.readFileSync(new URL('../sidepanel.js', import.meta.url), 'utf8'), /\bS\.companion\b/);
-  assert.match(fs.readFileSync(new URL('../scripts/pack.mjs', import.meta.url), 'utf8'), /'pair\.html'/);
+  assert.deepEqual(m.background.scripts, ['src/background/companionbg.js', 'src/background/background.js']);
+  assert.doesNotMatch(fs.readFileSync(new URL('../src/panel/sidepanel.js', import.meta.url), 'utf8'), /\bS\.companion\b/);
+  assert.match(fs.readFileSync(new URL('../scripts/pack.mjs', import.meta.url), 'utf8'), /'src'/);
 });
 
 test('companion: without its permission (Tuff drops it at a restart), Settings is told to ask again and nothing is waited for', async () => {
@@ -144,7 +144,7 @@ test('companion: a run is checked, kept to its agent, and can be stopped before 
   const { result: r } = await w.ask('run', { prompt: 'Look', url: 'https://a.test', max_cost: 0.1 }, { token });
   assert.equal(r.status, 'starting');
   assert.ok(!('agent' in r) && !('limits' in r));
-  assert.deepEqual([w.tabs[0].active, w.tabs[0].url], [false, `chrome-extension://me/sidepanel.html?run=${r.id}`]);
+  assert.deepEqual([w.tabs[0].active, w.tabs[0].url], [false, `chrome-extension://me/src/panel/sidepanel.html?run=${r.id}`]);
   assert.equal((await w.ask('wait', { id: r.id }, { token: other })).error.code, 'unknown');
   assert.equal((await w.ask('stop', { id: r.id }, { token })).result.status, 'stopped');
   const page = w.page(`companion-run:${r.id}`);

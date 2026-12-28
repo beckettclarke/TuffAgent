@@ -7,8 +7,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeDoc, makeWorld, shop, net } from './frames-world.mjs';
 
-const { exec, agent, detachAll, resetCallGuard, resetSnapshots, _dialogs } = await import('../tools.js');
-const { FRAMES, FRAME_LINE, matchFrames, frameBlock, frameBudget, refPrefix } = await import('../frames.js');
+const { exec, agent, detachAll, resetCallGuard, resetSnapshots, _dialogs } = await import('../src/tools/tools.js');
+const { FRAMES, FRAME_LINE, matchFrames, frameBlock, frameBudget, refPrefix } = await import('../src/tools/frames.js');
 
 const fire = (key, d) => (listeners[key] || []).forEach((f) => f(d));
 let tabSeq = 100;
@@ -101,7 +101,7 @@ test('an action in a frame waits for the requests that frame started before repo
 
 test('scan: the page\'s readable frames as handles, without a snapshot', () => withWorld(shop, {}, async ({ w }) => {
   // Reached through a snapshot-free path: a label that only a frame has, after scan named the frame.
-  const { _frames } = await import('../tools.js');
+  const { _frames } = await import('../src/tools/tools.js');
   const got = await _frames.scan(w.tabId);
   assert.deepEqual(got.map((f) => [f.prefix, f.frameId, f.url]), [['f1', 6, 'https://pay.test:8443/form']]);
   assert.deepEqual(w.injected, [6], 'the advertisement frame is not touched');
@@ -447,7 +447,7 @@ test('a cookie banner in a frame from another site is cleared inside that frame'
   sp.api.consentNext = () => ({ gone: true });
   return { w, top, sp };
 }, { trusted: false }, async ({ w, top, sp }) => {
-  const { initialView } = await import('../tools.js');
+  const { initialView } = await import('../src/tools/tools.js');
   const keep = agent.consent;
   agent.consent = 'reject';
   try {
@@ -490,7 +490,7 @@ test('TrustArc: Manage Preferences on the page opens a cross-origin settings fra
   pref.api.consentNext = () => ({ gone: true });
   return { w, top, pref };
 }, { trusted: false }, async ({ w, top, pref }) => {
-  const { initialView } = await import('../tools.js');
+  const { initialView } = await import('../src/tools/tools.js');
   const keep = agent.consent;
   agent.consent = 'reject';
   try {
@@ -524,7 +524,7 @@ test('TrustArc: when the settings frame has toggles on and only Close, backs out
   pref.api.consentScan = ({ layer2 }) => (layer2 ? { id: 'trustarcframe', name: 'TrustArc', pick: 'close2', ref: `${pref.prefix}e1`, label: 'Close' } : null);
   return { w, top, pref };
 }, { trusted: false }, async ({ w, top, pref }) => {
-  const { initialView } = await import('../tools.js');
+  const { initialView } = await import('../src/tools/tools.js');
   const keep = agent.consent;
   agent.consent = 'reject';
   try {
@@ -551,7 +551,7 @@ test('unknown platform cookie banner in a cross-origin frame: cleared when Rejec
   cmp.api.consentScan = () => ({ id: 'generic', name: '', left: true, offers: [{ kind: 'other', ref: `${cmp.prefix}e1`, label: 'Continue to site' }, { kind: 'other', ref: `${cmp.prefix}e2`, label: 'See partners' }] });
   return { w, top, cmp };
 }, { trusted: false }, async ({ w, top, cmp }) => {
-  const { initialView } = await import('../tools.js');
+  const { initialView } = await import('../src/tools/tools.js');
   const keep = agent.consent;
   agent.consent = 'reject';
   try {

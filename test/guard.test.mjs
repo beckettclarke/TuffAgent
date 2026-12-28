@@ -4,7 +4,7 @@
 // and off) is still stopped, and identical changing calls have a ceiling.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCallGuard } from '../guard.js';
+import { createCallGuard } from '../src/agent/guard.js';
 
 const call = (g, name, args, text) => { g.beginCall(name, args); g.endCall(name, args, true, text); };
 

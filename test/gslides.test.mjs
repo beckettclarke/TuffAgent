@@ -3,8 +3,8 @@ import './stub-chrome.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import gslides, { presIdOf, slideIdOf, parseSlideRange, parseDeck, formatSlides } from '../sites/gslides.js';
-import { isReadOnlyCall } from '../guard.js';
-import { mutates } from '../safety.js';
+import { isReadOnlyCall } from '../src/agent/guard.js';
+import { mutates } from '../src/agent/safety.js';
 
 test('gslides URL and slide range helpers parse IDs and ranges', () => {
   assert.equal(presIdOf('https://docs.google.com/presentation/d/1AbC_dEf-99/edit#slide=id.g123'), '1AbC_dEf-99');

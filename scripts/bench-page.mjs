@@ -93,7 +93,8 @@ function serve(builds) {
     const m = url.match(/^\/b\/(\d+)\/(.+)$/);
     if (!m || !builds[+m[1]]) { res.writeHead(404); res.end('Not found'); return; }
     if (m[2] === 'page.html') {
-      const html = fs.readFileSync(path.join(ROOT, FIXTURE), 'utf8').replace('</body>', `<script src="/b/${m[1]}/keys.js"></script><script src="/b/${m[1]}/content.js"></script></body>`);
+      const dir = fs.existsSync(path.join(builds[+m[1]], 'src/content/content.js')) ? 'src/content/' : '';
+      const html = fs.readFileSync(path.join(ROOT, FIXTURE), 'utf8').replace('</body>', `<script src="/b/${m[1]}/${dir}keys.js"></script><script src="/b/${m[1]}/${dir}content.js"></script></body>`);
       res.writeHead(200, { 'Content-Type': MIME['.html'] }); res.end(html); return;
     }
     const file = path.join(builds[+m[1]], path.normalize(m[2]).replace(/^(\.\.[/\\])+/, ''));

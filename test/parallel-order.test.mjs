@@ -2,7 +2,7 @@
 // after a tab_open waits for it; everything else still starts together.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startInGroup, opensCurrentTab, readsCurrentTab, startsTogether } from '../runlife.js';
+import { startInGroup, opensCurrentTab, readsCurrentTab, startsTogether } from '../src/agent/runlife.js';
 
 // Runs the calls as the panel's pump does; each takes `ms`. Returns start/end times by index.
 async function schedule(calls) {

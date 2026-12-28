@@ -3,13 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SETUP_STEPS, LAST_STEP, setupModels, resumeStep, canJump } from '../onboard.js';
-import { BACKENDS, BACKEND_IDS } from '../backends.js';
+import { SETUP_STEPS, LAST_STEP, setupModels, resumeStep, canJump } from '../src/panel/onboard.js';
+import { BACKENDS, BACKEND_IDS } from '../src/llm/backends.js';
 
 test('setup: six screens, and the panel has one for each', () => {
   assert.deepEqual(SETUP_STEPS.map((s) => s.id), ['model', 'expert', 'limits', 'safety', 'tabs', 'ready']);
   assert.equal(LAST_STEP, 5);
-  const html = readFileSync(new URL('../sidepanel.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../src/panel/sidepanel.html', import.meta.url), 'utf8');
   const screens = [...html.matchAll(/class="ob-screen" data-step="(\d)"/g)].map((m) => +m[1]);
   assert.deepEqual(screens, [0, 1, 2, 3, 4, 5]);
 });

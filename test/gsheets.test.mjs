@@ -3,10 +3,10 @@ import './stub-chrome.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import gsheets, { linesMoved, sheetIdOf, gidOf, colToLetters, parseCol, parseA1Range, sliceGrid, rowsToTsv, formatGrid } from '../sites/gsheets.js';
-import { isReadOnlyCall } from '../guard.js';
-import { mutates } from '../safety.js';
+import { isReadOnlyCall } from '../src/agent/guard.js';
+import { mutates } from '../src/agent/safety.js';
 import { sheetsEnv } from './sheets-env.mjs';
-import { buildZip, bytesToBase64, readXlsxCharts } from '../xlsx.js';
+import { buildZip, bytesToBase64, readXlsxCharts } from '../src/formats/xlsx.js';
 
 test('gsheets URL and A1 helpers parse IDs, gids, columns and ranges', () => {
   assert.equal(sheetIdOf('https://docs.google.com/spreadsheets/d/1AbC_dEf-99/edit#gid=42'), '1AbC_dEf-99');

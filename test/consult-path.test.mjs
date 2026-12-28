@@ -7,9 +7,9 @@ import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { complete, apiError } = await import('../llm.js');
-const { runConsult, consultTool, countMismatch, CONSULT_TIMEOUT_MS } = await import('../consult.js');
-const { backendOf } = await import('../backends.js');
+const { complete, apiError } = await import('../src/llm/llm.js');
+const { runConsult, consultTool, countMismatch, CONSULT_TIMEOUT_MS } = await import('../src/llm/consult.js');
+const { backendOf } = await import('../src/llm/backends.js');
 
 const enc = new TextEncoder();
 const chunk = (o) => enc.encode(`data: ${JSON.stringify(o)}\n\n`);
@@ -200,7 +200,7 @@ test('counts: the expert lists what it counted, and a total its list does not be
   assert.match(r.text, /The list has 3 positions but the total says 4, so this count is not settled/);
   assert.doesNotMatch(r.text, /do not re-count/);
   assert.equal(r.metrics.consult_count_off, 1);
-  const { systemPrompt } = await import('../prompt.js');
+  const { systemPrompt } = await import('../src/agent/prompt.js');
   assert.match(systemPrompt({ vision: true }), /Counting in an image: list every one with its position, numbered; the last number is the count/);
   assert.doesNotMatch(systemPrompt({ vision: false }), /Counting in an image/);
   // An expert that can see does the counting, so the agent isn't also told to list every one itself.

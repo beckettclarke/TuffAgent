@@ -2,9 +2,9 @@
 // model, progress on an early end, Resume, diagnostics.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fallbackRef } from '../backends.js';
-import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, dayKey, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, progressReport, resumeMessage, BADGE, runNotification, diagnostics, redact } from '../runlife.js';
-import { apiError } from '../llm.js';
+import { fallbackRef } from '../src/llm/backends.js';
+import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, dayKey, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, progressReport, resumeMessage, BADGE, runNotification, diagnostics, redact } from '../src/agent/runlife.js';
+import { apiError } from '../src/llm/llm.js';
 
 test('caps: the defaults stop the $0.455 runaway (on time) and none of the normal runs', () => {
   const limits = capLimits(CAP_DEFAULTS);
@@ -157,7 +157,7 @@ test('runlife: a run notification says what happened, briefly, and nothing for a
   assert.equal(done.title, 'TuffAgent finished');
   assert.equal(done.message, 'Booked for 7pm at Luigi’s. Details below.');
   assert.equal(done.contextMessage, 'Book a table');
-  assert.equal(done.iconUrl, 'icons/128.png');
+  assert.equal(done.iconUrl, '/icons/128.png');
   assert.equal(runNotification('wait', {}).message, 'A step is waiting for your answer.');
   assert.equal(runNotification('fail', { about: 'Fill the form' }).message, 'Fill the form');
   assert.ok(runNotification('done', { detail: 'x'.repeat(500) }).message.length <= 180);
@@ -165,7 +165,7 @@ test('runlife: a run notification says what happened, briefly, and nothing for a
 });
 
 test('steer: queued messages keep their images, @tab mentions and picked element', async () => {
-  const { mergeSteers, steerExtras } = await import('../runlife.js');
+  const { mergeSteers, steerExtras } = await import('../src/agent/runlife.js');
   const img = { url: 'data:image/png;base64,AA', name: 'shot.png' };
   const t1 = { id: 1, title: 'Report' }, t2 = { id: 2, title: 'Mail' };
   const all = mergeSteers([

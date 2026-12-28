@@ -291,7 +291,7 @@ export async function loadExtension(browser, dir = ROOT) {
   const { bidi, base } = browser;
   await bidi.send('webExtension.install', { extensionData: { type: 'path', path: dir } });
   const ui = (await bidi.send('browsingContext.getTree', { 'moz:scope': 'chrome' })).contexts[0].context;
-  const url = `${base}/sidepanel.html`;
+  const url = `${base}/src/panel/sidepanel.html`;
   await bidi.evaluate(ui, `gBrowser.addTab(${JSON.stringify(url)}, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); return true;`);
   const panel = await waitFor(async () => (await bidi.send('browsingContext.getTree', {})).contexts.find((c) => c.url === url)?.context, { what: 'the panel page to open' });
   await waitFor(() => bidi.evaluate(panel, 'return !!document.querySelector("#input") && !!globalThis.chrome?.storage;'), { what: 'the panel to load' });

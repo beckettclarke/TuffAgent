@@ -3,9 +3,9 @@
 import './stub-chrome.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildXlsxBytes, buildZip } from '../xlsx.js';
-import { dateFormat, officeKind, officeText, partPath, serialDate } from '../office.js';
-import { readableKind } from '../inputs.js';
+import { buildXlsxBytes, buildZip } from '../src/formats/xlsx.js';
+import { dateFormat, officeKind, officeText, partPath, serialDate } from '../src/formats/office.js';
+import { readableKind } from '../src/panel/inputs.js';
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 const rel = (id, type, target, more = '') => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"${more}/>`;
@@ -151,7 +151,7 @@ test('a file that cannot be read says why', async () => {
 });
 
 test('read_context returns the text of a picked Office file', async () => {
-  const { setUserFiles, userFileText } = await import('../tools.js');
+  const { setUserFiles, userFileText } = await import('../src/tools/tools.js');
   const b64 = (b) => Buffer.from(b).toString('base64');
   setUserFiles([{ name: 'Lease.docx', type: '', data: b64(docx(p('Rent is due on the 1st.'))) }, { name: 'bad.xlsx', type: '', data: b64(new Uint8Array(30)) }, { name: 'none.docx', data: b64(docx('')) }]);
   assert.equal(await userFileText('lease.docx'), 'Rent is due on the 1st.');
@@ -161,8 +161,8 @@ test('read_context returns the text of a picked Office file', async () => {
 });
 
 test('get_text urls reads an Office link, by type or by name; a sign-in page in its place is read as a page', async () => {
-  const { readUrls } = await import('../reader.js');
-  await import('../tools.js'); // connects the extractor
+  const { readUrls } = await import('../src/tools/reader.js');
+  await import('../src/tools/tools.js'); // connects the extractor
   const read = async (body, headers, url = 'https://f.test/get?id=1') => (await readUrls({ urls: [url] }, {
     fetchFn: async () => new Response(body, { headers }), extract: () => ({ title: 'Sign in', lines: ['Sign in to go on'], stats: { textChars: 16 } }),
   })).text;

@@ -316,7 +316,7 @@ export const targets = async (port) => (await fetch(`http://127.0.0.1:${port}/js
 export async function openPanelWindow(port, extId, { width = 420, height = 900 } = {}) {
   const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
   const root = await connectCdp(version.webSocketDebuggerUrl);
-  const { targetId } = await root.send('Target.createTarget', { url: `chrome-extension://${extId}/sidepanel.html`, newWindow: true, width, height });
+  const { targetId } = await root.send('Target.createTarget', { url: `chrome-extension://${extId}/src/panel/sidepanel.html`, newWindow: true, width, height });
   const t = await waitFor(async () => (await targets(port)).find((x) => x.id === targetId && x.webSocketDebuggerUrl), { what: 'the panel page' });
   const panel = await connectCdp(t.webSocketDebuggerUrl);
   await waitFor(() => panel.evaluate('return !!document.querySelector("#input") && !!chrome?.storage;'), { what: 'the panel to load', timeout: 30000 });
@@ -358,7 +358,8 @@ async function runOnce({ bin, ext, scenario: given, headed, think, pace, shot, t
     if (scenario.ready) await waitFor(() => page.evaluate(`return (${scenario.ready})();`), { what: 'the scenario page to be ready', timeout: 30000 });
 
     // The panel, in a window of its own so it stays a visible page as a side panel is.
-    const panelUrl = `chrome-extension://${extId}/sidepanel.html`;
+    const panelPath = fs.existsSync(path.join(ext, 'src/panel/sidepanel.html')) ? 'src/panel/sidepanel.html' : 'sidepanel.html';
+    const panelUrl = `chrome-extension://${extId}/${panelPath}`;
     const { targetId } = await root.send('Target.createTarget', { url: panelUrl, newWindow: true, width: 420, height: 900 });
     const panelT = await waitFor(async () => (await targets(port)).find((t) => t.id === targetId && t.webSocketDebuggerUrl), { what: 'the panel page' });
     const panel = await connectCdp(panelT.webSocketDebuggerUrl); open.push(panel);
@@ -382,7 +383,7 @@ async function runOnce({ bin, ext, scenario: given, headed, think, pace, shot, t
       const tabs = await chrome.tabs.query({});
       const t = tabs.find((x) => x.url === ${JSON.stringify(scenario.url)}) || tabs.find((x) => (x.url || '').startsWith(${JSON.stringify(scenario.url.split('?')[0])}));
       if (!t) return null;
-      const m = await import(chrome.runtime.getURL('tools.js'));
+      const m = await import(chrome.runtime.getURL(${JSON.stringify(fs.existsSync(path.join(ext, 'src/tools/tools.js')) ? 'src/tools/tools.js' : 'tools.js')}));
       ${whole ? 'm.agent.tabId = t.id; m.agent.windowId = t.windowId;' : 'await m.setLockedTab(t.id);'}
       if (${trace ? 'true' : 'false'}) m.agent.trace = true;
       return t.id;`);

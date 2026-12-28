@@ -10,12 +10,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { timerClock } from './virtual-clock.mjs';
 
-const { exec, agent, bindRun } = await import('../tools.js');
+const { exec, agent, bindRun } = await import('../src/tools/tools.js');
 
 // content.js's timer block, run on its own with a stand-in page and browser.
 // The page's plain timer is slowed by `late` ms, as a hidden tab's is.
 function pageTimers({ clock, hidden = true, late = 1000, send }) {
-  const src = readFileSync(new URL('../content.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/content/content.js', import.meta.url), 'utf8');
   const block = src.slice(src.indexOf('  // ── Timers in a hidden tab ──'), src.indexOf('  const HOST_ID'));
   assert.ok(block.length > 200, 'timer block found');
   const g = { setTimeout: (fn, ms) => clock.setTimeout(fn, ms + late), clearTimeout: (t) => clock.clearTimeout(t) };

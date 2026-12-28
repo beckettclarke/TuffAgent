@@ -1,6 +1,6 @@
 // Checks for pdftext.js / pdftab.js in the browser itself (the Node tests use
 // Node's streams and fetch). Open /test/pdf.html and run `await runPdfChecks()`.
-import { pdfText } from '../pdftext.js';
+import { pdfText } from '../src/formats/pdftext.js';
 
 window.runPdfChecks = async () => {
   const rows = [];
@@ -28,7 +28,7 @@ window.runPdfChecks = async () => {
     const real = window.fetch;
     window.fetch = (u, init) => { seen.push(init?.credentials); return real(u, init); };
     try {
-      const { pdfGetText, isPdfTab, resetPdfCache } = await import('../pdftab.js');
+      const { pdfGetText, isPdfTab, resetPdfCache } = await import('../src/formats/pdftab.js');
       resetPdfCache();
       const tab = { id: 1, url: new URL('pdf/invoice.pdf', location.href).href, title: 'invoice.pdf', status: 'complete' };
       ok(await isPdfTab(tab), 'not detected');

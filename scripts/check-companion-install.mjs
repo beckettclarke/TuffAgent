@@ -12,7 +12,7 @@ import os from 'node:os';
 import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { installCommand, COMPANION_VERSION, downloadsFor } from '../companion.js';
+import { installCommand, COMPANION_VERSION, downloadsFor } from '../src/agent/companion.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WIN = process.platform === 'win32', MAC = process.platform === 'darwin', system = WIN ? 'windows' : MAC ? 'mac' : 'linux';

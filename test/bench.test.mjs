@@ -99,7 +99,7 @@ test('the server hands out the task pages only, and keeps what the page says', a
   const s = await serve(web[0].page, web[0].read), at = (p) => new URL(p, s.url);
   try {
     assert.match(await (await fetch(s.url)).text(), /__bench/);
-    for (const p of ['/bench/.local/token.json', '/test/%2e%2e/bench/.local/token.json', '/CLAUDE.md', '/sidepanel.js']) assert.equal((await fetch(at(p))).status, 404, p);
+    for (const p of ['/bench/.local/token.json', '/test/%2e%2e/bench/.local/token.json', '/CLAUDE.md', '/src/panel/sidepanel.js']) assert.equal((await fetch(at(p))).status, 404, p);
     await fetch(at('/__bench'), { method: 'POST', body: '{"step":2}' });
     assert.deepEqual(s.seen.state, { step: 2 });
   } finally { s.close(); }

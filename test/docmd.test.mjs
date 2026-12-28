@@ -1,7 +1,7 @@
 // docmd.js: markdown → HTML for pasting into rich editors.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mdToHtml, safeTag } from '../docmd.js';
+import { mdToHtml, safeTag } from '../src/formats/docmd.js';
 
 test('angle brackets that are not formatting tags stay as text', () => {
   assert.equal(mdToHtml('Use Vec<String> or Map<K, V>'), '<p>Use Vec&lt;String&gt; or Map&lt;K, V&gt;</p>');

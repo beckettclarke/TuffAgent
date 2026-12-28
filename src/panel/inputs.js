@@ -3,8 +3,8 @@
 // picked for this chat (upload can attach them: tools.js setUserFiles), the
 // page's text selection, and what a right-click "Ask TuffAgent" hands over.
 // Pure helpers; the panel reads files, draws thumbnails and stores things.
-import { CONTEXT_EXTENSIONS } from './context.js';
-import { officeKind } from './office.js';
+import { CONTEXT_EXTENSIONS } from '../agent/context.js';
+import { officeKind } from '../formats/office.js';
 
 // Images: the longest side is cut to this before sending (Anthropic's own
 // recommended limit; larger costs more and is resized by the provider anyway).

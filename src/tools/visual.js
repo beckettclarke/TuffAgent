@@ -1,6 +1,6 @@
 // Pure visual-context, coordinate-safety and reasoning helpers.
-import { classifyPrompt, autoEffort, applyInterruptedEffortFloor } from './reasoning.js';
-import { readStub } from './context.js';
+import { classifyPrompt, autoEffort, applyInterruptedEffortFloor } from '../llm/reasoning.js';
+import { readStub } from '../agent/context.js';
 
 export class ViewRegistry {
   constructor(limit = 8) {

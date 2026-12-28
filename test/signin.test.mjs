@@ -3,10 +3,10 @@
 import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { signIn, scrub, forgetSecrets, offered, pickLogin, settled, loginName, findIn, whose } from '../signin.js';
-import { mutates } from '../safety.js';
+import { signIn, scrub, forgetSecrets, offered, pickLogin, settled, loginName, findIn, whose } from '../src/agent/signin.js';
+import { mutates } from '../src/agent/safety.js';
 
-const { toolsFor, agent, exec } = await import('../tools.js');
+const { toolsFor, agent, exec } = await import('../src/tools/tools.js');
 const PASS = 'hunter2-Hunter2', ADA = { id: 'v/a', title: 'Shop', username: 'ada' }, BOB = { id: 'v/b', title: 'Shop', username: 'bob' };
 
 // A site as a list of what each look at it finds. Submitting goes on to the next; { stay } holds.

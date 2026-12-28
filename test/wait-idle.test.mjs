@@ -5,7 +5,7 @@ import { listeners } from './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { exec, agent, bindRun, resetCallGuard, detachAll } = await import('../tools.js');
+const { exec, agent, bindRun, resetCallGuard, detachAll } = await import('../src/tools/tools.js');
 const fire = (...a) => (listeners['debugger.onEvent'] || []).forEach((f) => f({ tabId: 1 }, ...a));
 const stub = globalThis.chrome;
 let seq = 0;

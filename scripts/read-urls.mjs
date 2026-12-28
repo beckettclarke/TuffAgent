@@ -75,7 +75,7 @@ async function main() {
     // An unpacked extension's id comes from its path.
     const id = [...createHash('sha256').update(fs.realpathSync(ROOT)).digest('hex').slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
     await waitFor(async () => (await root.send('Target.getTargets')).targetInfos.some((t) => t.url.startsWith(`chrome-extension://${id}/`)), 'the extension to load');
-    const { targetId } = await root.send('Target.createTarget', { url: `chrome-extension://${id}/sidepanel.html` });
+    const { targetId } = await root.send('Target.createTarget', { url: `chrome-extension://${id}/src/panel/sidepanel.html` });
     const target = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.id === targetId && t.webSocketDebuggerUrl), 'the panel page');
     const panel = await cdp(target.webSocketDebuggerUrl); open.push(panel);
     const a = { urls, ...(opt.query ? { query: opt.query } : {}), ...(opt.any ? { any: true } : {}), ...(opt.selector ? { selector: opt.selector } : {}),

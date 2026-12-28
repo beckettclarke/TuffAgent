@@ -2,9 +2,9 @@
 // nothing is lost to a missing copy, and a task never starts by arriving.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeLists } from '../listsync.js';
-import { LOCAL_ONLY, readSynced } from '../settingsync.js';
-import { importSettings, resetSettings, makeBackup } from '../backup.js';
+import { mergeLists } from '../src/storage/listsync.js';
+import { LOCAL_ONLY, readSynced } from '../src/storage/settingsync.js';
+import { importSettings, resetSettings, makeBackup } from '../src/storage/backup.js';
 
 const note = (id, content, more = {}) => ({ id, sites: ['a.com'], content, enabled: true, created: 1, ...more });
 const prompt = (id, name, text = `Do ${name}`, more = {}) => ({ id, name, text, created: 1, ...more });

@@ -8,9 +8,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { md, mdBlocks, MdStream } from '../md.js';
-import { stepBodyHtml } from '../stepbody.js';
-import { encodeBody } from '../wire.js';
+import { md, mdBlocks, MdStream } from '../src/panel/md.js';
+import { stepBodyHtml } from '../src/panel/stepbody.js';
+import { encodeBody } from '../src/llm/wire.js';
 import { longNote, finalReport } from '../e2e/replays/long-run.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -163,7 +163,7 @@ test('encodeBody: byte for byte what JSON.stringify writes', async () => {
 });
 
 test('the panel streams through MdStream and builds step details on demand', () => {
-  const panel = fs.readFileSync(path.join(ROOT, 'sidepanel.js'), 'utf8');
+  const panel = fs.readFileSync(path.join(ROOT, 'src/panel/sidepanel.js'), 'utf8');
   assert.match(panel, /new MdStream\(\)/);
   assert.match(panel, /stepBodyHtml\(/);
   assert.match(panel, /replaySlices\(/);
@@ -171,7 +171,7 @@ test('the panel streams through MdStream and builds step details on demand', () 
   // A sibling rule with a bare tag on its left makes the browser restyle every
   // such tag under a parent whenever a child comes or goes, and a rule under
   // body[data-phase] that ends in a bare tag does it on every phase change.
-  const css = fs.readFileSync(path.join(ROOT, 'sidepanel.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const css = fs.readFileSync(path.join(ROOT, 'src/panel/sidepanel.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const selectors = [...css.matchAll(/(^|[{}])\s*([^{}@]+)\{/g)].flatMap((m) => m[2].split(',')).map((s) => s.trim()).filter(Boolean);
   const bareSibling = selectors.filter((s) => /(^|[\s>+~])[a-z][a-z0-9]*\s*[+~]\s*[^=]/i.test(s.replace(/\([^()]*\)/g, '()')));
   assert.deepEqual(bareSibling, [], 'no sibling rule whose left side is only a tag');

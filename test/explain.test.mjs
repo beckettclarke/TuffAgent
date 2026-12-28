@@ -1,8 +1,8 @@
 // /explain (explain.js): a report built from a chat's log, with no model call.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { explainLog, splitRuns, runFacts } from '../explain.js';
-import { md } from '../md.js';
+import { explainLog, splitRuns, runFacts } from '../src/panel/explain.js';
+import { md } from '../src/panel/md.js';
 
 const LOG = [
   { t: 0, type: 'run', version: '1.25.0', model: 'deepseek/deepseek-v4.1-flash', prompt: 'Write the *report* in the doc' },

@@ -4,9 +4,9 @@ import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { signIn, discover, parseChallenge, cleanAuth, REDIRECT } from '../mcpauth.js';
-import { McpClient, cleanServers } from '../mcp.js';
-import { settingSecrets, exportSettings } from '../backup.js';
+import { signIn, discover, parseChallenge, cleanAuth, REDIRECT } from '../src/agent/mcpauth.js';
+import { McpClient, cleanServers } from '../src/agent/mcp.js';
+import { settingSecrets, exportSettings } from '../src/storage/backup.js';
 
 const MCP = 'https://mcp.test/v1/mcp', AS = 'https://login.test/tenant';
 // The MCP server and its sign-in server as one fetch. Options change what they say.

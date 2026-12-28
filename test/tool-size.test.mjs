@@ -9,8 +9,8 @@ import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { toolsFor } = await import('../tools.js');
-const { systemPrompt } = await import('../prompt.js');
+const { toolsFor } = await import('../src/tools/tools.js');
+const { systemPrompt } = await import('../src/agent/prompt.js');
 
 const TOOLS_CEILING = 29000;
 

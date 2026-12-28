@@ -48,7 +48,7 @@
       <section id="empty" class="empty">
         <div id="compAd" class="comp-ad" hidden>
           <button type="button" class="ca-go" id="compAdGo">
-            <span class="ca-art" aria-hidden="true"><img src="icons/apps/t3code.png" alt=""><img src="icons/apps/chatgpt.png" alt=""><img src="icons/apps/bitwarden.png" alt=""><img src="icons/apps/raycast.png" alt=""><img src="icons/apps/claude.png" alt=""><img src="icons/apps/1password.png" alt=""><img src="icons/128.png" alt=""></span>
+            <span class="ca-art" aria-hidden="true"><img src="/icons/apps/t3code.png" alt=""><img src="/icons/apps/chatgpt.png" alt=""><img src="/icons/apps/bitwarden.png" alt=""><img src="/icons/apps/raycast.png" alt=""><img src="/icons/apps/claude.png" alt=""><img src="/icons/apps/1password.png" alt=""><img src="/icons/128.png" alt=""></span>
             <span class="ca-text">
               <b>Connect your apps</b>
               <span>1Password, Claude Code and more</span>
@@ -356,7 +356,7 @@
       <div class="sheet-title bar">Companion<button type="button" class="icon-btn" id="companionClose" title="Close" aria-label="Close companion"><i class="ic" aria-hidden="true"><svg><use href="#i-x"/></svg></i></button></div>
       <div class="set-body">
         <div class="comp-apps" role="img" aria-label="Claude, ChatGPT and T3 Code connect to TuffAgent, which connects to 1Password, Bitwarden and Raycast">
-          <img src="icons/apps/claude.png" alt=""><img src="icons/apps/chatgpt.png" alt=""><img src="icons/apps/t3code.png" alt=""><i></i><img class="us" src="icons/128.png" alt=""><i></i><img src="icons/apps/1password.png" alt=""><img src="icons/apps/bitwarden.png" alt=""><img src="icons/apps/raycast.png" alt="">
+          <img src="/icons/apps/claude.png" alt=""><img src="/icons/apps/chatgpt.png" alt=""><img src="/icons/apps/t3code.png" alt=""><i></i><img class="us" src="/icons/128.png" alt=""><i></i><img src="/icons/apps/1password.png" alt=""><img src="/icons/apps/bitwarden.png" alt=""><img src="/icons/apps/raycast.png" alt="">
         </div>
         <small class="set-note">An optional program that lets TuffAgent sign in with 1Password or Bitwarden, and lets Raycast and other agents on this computer, like Claude Code, give it tasks.</small>
         <div class="set-card" id="companionUpdate" hidden>
@@ -379,7 +379,7 @@
           </div>
           <div id="companionMore" hidden>
             <div class="set-item" id="loginsRow">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="icons/apps/1password.png" alt=""><b>1Password</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setLogins" aria-label="1Password"></div>
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="/icons/apps/1password.png" alt=""><b>1Password</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setLogins" aria-label="1Password"></div>
               <div class="set-more" hidden>
                 <small class="set-note">TuffAgent can sign in with your saved logins. It asks you first, unless Permission is on Full Access. The model never sees a password.</small>
                 <div id="loginsMore" class="mem-form" hidden>
@@ -392,7 +392,7 @@
               </div>
             </div>
             <div class="set-item" id="bitwardenRow" hidden>
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="icons/apps/bitwarden.png" alt=""><b>Bitwarden</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setBitwarden" aria-label="Bitwarden"></div>
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="/icons/apps/bitwarden.png" alt=""><b>Bitwarden</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setBitwarden" aria-label="Bitwarden"></div>
               <div class="set-more" hidden>
                 <small class="set-note">TuffAgent can sign in with your saved logins. It asks you first, unless Permission is on Full Access. The model never sees a password, and your master password goes only to Bitwarden’s own tool.</small>
                 <div id="bitwardenMore" class="mem-form" hidden>
@@ -403,7 +403,7 @@
               </div>
             </div>
             <div class="set-item" id="raycastRow" hidden>
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="icons/apps/raycast.png" alt=""><b>Raycast</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setRaycast" aria-label="Raycast"></div>
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="/icons/apps/raycast.png" alt=""><b>Raycast</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setRaycast" aria-label="Raycast"></div>
               <div class="set-more" hidden>
                 <small class="set-note">Start, follow and stop browser tasks from Raycast. Like any agent’s, its tasks ask you before paying, sending or deleting.</small>
                 <small class="set-note" id="raycastState" role="status"></small>
@@ -608,7 +608,7 @@
               <div class="set-line"><span class="set-two"><b>Cookie banners</b><small data-sum="cookies"></small></span><span class="seg" id="setCookies" role="radiogroup" aria-label="Cookie banners"><label><input type="radio" name="setCookies" value="reject"><span>Reject</span></label><label><input type="radio" name="setCookies" value="accept"><span>Accept</span></label><label><input type="radio" name="setCookies" value="off"><span>Leave</span></label></span></div>
             </div>
             <div class="set-item plain favs" data-words="google duckduckgo bing brave kagi ecosia web">
-              <div class="set-line"><span class="set-two"><b>Search engine</b><small data-sum="search"></small></span><span class="seg" id="setSearch" role="radiogroup" aria-label="Search engine"><label title="Google"><input type="radio" name="setSearch" value="google" aria-label="Google"><span><img src="icons/search/google.png" alt=""></span></label><label title="DuckDuckGo"><input type="radio" name="setSearch" value="duckduckgo" aria-label="DuckDuckGo"><span><img src="icons/search/duckduckgo.png" alt=""></span></label><label title="Bing"><input type="radio" name="setSearch" value="bing" aria-label="Bing"><span><img src="icons/search/bing.png" alt=""></span></label><label title="Brave Search"><input type="radio" name="setSearch" value="brave" aria-label="Brave Search"><span><img src="icons/search/brave.png" alt=""></span></label><label title="Kagi"><input type="radio" name="setSearch" value="kagi" aria-label="Kagi"><span><img src="icons/search/kagi.png" alt=""></span></label><label title="Ecosia"><input type="radio" name="setSearch" value="ecosia" aria-label="Ecosia"><span><img src="icons/search/ecosia.png" alt=""></span></label></span></div>
+              <div class="set-line"><span class="set-two"><b>Search engine</b><small data-sum="search"></small></span><span class="seg" id="setSearch" role="radiogroup" aria-label="Search engine"><label title="Google"><input type="radio" name="setSearch" value="google" aria-label="Google"><span><img src="/icons/search/google.png" alt=""></span></label><label title="DuckDuckGo"><input type="radio" name="setSearch" value="duckduckgo" aria-label="DuckDuckGo"><span><img src="/icons/search/duckduckgo.png" alt=""></span></label><label title="Bing"><input type="radio" name="setSearch" value="bing" aria-label="Bing"><span><img src="/icons/search/bing.png" alt=""></span></label><label title="Brave Search"><input type="radio" name="setSearch" value="brave" aria-label="Brave Search"><span><img src="/icons/search/brave.png" alt=""></span></label><label title="Kagi"><input type="radio" name="setSearch" value="kagi" aria-label="Kagi"><span><img src="/icons/search/kagi.png" alt=""></span></label><label title="Ecosia"><input type="radio" name="setSearch" value="ecosia" aria-label="Ecosia"><span><img src="/icons/search/ecosia.png" alt=""></span></label></span></div>
             </div>
           </div>
           <div class="set-card">
@@ -666,10 +666,10 @@
               <button type="button" class="set-line" id="setCompanionBtn"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-monitor-down"/></svg></i></span><span class="set-two"><b>Companion</b><small>For password managers, Raycast and agents like Claude Code</small></span><span class="set-n" id="setCompanionName"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
             </div>
             <div class="set-item plain" id="setLoginsRow" data-words="password sign in companion">
-              <button type="button" class="set-line" id="setLoginsBtn"><img class="set-app" src="icons/apps/1password.png" alt=""><span class="set-two"><b>1Password</b><small>The model never sees a password</small></span><span class="set-n" id="setLoginsName"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+              <button type="button" class="set-line" id="setLoginsBtn"><img class="set-app" src="/icons/apps/1password.png" alt=""><span class="set-two"><b>1Password</b><small>The model never sees a password</small></span><span class="set-n" id="setLoginsName"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
             </div>
             <div class="set-item plain" id="setBitwardenRow" data-words="password sign in companion">
-              <button type="button" class="set-line" id="setBitwardenBtn"><img class="set-app" src="icons/apps/bitwarden.png" alt=""><span class="set-two"><b>Bitwarden</b><small>The model never sees a password</small></span><span class="set-n" id="setBitwardenName"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+              <button type="button" class="set-line" id="setBitwardenBtn"><img class="set-app" src="/icons/apps/bitwarden.png" alt=""><span class="set-two"><b>Bitwarden</b><small>The model never sees a password</small></span><span class="set-n" id="setBitwardenName"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
             </div>
           </div>
           <div class="set-card">

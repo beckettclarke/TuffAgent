@@ -3,7 +3,7 @@
 // fetch of the pages under e2e/fixtures/research/. Serve the repo, open
 // /test/reader.html and run `await runReaderChecks()`: one row per check.
 // The pure half of reader.js is covered in Node (test/reader.test.mjs).
-import * as R from '../reader.js';
+import * as R from '../src/tools/reader.js';
 
 const T = window.__tuff;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

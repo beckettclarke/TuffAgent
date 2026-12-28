@@ -2,8 +2,8 @@
 // what comes back, and what never leaves this browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { syncItems, changedItems, readSynced, applySynced, unsentKeys, ITEM_BYTES, LOCAL_ONLY } from '../settingsync.js';
-import { importSettings, resetSettings, makeBackup } from '../backup.js';
+import { syncItems, changedItems, readSynced, applySynced, unsentKeys, ITEM_BYTES, LOCAL_ONLY } from '../src/storage/settingsync.js';
+import { importSettings, resetSettings, makeBackup } from '../src/storage/backup.js';
 
 const DEFAULTS = {
   backend: 'openrouter', model: 'a/b', keys: {}, bases: {}, prices: {}, fallback: '',

@@ -3,8 +3,8 @@
 import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { settingSecrets } from '../backup.js';
-import { McpClient, mcpToolName, isMcpTool, parseHeaders, offeredTools, cleanServers, localName, rpcAnswer, mcpToolDefs, mcpResult, mcpAsks } from '../mcp.js';
+import { settingSecrets } from '../src/storage/backup.js';
+import { McpClient, mcpToolName, isMcpTool, parseHeaders, offeredTools, cleanServers, localName, rpcAnswer, mcpToolDefs, mcpResult, mcpAsks } from '../src/agent/mcp.js';
 
 // A server with two tools. sse: answer as an event stream. Records each request.
 function fakeServer({ sse = false, token = '' } = {}) {
@@ -135,7 +135,7 @@ test('mcp: tools whose names come out the same after cutting are all offered', (
 });
 
 test('mcp: server tools join the agent’s for a run, ask once per tool, and report failures', async () => {
-  const { exec, agent, toolsFor, loadMcp, bindRun } = await import('../tools.js');
+  const { exec, agent, toolsFor, loadMcp, bindRun } = await import('../src/tools/tools.js');
   const srv = fakeServer();
   const realFetch = globalThis.fetch;
   globalThis.fetch = (url, o) => (String(url).includes('down.test') ? Promise.reject(new TypeError('Failed to fetch')) : srv.fetch(url, o));

@@ -3,7 +3,7 @@
 // The page-level widget checks are in test/widgets.html + widgets-checks.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import '../keys.js';
+import '../src/content/keys.js';
 
 const same = (shown, typed, replace = true) => globalThis.TuffKeys.sameValue(shown, typed, replace);
 

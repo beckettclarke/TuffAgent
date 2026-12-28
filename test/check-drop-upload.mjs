@@ -29,7 +29,7 @@ try {
   panel.on('Runtime.consoleAPICalled', (p) => { if (p.type === 'info') console.log(p.args.map((a) => a.value).join(' ')); });
 
   const inPanel = async ({ base, root }) => {
-    const t = await import('/tools.js');
+    const t = await import('/src/tools/tools.js');
     t.bindRun(new AbortController().signal);
     Object.assign(t.agent, { trusted: false, overlay: false, approve: null });
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

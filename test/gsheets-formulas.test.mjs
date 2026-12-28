@@ -3,7 +3,7 @@ import './stub-chrome.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateRawSync } from 'node:zlib';
-import { unzip, readXlsxFormulas, shiftFormula, buildXlsxBytes, crc32 } from '../xlsx.js';
+import { unzip, readXlsxFormulas, shiftFormula, buildXlsxBytes, crc32 } from '../src/formats/xlsx.js';
 import gsheets, { formulaList } from '../sites/gsheets.js';
 import { sheetsEnv } from './sheets-env.mjs';
 

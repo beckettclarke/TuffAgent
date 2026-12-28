@@ -3,10 +3,10 @@
 // client's own cost. Run with: node --test test/llmpath.test.mjs (test/unit.mjs runs it too).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { complete, openaiParser, apiError, retryAfterOf, streamErrorStatus, refusalFix, forgetRefusals, leakScanner, leakedToolCall, originOf, warmTarget, warmConnection, WARM, RETRY_AFTER_MAX_S } from '../llm.js';
-import { toAnthropic, anthropicParser } from '../anthropic.js';
-import { BACKENDS, backendOf, canReason, withEfforts, effortsOf, cacheMarks, sessionKey, outputCap, OUTPUT_CAP, knownModel } from '../backends.js';
-import { trimCutoffs, trimBlock, deltaFloor, LONG_STEP, buildHistory, admitImages, fitEffort, MAX_SQUEEZE } from '../visual.js';
+import { complete, openaiParser, apiError, retryAfterOf, streamErrorStatus, refusalFix, forgetRefusals, leakScanner, leakedToolCall, originOf, warmTarget, warmConnection, WARM, RETRY_AFTER_MAX_S } from '../src/llm/llm.js';
+import { toAnthropic, anthropicParser } from '../src/llm/anthropic.js';
+import { BACKENDS, backendOf, canReason, withEfforts, effortsOf, cacheMarks, sessionKey, outputCap, OUTPUT_CAP, knownModel } from '../src/llm/backends.js';
+import { trimCutoffs, trimBlock, deltaFloor, LONG_STEP, buildHistory, admitImages, fitEffort, MAX_SQUEEZE } from '../src/tools/visual.js';
 
 // ── Helpers ──
 const sse = (...events) => events.map((e) => (typeof e === 'string' ? e : `data: ${JSON.stringify(e)}`) + '\n\n').join('');

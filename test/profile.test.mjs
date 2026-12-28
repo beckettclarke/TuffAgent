@@ -1,8 +1,8 @@
 // Form-fill profile validation, prompt block formatting, and backup round-trip (profile.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from '../profile.js';
-import { makeBackup, readBackup, importSettings } from '../backup.js';
+import { EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from '../src/agent/profile.js';
+import { makeBackup, readBackup, importSettings } from '../src/storage/backup.js';
 
 test('validateProfile sanitizes fields and blocks secrets and prompt injection', () => {
   const ok = validateProfile({

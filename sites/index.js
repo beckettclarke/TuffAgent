@@ -5,7 +5,7 @@
 // opening (a read tool whose result opens a run that starts on the site),
 // parts (tools offered only when the request points at them, see packTools)
 // and selection(api, tabId) (what a click on the page selected, for canvas apps).
-import { CAN_DEBUG } from '../compat.js';
+import { CAN_DEBUG } from '../src/panel/compat.js';
 import gdocs from './gdocs.js';
 import gsheets from './gsheets.js';
 import gslides from './gslides.js';

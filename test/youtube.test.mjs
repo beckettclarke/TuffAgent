@@ -6,8 +6,8 @@ import {
   youtubeVideoId, formatTimestamp, extractJsonObject, parsePlayerResponse,
   pickCaptionTrack, decodeEntities, parseCaptionXml, parseCaptionJson3,
   groupCues, fetchYouTubeTranscript,
-} from '../youtube.js';
-import { readUrls } from '../reader.js';
+} from '../src/tools/youtube.js';
+import { readUrls } from '../src/tools/reader.js';
 
 test('youtubeVideoId: matches watch, shorts, live, embed and youtu.be URLs only', () => {
   assert.equal(youtubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s'), 'dQw4w9WgXcQ');

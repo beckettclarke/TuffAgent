@@ -6,7 +6,7 @@ import { listeners } from './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { exec, agent, bindRun, resetCallGuard } = await import('../tools.js');
+const { exec, agent, bindRun, resetCallGuard } = await import('../src/tools/tools.js');
 const fire = (key, d) => (listeners[key] || []).forEach((f) => f(d));
 
 // doc: what the page answers per method; a function of the call number.

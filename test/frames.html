@@ -43,8 +43,8 @@
   const root = document.getElementById('shadowHost').attachShadow({ mode: 'open' });
   root.innerHTML = `<iframe id="inShadow" title="In a shadow tree" style="border:0;width:260px;height:70px" src="${child('shadow')}"></iframe>`;
 </script>
-<script src="../keys.js"></script>
-<script src="../content.js"></script>
+<script src="../src/content/keys.js"></script>
+<script src="../src/content/content.js"></script>
 <script type="module" src="frames-checks.js"></script>
 </body>
 </html>

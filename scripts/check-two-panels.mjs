@@ -25,7 +25,7 @@ try {
   // The extension's own id (the browser may run other, built-in workers too).
   const id = extensionId(ext);
   await waitFor(async () => ctx.serviceWorkers().some((w) => w.url().includes(id)), { what: 'the extension to load', timeout: 20000 });
-  const url = `chrome-extension://${id}/sidepanel.html`;
+  const url = `chrome-extension://${id}/src/panel/sidepanel.html`;
   const A = await ctx.newPage(); await A.goto(url);
   const B = await ctx.newPage(); await B.goto(url);
   const errs = []; for (const p of [A, B]) p.on('pageerror', (e) => errs.push(e.message));

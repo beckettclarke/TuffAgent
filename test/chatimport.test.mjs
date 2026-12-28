@@ -2,9 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { readChatExport, importSummary, IMPORT_LIMITS } from '../chatimport.js';
-import { exportSettings, scrubExport } from '../backup.js';
-import { buildHistory } from '../visual.js';
+import { readChatExport, importSummary, IMPORT_LIMITS } from '../src/storage/chatimport.js';
+import { exportSettings, scrubExport } from '../src/storage/backup.js';
+import { buildHistory } from '../src/tools/visual.js';
 
 let n = 0;
 const opts = (extra = {}) => ({ newId: () => `new${++n}`, packs: ['gdocs'], now: 2_000_000_000_000, ...extra });
@@ -124,8 +124,8 @@ test('import: an export from 1.7.0 (the same shape) reads', () => {
 });
 
 test('import: a run’s figures are numbers, as the panel sums and draws them', async () => {
-  const { chatTotals } = await import('../chats.js');
-  const { explainLog } = await import('../explain.js');
+  const { chatTotals } = await import('../src/storage/chats.js');
+  const { explainLog } = await import('../src/panel/explain.js');
   const r = readChatExport(exported([chat({ log: [
     { t: 1, type: 'run', model: 'x' },
     { t: 'x', type: 'end', cost: '1e9', ms: 1000, tokens: { a: 1 }, effort: '<b>', perf: { n: '<img>', tok: 5 }, providers: { '<img src=x>': { cost: '9', calls: 1 } }, consult: { cost: 'free', calls: 2 } },

@@ -3,8 +3,8 @@
 // miss slide text and layout. This pack reads decks from their .pptx export,
 // reads/navigates the filmstrip and speaker notes in the DOM, and verifies edits
 // against readback and export.
-import { partPath, walk } from '../office.js';
-import { inflateZip, xmlAttr } from '../xlsx.js';
+import { partPath, walk } from '../src/formats/office.js';
+import { inflateZip, xmlAttr } from '../src/formats/xlsx.js';
 import { shareFile, shareTool } from './gshare.js';
 
 const PRES_RE = /^https:\/\/docs\.google\.com\/presentation\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/;

@@ -3,7 +3,7 @@
 // origin. These run in real frames, but in the page's own script world and with
 // no trusted input: the panel's routing is covered by test/frames.test.mjs and
 // the end-to-end run by e2e/replays/frame-form.mjs.
-import { FRAME_LINE, matchFrames, frameBlock } from '../frames.js';
+import { FRAME_LINE, matchFrames, frameBlock } from '../src/tools/frames.js';
 
 const pending = new Map();
 let seq = 0;

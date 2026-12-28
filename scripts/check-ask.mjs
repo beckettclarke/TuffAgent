@@ -62,7 +62,7 @@ try {
     await sleep(400);
     await waitFor(() => panel.evaluate('return document.readyState === "complete" && !!document.querySelector("#sendBtn") && document.querySelector("#onboard").hidden;'), { what: 'the panel to reload' });
     await sleep(300);
-    await panel.evaluate(`const t = (await chrome.tabs.query({})).find((x) => (x.url || '').includes('/test/fixture')); const m = await import(chrome.runtime.getURL('tools.js')); await m.setLockedTab(t.id); return t.id;`);
+    await panel.evaluate(`const t = (await chrome.tabs.query({})).find((x) => (x.url || '').includes('/test/fixture')); const m = await import(chrome.runtime.getURL('src/tools/tools.js')); await m.setLockedTab(t.id); return t.id;`);
   };
   const running = () => panel.evaluate('return document.body.classList.contains("running");');
   const type = (text) => panel.evaluate(`const i = document.querySelector('#input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#sendBtn').click(); return true;`);

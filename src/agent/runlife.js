@@ -125,7 +125,7 @@ export function runNotification(kind, { about = '', detail = '' } = {}) {
   if (!NOTE_TITLE[kind]) return null;
   const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
   const message = clip(detail, 180) || clip(about, 180) || (kind === 'wait' ? 'A step is waiting for your answer.' : 'Open the panel to see the result.');
-  return { type: 'basic', iconUrl: 'icons/128.png', title: NOTE_TITLE[kind], message, ...(about && detail ? { contextMessage: clip(about, 80) } : {}) };
+  return { type: 'basic', iconUrl: '/icons/128.png', title: NOTE_TITLE[kind], message, ...(about && detail ? { contextMessage: clip(about, 80) } : {}) };
 }
 
 // ── Diagnostics for a bug report ──

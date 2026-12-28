@@ -7,8 +7,8 @@ import './stub-chrome.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { exec, agent, bindRun, pauseTools, resumeTools, clearPause, pillPress, ownPress, detachAll } = await import('../tools.js');
-const { runClaims } = await import('../shared.js');
+const { exec, agent, bindRun, pauseTools, resumeTools, clearPause, pillPress, ownPress, detachAll } = await import('../src/tools/tools.js');
+const { runClaims } = await import('../src/storage/shared.js');
 
 // A tab whose page answers every call at once, except `slow` (held until released).
 function page({ slow = null, trusted = false, locks = [] } = {}) {

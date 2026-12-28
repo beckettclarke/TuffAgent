@@ -76,7 +76,7 @@ try {
 
   // Runs in the panel: the tools are the extension's own, driven as a run drives them.
   const inPanel = async ({ base, rounds, long, grace, trusted, CALL_LIMIT_MS }) => {
-    const t = await import('/tools.js');
+    const t = await import('/src/tools/tools.js');
     t.bindRun(new AbortController().signal);
     Object.assign(t.agent, { trusted, overlay: false, approve: null });
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

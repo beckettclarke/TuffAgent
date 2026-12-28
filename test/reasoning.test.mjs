@@ -2,7 +2,7 @@
 // Run with: node --test test/reasoning.test.mjs (test/unit.mjs runs it too).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { applyInterruptedEffortFloor, autoEffort, classifyPrompt, effortFor, escalateEffort, reportedOutcomeLabel, shouldEscalate, stripViewHeader } from '../reasoning.js'
+import { applyInterruptedEffortFloor, autoEffort, classifyPrompt, effortFor, escalateEffort, reportedOutcomeLabel, shouldEscalate, stripViewHeader } from '../src/llm/reasoning.js'
 
 test('strips wrapped context headers before classifying', () => {
   const text = [

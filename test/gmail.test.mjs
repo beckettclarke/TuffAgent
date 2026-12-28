@@ -3,8 +3,8 @@ import './stub-chrome.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import gmail, { parseGmailUrl, buildGmailUrl, formatGmailList, formatGmailThread } from '../sites/gmail.js';
-import { isReadOnlyCall } from '../guard.js';
-import { mutates } from '../safety.js';
+import { isReadOnlyCall } from '../src/agent/guard.js';
+import { mutates } from '../src/agent/safety.js';
 
 test('parseGmailUrl and buildGmailUrl preserve account index and parse folders/threads', () => {
   assert.deepEqual(parseGmailUrl('https://mail.google.com/mail/u/2/#inbox/FMfcgz123'), {

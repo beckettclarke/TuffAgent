@@ -74,7 +74,7 @@ const ALARM = 'schedules', MINUTE = 60000;
 async function checkSchedules(opts) {
   const task = await navigator.locks.request('tuff-schedules', () => dueSchedule(opts));
   if (!task) return;
-  const url = chrome.runtime.getURL(`sidepanel.html?task=${encodeURIComponent(task.id)}`);
+  const url = chrome.runtime.getURL(`src/panel/sidepanel.html?task=${encodeURIComponent(task.id)}`);
   const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
   if (win && !win.incognito) await chrome.tabs.create({ url, active: false, windowId: win.id });
   else await chrome.windows.create({ url, focused: false });

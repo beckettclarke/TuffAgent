@@ -3,8 +3,8 @@ import './stub-chrome.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import github, { parseGitHubUrl, parseDiffFiles, formatDiff, buildSearchUrl, formatGitHubPage } from '../sites/github.js';
-import { isReadOnlyCall } from '../guard.js';
-import { mutates } from '../safety.js';
+import { isReadOnlyCall } from '../src/agent/guard.js';
+import { mutates } from '../src/agent/safety.js';
 
 test('parseGitHubUrl classifies issues, PRs, blobs, trees, commits and search', () => {
   assert.deepEqual(parseGitHubUrl('https://github.com/octo/app/pull/42/files'), { kind: 'pr', owner: 'octo', repo: 'app', number: 42, tab: 'files' });

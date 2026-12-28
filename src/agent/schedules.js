@@ -150,7 +150,7 @@ export function scheduleNote(s, full = false) {
 
 // Timers that keep time in a background tab, where the page's own are held to one
 // a second and later one a minute: a worker's are not. Only the task page uses them.
-export function steadyTimers(scope = globalThis, worker = new Worker('steadyworker.js')) {
+export function steadyTimers(scope = globalThis, worker = new Worker(new URL('./steadyworker.js', import.meta.url))) {
   const waiting = new Map(), clear = scope.clearTimeout.bind(scope);
   let seq = 1e9;
   const add = (repeat) => (fn, ms = 0, ...args) => {
