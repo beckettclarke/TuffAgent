@@ -11,7 +11,7 @@ import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, fallb
 import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from '../llm/routing.js';
 import { DEFAULT_MAX_CALLS } from '../llm/consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
-import { stepBodyHtml, peekText } from './stepbody.js';
+import { stepBodyHtml } from './stepbody.js';
 import { fa, toolIcon, providerIcon, ONEPASSWORD, BITWARDEN } from './icons.js';
 import { activity } from './activity.js';
 import { systemPrompt as buildPrompt, searchEngine, SEARCH_ENGINES } from '../agent/prompt.js';
@@ -1116,7 +1116,7 @@ class Turn {
     const planStep = name === 'checklist';
     const s = el('div', `step${boxed ? ' boxed' : ''}${planStep ? ' plan-step' : ''} running`);
     const tracer = boxed ? '<svg class="step-tracer" aria-hidden="true"><rect class="ct3" pathLength="100"/><rect class="ct2" pathLength="100"/><rect class="ct1" pathLength="100"/></svg>' : '';
-    s.innerHTML = `${tracer}<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${icon(name, undefined, model)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"></span></button>${isConsult ? '<div class="step-peek" aria-hidden="true"><div><p></p></div></div>' : ''}<div class="step-body"><div></div></div>`;
+    s.innerHTML = `${tracer}<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${icon(name, undefined, model)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"></span></button><div class="step-body"><div></div></div>`;
     const setLabel = (l) => {
       const txt = plainLabel(l);
       const elLab = s.querySelector('.slabel');
@@ -1127,9 +1127,6 @@ class Turn {
     setLabel(label);
     const head = s.querySelector('.step-head');
     head.onclick = () => { stepBodies.get(s)?.(); head.setAttribute('aria-expanded', String(s.classList.toggle('open'))); };
-    // The expert's thinking, a few lines of it in the chip while it thinks. Opened, the step shows all of it.
-    const peek = s.querySelector('.step-peek');
-    if (peek) peek.onclick = () => head.click();
     if (this.sumBtn) this.showSteps(true);
     const group = this.stepsGroup();
     if (!planStep) group.classList.remove('only-plan');
@@ -1150,16 +1147,6 @@ class Turn {
         pre.hidden = streamEl.querySelector(`.lk-${k}`).hidden = !v;
         if (stick) pre.scrollTop = pre.scrollHeight;
       }
-      if (peek) {
-        // Gone as soon as the answer starts; its last lines stay put while it closes.
-        const thought = streamed.text.trim() ? '' : peekText(streamed.reasoning);
-        s.classList.toggle('peeking', !!thought);
-        if (thought) {
-          const p = peek.querySelector('p');
-          growText(p, thought);
-          p.scrollTop = p.scrollHeight;
-        }
-      }
       follow();
     };
     const api = {
@@ -1174,7 +1161,7 @@ class Turn {
       },
       done(ok, { label, args, result, ms, image }) {
         if (streamRaf) cancelAnimationFrame(streamRaf), streamRaf = 0;
-        s.classList.remove('running', 'peeking');
+        s.classList.remove('running');
         s.classList.add(ok ? 'ok' : 'fail');
         if (!ok) s.parentElement?.classList.remove('only-plan');
         if (label || args) api.label(label || s.querySelector('.slabel').textContent, args);
@@ -1209,7 +1196,7 @@ class Turn {
         if (s.classList.contains('open') || document.body.classList.contains('verbose')) fill();
         else { body.textContent = ''; stepBodies.set(s, fill); }
         // The tracer has faded out by now; left in the page it would go on animating, unseen.
-        if (boxed) setTimeout(() => { s.querySelector('.step-tracer')?.remove(); peek?.remove(); }, 600);
+        if (boxed) setTimeout(() => s.querySelector('.step-tracer')?.remove(), 600);
         follow();
       },
     };

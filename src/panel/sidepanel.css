@@ -1118,26 +1118,6 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
 .step.boxed .consult-cost { font-weight: 450; color: var(--fg-3); }
 .step.boxed:not(.open) .consult-cost { display: none; }
 .step.boxed .step-body { margin-left: 0; }
-/* The expert's thinking, live in its chip: opens with the first of it, closes when the answer starts. */
-.step-peek {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  cursor: pointer;
-  transition: grid-template-rows .3s var(--out), opacity .2s;
-}
-.step.peeking:not(.open) .step-peek { grid-template-rows: 1fr; opacity: 1; }
-.step-peek > div { overflow: hidden; }
-.step-peek p {
-  margin: 0 11px 9px 42px;
-  max-height: 4.5em;
-  overflow: hidden;
-  font-size: calc(11.5px * var(--ts));
-  line-height: 1.5;
-  color: var(--fg-3);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .step.boxed .step-body > div { padding: 0 11px; }
 .step.boxed.open .step-body > div { padding: 4px 11px 10px; border-top: 1px solid var(--line); }
 

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { md, mdBlocks, MdStream } from '../../src/panel/md.js';
-import { stepBodyHtml, peekText } from '../../src/panel/stepbody.js';
+import { stepBodyHtml } from '../../src/panel/stepbody.js';
 import { encodeBody } from '../../src/llm/wire.js';
 import { longNote, finalReport } from '../../e2e/replays/long-run.mjs';
 
@@ -177,11 +177,4 @@ test('the panel streams through MdStream and builds step details on demand', () 
   assert.deepEqual(bareSibling, [], 'no sibling rule whose left side is only a tag');
   const phaseTag = selectors.filter((s) => /\[data-phase/.test(s) && /(^|[\s>+~])[a-z][a-z0-9]*(::?[a-z-]+)*$/i.test(s));
   assert.deepEqual(phaseTag, [], 'no rule under body[data-phase] that ends in a bare tag');
-});
-
-test('the expert chip shows its thinking as plain lines, with each section heading on its own', () => {
-  assert.equal(peekText('**Reading the grid**\n\nThere are 4 rows.**Counting**\n\nRow 1 has'), 'Reading the grid\nThere are 4 rows.\nCounting\nRow 1 has');
-  assert.equal(peekText('It is **not** B.\n\n\n## Next\nC fits'), 'It is not B.\nNext\nC fits');
-  assert.equal(peekText('Done.\n\n**Check'), 'Done.\nCheck');
-  assert.equal(peekText(undefined), '');
 });

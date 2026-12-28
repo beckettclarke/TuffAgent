@@ -2517,19 +2517,6 @@ await test('consult: the expert\'s thinking and answer stream out as they arrive
   assert.ok(restart > 0, 'a retry clears the display');
   assert.deepEqual(seen.at(-1), { reasoning: 'Let me think', text: 'B. because' });
 });
-await test('consult: an OpenAI expert on OpenRouter is asked for a thinking summary, and no other is', async () => {
-  const { wantsSummary } = await import('../src/llm/consult.js');
-  let body;
-  const complete = async (o) => { body = o.body; return { msg: { role: 'assistant', content: 'x' }, usage: {}, finish: 'stop' }; };
-  const ask = async (over) => { await runConsult({ question: 'q' }, { cfg: consultCfg({ complete, ...over }) }); return body.reasoning; };
-  const sol = { backend: backendOf('openrouter', { keys: { openrouter: 'k' } }), model: 'openai/gpt-6.2-sol' };
-  assert.deepEqual(await ask(sol), { effort: 'medium', summary: 'detailed' });
-  assert.deepEqual(await ask({ ...sol, effort: null }), { summary: 'detailed' });
-  assert.deepEqual(await ask({ ...sol, effort: 'off' }), { effort: 'none' });
-  assert.equal(await ask({ ...sol, canReason: false }), undefined);
-  assert.deepEqual(await ask({ ...sol, model: 'anthropic/claude-opus-5.5' }), { effort: 'medium' });
-  assert.equal(wantsSummary({ backend: backendOf('openai', {}), model: 'gpt-6.1-sol' }), false);
-});
 await test('consult: exec runs the tool through the registry and refuses when it is off', async () => {
   agent.consult = null;
   await assert.rejects(exec('consult', { question: 'q' }), /turned off/);
