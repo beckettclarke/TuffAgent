@@ -2142,21 +2142,26 @@
   // clock or counter that rewrites its text several times a second would
   // otherwise hold every wait to its cap (a Save button's wait ran 1.2 s on a
   // page with a ticking timer, for a heading that was never going to change).
-  async function headingWait({ cap = 1200, idle = 300, structural = false } = {}) {
+  async function headingWait({ cap = 1200, idle, structural = false } = {}) {
     const before = headingsBefore;
     headingsBefore = null;
     if (before == null) return '';
+    // Step-advancing buttons (Submit/Next/Continue, structural:false) often flash
+    // confirmation text for 500–850 ms before swapping to the next step; plain
+    // Save (structural:true) keeps the shorter 300 ms idle window.
+    const quiet = idle ?? (structural ? 300 : 900);
     const changed = () => visibleHeadings() !== before;
-    const moving = (ms) => !structural || ms.some((m) => m.type === 'childList'
-      && [...m.addedNodes, ...m.removedNodes].some((n) => n.nodeType === 1 && n.id !== HOST_ID));
+    const moving = (ms) => (structural
+      ? ms.some((m) => m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].some((n) => n.nodeType === 1 && n.id !== HOST_ID))
+      : ms.some((m) => !isClockMutation(m)));
     if (!changed()) {
       const hit = await new Promise((res) => {
-        let idleT = setTimeout(() => end(false), idle);
+        let idleT = setTimeout(() => end(false), quiet);
         const capT = setTimeout(() => end(changed()), cap);
         const obs = new MutationObserver((ms) => {
           if (changed()) return end(true);
           if (!moving(ms)) return;
-          clearTimeout(idleT); idleT = setTimeout(() => end(false), idle);
+          clearTimeout(idleT); idleT = setTimeout(() => end(false), quiet);
         });
         function end(v) { obs.disconnect(); clearTimeout(idleT); clearTimeout(capT); res(v); }
         observeAll(obs, RECORD);
