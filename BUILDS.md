@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bv (2026-12-28)
+
+Unit tests pass. No benchmark was run.
+
+### Changed
+- Changed completed expert consult chip labels from `Consulted <model>` to `Asked <model>` to match `Asking <model>`.
+
 ## 1.39.0bu (2026-12-28)
 
 Unit tests pass. Hard benchmark measured on `1.39.0br`: 100% (140/140, 01:23, 14 steps, $0.054, 1 run — 26 s faster than Claude in Chrome's 01:49 on seed `zephyr-delta-968`; Task 4 dropped from 02:28 → 00:27, while pre-consult self-solving/image transcription across Tasks 1–4 still cost ~25 s of main-model reasoning plus ~2.5 s of extra expert trace output on Task 3).
