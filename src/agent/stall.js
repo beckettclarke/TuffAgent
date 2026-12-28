@@ -8,7 +8,7 @@ export const STALL = {
   window: 8, noChange: 4, // of the last 8 actions, this many changed nothing
   repeatWindow: 10, distinct: 2, // the last 10 calls hold this few distinct ones
   thrashWindow: 18, undos: 2, shots: 6, // undo-retry in the last 18 calls, or more looking than doing
-  samePageMs: 150_000, samePageFailures: 2, // this long on one page and heading, with failures
+  samePageMs: 150_000, samePageFailures: 2, samePageSetbacks: 3, // this long on one page and heading, with failures or ineffective/rejected actions
   maxAdvice: 4, adviceGapMs: 90_000,
 };
 
@@ -32,7 +32,14 @@ export function isSelectionKeys(name, args) {
 
 // Whether an action's result shows the page reacting.
 const CHANGED = /\n\n(?:New on screen|Changed|New text):|left the screen\)|new or changed lines follow\]|Page context after major update|Page navigated|URL changed →|Opened (?:a |link |tab )|now the current tab|pixel_changed: true|a new line now joins|the drawing (?:gained|lost) \d/;
-const NOTHING = /pixel_changed: false|nothing moved|did not move|no visible change|nothing in the drawing changed/i;
+const NOTHING = /pixel_changed[:=] ?false|nothing moved|did not move|no visible change|nothing in the drawing changed/i;
+// Newly painted rejection text after an action (only inside the "New text:"
+// diff block, so static page prose never triggers it).
+const REJECTED = /\b(?:not quite|incorrect|wrong answer|try again|\d+ tr(?:y|ies) left)\b/i;
+export function isPageRejection(text) {
+  const m = String(text || '').match(/\nNew text:\n([\s\S]*?)(?:\n\n|$)/);
+  return !!m && REJECTED.test(m[1]);
+}
 // No evidence either way: the view was skipped (view:"none"), the pixel check
 // had no baseline, or a batch ran steps whose effect isn't reported as a diff.
 const UNKNOWN = /screenshotSkipped=true|pixel_changed[:=] ?null/;
@@ -123,8 +130,9 @@ export class StallWatch {
         if (this.acts.length > this.L.window) this.acts.shift();
       }
     }
-    if (this.place?.key !== key) this.place = { key, since: this.now(), failures: 0 };
+    if (this.place?.key !== key) this.place = { key, since: this.now(), failures: 0, setbacks: 0 };
     if (!ok) this.place.failures++;
+    else if (this.changed === false || (isAction(name, args) && isPageRejection(text))) this.place.setbacks++;
     if (!wasLong && slowFor >= this.L.slowMs) this.raise({ kind: 'slow', text: `${name} took ${Math.round(slowFor / 1000)} s to return.` });
     return this.check();
   }
@@ -154,8 +162,15 @@ export class StallWatch {
       return this.raise({ kind: 'looking', text: `${shots} of the last ${tw.length} calls were screenshots (${summarizeCalls(tw)}).` });
     }
     const p = this.place;
-    if (p && p.failures >= L.samePageFailures && this.now() - p.since > L.samePageMs) {
-      return this.raise({ kind: 'same-page', text: `${Math.round((this.now() - p.since) / 60000 * 10) / 10} minutes on the same page and section, with ${p.failures} failed calls.` });
+    if (p && this.now() - p.since > L.samePageMs) {
+      const mins = Math.round((this.now() - p.since) / 60000 * 10) / 10;
+      if (p.failures >= L.samePageFailures) {
+        return this.raise({ kind: 'same-page', text: `${mins} minutes on the same page and section, with ${p.failures} failed calls.` });
+      }
+      const total = p.failures + p.setbacks;
+      if (total >= L.samePageSetbacks) {
+        return this.raise({ kind: 'same-page', text: `${mins} minutes on the same page and section, with ${total} ineffective or rejected actions.` });
+      }
     }
     return null;
   }
@@ -177,7 +192,7 @@ export class StallWatch {
     // Start the window afresh so the same stretch doesn't fire again at once.
     this.calls = [];
     this.acts = [];
-    if (this.place) this.place = { ...this.place, since: this.now(), failures: 0 };
+    if (this.place) this.place = { ...this.place, since: this.now(), failures: 0, setbacks: 0 };
     return advisoryText(s, { consult: this.consult });
   }
 }
@@ -187,7 +202,7 @@ const HINT = {
   looking: 'More looking than doing. Act on what the views already show, take several areas in one screenshot (regions), or skip this item and finish the remaining requirements first.',
   'no-change': 'Recent actions had no effect (the control may be disabled, covered, or already in that state). Re-read the page or switch to a different approach instead of retrying.',
   repeat: 'You are repeating the same calls. Change approach immediately or move on to the next requirement.',
-  'same-page': 'You have spent a long stretch on the same section with failures. Skip the stuck item, finish the rest, and come back if needed.',
+  'same-page': 'You have spent a long stretch on the same section without it landing. Step back and switch strategy (a different tool, direct measurement, or different UI route), or skip the stuck item and come back if needed.',
   slow: 'A tool took unusually long. Avoid repeating that slow path.',
 };
 

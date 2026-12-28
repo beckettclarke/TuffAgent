@@ -6,7 +6,7 @@
 // Run with: node --test test/stall-signals.test.mjs (test/unit.mjs runs it too).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { StallWatch, changedSomething, advisoryText, isSelectionKeys } from '../../src/agent/stall.js';
+import { StallWatch, changedSomething, advisoryText, isSelectionKeys, isPageRejection } from '../../src/agent/stall.js';
 
 const feed = (w, calls) => { let last = null; for (const [name, text = 'ok', args = {}] of calls) last = w.finish({ name, args: { ...args, n: Math.random() }, ok: true, text }) || last; return w.pending; };
 const shot = ['screenshot', 'Area screenshot of Page — view_id 3; 1024×720 image'];
@@ -106,4 +106,36 @@ test('a scroll that moved changed something; one that did not move changed nothi
   // The same eight at the bottom, not moving, are.
   const w2 = new StallWatch({ now: () => 0 });
   assert.equal(feed(w2, Array(8).fill(['scroll', stuck])).kind, 'no-change');
+});
+
+test('same-page fires on ineffective/rejected actions even when every tool returns ok:true, and stays quiet on healthy long work', () => {
+  assert.equal(isPageRejection('Clicked [e584] button "Submit"\n\nNew text:\n· Tries\n· Not quite. 2 tries left.'), true);
+  assert.equal(isPageRejection('Clicked [e584] button "Submit"\n\nNew text:\n· Correct (try 3).'), false);
+  // Static prose outside "New text:" never counts as a page rejection.
+  assert.equal(isPageRejection('Page context:\nIf your answer is incorrect, try again.'), false);
+
+  let t = 0;
+  const w = new StallWatch({ now: () => t, consult: true });
+  const page = 'https://bench.test/?level=hard';
+  const heading = 'Match the curve';
+  // Two missed drags (pixel_changed=false) + one rejected submit over >2.5 min -> fires same-page.
+  w.finish({ name: 'drag', args: { x: 1, y: 2 }, ok: true, text: 'Dragged (1, 2)\nNote: pixel_changed=false — nothing moved.', page, heading });
+  t += 60_000;
+  w.finish({ name: 'batch', args: { actions: [] }, ok: true, text: 'Ran 2 of 2 actions in order:\n1. Dragged\nNote: pixel_changed=false — nothing moved.', page, heading });
+  t += 100_000;
+  const sig = w.finish({ name: 'click', args: { ref: 'e584' }, ok: true, text: 'Clicked [e584] button "Submit"\n\nNew text:\n· Not quite. 2 tries left.', page, heading });
+  assert.equal(sig?.kind, 'same-page');
+  assert.match(sig.text, /3 ineffective or rejected actions/);
+  const advice = w.advice();
+  assert.match(advice, /<stall_advisory kind="same-page">/);
+  assert.match(advice, /switch strategy/);
+
+  // A healthy long editor run on one page and heading (no errors, no no-op actions, no rejections) never fires.
+  let t2 = 0;
+  const wOk = new StallWatch({ now: () => t2 });
+  for (let i = 0; i < 30; i++) {
+    t2 += 15_000;
+    const r = wOk.finish({ name: 'gdocs_insert', args: { i }, ok: true, text: 'Inserted paragraph', page: 'https://docs.google.com/document/d/abc', heading: 'Report' });
+    assert.equal(r, null);
+  }
 });
