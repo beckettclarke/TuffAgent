@@ -2541,9 +2541,9 @@ function saveFullBaseline(tabId, bmp, { url, prep, vp }) {
     const tw = Math.max(1, Math.min(fw, 480));
     const th = Math.max(1, Math.round(fh * (tw / fw)));
     const tc = new OffscreenCanvas(tw, th).getContext('2d', { willReadFrequently: true });
-    if (!tc) return;
+    if (typeof tc?.getImageData !== 'function') return;
     tc.drawImage(bmp, 0, 0, tw, th);
-    const imgData = tc.getImageData?.(0, 0, tw, th);
+    const imgData = tc.getImageData(0, 0, tw, th);
     if (!imgData?.data || imgData.data.length !== tw * th * 4) return;
     fullBaselines.set(tabId, {
       tabId, url, documentId: prep.documentId, layout: prep.layout,
@@ -2936,9 +2936,10 @@ export async function captureView(tabId, a = {}) {
   if (!register) return { image, view: info, metrics: { view_mode: detail, capture_ms: Math.round(captureMs), encode_ms: Math.round(encodeMs) }, ...(outputFile ? { outputFile } : {}), ...(toClipboard ? { clipboardImage: agentClipboard.imageDataUrl } : {}) };
   const entry = views.add(info, clean);
   const cropText = crop ? ` Crop origin (${crop.x}, ${crop.y}), ${crop.w}×${crop.h} CSS pixels.` : '';
+  const nativeNote = crop && w >= Math.round(rw) && h >= Math.round(rh) ? ' Already at full native resolution; no higher-detail re-capture needed.' : '';
   const savedLead = outputFile ? `Saved screenshot "${outputFile.name}" (${outputFile.width}×${outputFile.height}, ${formatBytes(outputFile.bytes)}) — it will be presented to the user with a download button at the end of your reply.\n` : '';
   const clipNote = toClipboard ? ' Clean PNG copied to agent clipboard.' : '';
-  const head = `${a.initial ? 'Initial visual page context' : crop ? 'Area screenshot' : 'Screenshot'} of ${tab.title} — view_id ${entry.view_id}; ${w}×${h} image, ${vp.w}×${vp.h} CSS viewport, DPR ${vp.dpr}; scroll (${Math.round(prep.scroll.x)}, ${Math.round(prep.scroll.y)}).${cropText}${clipNote} ` +
+  const head = `${a.initial ? 'Initial visual page context' : crop ? 'Area screenshot' : 'Screenshot'} of ${tab.title} — view_id ${entry.view_id}; ${w}×${h} image, ${vp.w}×${vp.h} CSS viewport, DPR ${vp.dpr}; scroll (${Math.round(prep.scroll.x)}, ${Math.round(prep.scroll.y)}).${cropText}${nativeNote}${clipNote} ` +
     `Pass space:"image", view_id:${entry.view_id} to aim by pixel x/y directly on this image (no manual scaling).${masked.note}`;
   // Ring positions in this image's pixels, the unit the model aims in.
   const imgPt = (p) => `(${Math.round((p.x - origin.x) / scale.x)}, ${Math.round((p.y - origin.y) / scale.y)})`;

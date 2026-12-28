@@ -771,6 +771,7 @@ test('cropped captureView retains a whole-viewport pixel baseline for the very n
   try {
     // Take ONLY a cropped capture (as surfaceShot does for a small canvas), with no prior full view.
     const crop = await captureView(53, { detail: 'normal', labels: false, crop: { x: 100, y: 100, w: 400, h: 300 } });
+    assert.match(crop.text, /Already at full native resolution/);
     // First action on the canvas gets real pixel_changed: true (not null).
     resetCallGuard();
     const moved = await exec('click_points', { points: [{ x: 100, y: 100 }], space: 'image', view_id: crop.view_id });

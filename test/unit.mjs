@@ -680,6 +680,7 @@ await test('tools: trusted burst shares validation/settle/capture, refuses stale
       if (method === 'viewMeta') { stats.meta++; return [{ result: { v: structuredClone(page) } }]; }
       if (method === 'burstPoints') { stats.points++; return [{ result: { v: values[0].points } }]; }
       if (method === 'paintSettle') { stats.settle++; return [{ result: { v: 7 } }]; }
+      if (method === 'changes') return [{ result: { v: '' } }];
       if (method === 'capturePrep') return [{ result: { v: { tabId: 1, url: page.url, documentId: page.documentId, layout: page.layout, scroll: structuredClone(page.scroll), vp: structuredClone(page.viewport), legend: '' } } }];
       if (method === 'captureDone') return [{ result: { v: true } }];
       throw new Error(`unexpected page method ${method}`);
