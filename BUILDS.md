@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bg (2026-12-28)
+
+Unit tests pass. No benchmark was run.
+
+### Agent behaviour
+- Auto-captured canvases now list any interactive DOM controls sitting on top of the surface (`surfaceAppeared` / `surfaceShot`) and instruct the model to click those by `ref`/`target` instead of coordinates; `click_points` rejections now name the covering DOM control (`describe(hit)`) instead of a generic non-opaque error.
+- `batch` now accepts leading coordinate `click` steps (`x`/`y` added to `BATCH_STEP`, mapped via `measureCoords` on one `view_id`/`space`) so a canvas click + Submit can run in one round, and cuts late coordinate clicks cleanly like drags.
+- Prompt drag guidance clarifies that dropping onto a tray/column heading `to_ref` drops into its container and not to use coordinates for DOM items with refs; `batch` stops before a subsequent coordinate-start drag if a prior drag moved a DOM item and shifted layout.
+- Raised `DELTA.maxAdded` from `20` to `30` so short task swaps do not drop trailing buttons like Skip/Submit.
+
 ## 1.39.0bf (2026-12-28)
 
 Unit tests pass. No benchmark was run.
