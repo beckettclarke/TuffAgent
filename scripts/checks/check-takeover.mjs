@@ -20,9 +20,9 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { findBrowser, launch, waitFor, extensionId, connectCdp, startStatic, startMockModel, openPanelWindow } from './bench-replay.mjs';
+import { findBrowser, launch, waitFor, extensionId, connectCdp, startStatic, startMockModel, openPanelWindow } from '../bench/bench-replay.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const opt = (k) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : null; };
 const ext = path.resolve(opt('ext') || ROOT);
 const shots = opt('shots');

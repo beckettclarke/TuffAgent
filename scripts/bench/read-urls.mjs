@@ -5,7 +5,7 @@
 // For checking the extractor against real markup; it runs no model.
 //
 // Usage:
-//   node scripts/read-urls.mjs [--query "words"] [--any] [--selector css] [--max-chars N] [--offset N]
+//   node scripts/bench/read-urls.mjs [--query "words"] [--any] [--selector css] [--max-chars N] [--offset N]
 //                              [--brief] [--chrome /path/to/chrome] URL [URL…]
 //
 // --brief prints each page's head and its first lines instead of the whole result.
@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { findBrowser } from './bench-replay.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 async function cdp(wsUrl) {
   const ws = new WebSocket(wsUrl);
@@ -55,7 +55,7 @@ async function main() {
     else if (valued.has(args[i])) opt[args[i].slice(2)] = args[++i];
     else urls.push(args[i]);
   }
-  if (!urls.length) { console.error('Usage: node scripts/read-urls.mjs [--query "words"] [--brief] URL [URL…]'); process.exit(2); }
+  if (!urls.length) { console.error('Usage: node scripts/bench/read-urls.mjs [--query "words"] [--brief] URL [URL…]'); process.exit(2); }
   const bin = findBrowser(opt.chrome || null);
   if (!bin) { console.error('No Chromium found. Set CHROME_BIN or pass --chrome /path/to/chrome.'); process.exit(2); }
 

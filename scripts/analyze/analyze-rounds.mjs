@@ -26,7 +26,7 @@
 // --examples is given.
 //
 // Usage:
-//   node scripts/analyze-rounds.mjs <export.json>... [--examples N] [--json]
+//   node scripts/analyze/analyze-rounds.mjs <export.json>... [--examples N] [--json]
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -190,7 +190,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     else if (argv[i] === '--json') json = true;
     else files.push(argv[i]);
   }
-  if (!files.length) { console.error('Usage: node scripts/analyze-rounds.mjs <export.json>... [--examples N] [--json]'); process.exit(1); }
+  if (!files.length) { console.error('Usage: node scripts/analyze/analyze-rounds.mjs <export.json>... [--examples N] [--json]'); process.exit(1); }
   const report = analyzeRounds(files.map((f) => ({ ...JSON.parse(fs.readFileSync(f, 'utf8')), _file: path.basename(f).replace(/^tuffagent-|\.json$/g, '') })));
   if (json) { const { all, kinds, ...rest } = report; console.log(JSON.stringify({ ...rest, kinds: kinds.map(({ examples: ex, ...k }) => k), rounds_list: all.map(({ calls, ...x }) => ({ ...x, calls: calls.map((c) => c.name) })) }, null, 2)); }
   else console.log(formatRoundReport(report, { examples }));

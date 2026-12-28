@@ -173,7 +173,7 @@ test('fresh attachments come back as views the expert\'s pixel coordinates can b
 });
 
 test('the latency report says what the expert cost and how its calls ended', async () => {
-  const { analyzeLatency, formatLatencyReport } = await import('../../scripts/analyze-latency.mjs');
+  const { analyzeLatency, formatLatencyReport } = await import('../../scripts/analyze/analyze-latency.mjs');
   const log = [
     { type: 'run', version: '1.23.0', consult: { effort: 'medium' } },
     { type: 'tool', name: 'consult', ok: true, ms: 30000, consult_effort: 'high', consult_images: 2, consult_attempts: 1, consult_first_ms: 21000 },

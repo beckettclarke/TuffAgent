@@ -6,16 +6,16 @@
 // e2e/baselines/, and compares two baselines side-by-side.
 //
 // Usage:
-//   node scripts/model-eval.mjs --list
-//   node scripts/model-eval.mjs --scenario <id> --state-json <state.json> [--export <chat.json>] [--save-baseline]
-//   node scripts/model-eval.mjs --compare <baselineA.json> <baselineB.json>
+//   node scripts/bench/model-eval.mjs --list
+//   node scripts/bench/model-eval.mjs --scenario <id> --state-json <state.json> [--export <chat.json>] [--save-baseline]
+//   node scripts/bench/model-eval.mjs --compare <baselineA.json> <baselineB.json>
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SCENARIOS, scenarioById } from '../e2e/scenarios.js';
+import { SCENARIOS, scenarioById } from '../../e2e/scenarios.js';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 function median(values) {
   const nums = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
@@ -120,7 +120,7 @@ function main() {
   const statePath = argVal('--state-json');
   const exportPath = argVal('--export');
   if (!scenarioId || !statePath) {
-    console.error('Usage: node scripts/model-eval.mjs --scenario <id> --state-json <state.json> [--export <chat.json>] [--save-baseline]');
+    console.error('Usage: node scripts/bench/model-eval.mjs --scenario <id> --state-json <state.json> [--export <chat.json>] [--save-baseline]');
     process.exit(1);
   }
   const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));

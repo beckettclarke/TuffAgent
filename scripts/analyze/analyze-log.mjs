@@ -6,7 +6,7 @@
 // It also counts how many snapshot lines repeat between successive views of
 // the same page, which decides whether snapshot deltas are worth building.
 //
-//   node scripts/analyze-log.mjs ~/Downloads/tuffagent-*.json [--json] [--image-tokens 1100]
+//   node scripts/analyze/analyze-log.mjs ~/Downloads/tuffagent-*.json [--json] [--image-tokens 1100]
 //
 // Estimates come from character counts, then get scaled so each call's total
 // matches the prompt_tokens the provider reported. Screenshots are counted at a
@@ -14,7 +14,7 @@
 // the page, the prompt or the user is printed: only counts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { trimCutoffs, staleImages } from '../src/tools/visual.js';
+import { trimCutoffs, staleImages } from '../../src/tools/visual.js';
 
 // Rough characters per token for each kind of text (snapshot lines are dense
 // with brackets, refs and short words, so they tokenize worse than prose).
@@ -169,7 +169,7 @@ async function toolDefinitionChars(packs = []) {
   try {
     globalThis.chrome ??= new Proxy({}, { get: () => new Proxy({}, { get: (_, k) => (/^on[A-Z]/.test(k) ? { addListener() {}, removeListener() {} } : () => Promise.resolve()) }) });
     globalThis.navigator ??= { platform: 'MacIntel' };
-    const { toolsFor } = await import('../src/tools/tools.js');
+    const { toolsFor } = await import('../../src/tools/tools.js');
     return JSON.stringify(toolsFor(true, packs)).length;
   } catch { return 0; }
 }
@@ -267,7 +267,7 @@ async function main(argv) {
     else if (fs.existsSync(argv[i]) && fs.statSync(argv[i]).isDirectory()) files.push(...fs.readdirSync(argv[i]).filter((f) => /^tuffagent-.*\.json$/.test(f)).map((f) => path.join(argv[i], f)));
     else files.push(argv[i]);
   }
-  if (!files.length) { console.error('Usage: node scripts/analyze-log.mjs <export.json|dir>... [--json] [--image-tokens N]'); process.exit(2); }
+  if (!files.length) { console.error('Usage: node scripts/analyze/analyze-log.mjs <export.json|dir>... [--json] [--image-tokens N]'); process.exit(2); }
   const reports = [];
   for (const f of files) {
     const data = JSON.parse(fs.readFileSync(f, 'utf8'));

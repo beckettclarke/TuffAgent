@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { netNoise, streamReply } from '../scripts/bench-replay.mjs';
+import { netNoise, streamReply } from '../scripts/bench/bench-replay.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Nothing else of the repo is handed to the browser.

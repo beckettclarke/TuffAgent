@@ -10,7 +10,7 @@ const {
   exec, agent, bindRun, captureView, scaledClip, detachAll, scheduleIdleDetach, cancelIdleDetach,
   resetCallGuard, resetSnapshots, CDP_TIMEOUT_MS,
 } = await import('../../src/tools/tools.js');
-const { analyzeExport, requestComposition, round1Rereads } = await import('../../scripts/analyze-log.mjs');
+const { analyzeExport, requestComposition, round1Rereads } = await import('../../scripts/analyze/analyze-log.mjs');
 
 const fire = (ev, ...args) => (listeners[ev] || []).forEach((f) => f(...args));
 

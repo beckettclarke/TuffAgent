@@ -13,11 +13,11 @@
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { findBrowser, launch, waitFor, extensionId } from './bench-replay.mjs';
+import { findBrowser, launch, waitFor, extensionId } from '../bench/bench-replay.mjs';
 import { chromium } from 'playwright';
 
 const arg = process.argv.indexOf('--ext');
-const ext = arg > 0 ? path.resolve(process.argv[arg + 1]) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ext = arg > 0 ? path.resolve(process.argv[arg + 1]) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const b = await launch(findBrowser(), ext);
 try {
   const br = await chromium.connectOverCDP(`http://127.0.0.1:${b.port}`);

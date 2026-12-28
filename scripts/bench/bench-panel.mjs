@@ -35,7 +35,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findBrowser, connectCdp, startStatic, startMockModel, launch, extensionId, targets, waitFor, median } from './bench-replay.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Everything here waits on a browser that may share the machine with a dozen others.
 const SLOW = 6;

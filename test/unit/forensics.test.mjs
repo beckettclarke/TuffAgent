@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 const { exec, agent, detachAll, TOOLS, resetCallGuard } = await import('../../src/tools/tools.js');
 const { StallWatch, changedSomething } = await import('../../src/agent/stall.js');
 const { mapPoint } = await import('../../src/tools/visual.js');
-const { classifyRounds, analyzeRounds, formatRoundReport, errorClass, WASTED } = await import('../../scripts/analyze-rounds.mjs');
+const { classifyRounds, analyzeRounds, formatRoundReport, errorClass, WASTED } = await import('../../scripts/analyze/analyze-rounds.mjs');
 
 // ── scripts/analyze-rounds.mjs ──
 // A chat as the panel exports it: one call per round unless given more.

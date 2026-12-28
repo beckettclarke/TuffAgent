@@ -44,16 +44,16 @@ jobs:
           v=$(node -p "require('./manifest.json').version")
           [ "v$v" = "$TAG" ] || { echo "Tag $TAG but manifest.json says $v"; exit 1; }
       - name: Pack
-        run: node scripts/pack.mjs
+        run: '[ -f scripts/release/pack.mjs ] && node scripts/release/pack.mjs || node scripts/pack.mjs'
       # Versions up to 1.39.0 have no ready-made companion.
       - uses: actions/setup-go@v5
-        if: hashFiles('scripts/build-companion.mjs') != ''
+        if: hashFiles('scripts/release/build-companion.mjs', 'scripts/build-companion.mjs') != ''
         with:
           go-version-file: companion/go.mod
           cache-dependency-path: companion/go.sum
       - name: Build the companion
-        if: hashFiles('scripts/build-companion.mjs') != ''
-        run: go test -C companion . && node scripts/build-companion.mjs
+        if: hashFiles('scripts/release/build-companion.mjs', 'scripts/build-companion.mjs') != ''
+        run: 'go test -C companion . && ([ -f scripts/release/build-companion.mjs ] && node scripts/release/build-companion.mjs || node scripts/build-companion.mjs)'
       - name: Notes from CHANGELOG.md
         run: |
           v=${TAG#v}
@@ -86,8 +86,8 @@ jobs:
         with:
           node-version: 22
       - name: Install it with the command people paste
-        if: hashFiles('scripts/build-companion.mjs') != ''
-        run: node scripts/check-companion-install.mjs --published
+        if: hashFiles('scripts/release/build-companion.mjs', 'scripts/build-companion.mjs') != ''
+        run: '[ -f scripts/checks/check-companion-install.mjs ] && node scripts/checks/check-companion-install.mjs --published || node scripts/check-companion-install.mjs --published'
 
   chrome:
     needs: [release, companion]
@@ -108,7 +108,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node scripts/pack.mjs chrome
+      - run: '[ -f scripts/release/pack.mjs ] && node scripts/release/pack.mjs chrome || node scripts/pack.mjs chrome'
       - name: Upload to the Chrome Web Store
         run: npx --yes chrome-webstore-upload-cli@4 upload --source dist/tuffagent-${TAG#v}-chrome.zip
       # The CLI doesn't say why Google called a package invalid, so on failure
@@ -149,9 +149,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: ci
-      - run: node scripts/pack.mjs firefox
+      - run: '[ -f scripts/release/pack.mjs ] && node scripts/release/pack.mjs firefox || node scripts/pack.mjs firefox'
       - name: Upload to addons.mozilla.org
-        run: node ci/scripts/upload-amo.mjs dist/tuffagent-${TAG#v}-firefox.zip ${{ env.STORE_SUBMIT == 'true' && '--submit' || '' }}
+        run: node ci/scripts/release/upload-amo.mjs dist/tuffagent-${TAG#v}-firefox.zip ${{ env.STORE_SUBMIT == 'true' && '--submit' || '' }}
 
   edge:
     needs: [release, companion]
@@ -175,6 +175,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: ci
-      - run: node scripts/pack.mjs edge
+      - run: '[ -f scripts/release/pack.mjs ] && node scripts/release/pack.mjs edge || node scripts/pack.mjs edge'
       - name: Upload to Edge Add-ons
-        run: node ci/scripts/upload-edge.mjs dist/tuffagent-${TAG#v}-edge.zip ${{ env.STORE_SUBMIT == 'true' && '--submit' || '' }}
+        run: node ci/scripts/release/upload-edge.mjs dist/tuffagent-${TAG#v}-edge.zip ${{ env.STORE_SUBMIT == 'true' && '--submit' || '' }}

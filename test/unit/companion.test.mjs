@@ -68,7 +68,7 @@ test('companion: its permission is optional, and what it stores stays out of the
   assert.ok(m.optional_permissions.includes('nativeMessaging') && !m.permissions.includes('nativeMessaging'));
   assert.deepEqual(m.background.scripts, ['src/background/companionbg.js', 'src/background/background.js']);
   assert.doesNotMatch(fs.readFileSync(new URL('../../src/panel/sidepanel.js', import.meta.url), 'utf8'), /\bS\.companion\b/);
-  assert.match(fs.readFileSync(new URL('../../scripts/pack.mjs', import.meta.url), 'utf8'), /'src'/);
+  assert.match(fs.readFileSync(new URL('../../scripts/release/pack.mjs', import.meta.url), 'utf8'), /'src'/);
 });
 
 test('companion: without its permission (Tuff drops it at a restart), Settings is told to ask again and nothing is waited for', async () => {

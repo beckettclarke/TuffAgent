@@ -1,6 +1,6 @@
 // Uploads a zip to addons.mozilla.org (AMO) with the AMO API, no dependencies.
 //
-//   AMO_JWT_ISSUER=... AMO_JWT_SECRET=... node scripts/upload-amo.mjs dist/tuffagent-1.38.0-firefox.zip
+//   AMO_JWT_ISSUER=... AMO_JWT_SECRET=... node scripts/release/upload-amo.mjs dist/tuffagent-1.38.0-firefox.zip
 //   add --submit to also create the version, which sends it to review
 //
 // Without --submit it only uploads the zip and waits for AMO's validation, so
@@ -17,7 +17,7 @@ const submit = args.includes('--submit');
 const zip = args.find((a) => !a.startsWith('--'));
 const { AMO_JWT_ISSUER: issuer, AMO_JWT_SECRET: secret } = process.env;
 if (!zip || !issuer || !secret) {
-  console.error('Usage: AMO_JWT_ISSUER=... AMO_JWT_SECRET=... node scripts/upload-amo.mjs <firefox.zip> [--submit]');
+  console.error('Usage: AMO_JWT_ISSUER=... AMO_JWT_SECRET=... node scripts/release/upload-amo.mjs <firefox.zip> [--submit]');
   process.exit(1);
 }
 const manifest = JSON.parse(readFileSync('manifest.json', 'utf8'));

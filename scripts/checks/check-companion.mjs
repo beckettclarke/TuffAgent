@@ -22,10 +22,10 @@ import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { installCommand, downloadsFor } from '../src/agent/companion.js';
-import { findBrowser, launch, waitFor, extensionId, connectCdp, startStatic, startMockModel, openPanelWindow } from './bench-replay.mjs';
+import { installCommand, downloadsFor } from '../../src/agent/companion.js';
+import { findBrowser, launch, waitFor, extensionId, connectCdp, startStatic, startMockModel, openPanelWindow } from '../bench/bench-replay.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const opt = (k) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : null; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
@@ -39,7 +39,7 @@ if (!process.argv.includes('--skip-build')) {
   const loud = { stdio: ['ignore', 'ignore', 'inherit'] };
   // -tags standin: the only build that takes the stand-in for 1Password.
   execFileSync('go', ['build', '-C', path.join(ROOT, 'companion'), '-tags', 'standin', '-o', built, '.'], loud);
-  execFileSync(process.env.CC || (WIN ? 'gcc' : 'cc'), ['-shared', ...(WIN ? [] : ['-fPIC']), '-o', vault, path.join(ROOT, 'scripts/fake-1password.c')], loud);
+  execFileSync(process.env.CC || (WIN ? 'gcc' : 'cc'), ['-shared', ...(WIN ? [] : ['-fPIC']), '-o', vault, path.join(ROOT, 'scripts/checks/fake-1password.c')], loud);
 }
 
 const PARTS = ['pairing', 'asking', 'control', 'survive', 'logins', 'local', 'bitwarden'];
@@ -69,7 +69,7 @@ process.env.TUFFAGENT_FAKE_ACCOUNTS = path.join(temp, '1password.sqlite');
 const bitwarden = path.join(temp, 'bitwarden.json');
 const bitwardenIs = (change) => fs.writeFileSync(bitwarden, JSON.stringify({ in: false, session: '', log: [], ...(fs.existsSync(bitwarden) ? JSON.parse(fs.readFileSync(bitwarden, 'utf8')) : {}), ...change }));
 bitwardenIs({});
-process.env.TUFFAGENT_FAKE_BITWARDEN = JSON.stringify([process.execPath, path.join(ROOT, 'scripts/fake-bw.mjs'), bitwarden]);
+process.env.TUFFAGENT_FAKE_BITWARDEN = JSON.stringify([process.execPath, path.join(ROOT, 'scripts/checks/fake-bw.mjs'), bitwarden]);
 const accountsAre = (...all) => {
   const db = new DatabaseSync(process.env.TUFFAGENT_FAKE_ACCOUNTS);
   db.exec('DROP TABLE IF EXISTS accounts; CREATE TABLE accounts (account_uuid TEXT PRIMARY KEY NOT NULL, data BLOB NOT NULL)');

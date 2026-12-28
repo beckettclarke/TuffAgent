@@ -34,9 +34,9 @@ import { spawn, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startStaticServer, discoverSuites } from './run-browser-checks.mjs';
-import { startMockModel, summarize } from './bench-replay.mjs';
+import { startMockModel, summarize } from '../bench/bench-replay.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Firefox proper first, then the forks. FIREFOX_BIN or --firefox names one outright.
@@ -363,7 +363,7 @@ async function bootChecks(browser, ext) {
 // checks file is injected as a content script, next to the content script the
 // manifest put there, and finds the page behind Firefox's Xray wrappers.
 function contentScriptChecks(s) {
-  const html = fs.readFileSync(path.join(ROOT, 'test', s.file), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'test/fixtures', s.file), 'utf8');
   const file = html.match(/<meta\s+name=["']tuff-checks-content-script["']\s+content=["']([\w.$/-]+)["']/i)?.[1];
   return file ? path.posix.join('test', file) : null;
 }

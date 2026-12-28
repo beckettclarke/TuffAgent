@@ -34,11 +34,11 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findBrowser, launch, waitFor, extensionId, targets, openPanelWindow, intensiveThrottlingAfter, median } from './bench-replay.mjs';
+import { findBrowser, launch, waitFor, extensionId, targets, openPanelWindow, intensiveThrottlingAfter, median } from '../bench/bench-replay.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : def; };
-const ext = path.resolve(opt('ext', path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')));
+const ext = path.resolve(opt('ext', path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')));
 const rounds = Math.max(1, +opt('rounds', 3) || 3);
 const maxMs = Math.max(1, +opt('max-ms', 5000) || 5000);
 const long = argv.includes('--long') ? Math.max(15, +opt('long', 75) || 75) : 0;

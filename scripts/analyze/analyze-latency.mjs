@@ -4,7 +4,7 @@
 // capture/encode overhead, and build versions across runs.
 //
 // Usage:
-//   node scripts/analyze-latency.mjs <export1.json> [export2.json ...]
+//   node scripts/analyze/analyze-latency.mjs <export1.json> [export2.json ...]
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -173,7 +173,7 @@ export function formatLatencyReport(r) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const files = process.argv.slice(2);
   if (!files.length) {
-    console.error('Usage: node scripts/analyze-latency.mjs <export1.json> [export2.json ...]');
+    console.error('Usage: node scripts/analyze/analyze-latency.mjs <export1.json> [export2.json ...]');
     process.exit(1);
   }
   const exportsList = files.map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));

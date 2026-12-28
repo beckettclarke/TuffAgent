@@ -27,7 +27,7 @@ globalThis.chrome = base;
 const { CAN_DEBUG, FIREFOX } = await import('../../src/panel/compat.js');
 const { PACKS } = await import('../../sites/index.js');
 const { exec, agent, bindRun, detachAll, unstarted, toolsFor, getClipboard, resetClipboard } = await import('../../src/tools/tools.js');
-const { pendingUpdate, findFirefox } = await import('../../scripts/run-firefox-checks.mjs');
+const { pendingUpdate, findFirefox } = await import('../../scripts/checks/run-firefox-checks.mjs');
 
 const PAGE = { id: 1, windowId: 1, active: true, title: 'Shop', url: 'https://shop.test/cart', status: 'complete' };
 // The extension APIs a test needs, with every page call (cs → scripting.executeScript)

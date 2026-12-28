@@ -10,12 +10,12 @@
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findBrowser, launch, waitFor, extensionId, targets, openPanelWindow } from '../scripts/bench-replay.mjs';
-import { startStaticServer } from '../scripts/run-browser-checks.mjs';
+import { findBrowser, launch, waitFor, extensionId, targets, openPanelWindow } from '../bench/bench-replay.mjs';
+import { startStaticServer } from './run-browser-checks.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : def; };
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const bin = findBrowser(opt('chrome', null));
 if (!bin) { console.error('No Chromium found. Set CHROME_BIN or pass --chrome.'); process.exit(2); }
 const { server, baseUrl } = await startStaticServer(ROOT);

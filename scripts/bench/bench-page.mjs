@@ -24,7 +24,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { findBrowser, netNoise, NO_THROTTLE_FLAGS } from './bench-replay.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const FIXTURE = 'e2e/fixtures/heavy-page.html';
 
 // Runs in the page. Each entry returns the ms one call took (waits it is known

@@ -1,7 +1,7 @@
 // Uploads a zip to Microsoft Edge Add-ons with the Partner Center publish API
 // (v1, API key), no dependencies.
 //
-//   EDGE_PRODUCT_ID=... EDGE_CLIENT_ID=... EDGE_API_KEY=... node scripts/upload-edge.mjs dist/tuffagent-1.39.0-edge.zip
+//   EDGE_PRODUCT_ID=... EDGE_CLIENT_ID=... EDGE_API_KEY=... node scripts/release/upload-edge.mjs dist/tuffagent-1.39.0-edge.zip
 //   add --submit to also publish the draft, which sends it to review
 //
 // Without --submit it only replaces the draft's package, so you press Publish
@@ -15,7 +15,7 @@ const submit = args.includes('--submit');
 const zip = args.find((a) => !a.startsWith('--'));
 const { EDGE_PRODUCT_ID: product, EDGE_CLIENT_ID: clientId, EDGE_API_KEY: apiKey } = process.env;
 if (!zip || !product || !clientId || !apiKey) {
-  console.error('Usage: EDGE_PRODUCT_ID=... EDGE_CLIENT_ID=... EDGE_API_KEY=... node scripts/upload-edge.mjs <edge.zip> [--submit]');
+  console.error('Usage: EDGE_PRODUCT_ID=... EDGE_CLIENT_ID=... EDGE_API_KEY=... node scripts/release/upload-edge.mjs <edge.zip> [--submit]');
   process.exit(1);
 }
 const base = `https://api.addons.microsoftedge.microsoft.com/v1/products/${encodeURIComponent(product)}/submissions`;

@@ -17,11 +17,11 @@
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findBrowser, launch, waitFor, extensionId, targets, openPanelWindow } from './bench-replay.mjs';
+import { findBrowser, launch, waitFor, extensionId, targets, openPanelWindow } from '../bench/bench-replay.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : def; };
-const ext = path.resolve(opt('ext', path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')));
+const ext = path.resolve(opt('ext', path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')));
 const realThrottling = !argv.includes('--harness-flags');
 const PAGE = `<!doctype html><title>Form</title>
 <input id="name" aria-label="Name"><button id="go" onclick="document.title='clicked '+document.querySelector('#name').value">Go</button>

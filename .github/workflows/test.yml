@@ -42,7 +42,7 @@ jobs:
       - name: In-browser fixture checks
         env:
           CHROME_BIN: /usr/bin/google-chrome
-        run: node scripts/run-browser-checks.mjs
+        run: node scripts/checks/run-browser-checks.mjs
 
   companion:
     strategy:
@@ -75,9 +75,9 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: End to end
-        run: node scripts/check-companion.mjs
+        run: node scripts/checks/check-companion.mjs
       - name: The install command
-        run: node scripts/check-companion-install.mjs
+        run: node scripts/checks/check-companion-install.mjs
       - name: Install 1Password
         if: inputs.onepassword
         run: |

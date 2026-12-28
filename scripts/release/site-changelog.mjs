@@ -4,9 +4,9 @@
 //   node scripts/site-changelog.mjs
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { render } from '../site/assets/changelog.js';
+import { render } from '../../site/assets/changelog.js';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+const root = fileURLToPath(new URL('../..', import.meta.url));
 const md = await readFile(root + 'CHANGELOG.md', 'utf8');
 const page = root + 'site/changelog.html';
 const html = await readFile(page, 'utf8');

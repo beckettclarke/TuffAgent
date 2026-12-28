@@ -12,9 +12,9 @@ import os from 'node:os';
 import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { installCommand, COMPANION_VERSION, downloadsFor } from '../src/agent/companion.js';
+import { installCommand, COMPANION_VERSION, downloadsFor } from '../../src/agent/companion.js';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const WIN = process.platform === 'win32', MAC = process.platform === 'darwin', system = WIN ? 'windows' : MAC ? 'mac' : 'linux';
 const published = process.argv.includes('--published');
 let failed = 0;
@@ -35,7 +35,7 @@ const server = http.createServer((q, r) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const from = published ? downloadsFor(JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8')).version) : `http://127.0.0.1:${server.address().port}`;
-if (!published) execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-companion.mjs'), '--out', files, '--from', from, '--only', `${WIN ? 'windows' : process.platform}-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`], { stdio: ['ignore', 'ignore', 'inherit'] });
+if (!published) execFileSync(process.execPath, [path.join(ROOT, 'scripts/release/build-companion.mjs'), '--out', files, '--from', from, '--only', `${WIN ? 'windows' : process.platform}-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`], { stdio: ['ignore', 'ignore', 'inherit'] });
 
 // A home of its own, with a browser in it.
 function newHome(name) {
@@ -96,7 +96,7 @@ try {
   }
   if (system === 'linux' && !published) {
     // Ubuntu comes with wget and no curl.
-    execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-companion.mjs'), '--out', files, '--from', from, '--only', `linux-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`], { stdio: ['ignore', 'ignore', 'inherit'] });
+    execFileSync(process.execPath, [path.join(ROOT, 'scripts/release/build-companion.mjs'), '--out', files, '--from', from, '--only', `linux-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`], { stdio: ['ignore', 'ignore', 'inherit'] });
     const bin = path.join(temp, 'bin');
     fs.mkdirSync(bin);
     for (const t of ['sh', 'wget', 'uname', 'awk', 'mktemp', 'rm', 'sha256sum', 'cut', 'chmod']) fs.symlinkSync(execFileSync('which', [t], { encoding: 'utf8' }).trim(), path.join(bin, t));

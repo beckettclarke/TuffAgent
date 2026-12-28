@@ -1506,7 +1506,7 @@ await test('prompt and tool examples write their keys in alphabetical order', as
 
 // ── Context analyzer (scripts/analyze-log.mjs) ──
 await test('analyze-log: splits snapshot, change and other lines, and counts repeats per page', async () => {
-  const { splitToolText, snapshotRepeats } = await import('../scripts/analyze-log.mjs');
+  const { splitToolText, snapshotRepeats } = await import('../scripts/analyze/analyze-log.mjs');
   const view = (extra) => `Clicked x\n\nPage now:\nDoc — https://a.test/d\nviewport 800×600, scroll 0/0\n[e1] button "Save"\nHello\n${extra}`;
   const s = splitToolText('Typed "a"\nNew on screen:\n[e9] menu "Edit"\n\nPage context after major update:\n[e1] button "Save"');
   assert.equal(s.changes.length, 2);
@@ -3641,8 +3641,8 @@ await test('gdocs_write: a plain replace types only the changed words', async ()
 });
 
 await test('analyzers: analyze-latency and analyze-failures summarize exported chat JSON', async () => {
-  const { analyzeLatency, formatLatencyReport } = await import('../scripts/analyze-latency.mjs');
-  const { analyzeFailures, formatFailureReport } = await import('../scripts/analyze-failures.mjs');
+  const { analyzeLatency, formatLatencyReport } = await import('../scripts/analyze/analyze-latency.mjs');
+  const { analyzeFailures, formatFailureReport } = await import('../scripts/analyze/analyze-failures.mjs');
   const sample = {
     log: [
       { type: 'run', version: '1.20.0' },
@@ -3740,7 +3740,7 @@ await test('memory suggestions & OpenRouter routing suffix helpers', async () =>
 });
 
 await test('e2e scenario eval: independent checkers score page state and compare baselines', async () => {
-  const { evaluateScenarioRun, aggregateRuns, compareBaselines } = await import('../scripts/model-eval.mjs');
+  const { evaluateScenarioRun, aggregateRuns, compareBaselines } = await import('../scripts/bench/model-eval.mjs');
   const passInv = evaluateScenarioRun('table-inventory', {
     saved: true,
     rows: {
