@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bf (2026-12-28)
+
+Unit tests pass. No benchmark was run.
+
+### Agent behaviour
+- Added a **Lowest latency** option to **Settings › Routing and fallback › Choose hosts by** (`routing: "latency"`). It sends OpenRouter `provider.sort: "latency"` (skipping `pickHosts` whole-round ordering) alongside `provider.max_price` when **Block pricey hosts** is on, and skips `HostRouter`'s slow-writing cutoff so a fast-starting host isn't left for writing slower than another host. Default remains **Fastest**.
+
+### Fixed
+- `pickHosts` no longer populates `route.order` when **Choose hosts by** is set to Nitro, Floor or Lowest latency while `fast` is still true.
+
 ## 1.39.0be (2026-12-27)
 
 Repository layout cleanup; no agent behaviour change.
