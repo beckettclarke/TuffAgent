@@ -410,7 +410,19 @@ test('a canvas with interactive DOM controls overlaid on it tells the model to c
   try {
     const r = await exec('click', { ref: 'e14' });
     assert.match(r.text, /Interactive controls sit over this surface \(e20, e21, e22\) — click those by ref\/target, not coordinates\./);
+    assert.doesNotMatch(r.text, /If this needs consult/);
   } finally { await s.restore(); }
+});
+
+test('a drawing surface capture reminds the model not to transcribe before consult when a seeing expert is active', async () => {
+  const s = stubPage({ click: { text: CLICKED, surface: false, settleMs: 5 }, capturePrep: prep, captureDone: true, selection: '',
+    surfaceAppeared: { key: 'k-consult-note', desc: '[e19] canvas', rect: { x: 270, y: 196, w: 422, h: 222 }, viewport: { w: 1300, h: 800 } } }, { capture: true });
+  const prevConsult = agent.consult;
+  agent.trusted = false; agent.vision = true; agent.consult = { vision: true };
+  try {
+    const r = await exec('click', { ref: 'e14' });
+    assert.match(r.text, /If this needs consult, call consult\(last_view:true\) immediately without analyzing or transcribing the image first/);
+  } finally { agent.consult = prevConsult; await s.restore(); }
 });
 
 // ── Messages that say what to do ──

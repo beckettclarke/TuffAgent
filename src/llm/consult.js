@@ -25,12 +25,12 @@ const money = (c) => `$${c === 0 ? '0' : c < 0.01 ? c.toFixed(4) : c < 1 ? c.toF
 // user setting of medium it had no way to know about.
 export function consultTool({ name = 'the expert', vision = true, max = DEFAULT_MAX_CALLS, effort = true, level = '' } = {}) {
   const properties = {
-    question: { type: 'string', description: 'One question or decision, with its answer options copied exactly' },
+    question: { type: 'string', description: 'One question or decision, with its answer options copied exactly. Ask only for the final answer or pixel (x, y) — never traces, steps, or edge lists' },
     questions: {
       type: 'array', items: { type: 'string' }, maxItems: MAX_QUESTIONS,
       description: 'Several independent questions answered in ONE call (much cheaper than one call each)',
     },
-    context: { type: 'string', description: 'Facts, options or data the expert needs and cannot see otherwise' },
+    context: { type: 'string', description: 'Only facts NOT visible in the attached image/text (omit when last_view:true already shows everything — never transcribe the image)' },
     page_text: { type: 'boolean', description: 'Attach the rendered text of the page' },
     text_selector: { type: 'string', description: 'CSS selector: attach only that element\'s text (implies page_text)' },
     effort: { type: 'string', enum: ['low', 'medium', 'high'], description: RANK.includes(level)

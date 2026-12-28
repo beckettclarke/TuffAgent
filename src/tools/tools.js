@@ -4000,7 +4000,10 @@ async function surfaceShot(r, id) {
     const over = Array.isArray(s.overlays) && s.overlays.length
       ? `\nInteractive controls sit over this surface (${s.overlays.slice(0, 12).join(', ')}${(s.overlayCount || s.overlays.length) > 12 ? `, … +${(s.overlayCount || s.overlays.length) - 12} more` : ''}) — click those by ref/target, not coordinates.`
       : '';
-    r.text = `${r.text || ''}\n\nA drawing surface came into view (${s.desc}); a capture of it is attached:\n${shot.text}${over}`;
+    const expert = agent.consult?.vision
+      ? '\nIf this needs consult, call consult(last_view:true) immediately without analyzing or transcribing the image first — the expert sees it directly.'
+      : '';
+    r.text = `${r.text || ''}\n\nA drawing surface came into view (${s.desc}); a capture of it is attached:\n${shot.text}${over}${expert}`;
     r.image = shot.image; r.imageText = shot.imageText;
     r.metrics = { ...(r.metrics || {}), view_id: r.metrics?.view_id ?? shot.view_id, auto_view_id: shot.view_id, capture_ms: shot.metrics?.capture_ms, encode_ms: shot.metrics?.encode_ms };
   } catch {}
