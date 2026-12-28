@@ -373,3 +373,12 @@ test('composer & boxed chips: use a blurred background over a wallpaper without 
   assert.doesNotMatch(chip, /linear-gradient/);
   assert.match(css, /prefers-reduced-transparency: reduce[\s\S]*?\[data-wall\] \.composer::before, \[data-wall\] \.step\.boxed \{[^}]*backdrop-filter: none !important;/);
 });
+
+test('slash palette: uses a borderless selected highlight with no keystroke hint footer', () => {
+  const html = read('src/panel/sidepanel.html');
+  const css = read('src/panel/sidepanel.css');
+  assert.doesNotMatch(html, /class="slash-hint"/);
+  const sel = css.match(/\.slash-opt\[aria-selected="true"\] \{([^}]*)\}/)?.[1] || '';
+  assert.match(sel, /background:/);
+  assert.doesNotMatch(sel, /box-shadow|border/);
+});

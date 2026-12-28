@@ -1764,16 +1764,15 @@ body.running .send .sq { transform: none; opacity: 1; }
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-radius: 11px;
   color: var(--fg-2);
   cursor: pointer;
-  transition: background .12s, color .12s, box-shadow .12s;
+  transition: background .12s, color .12s;
 }
 .slash-opt[aria-selected="true"] {
-  background: var(--selected);
+  background: var(--hover);
   color: var(--fg-strong);
-  box-shadow: var(--pill-shadow);
 }
 .slash-opt > i { font-size: 11px; width: 14px; text-align: center; flex: none; }
 .slash-opt > .ctx-fav { width: 14px; height: 14px; border-radius: 3px; flex: none; object-fit: contain; }
@@ -1782,7 +1781,6 @@ body.running .send .sq { transform: none; opacity: 1; }
 .slash-opt span { flex: 1; min-width: 0; font-size: 11.5px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 #mentionList .slash-opt b { flex: 1 1 auto; min-width: 0; font-family: var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #mentionList .slash-opt span { flex: 0 1 auto; max-width: 40%; }
-.slash-hint { font: 9.5px var(--mono); color: var(--fg-3); padding: 6px 10px 3px; margin-top: 3px; border-top: 1px solid var(--line); }
 
 body.running .send.steer { background: var(--accent-bg); color: var(--accent-fg); border-color: transparent; }
 body.running .send.steer:hover { background: var(--accent-hover); color: var(--accent-fg); }
