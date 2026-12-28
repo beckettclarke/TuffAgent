@@ -184,8 +184,8 @@ await test('run summary: attributes model and tool metrics to the latest observe
 });
 
 await test('burst: accepts 1–20 independent points and defaults to CSS/auto', () => {
-  const a = validateBurstArgs({ points: [{ x: 1, y: 2 }] });
-  assert.deepEqual(a.points, [{ x: 1, y: 2 }]); assert.equal(a.space, 'css'); assert.equal(a.view, 'auto');
+  const a = validateBurstArgs({ points: [{ x: 1, y: 2 }, { x: 3, y: 4, clicks: 2 }] });
+  assert.deepEqual(a.points, [{ x: 1, y: 2 }, { x: 3, y: 4, clicks: 2 }]); assert.equal(a.space, 'css'); assert.equal(a.view, 'auto');
   assert.equal(validateBurstArgs({ points: Array.from({ length: 20 }, () => ({ x: 1, y: 2 })) }).points.length, 20);
 });
 await test('burst: mixed singular/plural, empty and over-limit arrays fail', () => {
@@ -196,6 +196,9 @@ await test('burst: mixed singular/plural, empty and over-limit arrays fail', () 
 await test('burst: malformed points, targets and delays fail during pure validation', () => {
   assert.throws(() => validateBurstArgs({ points: [{ x: NaN, y: 2 }] }), /finite numeric/);
   assert.throws(() => validateBurstArgs({ points: [{ x: null, y: 2 }] }), /finite numeric/);
+  assert.throws(() => validateBurstArgs({ points: [{ x: 1, y: 2, clicks: 0 }] }), /integer from 1 to 3/);
+  assert.throws(() => validateBurstArgs({ points: [{ x: 1, y: 2, clicks: 4 }] }), /integer from 1 to 3/);
+  assert.throws(() => validateBurstArgs({ points: [{ x: 1, y: 2, clicks: 1.5 }] }), /integer from 1 to 3/);
   assert.throws(() => validateBurstArgs({ points: [{ x: 1, y: 2 }], target: 'Save' }), /cannot also name/);
   assert.throws(() => validateBurstArgs({ points: [{ x: 1, y: 2 }], settle_ms: 401 }), /0 to 400/);
 });

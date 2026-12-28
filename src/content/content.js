@@ -2979,14 +2979,14 @@
         const on = hit && isInteractive(hit, roleOf(hit)) ? ` — it lands on ${describe(hit)}; click it by ref instead` : '';
         throw new Error(`Point ${i + 1} (${x}, ${y}) is not on an opaque canvas/application surface${on}. Use separate element actions; no input was sent.`);
       }
-      return { x, y, surface: true, desc: `(${x}, ${y}) on ${describe(surface)}` };
+      return { x, y, ...(p.clicks != null ? { clicks: p.clicks } : {}), surface: true, desc: `(${x}, ${y}) on ${describe(surface)}` };
     });
   }
 
   async function clickBurst(t = {}) {
     const points = t.validated ? t.points : burstPoints(t);
     const texts = [];
-    for (const p of points) texts.push(await click({ ...p, clicks: t.clicks, modifiers: t.modifiers, defer: true }));
+    for (const p of points) texts.push(await click({ ...p, clicks: p.clicks ?? t.clicks, modifiers: t.modifiers, defer: true }));
     const settleMs = await paintSettle(t.settle_ms);
     return { points, texts, settleMs };
   }

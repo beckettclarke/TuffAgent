@@ -93,6 +93,10 @@ export function validateBurstArgs(a = {}) {
   const points = a.points.map((p, i) => {
     if (Array.isArray(p) && p.length === 2 && typeof p[0] === 'number' && typeof p[1] === 'number' && Number.isFinite(p[0]) && Number.isFinite(p[1])) return { x: p[0], y: p[1] };
     if (!p || typeof p !== 'object' || Array.isArray(p) || typeof p.x !== 'number' || typeof p.y !== 'number' || !Number.isFinite(p.x) || !Number.isFinite(p.y)) throw visualError('INVALID_ARGUMENT', `points[${i}] needs finite numeric x and y values.`);
+    if (p.clicks != null) {
+      if (!Number.isInteger(p.clicks) || p.clicks < 1 || p.clicks > 3) throw visualError('INVALID_ARGUMENT', `points[${i}].clicks must be an integer from 1 to 3.`);
+      return { x: p.x, y: p.y, clicks: p.clicks };
+    }
     return { x: p.x, y: p.y };
   });
   return { ...common, points };

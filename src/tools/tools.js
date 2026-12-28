@@ -3200,16 +3200,17 @@ async function clickBurst(id, a, burst, t0) {
   const tab = await chrome.tabs.get(id);
   if (packsForUrl(tab.url).some((p) => p.id === 'gdocs' || p.id === 'gslides' || p.id === 'canva')) throw visualError('UNSUPPORTED_BURST', 'Semantic document/design editors require their dedicated tools; no input was sent.');
   if (agent.trusted) await ready(id);
+  const mapBurst = (v, m) => burst.points.map((p) => ({ ...mapPoint(p, v, burst.space, m), ...(p.clicks != null ? { clicks: p.clicks } : {}) }));
   let meta, view, points, keptBaseline = null, keptNote = '';
   try {
     meta = await cs(id, 'viewMeta');
     view = coordinateView(views, { tabId: id, view_id: burst.view_id, space: burst.space, meta });
-    points = burst.points.map((p) => mapPoint(p, view, burst.space, meta));
+    points = mapBurst(view, meta);
   } catch (e) {
     const kept = await keepStaleView(id, e, meta, burst.points.map((p) => () => mapPoint(p, e.view, burst.space, meta)));
     if (!kept) return refuseWithView(id, e);
     view = e.view; meta = kept.meta; keptBaseline = kept.baseline; keptNote = kept.note;
-    points = burst.points.map((p) => mapPoint(p, view, burst.space, meta));
+    points = mapBurst(view, meta);
   }
   const checked = await cs(id, 'burstPoints', { points });
   if (!checked) throw new Error('Page is navigating; no burst input was sent.');
@@ -3221,7 +3222,7 @@ async function clickBurst(id, a, burst, t0) {
   if (agent.trusted) {
     for (let i = 0; i < checked.length; i++) {
       const p = checked[i];
-      await cdpClick(id, p.x, p.y, clicks, mouseMods(a.modifiers));
+      await cdpClick(id, p.x, p.y, p.clicks ?? clicks, mouseMods(a.modifiers));
       if (i < checked.length - 1 && navStartedSince(id, t0)) throw new Error(`Click burst stopped after ${i + 1} of ${checked.length} because the page navigated; the rest were not sent and no completed click was retried.`);
     }
     settleMs = await cs(id, 'paintSettle', burst.settle_ms);
@@ -3236,7 +3237,10 @@ async function clickBurst(id, a, burst, t0) {
   const finalId = state.tabId || id;
   const out = await finishView(finalId, { ...a, view: burst.view }, { spatial: true, surface: true, baseline, regions: checked, settleMs });
   const pixel = out.pixel?.changed ?? null;
-  text += `\nBurst points (pixel outcome is for the whole burst, not individual clicks):\n${checked.map((p) => `  (${p.x}, ${p.y}) — pixel_changed=${pixel}`).join('\n')}`;
+  text += `\nBurst points (pixel outcome is for the whole burst, not individual clicks):\n${checked.map((p) => {
+    const n = p.clicks ?? clicks;
+    return `  (${p.x}, ${p.y})${n > 1 ? ` ×${n}` : ''} — pixel_changed=${pixel}`;
+  }).join('\n')}`;
   return { text: text + out.text, image: out.image, imageText: out.imageText, metrics: { ...out.metrics, input_view_id: bv?.view_id ?? null, input_scale: bv?.scale || null }, label: `Clicked ${checked.length} canvas points` };
 }
 
@@ -3504,7 +3508,7 @@ export const TOOLS = [
     tab_id: tabId,
   }, ['actions']),
   fn('click_points', 'Click 1–20 independent known canvas points in one burst. Never for dependent actions or document/design editors.', {
-    points: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] } },
+    points: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, clicks: { type: 'integer', minimum: 1, maximum: 3 } }, required: ['x', 'y'] } },
     ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400 }, clicks: { type: 'integer' }, modifiers: { type: 'string' }, tab_id: tabId,
   }, ['points']),
   fn('type', 'Type text in one go: into a field (ref or target), replacing its text unless clear=false, or without one at the caret (click into a rich editor first). Dates and times take their value format (2025-03-14, 13:30); a <select> picks the matching option.', {

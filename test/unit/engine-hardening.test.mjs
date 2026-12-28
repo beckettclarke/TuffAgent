@@ -675,11 +675,17 @@ test('batch coordinate drags report the requested view_id once, keep its baselin
     assert.equal(res.metrics?.input_view_id, full.view_id);
     assert.equal(res.metrics?.pixel_changed, true);
 
-    // CSS-space click_points without view_id must not attach the unrelated crop's view_id/scale.
+    // CSS-space click_points without view_id must not attach the unrelated crop's view_id/scale,
+    // and per-point clicks override the top-level default.
     resetCallGuard();
-    const cssBurst = await exec('click_points', { points: [{ x: 120, y: 140 }], space: 'css', view: 'none' });
+    const cssBurst = await exec('click_points', {
+      points: [{ x: 120, y: 140, clicks: 2 }, { x: 220, y: 240 }],
+      space: 'css', view: 'none',
+    });
     assert.doesNotMatch(cssBurst.text, /Input view_id/);
     assert.equal(cssBurst.metrics?.input_view_id, null);
+    assert.match(cssBurst.text, /\(120, 140\) ×2 — pixel_changed=null/);
+    assert.match(cssBurst.text, /\(220, 240\) — pixel_changed=null/);
 
     // Unchanged surface drag hint mentions missing a small handle/target.
     pixelVal = 180;
