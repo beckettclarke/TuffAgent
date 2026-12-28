@@ -363,6 +363,16 @@ test('a canvas that fills most of the viewport keeps the labelled whole-viewport
   } finally { await s.restore(); }
 });
 
+test('a canvas with interactive DOM controls overlaid on it tells the model to click those by ref', async () => {
+  const s = stubPage({ click: { text: CLICKED, surface: false, settleMs: 5 }, capturePrep: prep, captureDone: true, selection: '',
+    surfaceAppeared: { key: 'k-pins', desc: '[e19] canvas', rect: { x: 270, y: 196, w: 422, h: 222 }, viewport: { w: 1300, h: 800 }, overlays: ['e20', 'e21', 'e22'], overlayCount: 3 } }, { capture: true });
+  agent.trusted = false; agent.vision = true;
+  try {
+    const r = await exec('click', { ref: 'e14' });
+    assert.match(r.text, /Interactive controls sit over this surface \(e20, e21, e22\) — click those by ref\/target, not coordinates\./);
+  } finally { await s.restore(); }
+});
+
 // ── Messages that say what to do ──
 test('coordinates: a refusal names the half that is missing and what arrived', () => {
   const view = { view_id: 3, scale: { x: 1, y: 1 }, viewport: { w: 800, h: 600 }, width: 800, height: 600 };

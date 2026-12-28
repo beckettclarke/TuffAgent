@@ -2974,7 +2974,11 @@
       const x = +p.x, y = +p.y;
       if (!(x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight)) throw new Error(`Point ${i + 1} (${x}, ${y}) is outside the ${innerWidth}×${innerHeight} viewport; no input was sent.`);
       const surface = opaqueAt(x, y);
-      if (!surface) throw new Error(`Point ${i + 1} (${x}, ${y}) is not on an opaque canvas/application surface. Use separate element actions; no input was sent.`);
+      if (!surface) {
+        const hit = snapAt(x, y)?.el || hitDeep(x, y).el;
+        const on = hit && isInteractive(hit, roleOf(hit)) ? ` — it lands on ${describe(hit)}; click it by ref instead` : '';
+        throw new Error(`Point ${i + 1} (${x}, ${y}) is not on an opaque canvas/application surface${on}. Use separate element actions; no input was sent.`);
+      }
       return { x, y, surface: true, desc: `(${x}, ${y}) on ${describe(surface)}` };
     });
   }
@@ -5444,9 +5448,19 @@
     }
     if (!best) return null;
     const { el, r } = best;
+    // Interactive DOM controls positioned over the surface (e.g. map pin buttons
+    // on a canvas) must be clicked by ref, not coordinates aimed at the canvas.
+    const overlays = [];
+    for (const m of markable()) {
+      if (m.el === el || within(el, m.el)) continue;
+      if (m.r.cx >= r.x && m.r.cx <= r.x + r.w && m.r.cy >= r.y && m.r.cy <= r.y + r.h) {
+        overlays.push(refOf(m.el, m.role || tag(m.el), nameOf(m.el, m.role)));
+      }
+    }
     // rect: the part of it in view, for the panel to crop the capture to.
     return { key: `${location.pathname}|${visibleHeadings()}|${tag(el)}|${Math.round(r.w / 20)}x${Math.round(r.h / 20)}`, desc: describe(el),
-      rect: { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.w.toFixed(2), h: +r.h.toFixed(2) }, viewport: { w: innerWidth, h: innerHeight } };
+      rect: { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.w.toFixed(2), h: +r.h.toFixed(2) }, viewport: { w: innerWidth, h: innerHeight },
+      ...(overlays.length ? { overlays: overlays.slice(0, 20), overlayCount: overlays.length } : {}) };
   }
 
   // ── Screenshot labels: a ref tag on every clickable element in view ──

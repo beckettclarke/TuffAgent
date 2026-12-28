@@ -3912,7 +3912,10 @@ async function surfaceShot(r, id) {
     // around it are in the snapshot above with their refs.
     const part = s.rect && s.viewport && s.rect.w * s.rect.h < SURFACE_CROP_BELOW * s.viewport.w * s.viewport.h;
     const shot = await captureView(id, part ? { detail: 'normal', labels: false, crop: s.rect } : { detail: 'normal', labels: true });
-    r.text = `${r.text || ''}\n\nA drawing surface came into view (${s.desc}); a capture of it is attached:\n${shot.text}`;
+    const over = Array.isArray(s.overlays) && s.overlays.length
+      ? `\nInteractive controls sit over this surface (${s.overlays.slice(0, 12).join(', ')}${(s.overlayCount || s.overlays.length) > 12 ? `, … +${(s.overlayCount || s.overlays.length) - 12} more` : ''}) — click those by ref/target, not coordinates.`
+      : '';
+    r.text = `${r.text || ''}\n\nA drawing surface came into view (${s.desc}); a capture of it is attached:\n${shot.text}${over}`;
     r.image = shot.image; r.imageText = shot.imageText;
     r.metrics = { ...(r.metrics || {}), view_id: r.metrics?.view_id ?? shot.view_id, auto_view_id: shot.view_id, capture_ms: shot.metrics?.capture_ms, encode_ms: shot.metrics?.encode_ms };
   } catch {}
