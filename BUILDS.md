@@ -2,6 +2,18 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bl (2026-12-28)
+
+Unit tests pass. Hard benchmark measured on `1.39.0bj`: 100% (140/140, 03:20, 29 steps, 1 run; Tasks 1/2/3/5 combined 00:52, Task 4 alone 02:24 due to `effort:"high"` consults, discarded consult after resolution mismatch, and 12 iterative `run_js` calls).
+
+### Agent behaviour
+- `ConsultRaiseGate` (`consult.js`, wired in `sidepanel.js`): when a consult reasoning level is configured with `strict: false`, the first consult on a fresh task/page is held at the user's configured level even if the model passes a higher `effort`; raising above the user's level is allowed only after an earlier consult or a tool failure / page rejection on that same task.
+- `consultPrompt` and `consult` tool schema: move precision canvas curve/marquee alignment off mandatory consult and into one `run_js` `getImageData` pass (detecting endpoints, handles, and target region together) followed by an immediate drag and verification (at most one tweak), reinforce reusing attached views via `last_view:true`, and instruct acting on a consult's answer first rather than discarding it to re-derive from scratch.
+
+### Fixed
+- `consult`'s `Images it saw:` note now includes each freshly captured view's pixel dimensions (`image 1 = view_id 13 (1520×880)`) so the agent sees the exact resolution matching the expert's coordinates.
+- `bindRun` now clears `autoShots` at the start of each run so re-running in the same tab still auto-captures appearing canvases on the first task.
+
 ## 1.39.0bk (2026-12-28)
 
 Unit tests pass. No benchmark was run.
