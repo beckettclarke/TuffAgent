@@ -9,7 +9,7 @@ import { PACKS, packOf, packsForUrl } from '../../sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from '../llm/llm.js';
 import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, fallbackRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, withEfforts, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from '../llm/backends.js';
 import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from '../llm/routing.js';
-import { DEFAULT_MAX_CALLS } from '../llm/consult.js';
+import { DEFAULT_MAX_CALLS, ConsultRaiseGate } from '../llm/consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
 import { fa, toolIcon, providerIcon, ONEPASSWORD, BITWARDEN } from './icons.js';
@@ -19,7 +19,7 @@ import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from '../agent
 import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
 import { sortModels, SORTS } from './modelsort.js';
 import { probeEndpoint, OLLAMA_NOTE } from '../llm/endpoint.js';
-import { StallWatch, isSelectionKeys } from '../agent/stall.js';
+import { StallWatch, isSelectionKeys, isPageRejection } from '../agent/stall.js';
 import { isIndependentAfterFailure } from '../agent/guard.js';
 import { callKind, closingStretch, verifyRound, verifyStart } from '../agent/converge.js';
 import { BatchHint } from '../agent/batch.js';
@@ -2325,7 +2325,8 @@ async function run({ resume = false } = {}) {
   // chat: a chat that once opened a document would otherwise send those tools
   // on every later request, on any site. A run that returns to the site gets
   // them back within a round (packsForUrl, at the top of each round).
-  chatPacks = new Set(packsForUrl((await currentTabInfo())?.url).map((p) => p.id));
+  const startUrl = (await currentTabInfo())?.url;
+  chatPacks = new Set(packsForUrl(startUrl).map((p) => p.id));
   // Attached files and pictures can hold the actual task, so with any of them nothing is left out.
   packAsk = chatFiles.length || chatUserFiles.length || messages.some((m) => m._userImg) ? null
     : [...chatRules, ...messages.filter((m) => typed(m) && !m._steer).map((m) => m._display ?? '')].join('\n');
@@ -2354,11 +2355,13 @@ async function run({ resume = false } = {}) {
   let lastModelImageText = initial.imageText || '';
   // The expert for this run: its own key, model, price and running totals.
   const ci = consultInfo();
+  const consultGate = new ConsultRaiseGate();
   const consultCfg = ci && {
     name: ci.name, model: ci.model, backend: ci.be, vision: ci.vision, maxCalls: ci.max, complete,
     canReason: !!canReason(ci.be, ci.model, ci.info, !!S.consult.effort && S.consult.effort !== 'auto'), maxOut: ci.info?.maxOut || 0,
     effort: S.consult.effort && S.consult.effort !== 'auto' && canReason(ci.be, ci.model, ci.info, true) ? S.consult.effort : null,
     efforts: { efforts: ci.info?.efforts, mandatory: ci.info?.mandatory }, strict: ci.strict,
+    canRaise: () => consultGate.canRaise(),
     price: priceOf(S.consult.backend, ci.model),
     lastImage: () => (lastModelImage ? { url: lastModelImage, caption: lastModelImageText } : null),
     stats: { calls: 0, cost: 0, tokens: 0, ms: 0 },
@@ -2383,6 +2386,7 @@ async function run({ resume = false } = {}) {
   let errored = false;
   // Seeded from the initial view, so the first task's heading change is seen.
   let lastHeading = headingsIn(initial.text || '').at(-1) || '';
+  consultGate.see(`${String(startUrl || '').split('#')[0]}|${lastHeading}`);
   const probes = new ProbeCount();
   const batchHint = new BatchHint();
   batchHint.see(initial?.text);
@@ -2684,6 +2688,8 @@ async function run({ resume = false } = {}) {
         if (pack?.finalCheck === name || read) lastRead = seq;
         else if (ok && (pack || isTableWrite || (EDIT_TOOLS.has(name) && !isClipRead))) lastEdit = seq;
         const tab = agent.tabId != null ? await chrome.tabs.get(agent.tabId).catch(() => null) : null;
+        if (name === 'consult' && ok) consultGate.noteCall();
+        if (!ok || isPageRejection(content)) consultGate.noteSetback();
         const stall = watch.finish({ name, args, ok, text: content, page: tab?.url, heading: lastHeading });
         const advice = watch.advice();
         if (advice) { said += advice; log('stall', { kind: stall?.kind || 'slow', round: steps }); }
@@ -2941,10 +2947,12 @@ async function run({ resume = false } = {}) {
         effort = nextEffort;
       }
       lastHeading = heading;
+      const roundUrl = results.length ? (await currentTabInfo())?.url : null;
+      consultGate.see(`${String(roundUrl || '').split('#')[0]}|${heading}`);
       // The run moved to a site with notes it hasn't been given yet: add them to
       // the newest result, where the model reads next.
       if (results.length) {
-        const url = (await currentTabInfo())?.url;
+        const url = roundUrl;
         const mem = memoryNow(url);
         if (mem) {
           results[results.length - 1].content += mem.text;

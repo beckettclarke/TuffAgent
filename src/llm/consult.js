@@ -150,6 +150,24 @@ const pause = (ms, signal) => new Promise((r) => {
 // answer, so the expert gets its model's own output limit, up to 16k.
 export const consultMaxTokens = (maxOut) => (maxOut > 0 ? Math.min(maxOut, 16000) : CONSULT_MAX_TOKENS);
 const RANK = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+// First-ask gate when the user set a consult level without pinning (strict:false):
+// the tool description asks the agent to raise above the user's level only after
+// an answer at that level proved wrong, yet models still pass effort:"high" on the
+// first ask. Track calls and setbacks per task/page so a fresh task starts at the
+// user's level, while a retry or post-failure escalation still raises.
+export class ConsultRaiseGate {
+  constructor() { this.key = ''; this.calls = 0; this.setbacks = 0; }
+  see(key) {
+    const k = String(key || '').trim();
+    if (!k) return;
+    if (this.key && k !== this.key) { this.calls = 0; this.setbacks = 0; }
+    this.key = k;
+  }
+  noteCall() { this.calls++; }
+  noteSetback() { this.setbacks++; }
+  canRaise() { return this.calls > 0 || this.setbacks > 0; }
+}
+
 // Auto: the agent's pick (or the provider default). A level set by the user is
 // a floor the agent can raise but never lower, unless the user pinned it
 // (cfg.strict): then it is the level, whatever the agent asks for. A model that
@@ -158,7 +176,10 @@ export function consultEffort(cfg, asked) {
   if (cfg.canReason === false) return null;
   if (!cfg.effort) return asked || null;
   if (cfg.strict) return cfg.effort;
-  return asked && RANK.indexOf(asked) > RANK.indexOf(cfg.effort) ? asked : cfg.effort;
+  if (asked && RANK.indexOf(asked) > RANK.indexOf(cfg.effort)) {
+    return typeof cfg.canRaise === 'function' && !cfg.canRaise() ? cfg.effort : asked;
+  }
+  return cfg.effort;
 }
 const RETRY_AFTER_MAX = 15000;
 

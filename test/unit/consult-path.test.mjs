@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const { complete, apiError } = await import('../../src/llm/llm.js');
-const { runConsult, consultTool, countMismatch, CONSULT_TIMEOUT_MS } = await import('../../src/llm/consult.js');
+const { runConsult, consultTool, consultEffort, ConsultRaiseGate, countMismatch, CONSULT_TIMEOUT_MS } = await import('../../src/llm/consult.js');
 const { backendOf } = await import('../../src/llm/backends.js');
 
 const enc = new TextEncoder();
@@ -152,6 +152,21 @@ test('the effort argument names the level the user set, and says what raising it
   // Small: the tool list opens every request.
   const grow = JSON.stringify(consultTool({ name: 'X', level: 'medium' })).length - JSON.stringify(consultTool({ name: 'X' })).length;
   assert.ok(grow <= 60, `+${grow} characters`);
+});
+
+test('first consult on a fresh task stays at the user level; retries or setbacks may raise it', () => {
+  const gate = new ConsultRaiseGate();
+  const cfg = { effort: 'medium', strict: false, canRaise: () => gate.canRaise() };
+  gate.see('https://a.test/|Task 1');
+  assert.equal(consultEffort(cfg, 'high'), 'medium', 'first ask on Task 1 ignores unprompted high');
+  gate.noteCall();
+  assert.equal(consultEffort(cfg, 'high'), 'high', 'second ask on same task may raise');
+  gate.see('https://a.test/|Task 2');
+  assert.equal(consultEffort(cfg, 'high'), 'medium', 'new task resets escalation');
+  gate.noteSetback();
+  assert.equal(consultEffort(cfg, 'high'), 'high', 'prior failure or page rejection on Task 2 allows raising');
+  assert.equal(consultEffort({ effort: 'medium', strict: true, canRaise: () => true }, 'high'), 'medium', 'strict still pins');
+  assert.equal(consultEffort({ effort: null, strict: false, canRaise: () => false }, 'high'), 'high', 'Auto still lets agent pick');
 });
 
 test('fresh attachments come back as views the expert\'s pixel coordinates can be aimed in', async () => {
