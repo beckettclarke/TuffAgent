@@ -8,7 +8,7 @@ import { callKind } from '../agent/converge.js';
 import { consultTool, runConsult } from '../llm/consult.js';
 import { findFile, readText, cleanText, CONTEXT_MAX_CHARS } from '../agent/context.js';
 import { validateTextOutput, normalizeImageFilename, formatBytes } from '../formats/outputs.js';
-import { planBatch, batchRefs, dragPoints, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from '../agent/batch.js';
+import { planBatch, batchRefs, stepPoints, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from '../agent/batch.js';
 import { createCallGuard, isReadOnlyCall } from '../agent/guard.js';
 import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor, expectBatchStepSchema } from '../agent/expect.js';
 import { PlanStore, PLAN_LIMITS } from '../agent/plan.js';
@@ -3141,12 +3141,12 @@ async function prepareDrag(id, a) {
 // The coordinate drags of one batch: every point is mapped on the view they were
 // all measured on before the first runs, since each drag changes the picture.
 // Fills the plan's steps in with CSS pixels; null when no step has coordinates.
-async function measureDrags(id, a, plan) {
-  const steps = plan.map(([, s]) => s), points = steps.flatMap((s) => dragPoints(s).map((p) => [s, ...p]));
+async function measureCoords(id, a, plan) {
+  const points = plan.flatMap(([name, s]) => stepPoints(name, s).map((p) => [name, s, ...p]));
   if (!points.length) return null;
-  const first = points[0][0];
+  const first = points[0][1];
   const options = validateViewArgs({ x: 0, view_id: first.view_id ?? a.view_id, space: first.space ?? a.space });
-  const map = (view, meta) => points.map(([s, x, y, names]) => mapPoint({ x: s[x], y: s[y] }, view, options.space, meta, names));
+  const map = (view, meta) => points.map(([, s, x, y, names]) => mapPoint({ x: s[x], y: s[y] }, view, options.space, meta, names));
   let meta, view, css, kept = '';
   try {
     meta = await cs(id, 'viewMeta');
@@ -3158,8 +3158,12 @@ async function measureDrags(id, a, plan) {
     view = e.view; meta = k.meta; kept = k.note;
     css = map(view, meta);
   }
-  css.forEach((p, i) => { const [s, x, y] = points[i]; s[x] = p.x; s[y] = p.y; });
-  for (const s of steps) {
+  css.forEach((p, i) => {
+    const [name, s, x, y] = points[i];
+    s[x] = p.x; s[y] = p.y;
+    if (name === 'click' && options.space === 'image') s.exact = true;
+  });
+  for (const [, s] of plan) {
     if (options.space === 'image') { if (s.dx != null) s.dx = Math.round(+s.dx * view.scale.x * 10) / 10; if (s.dy != null) s.dy = Math.round(+s.dy * view.scale.y * 10) / 10; }
     delete s.space; delete s.view_id;
   }
@@ -3400,6 +3404,8 @@ const BATCH_STEP = {
   value: { type: 'string', description: 'select_option' },
   view_id: { type: 'integer' },
   where: { type: 'string', enum: ['center', 'top', 'bottom', 'left', 'right'] },
+  x: { type: 'number' },
+  y: { type: 'number' },
 };
 // Every element tool can aim by ref or by label. What ref, target and near
 // mean, and that tab_id is left out for the current tab, the system prompt says
@@ -3470,7 +3476,7 @@ export const TOOLS = [
     hold: { type: 'integer', minimum: 0, maximum: 3000, description: 'ms to hold the press' },
     expect: expectSchemaFor('click'), tab_id: tabId,
   }),
-  fn('batch', `Run 2–${BATCH_MAX} actions in order in ONE call, with one result at the end. Use it whenever the next steps aim at controls already in the latest view: fill fields + Submit, pick a start and end date + guests + Submit, toggle settings + Save, move several list items, wire several connections + Submit. Each action is {action, ...that tool's usual args}; actions: ${BATCH_TOOLS.join(', ')}. Aim by ref or label. Independent canvas drags may use coordinates, all measured on one view and placed before any other step (not panning, which moves the rest). Every ref and point is checked before anything runs. Stops at the first failure, a navigation or a dialog, and says how many ran (those stay done). Leave out anything whose target only appears after an earlier step (a menu item, a dialog's buttons, the next page).`, {
+  fn('batch', `Run 2–${BATCH_MAX} actions in order in ONE call, for controls already in the latest view: form + Submit, dates + guests + Submit, toggles + Save, several list moves, or canvas clicks/drags + Submit. Actions: ${BATCH_TOOLS.join(', ')} ({action, ...its args}). Aim by ref or label; leading independent canvas clicks/drags may use coordinates from one view (not panning). Checked before running; stops on first failure, navigation or dialog. Omit targets revealed by an earlier step (menus, dialogs, next page).`, {
     actions: { type: 'array', minItems: 1, maxItems: BATCH_MAX, description: 'e.g. [{"action":"select_option","ref":"e80","value":"Daily"},{"action":"click","ref":"e81"},{"action":"click","target":"Save changes"}]',
       // Every valid argument is declared and additionalProperties is false so
       // providers with strict-order constrained decoding stay on real schema keys.
@@ -4455,8 +4461,8 @@ async function run(name, a, hooks = {}) {
           catch (e) { throw new Error(`No actions ran: ${e.message}`); }
         }
       }
-      const lastMeasured = plan.findLastIndex(([, s]) => dragPoints(s).length > 0);
-      const measured = await measureDrags(id, a, plan);
+      const lastMeasured = plan.findLastIndex(([n, s]) => stepPoints(n, s).length > 0);
+      const measured = await measureCoords(id, a, plan);
       const lines = [], labels = [];
       let last = null, idle = 0;
       batchSawMajor = false;
@@ -4516,7 +4522,7 @@ async function run(name, a, hooks = {}) {
       }
       batchSawMajor = false;
       const ran = labels.length, total = plan.cut?.total ?? plan.length;
-      if (plan.cut && ran === plan.length) lines.push(`Step${plan.cut.from === total ? ` ${total}` : `s ${plan.cut.from}–${total}`} did not run: a coordinate drag has to come before any step that can change the view it was measured on. Measure it on the fresh view.`);
+      if (plan.cut && ran === plan.length) lines.push(`Step${plan.cut.from === total ? ` ${total}` : `s ${plan.cut.from}–${total}`} did not run: a coordinate ${plan.cut.kind || 'drag'} has to come before any step that can change the view it was measured on. Measure it on the fresh view.`);
       const joined = allJoined(lines, plan.filter(([n]) => n === 'drag').length);
       if (joined) lines.push(joined);
       const label = ran === total

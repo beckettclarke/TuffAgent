@@ -328,6 +328,22 @@ test('coordinate drags in a batch: other steps may follow them, and one that com
   } finally { agent.vision = false; await s.restore(); }
 });
 
+test('coordinate clicks in a batch: a leading canvas click + Submit runs in one batch, and a late one is cut', async () => {
+  const clicks = [];
+  const s = stubPage({ viewport: { w: 1300, h: 800, dpr: 1 }, refsGone: [], selection: '',
+    viewMeta: { url: 'https://app.test/canvas', documentId: 'd', viewport: { w: 1300, h: 800, dpr: 1 }, scroll: { x: 0, y: 0 }, layout: 'l' },
+    click: (a) => { clicks.push(a); return { text: a.ref ? `Clicked [${a.ref}] button "Submit"` : `Clicked (${a.x}, ${a.y}) on [e10] canvas`, surface: !a.ref, settleMs: 5 }; },
+    capturePrep: prep, captureDone: true }, { capture: true });
+  agent.trusted = false; agent.vision = true;
+  try {
+    const r = await exec('batch', { actions: [{ action: 'click', x: 520, y: 310 }, { action: 'click', ref: 'e106' }] });
+    assert.match(r.text, /^Ran 2 of 2 actions in order:\n1\. Clicked \(520, 310\) on \[e10\] canvas\n2\. Clicked \[e106\] button "Submit"/);
+    assert.equal(clicks.length, 2);
+    const late = await exec('batch', { actions: [{ action: 'click', ref: 'e106' }, { action: 'click', x: 520, y: 310 }] });
+    assert.match(late.text, /^Ran 1 of 2 actions in order:\n1\. Clicked \[e106\] button "Submit"[\s\S]*\nStep 2 did not run: a coordinate click has to come before/);
+  } finally { agent.vision = false; await s.restore(); }
+});
+
 test('panning a canvas: a drag that moves nothing says which edge it met; a zoom starts the record again', async () => {
   const s = stubPage({ viewport: { w: 1300, h: 800, dpr: 1 }, refsGone: [], paintSettle: 5, drawn: '', selection: '',
     viewMeta: { url: 'https://app.test/editor', documentId: 'd', viewport: { w: 1300, h: 800, dpr: 1 }, scroll: { x: 0, y: 0 }, layout: 'l' },

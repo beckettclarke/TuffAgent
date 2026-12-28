@@ -7,15 +7,18 @@ import { cleanExpect, validateExpect } from './expect.js';
 export const BATCH_MAX = 20;
 // Actions that work on what is already on screen. Reads are left out (the
 // batch reports what changed), and so are menus and navigation, which reveal or
-// need a new view before the next step can be known. Coordinates are too, but for
-// one case: a batch of drags only, all measured on the same view (independent
-// connections or moves on a canvas), which tools.js maps before the first runs.
+// need a new view before the next step can be known. Coordinates are allowed
+// only on leading clicks or drags all measured on the same view, which tools.js
+// maps before the first runs.
 export const BATCH_TOOLS = ['click', 'type', 'key', 'select_option', 'drag', 'scroll', 'hover', 'wait'];
 const COORDS = ['x', 'y', 'start_x', 'start_y', 'from_x', 'from_y', 'to_x', 'to_y', 'space', 'view_id', 'points', 'paths'];
+const CLICK_COORDS = new Set(['x', 'y', 'space', 'view_id']);
 const aimed = (s) => s.ref != null || s.target != null || s.selector != null;
-// A coordinate drag's points: which arguments hold them, and what the model calls them.
+// A coordinate click or drag's points: which arguments hold them, and what the model calls them.
+const CLICK_POINTS = [['x', 'y', ['x', 'y']]];
 const DRAG_POINTS = [['x', 'y', ['start_x', 'start_y']], ['to_x', 'to_y', ['to_x', 'to_y']]];
 export const dragPoints = (s) => DRAG_POINTS.filter(([x, y]) => s[x] != null || s[y] != null);
+export const stepPoints = (name, s) => (name === 'drag' ? DRAG_POINTS : name === 'click' ? CLICK_POINTS : []).filter(([x, y]) => s[x] != null || s[y] != null);
 
 // Each step as { action, ...args }; {tool}, {op}, {name}, {action, args:{…}} and
 // a JSON string are taken too, since models write all of them. `normalize` is
@@ -37,19 +40,20 @@ export function planBatch(a = {}, normalize = (n, x) => [n, x]) {
     if (!BATCH_TOOLS.includes(name)) {
       throw new Error(`${at}: "${name || '(no action)'}" can't go in a batch (allowed: ${BATCH_TOOLS.join(', ')}). Call it on its own. No actions ran.`);
     }
-    const coord = COORDS.find((c) => s[c] != null);
-    if (coord && name !== 'drag' && !(name === 'scroll' && (coord === 'x' || coord === 'y'))) {
-      throw new Error(`${at}: coordinates (${coord}) need their own view, so only drags can use them in a batch. Use refs or labels here, and click_points or single calls for canvas points. No actions ran.`);
+    const badCoord = COORDS.find((c) => s[c] != null && (name === 'click' ? !CLICK_COORDS.has(c) : name === 'scroll' ? c !== 'x' && c !== 'y' : name !== 'drag'));
+    if (badCoord) {
+      throw new Error(`${at}: coordinates (${badCoord}) can only be used on leading clicks or drags in a batch. Use refs or labels here. No actions ran.`);
     }
-    if (name === 'drag') {
-      for (const [x, y, names] of dragPoints(s)) {
+    if (name === 'drag' || name === 'click') {
+      for (const [x, y, names] of stepPoints(name, s)) {
         if (![s[x], s[y]].every((v) => v != null && v !== '' && Number.isFinite(+v))) throw new Error(`${at}: a coordinate needs both ${names[0]} and ${names[1]} as numbers. No actions ran.`);
       }
     }
     delete s.view; delete s.tab_id;
     // What arrived, so a model whose arguments were cut can see it.
     const got = () => ` Got ${JSON.stringify({ action: name, ...s })}; put the action's own arguments in the same object, e.g. {"action":"click","ref":"e5"}.`;
-    if ((name === 'click' || name === 'hover' || name === 'select_option') && !aimed(s)) throw new Error(`${at}: ${name} needs ref, target or selector.${got()} No actions ran.`);
+    if (name === 'click' && !aimed(s) && s.x == null) throw new Error(`${at}: click needs ref, target, selector, or x/y.${got()} No actions ran.`);
+    if ((name === 'hover' || name === 'select_option') && !aimed(s)) throw new Error(`${at}: ${name} needs ref, target or selector.${got()} No actions ran.`);
     if (name === 'select_option' && s.value == null) throw new Error(`${at}: select_option needs value.${got()} No actions ran.`);
     if (name === 'type' && s.text == null) throw new Error(`${at}: type needs text.${got()} No actions ran.`);
     if (name === 'key' && !s.keys) throw new Error(`${at}: key needs keys.${got()} No actions ran.`);
@@ -67,21 +71,23 @@ export function planBatch(a = {}, normalize = (n, x) => [n, x]) {
     }
     return [name, s];
   });
-  const measured = plan.filter(([n, s]) => n === 'drag' && (dragPoints(s).length || s.view_id != null || s.space != null));
-  if (measured.some(([, s]) => dragPoints(s).length)) {
-    // A point is only good on the view it was measured on, so a coordinate drag goes before
-    // any other kind of step. One that comes after is cut off, with what follows it: the
-    // steps before it run and answer with the new view. (Refusing the whole batch cost a
-    // Medium run a round just to press Zoom out, before it could measure again.)
-    const other = plan.findIndex(([n]) => n !== 'drag');
-    const late = other < 0 ? -1 : plan.findIndex(([n, s], i) => i > other && n === 'drag' && dragPoints(s).length > 0);
+  const isCoordStep = ([n, s]) => stepPoints(n, s).length > 0;
+  const measured = plan.filter(([n, s]) => stepPoints(n, s).length || ((n === 'drag' || n === 'click') && (s.view_id != null || s.space != null)));
+  if (measured.some(isCoordStep)) {
+    // A point is only good on the view it was measured on, so coordinate clicks/drags
+    // go before any other kind of step. One that comes after is cut off, with what follows
+    // it: the steps before it run and answer with the new view. (Refusing the whole batch
+    // cost a Medium run a round just to press Zoom out, before it could measure again.)
+    const other = plan.findIndex((p) => !isCoordStep(p));
+    const late = other < 0 ? -1 : plan.findIndex((p, i) => i > other && isCoordStep(p));
     if (late > 0) {
       const { length: total } = plan;
+      const kind = plan[late][0];
       plan.splice(late);
-      plan.cut = { from: late + 1, total };
+      plan.cut = { from: late + 1, total, kind };
     }
     const basis = new Set(measured.filter((p) => plan.includes(p)).map(([, s]) => `${s.view_id ?? a.view_id ?? ''}|${s.space ?? a.space ?? ''}`));
-    if (basis.size > 1) throw new Error('batch: measure every coordinate drag on the same view (one view_id, one space). No actions ran.');
+    if (basis.size > 1) throw new Error('batch: measure every coordinate step on the same view (one view_id, one space). No actions ran.');
   }
   return plan;
 }
