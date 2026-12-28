@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0be (2026-12-27)
+
+Repository layout cleanup; no agent behaviour change.
+
+### Changed
+- Moved the 76 extension JS/HTML/CSS files out of the repo root into `src/` (`background`, `content`, `panel`, `llm`, `agent`, `tools`, `formats`, `storage`), keeping `manifest.json`, `icons/`, `sites/`, and `favicon.png` at root.
+- Organized `test/` into `test/unit/`, `test/fixtures/`, and `test/helpers/` (keeping `test/unit.mjs` at top level).
+- Organized `scripts/` into `analyze/`, `bench/`, `checks/`, and `release/` (including moving `check-drop-upload.mjs` and `check-tables-hidden.mjs` out of `test/`).
+- Moved `logo.svg` into `branding/logo/`, removed obsolete `HANDOFF.md`, and updated `docs/STATUS.md`, `README.md`, workflows, and packaging.
+
 ## 1.39.0bd (2026-12-27)
 
 Reliability of the Google tools, from the first live benchmark. Measured on 1.39.0bc plus the menu-button fix, before the rest of this entry, 1 run each, DeepSeek V4.1 Flash, low reasoning: Google Docs 30/32 (10:01, 138 steps, $0.063), Sheets 18/20 (2:48, 95 steps, $0.035), Slides 15/15 (6:54, 224 steps, $0.141). **No model run has been made on this build yet.** Unit tests pass. The Docs, Sheets and Slides fixes were tried by calling the tools in a signed-out Tuff on scratch files; sharing and the "Someone needs access" box need an account, so those are only unit tested. Not tried in Chrome or Firefox against Google.
