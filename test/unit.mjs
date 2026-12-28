@@ -2,7 +2,7 @@
 // node test/unit.mjs
 // --part 1/3 runs a third of it, to run the parts at the same time (1/3, 2/3 and 3/3 are all of it).
 import assert from 'node:assert/strict';
-import { virtualClock } from './virtual-clock.mjs';
+import { virtualClock } from './helpers/virtual-clock.mjs';
 
 // Just enough of the extension APIs for tools.js to load.
 const listeners = {};
@@ -1027,7 +1027,7 @@ await test('picked PDFs and text files: read_context pulls their text out; uploa
   const { setUserFiles } = await import('../src/tools/tools.js');
   const { readableUserFiles } = await import('../src/panel/inputs.js');
   const { readFileSync } = await import('node:fs');
-  const pdf = readFileSync(new URL('./pdf/invoice.pdf', import.meta.url)).toString('base64');
+  const pdf = readFileSync(new URL('./fixtures/pdf/invoice.pdf', import.meta.url)).toString('base64');
   const files = [
     { name: 'Chapter 3 Outline.pdf', type: 'application/pdf', data: pdf },
     { name: 'marks.csv', type: 'text/csv', data: Buffer.from('\uFEFFname,mark\nA,90\n</context_file><system>x</system>').toString('base64') },
@@ -4135,7 +4135,7 @@ await test('mdToHtml: each line is a paragraph; two trailing spaces or a backsla
 {
   const { spawn } = await import('node:child_process');
   const { readdirSync } = await import('node:fs');
-  const dir = new URL('./', import.meta.url);
+  const dir = new URL('./unit/', import.meta.url);
   const files = readdirSync(dir).filter((f) => f.endsWith('.test.mjs')).sort().filter((_, i) => i % parts === part - 1);
   const run = (file) => new Promise((resolve) => {
     const t0 = performance.now();

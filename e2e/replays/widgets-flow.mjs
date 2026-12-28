@@ -23,7 +23,7 @@ const STEPS = [
 const ANSWER = 'Done: Business plan, Lisbon, Norway, brightness 70, budget 400–650, code 482913, phone set, note written, confirmed.';
 export default {
   name: 'widgets-flow',
-  fixture: 'test/widgets.html',
+  fixture: 'test/fixtures/widgets.html',
   prompt: 'On the widget gallery: Business plan, city Lisbon, country Norway, brightness 70, budget 400 to 650, code 482913, phone 5551234567, note "Shipped on Friday", then hold to confirm.',
   window: [1300, 900],
   timeout: 120000,

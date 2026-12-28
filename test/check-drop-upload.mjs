@@ -35,7 +35,7 @@ try {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const mine = (await chrome.tabs.getCurrent()).windowId;
     const win = (await chrome.windows.getAll()).find((w) => w.id !== mine).id;
-    const work = (await chrome.tabs.create({ url: `${base}/test/drop.html`, active: true, windowId: win })).id;
+    const work = (await chrome.tabs.create({ url: `${base}/test/fixtures/drop.html`, active: true, windowId: win })).id;
     await t.setLockedTab(work);
     await sleep(2000);
     const D = async () => (await chrome.scripting.executeScript({ target: { tabId: work }, world: 'MAIN', func: () => JSON.parse(JSON.stringify(window.D)) }))[0].result;
@@ -61,16 +61,16 @@ try {
     // path is approved by a stand-in for the user, and every approval asked is logged.
     const asked = [];
     t.agent.approve = async (q) => { asked.push(q.action); return true; };
-    const size = await (await fetch(`${base}/test/drop-checks.js`)).text().then((x) => new Blob([x]).size);
-    r = await run({ target: 'Drop files here to attach', path: `${root}/test/drop-checks.js` });
+    const size = await (await fetch(`${base}/test/fixtures/drop-checks.js`)).text().then((x) => new Blob([x]).size);
+    r = await run({ target: 'Drop files here to attach', path: `${root}/test/fixtures/drop-checks.js` });
     d = await D();
     ok('a file on disk dropped through DevTools, after the user approved the path', /^Dropped "drop-checks\.js" on .*sent as a real drag through DevTools.*handled the drop/s.test(r.text || '') && d.pure.includes(`drop-checks.js (${size} B)`) && asked.some((x) => /^Upload the file .*drop-checks\.js/.test(x)), `${r.text || r.error} / area: ${d.pure} / asked: ${asked}`);
-    r = await run({ target: 'Release to upload (does nothing)', path: `${root}/test/drop-checks.js` });
+    r = await run({ target: 'Release to upload (does nothing)', path: `${root}/test/fixtures/drop-checks.js` });
     d = await D();
     ok('a file on disk on an area that takes no drag: refused, no drop', /did not take a dragged file/.test(r.error || '') && d.dead === 0, r.text || r.error);
     t.agent.approve = async () => false;
     const n = (await D()).pure.length;
-    r = await run({ target: 'Drop files here to attach', path: `${root}/test/drop-checks.js` });
+    r = await run({ target: 'Drop files here to attach', path: `${root}/test/fixtures/drop-checks.js` });
     ok('a disk path the user turns down drops nothing', /denied uploading/.test(r.error || '') && (await D()).pure.length === n, r.text || r.error);
     return out;
   };

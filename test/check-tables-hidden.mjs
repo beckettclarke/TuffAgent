@@ -37,8 +37,8 @@ try {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const mine = (await chrome.tabs.getCurrent()).windowId;
     const win = (await chrome.windows.getAll()).find((w) => w.id !== mine).id;
-    const work = (await chrome.tabs.create({ url: `${base}/test/tables.html`, active: true, windowId: win })).id;
-    const front = (await chrome.tabs.create({ url: `${base}/test/fixture.html`, active: false, windowId: win })).id;
+    const work = (await chrome.tabs.create({ url: `${base}/test/fixtures/tables.html`, active: true, windowId: win })).id;
+    const front = (await chrome.tabs.create({ url: `${base}/test/fixtures/fixture.html`, active: false, windowId: win })).id;
     await t.setLockedTab(work);
     await sleep(2000);
     const inPage = async (func, args = []) => (await chrome.scripting.executeScript({ target: { tabId: work }, world: 'MAIN', func, args }))[0].result;

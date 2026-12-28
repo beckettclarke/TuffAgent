@@ -122,7 +122,7 @@ try {
   const extId = extensionId(ext);
   await waitFor(async () => (await list()).some((t) => t.url.includes(extId)), { what: 'the extension to load', timeout: 90000 });
   const { root, panel } = await openPanelWindow(b.port, extId); open.push(root, panel);
-  const shop = `${files.base}/test/companion.html`;
+  const shop = `${files.base}/test/fixtures/companion.html`;
   const settings = { backend: 'custom', model: 'replay-model', keys: { custom: 'replay' }, bases: { custom: mock.base }, prices: {}, consult: { enabled: false }, reasoning: 'auto', fast: true,
     capPrice: false, overlay: true, trusted: true, confirm: 'off', mode: 'full', unlimited: true, maxSteps: 100, instructions: '', memSuggest: true, syncSettings: false, v: 4 };
   await panel.evaluate(`await chrome.storage.local.clear(); await chrome.storage.local.set({ settings: ${JSON.stringify(settings)} }); location.reload(); return true;`).catch(() => {});
@@ -364,7 +364,7 @@ try {
   }
   // ── Signing in, for the two parts about it ──
   const SECRETS = ['Corr3ct!horse&battery', 'wr0ng-Passw0rd', '246810'];
-  const at = (m, host = '127.0.0.1') => files.base.replace('127.0.0.1', host) + `/test/signin.html?m=${m}`;
+  const at = (m, host = '127.0.0.1') => files.base.replace('127.0.0.1', host) + `/test/fixtures/signin.html?m=${m}`;
   const tools = () => JSON.parse(mock.state.requests.at(-1).raw).tools.map((t) => t.function.name);
   // One run: sign_in, then an answer made of its result. choose: what the user presses, or null.
   const signIn = async (url, { account, choose = 'Sign in', times = 1, look, stopAfter } = {}) => {

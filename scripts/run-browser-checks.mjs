@@ -33,7 +33,7 @@ export function startStaticServer(rootDir) {
     const server = http.createServer((req, res) => {
       const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
       const safe = path.normalize(urlPath).replace(/^(\.\.[/\\])+/, '');
-      const filePath = path.join(rootDir, safe === '/' ? 'test/fixture.html' : safe);
+      const filePath = path.join(rootDir, safe === '/' ? 'test/fixtures/fixture.html' : safe);
       if (!filePath.startsWith(rootDir) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
         res.writeHead(404); res.end('Not found'); return;
       }
@@ -89,14 +89,14 @@ async function connectCdp(wsUrl) {
 // Every test/*.html that names its entry point in <meta name="tuff-checks" content="runChecks">
 // is a suite: add a fixture page and its checks file, and it runs here. fixture.html and
 // canva.html go first, the rest by name.
-export function discoverSuites(baseUrl, dir = path.join(ROOT, 'test')) {
+export function discoverSuites(baseUrl, dir = path.join(ROOT, 'test/fixtures')) {
   const first = ['fixture.html', 'canva.html'];
   const files = fs.readdirSync(dir).filter((f) => f.endsWith('.html'))
     .sort((a, b) => ((first.indexOf(a) + 1) || 99) - ((first.indexOf(b) + 1) || 99) || a.localeCompare(b));
   const out = [];
   for (const file of files) {
     const m = fs.readFileSync(path.join(dir, file), 'utf8').match(/<meta\s+name=["']tuff-checks["']\s+content=["']([\w$]+)["']/i);
-    if (m) out.push({ file, name: `${file} (${m[1]})`, url: `${baseUrl}/test/${file}`, fn: m[1] });
+    if (m) out.push({ file, name: `${file} (${m[1]})`, url: `${baseUrl}/test/fixtures/${file}`, fn: m[1] });
   }
   return out;
 }

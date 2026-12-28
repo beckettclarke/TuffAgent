@@ -7,7 +7,7 @@ const call = (name, args) => ({ name, args });
 let found = {};
 export default {
   name: 'pdf-invoice',
-  fixture: 'test/pdf/invoice.pdf',
+  fixture: 'test/fixtures/pdf/invoice.pdf',
   prompt: 'From this PDF invoice: what is the total amount due, what is its reference code, and how many boxes of punch cards were ordered?',
   window: [1200, 900],
   timeout: 90000,

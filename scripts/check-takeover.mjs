@@ -86,7 +86,7 @@ const open = [];
 try {
   const extId = extensionId(ext);
   await waitFor(async () => (await (await fetch(`http://127.0.0.1:${b.port}/json/list`)).json()).some((t) => t.url.includes(extId)), { what: 'the extension to load', timeout: 90000 });
-  const url = `${files.base}/test/takeover.html`;
+  const url = `${files.base}/test/fixtures/takeover.html`;
   const pg = await openPage(b.port, url); open.push(pg.c);
   const { root, panel } = await openPanelWindow(b.port, extId); open.push(root, panel);
   const errors = [];
@@ -105,7 +105,7 @@ try {
     await sleep(400);
     await waitFor(() => panel.evaluate('return document.readyState === "complete" && !!document.querySelector("#sendBtn") && document.querySelector("#onboard").hidden;'), { what: 'the panel to reload' });
     await sleep(400);
-    const tab = await panel.evaluate(`const t = (await chrome.tabs.query({})).find((x) => (x.url || '').includes('/test/takeover')); const m = await import(chrome.runtime.getURL('src/tools/tools.js')); await m.setLockedTab(t.id); return t.id;`);
+    const tab = await panel.evaluate(`const t = (await chrome.tabs.query({})).find((x) => (x.url || '').includes('/test/fixtures/takeover')); const m = await import(chrome.runtime.getURL('src/tools/tools.js')); await m.setLockedTab(t.id); return t.id;`);
     return tab;
   };
   const running = () => panel.evaluate('return document.body.classList.contains("running");');
@@ -273,7 +273,7 @@ try {
   await waitFor(isPaused, { what: 'the panel’s Take over', timeout: 5000, gap: 30 });
   await waitFor(async () => (await pg.pill())?.held, { what: 'the pill to show the panel’s pause', timeout: 5000 });
   // The user goes on to another page: the pill comes back there, paused.
-  await pg.c.send('Page.navigate', { url: `${files.base}/test/takeover2.html` });
+  await pg.c.send('Page.navigate', { url: `${files.base}/test/fixtures/takeover2.html` });
   const there = await waitFor(async () => { const p = await pg.pill().catch(() => null); return p?.held && p.on ? p : null; }, { what: 'the paused pill on the next page', timeout: 15000 }).catch(() => null);
   check(!!there && there.label === 'You’re in control', 'a pause survives the page navigating: the pill is back there, paused', JSON.stringify(there));
   // Another window on the same chat shows it paused there.
