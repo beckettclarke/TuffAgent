@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bj (2026-12-28)
+
+Unit tests pass. Hard benchmark measured on `1.39.0bh`: 100% (140/140, 02:23, 21 steps, 1 run); on `1.39.0bi`: 93% (130/140, 04:15, 42 steps, 1 run).
+
+### Agent behaviour
+- `consultPrompt` and `consult` tool schema now explicitly include visual puzzles, routes, flowcharts and curves, clarify that `last_view:true` reuses any attached view including auto-captured canvases (avoiding redundant re-captures and broken image-pixel `region` args), and instruct precision curve/shape alignment to consult with `last_view:true` first or read exact canvas pixels via `getImageData` in one `run_js` call instead of eyeballing sample coordinates.
+- `headingWait` now uses a `900 ms` idle window (within `cap: 1200`) for step-advancing buttons (`structural: false`) while keeping `300 ms` for plain Save (`structural: true`), so ~700 ms post-confirmation step transitions (e.g. `"Correct."` → next task) reliably attach the next step's context and auto-captured canvas.
+- Pure ticking-clock text mutations (`MM:SS` / `HH:MM:SS` in `RECORD` / `isClockMutation`) are skipped from `New text:` diffs and non-structural `headingWait` resets, keeping surface DOM diffs clean (`Selected: 6 shapes`, `Route: 7 roads · 82 min`) without timer spam.
+- Also in this stretch (landed right before `1.39.0bi` bump): canvas `click`/`click_points`/`drag` report immediate surrounding DOM changes after `paintSettle`; cropped captures retain a whole-viewport RGBA thumbnail baseline in `fullBaselines` for first-action `pixel_changed` evidence; unscaled area captures note `Already at full native resolution; no higher-detail re-capture needed.`.
+
 ## 1.39.0bi (2026-12-28)
 
 Unit and browser checks pass; the chip was checked in the real panel in Chrome against a fake OpenRouter stream, not yet against GPT-6.2 Sol itself. No benchmark was run.
