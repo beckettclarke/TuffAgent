@@ -623,3 +623,73 @@ test('F4 stale-view: click bursts and coordinate drags proceed when only layout 
     agent.tabId = null;
   }
 });
+
+test('batch coordinate drags report the requested view_id once, keep its baseline, and CSS click_points omits crop basis', async () => {
+  const oldChrome = globalThis.chrome;
+  let pixelVal = 100;
+  const stub = makeBitmapCanvasStub({ pixelFill: () => pixelVal });
+  const vp = { w: 1000, h: 800, dpr: 1 };
+  const dragsSent = [];
+  globalThis.chrome = {
+    tabs: {
+      get: async () => ({ id: 51, windowId: 1, active: true, title: 'Canvas', url: 'https://canvas.test/' }),
+      captureVisibleTab: async () => 'data:image/jpeg;base64,AA==',
+    },
+    scripting: {
+      executeScript: async ({ args }) => {
+        const [method, values] = args || [];
+        if (method === 'capturePrep') return [{ result: { v: { vp, scroll: { x: 0, y: 0 }, url: 'https://canvas.test/', documentId: 'd1', layout: 'l1', legend: '' } } }];
+        if (method === 'viewMeta') return [{ result: { v: { viewport: vp, scroll: { x: 0, y: 0 }, url: 'https://canvas.test/', documentId: 'd1', layout: 'l1' } } }];
+        if (method === 'viewport') return [{ result: { v: vp } }];
+        if (method === 'burstPoints') return [{ result: { v: values[0].points } }];
+        if (method === 'clickBurst') return [{ result: { v: { settleMs: 10 } } }];
+        if (method === 'drag') {
+          dragsSent.push(values[0]);
+          if (values[0].x > 50) pixelVal = 180;
+          return [{ result: { v: { text: `Dragged (${values[0].x}, ${values[0].y}) on [e1] canvas to (${values[0].to_x}, ${values[0].to_y})`, surface: true, settleMs: 10 } } }];
+        }
+        if (method === 'paintSettle') return [{ result: { v: 10 } }];
+        return [{ result: { v: true } }];
+      },
+    },
+  };
+  agent.tabId = 51; agent.trusted = false; agent.overlay = false;
+  try {
+    // Capture a full view, then a zoomed crop so the latest retained view is the crop.
+    const full = await captureView(51, { detail: 'normal' });
+    const crop = await captureView(51, { detail: 'high', region: { x: 100, y: 100, w: 200, h: 200 } });
+    assert.notEqual(crop.view_id, full.view_id);
+
+    // Batch two image-space drags measured on the full view (not the later crop).
+    resetCallGuard();
+    const res = await exec('batch', {
+      actions: [
+        { action: 'drag', start_x: 100, start_y: 100, to_x: 200, to_y: 150, space: 'image', view_id: full.view_id },
+        { action: 'drag', start_x: 300, start_y: 200, to_x: 400, to_y: 250, space: 'image', view_id: full.view_id },
+      ],
+    });
+    const basisLines = res.text.match(/Input view_id \d+; image-to-CSS scale \([^)]+\)\./g) || [];
+    assert.equal(basisLines.length, 1, `expected one Input view_id line, got: ${basisLines.join(' | ')}`);
+    assert.match(basisLines[0], new RegExp(`Input view_id ${full.view_id};`));
+    assert.doesNotMatch(res.text, new RegExp(`Input view_id ${crop.view_id};`));
+    assert.equal(res.metrics?.input_view_id, full.view_id);
+    assert.equal(res.metrics?.pixel_changed, true);
+
+    // CSS-space click_points without view_id must not attach the unrelated crop's view_id/scale.
+    resetCallGuard();
+    const cssBurst = await exec('click_points', { points: [{ x: 120, y: 140 }], space: 'css', view: 'none' });
+    assert.doesNotMatch(cssBurst.text, /Input view_id/);
+    assert.equal(cssBurst.metrics?.input_view_id, null);
+
+    // Unchanged surface drag hint mentions missing a small handle/target.
+    pixelVal = 180;
+    resetCallGuard();
+    const miss = await exec('drag', { start_x: 10, start_y: 10, to_x: 40, to_y: 40, space: 'css' });
+    assert.equal(miss.metrics?.pixel_changed, false);
+    assert.match(miss.text, /missed a small handle\/target/);
+  } finally {
+    stub.restore();
+    globalThis.chrome = oldChrome;
+    agent.tabId = null;
+  }
+});

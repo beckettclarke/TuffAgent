@@ -3147,7 +3147,7 @@ async function measureCoords(id, a, plan) {
   const first = points[0][1];
   const options = validateViewArgs({ x: 0, view_id: first.view_id ?? a.view_id, space: first.space ?? a.space });
   const map = (view, meta) => points.map(([, s, x, y, names]) => mapPoint({ x: s[x], y: s[y] }, view, options.space, meta, names));
-  let meta, view, css, kept = '';
+  let meta, view, css, keptBaseline = null, kept = '';
   try {
     meta = await cs(id, 'viewMeta');
     view = coordinateView(views, { tabId: id, view_id: options.view_id, space: options.space, meta });
@@ -3155,7 +3155,7 @@ async function measureCoords(id, a, plan) {
   } catch (e) {
     const k = await keepStaleView(id, e, meta, points.map((_, i) => () => map(e.view, meta)[i]));
     if (!k) return refuseWithView(id, e);
-    view = e.view; meta = k.meta; kept = k.note;
+    view = e.view; meta = k.meta; keptBaseline = k.baseline; kept = k.note;
     css = map(view, meta);
   }
   css.forEach((p, i) => {
@@ -3168,13 +3168,31 @@ async function measureCoords(id, a, plan) {
     delete s.space; delete s.view_id;
   }
   const was = { ...meta, tabId: id };
-  return { basis: inputBasis({ view, kept }),
+  const steps = new Set(points.map(([, s]) => s));
+  const baseline = keptBaseline || (view && !view.origin ? view : views.latest(id, meta, { full: true }));
+  const bv = basisView({ view, options, kept });
+  return {
+    basis: inputBasis({ view, options, kept }),
+    view: bv,
+    meta,
+    baseline,
+    steps,
     // The points hold only while the page stays put: the same document, scroll and viewport.
-    holds: async () => { const now = await cs(id, 'viewMeta').catch(() => null); return !!now && sameViewExceptLayout(was, { ...now, tabId: id }); } };
+    holds: async () => { const now = await cs(id, 'viewMeta').catch(() => null); return !!now && sameViewExceptLayout(was, { ...now, tabId: id }); },
+  };
+}
+
+// Report input view_id / scale only when coordinates actually used a view
+// (image space, an explicit view_id, or a stale-view keep), not plain CSS
+// coordinates where coordinateView merely picked up the latest crop.
+function basisView(prepared) {
+  const v = prepared?.view;
+  const opts = prepared?.options;
+  return v && (!opts || opts.space === 'image' || opts.view_id != null || prepared.kept) ? v : null;
 }
 
 function inputBasis(prepared) {
-  const v = prepared.view;
+  const v = basisView(prepared);
   return (v ? `\nInput view_id ${v.view_id}; image-to-CSS scale (${v.scale.x.toFixed(4)}, ${v.scale.y.toFixed(4)}).` : '') + (prepared.kept || '');
 }
 
@@ -3213,12 +3231,13 @@ async function clickBurst(id, a, burst, t0) {
   }
   noteClick(id, meta?.url, meta?.scroll, checked);
   const state = { tabId: id };
-  let text = await afterAction(id, t0, `Clicked ${checked.length} independent canvas point${checked.length === 1 ? '' : 's'} in one burst (input basis ${burst.space}).`, state) + inputBasis({ view, kept: keptNote });
+  const bv = basisView({ view, options: burst, kept: keptNote });
+  let text = await afterAction(id, t0, `Clicked ${checked.length} independent canvas point${checked.length === 1 ? '' : 's'} in one burst (input basis ${burst.space}).`, state) + inputBasis({ view, options: burst, kept: keptNote });
   const finalId = state.tabId || id;
   const out = await finishView(finalId, { ...a, view: burst.view }, { spatial: true, surface: true, baseline, regions: checked, settleMs });
   const pixel = out.pixel?.changed ?? null;
   text += `\nBurst points (pixel outcome is for the whole burst, not individual clicks):\n${checked.map((p) => `  (${p.x}, ${p.y}) — pixel_changed=${pixel}`).join('\n')}`;
-  return { text: text + out.text, image: out.image, imageText: out.imageText, metrics: { ...out.metrics, input_view_id: view?.view_id ?? null, input_scale: view?.scale || null }, label: `Clicked ${checked.length} canvas points` };
+  return { text: text + out.text, image: out.image, imageText: out.imageText, metrics: { ...out.metrics, input_view_id: bv?.view_id ?? null, input_scale: bv?.scale || null }, label: `Clicked ${checked.length} canvas points` };
 }
 
 async function repeatedClick(id, a, repeat, prepared, t0, at = id) {
@@ -3338,14 +3357,15 @@ async function dragPathBurst(id, a, burst, t0, hooks = {}) {
     texts.push(...r.texts); settleMs = r.settleMs;
   }
   const state = { tabId: id };
-  let text = await afterAction(id, t0, `Executed ${checked.length} independent surface drag path${checked.length === 1 ? '' : 's'} in one burst.\n${texts.join('\n')}`, state) + inputBasis({ view, kept: keptNote });
+  const bv = basisView({ view, options: burst, kept: keptNote });
+  let text = await afterAction(id, t0, `Executed ${checked.length} independent surface drag path${checked.length === 1 ? '' : 's'} in one burst.\n${texts.join('\n')}`, state) + inputBasis({ view, options: burst, kept: keptNote });
   // A frame's points are its own, not the page's.
   const regions = at === id ? checked.flatMap((p) => [{ x: p.x1, y: p.y1 }, { x: p.x2, y: p.y2 }]) : null;
   const out = await finishView(state.tabId || id, { ...a, view: burst.view }, { spatial: true, surface: true, baseline, regions, settleMs });
   const pixel = out.pixel?.changed ?? null;
   text += `\n${allJoined(texts, paths.length) || `Whole-burst pixel_changed=${pixel}; this is diagnostic and not proof of individual connections.`}`;
   return { text: text + out.text, image: out.image, imageText: out.imageText,
-    metrics: { ...out.metrics, input_view_id: view?.view_id ?? null, input_scale: view?.scale || null }, label: `Dragged ${checked.length} surface paths` };
+    metrics: { ...out.metrics, input_view_id: bv?.view_id ?? null, input_scale: bv?.scale || null }, label: `Dragged ${checked.length} surface paths` };
 }
 
 function fmtTab(t, cur) {
@@ -4356,7 +4376,9 @@ async function run(name, a, hooks = {}) {
       }
       const exp = await prepareExpect(id, 'click', a, hooks);
       if (agent.trusted) await ready(id);
-      const prepared = await prepareCoordinates(id, a);
+      const prepared = hooks._measured
+        ? { a, options: validateViewArgs(a), meta: hooks._measured.meta, view: hooks._measured.view, baseline: hooks._measured.baseline, kept: '' }
+        : await prepareCoordinates(id, a);
       a = prepared.a;
       // The page itself, or the cross-origin frame the ref or label is in.
       const at = await FR.place(id, a);
@@ -4436,8 +4458,9 @@ async function run(name, a, hooks = {}) {
       const finalId = state.tabId || id;
       const out = await finishView(finalId, a, { spatial: prepared.options.space === 'image' || !!clickedCoord || surface, surface, baseline: prepared.baseline, regions: clickedCoord ? [clickedCoord] : null, settleMs });
       const expNote = await finishExpect(finalId, exp, out.pixel?.changed ?? null);
-      return { text: text + inputBasis(prepared) + out.text + expNote + await selectionNote(finalId), image: out.image, imageText: out.imageText,
-        metrics: { ...out.metrics, input_view_id: prepared.view?.view_id ?? null, input_scale: prepared.view?.scale || null },
+      const bv = basisView(prepared);
+      return { text: text + (hooks._measured ? '' : inputBasis(prepared)) + out.text + expNote + await selectionNote(finalId), image: out.image, imageText: out.imageText,
+        metrics: { ...out.metrics, input_view_id: bv?.view_id ?? null, input_scale: bv?.scale || null },
         label: firstLine(text).replace(/ \((warning|\d+ matches|no exact match|closed an open).*$/, '') };
     }
 
@@ -4477,7 +4500,7 @@ async function run(name, a, hooks = {}) {
         const stepAt = performance.now();
         const waits = waitSpan(name, step) > 0;
         if (waits) hooks.onWait?.(name, step);
-        try { r = await run(name, { ...step, tab_id: a.tab_id, view: !end ? 'compact' : plan.cut ? 'full' : undefined }, { ...hooks, _inBatch: true }); }
+        try { r = await run(name, { ...step, tab_id: a.tab_id, view: !end ? 'compact' : plan.cut ? 'full' : undefined }, { ...hooks, _inBatch: true, _measured: measured?.steps?.has(step) ? measured : null }); }
         catch (e) {
           if (e?.name === 'AbortError') throw e;
           const before = lines.length ? `\nDone before it (not undone):\n${lines.join('\n')}` : '';
@@ -4528,7 +4551,10 @@ async function run(name, a, hooks = {}) {
       const label = ran === total
         ? `${ran} actions: ${labels.map((l) => clip(l, 40)).join(' · ')}`
         : `Ran ${ran} of ${total} actions`;
-      return { text: `Ran ${ran} of ${total} actions in order:\n${lines.join('\n')}${measured?.basis || ''}${tail}`, image: last?.image, imageText: last?.imageText, metrics: last?.metrics, label: clip(label, 160) };
+      const metrics = measured?.view
+        ? { ...last?.metrics, input_view_id: measured.view.view_id, input_scale: measured.view.scale }
+        : last?.metrics;
+      return { text: `Ran ${ran} of ${total} actions in order:${measured?.basis || ''}\n${lines.join('\n')}${tail}`, image: last?.image, imageText: last?.imageText, metrics, label: clip(label, 160) };
     }
 
     case 'click_points': {
@@ -4561,7 +4587,9 @@ async function run(name, a, hooks = {}) {
         }
       }
       if (agent.trusted) await ready(id);
-      const prepared = await prepareDrag(id, a);
+      const prepared = hooks._measured
+        ? { a, options: validateViewArgs(a), meta: hooks._measured.meta, view: hooks._measured.view, baseline: hooks._measured.baseline, kept: '' }
+        : await prepareDrag(id, a);
       a = prepared.a;
       const at = await FR.placeBoth(id, a);
       let text, surface = false, settleMs = 0;
@@ -4598,7 +4626,7 @@ async function run(name, a, hooks = {}) {
       const finalId = state.tabId || id;
       // The drag is known to have started on the surface, so "missed target" is
       // the wrong hint; an unmoved pan usually means the view is at its edge.
-      const unchangedHint = surface ? 'the drag started on the surface but nothing moved. If you were panning, the view is probably already at its edge in that direction, so there is nothing more that way. Otherwise this surface may not respond to a plain drag.' : null;
+      const unchangedHint = surface ? 'the drag started on the surface but nothing moved. If you were panning, the view is probably already at its edge in that direction, so there is nothing more that way. Otherwise the drag may have missed a small handle/target, or this surface may not respond to a plain drag.' : null;
       const out = await finishView(finalId, a, { spatial: a.x != null || a.to_x != null || surface, surface, baseline: prepared.baseline,
         regions: a.x != null && a.to_x != null ? [{ x: a.x, y: a.y }, { x: a.to_x, y: a.to_y }] : null, settleMs, unchangedHint });
       // A drag that began on the drawing itself, not on something in it, may be a pan.
@@ -4607,8 +4635,9 @@ async function run(name, a, hooks = {}) {
       // it is an edge only when nothing in the whole view moved either.
       const still = pad && out.pixel.changed === false && (await pixelEvidence(prepared.baseline, views.get(finalId, out.view_id), null))?.changed === false;
       const pan = pad ? pans.note(finalId, pad, { dx: a.to_x != null ? a.to_x - a.x : +a.dx || 0, dy: a.to_y != null ? a.to_y - a.y : +a.dy || 0, changed: !still }) : '';
-      return { text: text + inputBasis(prepared) + out.text + pan + await selectionNote(finalId), image: out.image, imageText: out.imageText,
-        metrics: { ...out.metrics, input_view_id: prepared.view?.view_id ?? null, input_scale: prepared.view?.scale || null }, label: firstLine(text) };
+      const bv = basisView(prepared);
+      return { text: text + (hooks._measured ? '' : inputBasis(prepared)) + out.text + pan + await selectionNote(finalId), image: out.image, imageText: out.imageText,
+        metrics: { ...out.metrics, input_view_id: bv?.view_id ?? null, input_scale: bv?.scale || null }, label: firstLine(text) };
     }
 
     case 'reorder': {
@@ -4826,7 +4855,9 @@ async function run(name, a, hooks = {}) {
         }
       }
       if (agent.trusted && (a.x != null || a.y != null || a.view_id != null)) await ready(id);
-      const prepared = await prepareCoordinates(id, a);
+      const prepared = hooks._measured
+        ? { a, options: validateViewArgs(a), meta: hooks._measured.meta, view: hooks._measured.view, baseline: hooks._measured.baseline, kept: '' }
+        : await prepareCoordinates(id, a);
       a = prepared.a;
       let at = await FR.place(id, a);
       // A trusted wheel is aimed in window coordinates, so a frame scrolls itself.
@@ -4870,8 +4901,9 @@ async function run(name, a, hooks = {}) {
       }
       const spatial = a.x != null || s.surface;
       const out = await finishView(id, a, { spatial, surface: s.surface, baseline: prepared.baseline, settleMs });
-      return { text: s.text + inputBasis(prepared) + out.text, image: out.image, imageText: out.imageText,
-        metrics: { ...out.metrics, input_view_id: prepared.view?.view_id ?? null, input_scale: prepared.view?.scale || null }, label: firstLine(s.text).replace(/;.*$/, '') };
+      const bv = basisView(prepared);
+      return { text: s.text + (hooks._measured ? '' : inputBasis(prepared)) + out.text, image: out.image, imageText: out.imageText,
+        metrics: { ...out.metrics, input_view_id: bv?.view_id ?? null, input_scale: bv?.scale || null }, label: firstLine(s.text).replace(/;.*$/, '') };
     }
 
     case 'hover': {
