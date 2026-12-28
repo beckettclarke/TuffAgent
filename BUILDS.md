@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bo (2026-12-28)
+
+Unit tests pass. No benchmark was run.
+
+### Added
+- Show a green circle on the Companion button in the top bar while the companion is connected (yielding to the yellow dot when an update is available).
+
 ## 1.39.0bn (2026-12-28)
 
 Unit tests pass. Hard benchmark measured on `1.39.0bm`: 100% (140/140, 04:59, 38 steps, $0.095, 1 run; the `1.39.0bm` `run_js getImageData` prompt caused Task 2 to skip `consult` and build a 12-call OCR script taking 02:07, and Task 4 to run 10 `run_js` scripts taking 02:04).
