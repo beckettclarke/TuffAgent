@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0br (2026-12-28)
+
+Unit tests pass. No benchmark was run.
+
+### Changed
+- Simplified the wallpaper composer style to a plain blurred background (`backdrop-filter`) without gradient/tint overlays.
+
 ## 1.39.0bq (2026-12-28)
 
 Unit tests pass. Hard benchmark measured on `1.39.0bn`: 100% (140/140, 03:19, 34 steps, 1 run; Tasks 1/2/3/5 combined 00:45 vs Claude in Chrome's 01:20 on the same seed, Task 4 alone 02:28 after `consult` swapped the two curve handles and `finishView` zoomed out to full viewport after each drag, triggering 9 follow-up zoom screenshots and 7 manual `run_js` curve fits).
