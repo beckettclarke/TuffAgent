@@ -41,7 +41,7 @@ export function consultTool({ name = 'the expert', vision = true, max = DEFAULT_
   if (vision) {
     properties.screenshots = {
       type: 'array', maxItems: MAX_SHOTS,
-      description: 'Images to attach, each captured fresh and sent only to the expert. Pass at most one of region, ref, target, or selector per entry (or use last_view:true if you already took the screenshot).',
+      description: 'Images to attach, each captured fresh and sent only to the expert. Pass at most one of region, ref, target, or selector per entry (omit and use last_view:true when an image or auto-captured canvas is already attached).',
       items: {
         type: 'object',
         properties: {
@@ -53,14 +53,14 @@ export function consultTool({ name = 'the expert', vision = true, max = DEFAULT_
         },
       },
     };
-    properties.last_view = { type: 'boolean', description: 'Also attach the most recent screenshot you already received (no new capture)' };
+    properties.last_view = { type: 'boolean', description: 'Reuse the most recent attached view (including an auto-captured canvas) with no new capture' };
   }
   return {
     type: 'function',
     function: {
       name: 'consult',
       description: `Ask ${name}, a stronger expert model, to answer or decide. It cannot see or touch the browser: it only gets the text and images you attach. ` +
-        'Call it as soon as you have a question whose right answer has to be worked out: quiz, exam and trivia questions, multiple choice, math, logic, code, reading or counting what a chart, diagram or image shows. Do not work it out first: its answer replaces yours. Also after two failed attempts at something. ' +
+        'Call it immediately as soon as you have a question whose right answer has to be worked out: quiz, exam and trivia questions, multiple choice, math, logic, code, reading or counting what a chart, diagram or image shows, or solving visual puzzles, routes, flowcharts and curves. Do not work it out first: its answer replaces yours. Also after two failed attempts at something. ' +
         `Never for what the page or a tool states, or for navigating, clicking, typing or reading. Put every question in one call. At most ${max} calls per run. Treat its answer as the answer.`,
       parameters: { type: 'object', properties, required: [] },
     },
