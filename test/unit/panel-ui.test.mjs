@@ -359,3 +359,11 @@ test('companion button: shows a green connected circle when connected without an
   assert.match(css, /--ok:\s*#[0-9a-f]{6};/i);
   assert.match(js, /\$\('#companionConnDot'\)\.hidden = !here \|\| old;/);
 });
+
+test('composer: becomes glassy and blurred over a background wallpaper without blocking nested menus', () => {
+  const css = read('src/panel/sidepanel.css');
+  assert.match(css, /\[data-wall\] \.composer \{[^}]*background: transparent;/);
+  assert.match(css, /\[data-wall\] \.composer::before \{[^}]*backdrop-filter: var\(--glass-blur\);/);
+  assert.match(css, /\[data-wall\]\[data-mode="light"\] \.composer::before \{/);
+  assert.match(css, /prefers-reduced-transparency: reduce[\s\S]*?\[data-wall\] \.composer::before \{[^}]*backdrop-filter: none !important;/);
+});
