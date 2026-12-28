@@ -6149,6 +6149,16 @@ chrome.storage.local.get('companion').then(({ companion }) => {
   // For the dot on its button: from then on the background script says when anything changes.
   if (companion?.on && !BRIDGED) tellCompanion({ op: 'status' });
 }).catch(() => {});
+chrome.storage.onChanged?.addListener((ch, area) => {
+  if (area !== 'local' || !ch.companion || BRIDGED) return;
+  const c = ch.companion.newValue;
+  setSignIcon(managersIn(c));
+  if (c?.on && !companionPort) tellCompanion({ op: 'status' });
+  else if (!c?.on && !companionPort) { $('#companionDot').hidden = $('#companionConnDot').hidden = true; }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && companionNow?.on && !companionPort && !BRIDGED) tellCompanion({ op: 'status' });
+});
 // Until when what the copied command installs is waited for.
 let companionDue = 0, companionUpdating = false, companionOld = false;
 const companionAsked = [];
@@ -6206,6 +6216,7 @@ function paintCompanion(s) {
   if (!s.on || !['connecting', 'lost'].includes(s.state)) companionOld = isOutdated(s, SYSTEM);
   const old = companionOld, name = old ? 'Companion: update available' : 'Companion';
   $('#companionDot').hidden = !old;
+  $('#companionConnDot').hidden = !here || old;
   $('#companionBtn').title = name;
   $('#companionBtn').setAttribute('aria-label', name);
   if (here && !old && companionDue) { companionDue = 0; toast(companionUpdating ? 'The companion is up to date' : 'The companion is connected'); welcomeCompanion(s); }

@@ -72,6 +72,7 @@
   --warn-fg: oklch(0.860221 0.124029 76.707);
   --warn-soft: oklch(0.241646 0.03912 77.102);
   --upd: #facc15;
+  --ok: #22c55e;
   --search-bg: oklch(0.457877 0.081591 87.024);
   --search-fg: oklch(0.968527 0.038431 89.093);
 
@@ -155,6 +156,7 @@
   --warn-fg: #92400e;
   --warn-soft: #fffbeb;
   --upd: #eab308;
+  --ok: #16a34a;
   --search-bg: #fde68a;
   --search-fg: #451a03;
 
@@ -230,6 +232,7 @@
     --warn-fg: #92400e;
     --warn-soft: #fffbeb;
     --upd: #eab308;
+    --ok: #16a34a;
     --search-bg: #fde68a;
     --search-fg: #451a03;
 
@@ -450,11 +453,15 @@ svg { flex: none; }
 }
 .icon-btn:active { background: var(--raise-2); color: var(--fg-strong); }
 .icon-btn i { font-size: 13px; }
-/* An update for the companion. Not while a sheet is over the header. */
-.upd-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--upd); }
+/* Companion status on its button: green when connected, yellow when an update is available
+   (the update dot hides while a sheet is over the header, where its own row replaces it). */
+.upd-dot, .conn-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.upd-dot { background: var(--upd); }
+.conn-dot { background: var(--ok); }
 #companionBtn { position: relative; }
-#companionBtn .upd-dot { position: absolute; top: 4px; right: 3px; box-shadow: 0 0 0 2px var(--canvas); }
-#companionBtn .upd-dot[hidden], [inert] .upd-dot { display: none; }
+#companionBtn .upd-dot, #companionBtn .conn-dot { position: absolute; top: 4px; right: 3px; box-shadow: 0 0 0 2px var(--canvas); }
+#companionBtn:hover .upd-dot, #companionBtn:hover .conn-dot { box-shadow: 0 0 0 2px var(--selected); }
+#companionBtn .upd-dot[hidden], #companionBtn .conn-dot[hidden], [inert] .upd-dot { display: none; }
 
 /* ── Scroll area ── */
 /* The fade over the bottom of the chat is for text going on under the composer. Scrolled to the

@@ -349,3 +349,13 @@ test('shortModelName: drops leading provider/brand names when space is tight', (
   assert.equal(shortModelName('Claude', 'anthropic/claude'), 'Claude');
   assert.equal(shortModelName('', ''), '');
 });
+
+test('companion button: shows a green connected circle when connected without an update', () => {
+  const html = read('src/panel/sidepanel.html');
+  const css = read('src/panel/sidepanel.css');
+  const js = read('src/panel/sidepanel.js');
+  assert.match(html, /id="companionBtn"[\s\S]*?<span class="conn-dot" id="companionConnDot" hidden aria-hidden="true"><\/span><span class="upd-dot" id="companionDot" hidden><\/span>/);
+  assert.match(css, /\.conn-dot \{ background: var\(--ok\); \}/);
+  assert.match(css, /--ok:\s*#[0-9a-f]{6};/i);
+  assert.match(js, /\$\('#companionConnDot'\)\.hidden = !here \|\| old;/);
+});
