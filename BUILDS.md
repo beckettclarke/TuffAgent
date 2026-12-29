@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bz (2026-12-29)
+
+Unit tests and panel hover and keyboard checks passed. Chrome fixtures passed 626 of 627 checks with the same `headingWait` timing failure as in 1.39.0by. No benchmark was run.
+
+### Changed
+- Show speed and first-token timing side by side in the run summary and chat footer. The cost popup splits primary and expert spending and avoids repeating a single provider’s totals.
+- Show context usage as a percentage and a slim bar with a compact token count for the last request.
+
+### Fixed
+- Refresh context usage when a saved chat opens before its model’s window size loads.
+
 ## 1.39.0by (2026-12-29)
 
 Unit and panel checks passed. Chrome fixtures passed 626 of 627 checks with the same `headingWait` timing failure as in 1.39.0bx. No benchmark was run.
