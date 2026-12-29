@@ -664,9 +664,9 @@ main#scroll {
   font-size: 12.5px; color: var(--fg-2); transition: color .15s;
 }
 .sugg:not(.off):is(:hover, :focus-visible) { background: var(--hover); color: var(--fg-strong); }
-.sugg:not(.off):is(:hover, :focus-visible) .go { color: var(--focus-fg); }
+.sugg:not(.off):is(:hover, :focus-visible) .go { color: inherit; }
 .sugg:not(.off):is(:hover, :focus-visible)::after {
-  content: "↗︎" / ""; position: absolute; right: 7px; font-size: 15px; color: var(--focus-fg);
+  content: "↗︎" / ""; position: absolute; right: 7px; font-size: 15px; color: var(--fg-2);
 }
 @media (max-width: 326px) {
   .sugg { gap: 8px; padding-right: 0; }
@@ -967,7 +967,7 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
 }
 .sicon i { font-size: 11.5px; animation: fade .2s ease backwards; }
 .step-head:hover .sicon, .step.open .sicon { color: var(--fg); }
-.step.running .sicon { color: var(--focus-fg); }
+.step.running .sicon { color: var(--fg-strong); }
 .step.ok .sicon { animation: settle .5s var(--out); }
 .step.fail .sicon { color: var(--err); }
 .slabel {
@@ -983,14 +983,6 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
 }
 .step-head:hover .slabel, .step.open .slabel { color: var(--fg-strong); }
 /* The step going on now is bright and still: the strip on the composer is what moves. */
-.step.running:not(.boxed) .step-head {
-  width: calc(100% + 4px); margin: 0 -2px; padding-inline: 6px;
-  background: linear-gradient(100deg, color-mix(in srgb, var(--accent-bg) 15%, transparent), color-mix(in srgb, var(--accent-bg) 4%, transparent));
-}
-.step.running:not(.boxed) .sstate::after {
-  content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-bg);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-bg) 10%, transparent);
-}
 .step.running .slabel { color: var(--fg-strong); font-weight: 500; }
 .step.fail .slabel { color: var(--err-fg); }
 .stime {
@@ -1155,7 +1147,7 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
 /* A finished run: its steps behind one row (Turn.wrapUp). */
 .turn.shut > :is(.steps, .think) { display: none; }
 .run-fold { align-self: flex-start; margin: 0 0 0 -4px; font-size: 12.5px; font-weight: 500; color: var(--fg-2); cursor: pointer; font-variant-numeric: tabular-nums; }
-.run-fold .rf-check { font-size: 12px; color: var(--focus-fg); }
+.run-fold .rf-check { font-size: 12px; }
 .run-fold + :is(.steps, .think) { margin-top: -5px; }
 /* Its tooltip waits for a pause, and stays off the steps once they are open. */
 .step-fold.run-fold:hover .tip { transition-delay: .4s; }
