@@ -62,3 +62,17 @@ export function glide(rows, key, list, sheet, before) {
     else if (Math.abs(was - top) > .5) e.animate([{ transform: `translateY(${was - top}px)` }, { transform: 'none' }], opts);
   }
 }
+
+// A thumbnail taken off: it shrinks away and the ones after it close up. The last
+// one takes the row's height with it.
+export function closeThumb(box, t) {
+  const gone = () => { t.remove(); if (!box.children.length) box.hidden = true; };
+  if (calm()) return gone();
+  t.inert = true;
+  const w = t.offsetWidth, h = t.offsetHeight, last = box.children.length === 1;
+  t.animate([
+    { width: `${w}px`, height: `${h}px`, marginRight: '0px', opacity: 1, transform: 'none' },
+    { opacity: 0, offset: .55 },
+    { width: '0px', height: last ? '0px' : `${h}px`, marginRight: '-6px', opacity: 0, transform: 'scale(.7)' },
+  ], { duration: 220, easing: FOLD, fill: 'forwards' }).onfinish = gone;
+}

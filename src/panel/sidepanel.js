@@ -12,7 +12,7 @@ import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from '
 import { DEFAULT_MAX_CALLS, ConsultRaiseGate } from '../llm/consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
-import { fold, glide, places } from './motion.js';
+import { fold, glide, places, closeThumb } from './motion.js';
 import { fmtMs, fmtTok, fmtCost, costTip, perfTip, contextPct, contextTip, runTip } from './usage.js';
 import { fa, toolIcon, providerIcon, ONEPASSWORD, BITWARDEN } from './icons.js';
 import { activity, MATRIX_HTML } from './activity.js';
@@ -7384,21 +7384,39 @@ async function addImages(files) {
   else if (pendingImages.length) announce(`${pendingImages.length} image${pendingImages.length === 1 ? '' : 's'} attached`);
   input.focus();
 }
-function paintThumbs() {
+// Each image keeps its thumbnail from one painting to the next, so only what
+// changed moves: a new one rises in, one taken off (left) closes up behind it.
+const thumbOf = new Map();
+function paintThumbs({ left = null } = {}) {
   const box = $('#thumbs');
   if (!box) return;
-  box.innerHTML = '';
-  box.hidden = !pendingImages.length;
+  box.querySelector('.thumb-warn')?.remove();
+  for (const [im, t] of thumbOf) {
+    if (pendingImages.includes(im)) continue;
+    thumbOf.delete(im);
+    if (im === left) closeThumb(box, t); else t.remove();
+  }
+  if (!pendingImages.length && !left) box.innerHTML = '';
+  box.hidden = !box.children.length;
   if (!pendingImages.length) return;
   const blind = modelInfo()?.vision === false;
+  let fresh = 0;
   pendingImages.forEach((im, i) => {
-    const t = el('div', 'thumb', `<img alt=""><button type="button" aria-label="Remove this image" title="Remove">${fa('xmark')}</button>`);
-    t.querySelector('img').src = im.url;
-    t.querySelector('img').alt = im.name;
-    t.title = im.w ? `${im.name} · ${im.w}×${im.h}` : im.name;
-    t.querySelector('button').onclick = () => { pendingImages = pendingImages.filter((_, k) => k !== i); paintThumbs(); input.focus(); };
-    box.appendChild(t);
+    let t = thumbOf.get(im);
+    if (!t) {
+      t = el('div', 'thumb', `<img alt=""><button type="button" aria-label="Remove this image" title="Remove">${fa('xmark')}</button>`);
+      t.querySelector('img').src = im.url;
+      t.querySelector('img').alt = im.name;
+      t.title = im.w ? `${im.name} · ${im.w}×${im.h}` : im.name;
+      t.style.animationDelay = `${Math.min(fresh++, 6) * 40}ms`;
+      t.querySelector('button').onclick = () => { pendingImages = pendingImages.filter((x) => x !== im); paintThumbs({ left: im }); input.focus(); };
+      thumbOf.set(im, t);
+      // The ones already there stay put: an element moved in the page plays its entrance again.
+      const before = thumbOf.get(pendingImages[i - 1]);
+      if (before) before.after(t); else box.prepend(t);
+    }
   });
+  box.hidden = false;
   if (blind) box.appendChild(el('small', 'thumb-warn', `${fa('triangle-exclamation')}${esc(modelName(curModel()))} can’t see images`));
 }
 
