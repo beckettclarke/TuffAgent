@@ -1,327 +1,307 @@
 <!doctype html>
-<html lang="en" data-type="software" data-radius="soft" data-ground="sand" data-buttons="arrow" data-motion>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>TuffAgent: a browser agent for Chrome, Edge and Firefox</title>
-<meta name="description" content="Describe a task in your browser's side panel and TuffAgent reads pages, clicks, types and works your tabs with the model you pick.">
+<meta name="description" content="Give TuffAgent a task in your browser’s side panel. It reads pages, clicks and types across tabs with the model you choose.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="TuffAgent">
 <meta property="og:title" content="TuffAgent: a browser agent for Chrome, Edge and Firefox">
-<meta property="og:description" content="It reads pages, clicks, types and works your tabs, with Claude, GPT, Gemini or 300+ other models.">
-<meta property="og:image" content="assets/img/og-dark.png">
+<meta property="og:description" content="Give your browser a task. TuffAgent reads, clicks and types across tabs with Claude, GPT, Gemini or 300+ other models.">
+<meta property="og:image" content="https://agent.beckettclarke.ca/assets/img/og-dark.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="assets/img/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
-<meta name="theme-color" content="#0f0f0f">
-<!-- <link rel="canonical" href="https://[TuffAgent's domain]/"> -->
-<meta name="site-kind" content="software">
-<meta name="page-type" content="software">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/system.css">
-<link rel="stylesheet" href="assets/ui/cards.css">
-<link rel="stylesheet" href="assets/motion/motion.css">
-<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
-<link rel="stylesheet" href="assets/layout/layout.css">
-<link rel="stylesheet" href="assets/icons/icon.css">
-<!-- <html lang="en" data-radius="soft">; keep this <style> after the links: layout.css resets --ly-scale -->
-<style>
-:root {
-  --p-bg: #0f0f0f; --p-surface: #171717; --p-ink: #ececef; --p-muted: #868688;
-  --p-accent: #f7a12f; --p-accent-ink: #0f0f0f; --p-action: #f7a12f; --p-action-ink: #0f0f0f;
-  --p-inv-bg: #ececef; --p-inv-surface: #dadadd; --p-inv-ink: #0f0f0f; --p-inv-muted: #59595a;
-  --p-inv-accent: #0f0f0f; --p-inv-accent-ink: #ececef; --p-inv-action: #0f0f0f; --p-inv-action-ink: #ececef;
-  --font-display: "Instrument Sans", system-ui, sans-serif;
-  --font-text: "Instrument Sans", system-ui, sans-serif;
-  --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  --display-weight: 500;
-  --display-tracking: -0.028em;
-  --display-tracking-xl: -0.036em;
-  --display-stretch: 96%;
-  --ly-scale: 1.04;
-}
-</style>
-<link rel="stylesheet" href="assets/brand.css">
-<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
-<script src="assets/backgrounds/backgrounds.js"></script>
-<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
-<link rel="modulepreload" href="assets/moments/moments.js">
-<link rel="modulepreload" href="assets/moments/lib.js">
-<link rel="modulepreload" href="assets/moments/letters-assemble/moment.js">
-<link rel="modulepreload" href="assets/moments/iris-opens/moment.js">
-<style>
-  /* Hero: the finished panel on the lit ground, cut by the frame's foot, and the tabs it opened */
-  .hero__art > .ta-panel { left: var(--s-8); right: var(--s-8); top: var(--s-8); width: auto; border-radius: var(--r-md); overflow: hidden; box-shadow: 0 0 0 1px rgb(0 0 0 / .14), 0 30px 70px -30px rgb(0 0 0 / .55); }
-  .hero__art > .ta-panel img { display: block; width: 100%; height: auto; }
-  .ta-tabs { left: var(--s-6); bottom: var(--s-6); width: 300px; padding: var(--s-4); border-radius: var(--r-md); background: #161616; color: #ececef; box-shadow: 0 0 0 1px rgb(255 255 255 / .08), 0 24px 48px -20px rgb(0 0 0 / .7); font-size: 14px; line-height: 1.35; }
-  .ta-tabs__head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: var(--s-3); font-weight: 500; }
-  .ta-tabs__head span { font: 400 13px var(--font-mono); color: #a1a1a6; }
-  .ta-tab { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--s-3); align-items: center; padding: var(--s-2) 0; border-top: 1px solid rgb(255 255 255 / .07); }
-  .ta-tab i { width: 16px; height: 16px; border-radius: 4px; background: #ff6600; }
-  .ta-tab b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ta-tab small { display: block; font-size: 13px; color: #a1a1a6; }
-  @media (max-width: 1023px) { .hero__art > .ta-panel { left: var(--s-6); right: var(--s-6); top: var(--s-6); } }
-  @media (max-width: 639px) { .hero__art > .ta-panel { left: var(--s-4); right: var(--s-4); top: var(--s-4); } }
-
-  /* The browser window, big, cut by its frame's foot under a fade */
-  .ta-window { position: relative; overflow: hidden; margin-top: var(--s-7); -webkit-mask: linear-gradient(to bottom, #000 calc(100% - 96px), transparent); mask: linear-gradient(to bottom, #000 calc(100% - 96px), transparent); }
-  .ta-window img { display: block; width: 100%; height: auto; }
-  @media (max-width: 639px) { .ta-window img { width: 170%; max-width: none; margin-left: -70%; } }
-
-  /* The step log in the split frame */
-  #steps .ta-shot { position: absolute; left: 50%; top: var(--s-8); width: min(440px, calc(100% - 48px)); transform: translateX(-50%); border-radius: var(--r-md); overflow: hidden; box-shadow: 0 0 0 1px rgb(0 0 0 / .14), 0 30px 70px -30px rgb(0 0 0 / .55); }
-  #steps .ta-shot img { display: block; width: 100%; height: auto; }
-
-  /* Feature panels: each panel screenshot rises from the panel's foot */
-  /* the four cards fill the band's two screens: two rows, the panels take what the words leave */
-  .ta-feature-grid { grid-template-rows: repeat(2, minmax(0, 1fr)); }
-  .ta-feature-grid > .card { display: flex; flex-direction: column; min-height: 0; }
-  .ta-feature-grid > .card > .panel { flex: 1 1 0; height: auto; min-height: 220px; }
-  #features .ta-rise { position: absolute; left: 0; right: 0; top: var(--s-7); width: min(400px, calc(100% - 48px)); margin-inline: auto; border-radius: var(--r-md) var(--r-md) 0 0; overflow: hidden; box-shadow: 0 0 0 1px rgb(255 255 255 / .1); }
-  #features .ta-rise img { display: block; width: 100%; height: auto; }
-  @media (max-width: 1023px) { .ta-feature-grid { grid-template-rows: none; } .ta-feature-grid > .card > .panel { flex: none; height: 320px; } }
-  @media (max-width: 639px) { .ta-feature-grid > .card > .panel { height: 200px; min-height: 0; } #features .ta-rise { top: var(--s-5); } }
-
-  .close__word { line-height: 1.1; }
-  @media (max-width: 639px) { #steps .ta-shot { top: var(--s-5); } }
-
-  .ta-browsers { display: flex; gap: var(--s-6); margin-top: var(--s-8) !important; padding: 0; list-style: none; }
-  .ta-browsers li { display: inline-flex; align-items: center; gap: var(--s-3); font-weight: 500; }
-
-  #models .mo-la__sub { color: var(--ink); }
-  .hero__art .loop-pause:focus-visible { outline-color: #0f0f0f; }
-  @media (max-width: 639px) { #steps .grid.fill { flex: none; } #steps .frame--fill { flex: none; height: 360px; } }
-
-  /* Providers under the statement */
-  .ta-providers { display: flex; flex-wrap: wrap; gap: var(--s-3); margin-top: var(--s-8); padding: 0; list-style: none; }
-  .ta-providers li { display: inline-flex; align-items: center; gap: var(--s-3); height: 48px; padding: 0 var(--s-4) 0 var(--s-3); border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--line); font-weight: 500; }
-  @media (min-width: 640px) and (max-width: 1023px) { .ta-providers { margin-top: var(--s-9); gap: var(--s-4); } .ta-providers li { height: 56px; } }
-  .ta-providers .ic { width: 24px; height: 24px; object-fit: contain; }
-  .ta-providers .ic-ink { filter: invert(1); }
-</style>
+<meta name="theme-color" content="#030304">
+<link rel="canonical" href="https://agent.beckettclarke.ca/">
+<link rel="preload" as="font" href="assets/fonts/schibsted-grotesk-latin.woff2" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/home.css">
+<script defer src="assets/site.js?v=2"></script>
+<script defer src="assets/home.js?v=2"></script>
 </head>
-<body>
-<!-- type: software
-     deal: hero collage, nav nav-cards, close close-word, footer footer-dark, rhythm dark-band, buttons arrow,
-           mark: the client's own logo, grounds: the lit ground (sand) in the hero frame and the step frame
-     palette: TuffAgent's own colours (start.mjs brand): the obsidian ground and amber dot of its logo; the dealt
-              forest-pale-lime clashed with that logo
-     moments: letters-assemble in #models, iris-opens on #features (the inverse band) -->
-<header class="nav">
-  <div class="wrap nav__bar">
-    <a class="skip-link" href="#top">Skip to content</a>
-    <a class="nav__logo" href="#top" aria-label="TuffAgent home"><svg class="ta-mark" viewBox="0 0 240 240" aria-hidden="true"><rect width="240" height="240" rx="54" fill="#1c1c1c"/><path transform="translate(44.2 50.1) scale(.8634)" fill="#ececef" d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z"/><circle cx="155.4" cy="168.3" r="20.5" fill="#f7a12f"/></svg>TuffAgent</a>
-    <nav class="nav__links" aria-label="Main">
-      <div class="nav__item">
-        <a class="nav__link" href="features.html">Features <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-        <div class="nav__menu">
-          <div class="wrap grid">
-            <a class="menu-card span-4" href="features.html">
-              <div class="panel"><img class="frame__img" src="assets/img/panel-live-dark.webp" srcset="assets/img/panel-live-dark-480.webp 480w, assets/img/panel-live-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="A run in progress in the TuffAgent panel" style="object-position: top" width="800" height="1520" loading="lazy"></div>
-              <span class="t-card">Everything it does</span>
-              <span class="t-small muted">Pages, tabs, history, bookmarks and files</span>
-            </a>
-            <a class="menu-card span-4" href="site-packs.html">
-              <div class="panel"><img class="frame__img" src="assets/img/panel-docs-dark.webp" srcset="assets/img/panel-docs-dark-480.webp 480w, assets/img/panel-docs-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="TuffAgent rewriting a Google Doc" style="object-position: top" width="800" height="1520" loading="lazy"></div>
-              <span class="t-card">Site packs</span>
-              <span class="t-small muted">Extra tools for Google Docs and Canva</span>
-            </a>
-            <a class="menu-card span-4" href="models.html">
-              <div class="panel"><img class="frame__img" src="assets/img/panel-picker-dark.webp" srcset="assets/img/panel-picker-dark-480.webp 480w, assets/img/panel-picker-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="The model picker with prices per million tokens" style="object-position: top" width="800" height="1520" loading="lazy"></div>
-              <span class="t-card">Models and cost</span>
-              <span class="t-small muted">Which model to pick and what a run costs</span>
-            </a>
-          </div>
-        </div>
-      </div>
-      <div class="nav__item"><a class="nav__link" href="install.html">Install</a></div>
-      <div class="nav__item"><a class="nav__link" href="faq.html">FAQ</a></div>
-      <div class="nav__item"><a class="nav__link" href="changelog.html">Changelog</a></div>
-    </nav>
-    <div class="nav__actions">
-      <a class="btn btn--primary" data-store="chrome" href="https://chromewebstore.google.com/detail/nknnbegpmeogngiojobpmempjmjdbien/preview">Add to Chrome</a>
-    </div>
-    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
-      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-    </button>
+<body id="top">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="mark" viewBox="0 0 175 162">
+    <path fill="currentColor" d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z"/>
+    <circle cx="129" cy="137" r="24" fill="#ffa939"/>
+  </symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+</svg>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap">
+  <a class="brand" href="#top" aria-label="TuffAgent home"><svg aria-hidden="true"><use href="#mark"/></svg>TuffAgent</a>
+  <button id="toggle" aria-label="Menu" aria-expanded="false" aria-controls="menu" hidden>
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18M3 16h18"/></svg>
+  </button>
+  <nav id="menu" aria-label="Main">
+    <a href="features.html">Features</a>
+    <a href="models.html">Models</a>
+    <a href="#faq">FAQ</a>
+    <a href="changelog.html">Changelog</a>
+  </nav>
+  <div class="actions">
+    <a class="github" href="https://github.com/beckettclarke/TuffAgent" aria-label="TuffAgent on GitHub">
+      <svg viewBox="0 0 16 16" width="21" height="21" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.65 7.65 0 0 1 8 3.86c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.74.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+    </a>
+    <a href="install.html">Install guide</a>
   </div>
 </header>
 
-<main id="top">
-  <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
-    <div class="wrap"><div class="hero-text grid hero__grid">
-      <div class="hero__text span-5">
-        <h1 id="hero-h">A browser agent for Chrome, Edge and Firefox</h1>
-        <p class="hero__lead">Describe a task in the side panel. TuffAgent reads the page, clicks, types and moves between your tabs until it’s done, with any of 300+ models.</p>
-        <div class="btn-row">
-          <a class="btn btn--primary" data-store="chrome" href="https://chromewebstore.google.com/detail/nknnbegpmeogngiojobpmempjmjdbien/preview">Add to Chrome<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
-          <a class="btn btn--secondary" data-store="edge" href="https://microsoftedge.microsoft.com/addons/detail/tuffagent/bbaikanhlpcldajckepebimnncohdlad">Add to Edge</a>
-          <a class="btn btn--secondary btn--sub" data-store="firefox" href="https://addons.mozilla.org/en-US/firefox/addon/tuffagent/"><span class="btn__label">Add to Firefox</span><small class="btn__sub">Limited functionality</small></a>
-        </div>
-        <p class="hero__proof">Free to install. You pay your model provider per run.</p>
-      </div>
-      <div class="hero__art span-6 start-7" role="img" aria-label="The TuffAgent panel after opening the three most-discussed Hacker News stories in new tabs, and the three tabs it opened">
-        <div class="ly-piece ly-piece--main ta-panel" aria-hidden="true">
-          <img src="assets/img/panel-shop-dark.webp" srcset="assets/img/panel-shop-dark-480.webp 480w, assets/img/panel-shop-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="" width="800" height="1520" fetchpriority="high">
-        </div>
-        <div class="ly-piece ly-piece--note ta-tabs" aria-hidden="true" data-ly-steps="700">
-          <div class="ta-tabs__head">Opened in new tabs<span>3 of 10</span></div>
-          <div class="ta-tab" data-step><i></i><div><b>The abc conjecture</b><small>462 comments</small></div></div>
-          <div class="ta-tab" data-step><i></i><div><b>I found re-used images in Alzheimer’s papers</b><small>125 comments</small></div></div>
-          <div class="ta-tab" data-step><i></i><div><b>OpenAI’s proof of the Extended Riemann Hypothesis</b><small>81 comments</small></div></div>
-        </div>
-      </div>
-    </div></div>
-  </section>
-
-  <section class="section" id="run" aria-labelledby="run-h">
-    <div class="wrap">
-      <div class="grid">
-        <h2 id="run-h" class="span-5">TuffAgent works in your open tabs</h2>
-        <div class="span-6 start-7 stack-4">
-          <p>A frame and a cursor on the page show where it’s working. A label at the bottom says what it’s doing, and each step lands in the panel with its time.</p>
-          <a class="link" href="features.html">See every tool it uses</a>
-        </div>
-      </div>
-      <div class="ta-window fill" role="img" aria-label="A browser window on Hacker News with TuffAgent in the side panel, clicking the comments link of a story while a label on the page says what it is doing">
-        <img src="assets/img/scene-1-dark.webp" srcset="assets/img/scene-1-dark-1280.webp 1280w, assets/img/scene-1-dark.webp 2304w" sizes="(max-width: 639px) 660px, 1280px" alt="" width="2304" height="1280" loading="lazy">
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="steps" aria-labelledby="steps-h">
-    <div class="wrap">
-      <div class="grid fill">
-        <div class="span-5 stack-5">
-          <h2 id="steps-h">Shows every step, its time and its cost</h2>
-          <p class="t-lead">Asked to compare Lisbon, Porto and Seville, it read three Wikipedia tabs and built the table from their infoboxes. The run ends on its step count, time, tokens and cost.</p>
-          <ul class="ta-facts">
-            <li>Press <kbd>Esc</kbd> to stop a run at any point</li>
-            <li>Asks before it buys, sends or deletes anything</li>
-            <li>Exports a chat as a JSON log, without your keys</li>
-          </ul>
-          <a class="link" href="privacy.html">Read what it stores</a>
-        </div>
-        <div class="frame frame--fill frame--lit span-6 start-7" role="img" aria-label="The TuffAgent panel listing each tab it switched to and read, with the time each step took, then a table of the three cities">
-          <div class="stage stage--fade-b">
-            <div class="ta-shot"><img src="assets/img/panel-rentals-dark.webp" srcset="assets/img/panel-rentals-dark-480.webp 480w, assets/img/panel-rentals-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="" width="800" height="1520" loading="lazy"></div>
-          </div>
+<main id="main">
+  <section class="wrap intro" aria-labelledby="headline">
+    <h1 id="headline">TuffAgent</h1>
+    <p><strong>Give your browser a task.</strong> TuffAgent reads, clicks and types across tabs with the model you choose.</p>
+    <div class="install">
+      <a class="primary" data-store="chrome" href="https://chromewebstore.google.com/detail/nknnbegpmeogngiojobpmempjmjdbien/preview">
+        <img src="assets/icons/chrome.svg" width="26" height="26" alt=""> Add to Chrome
+      </a>
+      <div class="browsers">
+        <button aria-controls="browser-links" aria-expanded="false" hidden>
+          Other browsers <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
+        </button>
+        <div id="browser-links">
+          <a data-store="edge" href="https://microsoftedge.microsoft.com/addons/detail/tuffagent/bbaikanhlpcldajckepebimnncohdlad">
+            <img src="assets/icons/edge.svg" width="22" height="22" alt="">Add to Edge
+          </a>
+          <a data-store="firefox" href="https://addons.mozilla.org/en-US/firefox/addon/tuffagent/">
+            <img src="assets/icons/firefox.svg" width="22" height="22" alt=""><span>Add to Firefox<small>Limited functionality</small></span>
+          </a>
+          <a href="install.html#source">Run from source <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="models" data-moment="letters-assemble" data-moment-opts='{"from": 0.6, "to": 0.3}' aria-labelledby="models-h">
-    <div class="wrap">
-      <h2 id="models-h" class="mo-la__type ta-statement">Bring your own model</h2>
-      <p class="mo-la__sub">One OpenRouter key opens 300+ models that call tools. Or connect a provider directly, or your own endpoint, and switch mid-chat. A cheap model can do the clicking and hand hard questions to a stronger one.</p>
-      <ul class="ta-providers" aria-label="Providers it connects to">
-        <li><img class="ic" src="assets/icons/openrouter.svg" alt="" width="24" height="24">OpenRouter</li>
-        <li><img class="ic" src="assets/icons/claude.svg" alt="" width="24" height="24">Claude</li>
-        <li><img class="ic ic-ink" src="assets/icons/openai.svg" alt="" width="24" height="24">OpenAI</li>
-        <li><img class="ic" src="assets/icons/google-gemini-icon.svg" alt="" width="24" height="24">Gemini</li>
-        <li><img class="ic" src="assets/icons/deepseek.svg" alt="" width="24" height="24">DeepSeek</li>
-        <li><img class="ic ic-ink" src="assets/icons/moonshot-ai-icon.svg" alt="" width="24" height="24">Kimi</li>
-        <li><img class="ic" src="assets/icons/qwen-icon.svg" alt="" width="24" height="24">Qwen</li>
-        <li><img class="ic" src="assets/icons/mistral.svg" alt="" width="24" height="24">Mistral</li>
-      </ul>
+  <section id="run" class="gallery" aria-label="Inside TuffAgent">
+    <div class="fan">
+      <button class="panel" data-position="left" aria-label="Show model picker" aria-pressed="false" disabled>
+        <img src="assets/img/panel-picker-dark.webp?v=2" srcset="assets/img/panel-picker-dark-480.webp?v=2 480w, assets/img/panel-picker-dark.webp?v=2 800w"
+             sizes="(max-width: 720px) 76vw, (max-width: 1280px) 39vw, 450px" width="800" height="1520" alt="The model picker shows pinned and recently used models, prices and reasoning settings.">
+      </button>
+      <button class="panel" data-position="center" aria-label="Show document editing" aria-pressed="true" disabled>
+        <img fetchpriority="high" src="assets/img/panel-docs-dark.webp?v=2" srcset="assets/img/panel-docs-dark-480.webp?v=2 480w, assets/img/panel-docs-dark.webp?v=2 800w"
+             sizes="(max-width: 720px) 76vw, (max-width: 1280px) 39vw, 450px" width="800" height="1520" alt="TuffAgent formats meeting notes with a title, a checklist and a table of owners in Google Docs.">
+      </button>
+      <button class="panel" data-position="right" aria-label="Show chat history" aria-pressed="false" disabled>
+        <img src="assets/img/panel-history-dark.webp?v=2" srcset="assets/img/panel-history-dark-480.webp?v=2 480w, assets/img/panel-history-dark.webp?v=2 800w"
+             sizes="(max-width: 720px) 76vw, (max-width: 1280px) 39vw, 450px" width="800" height="1520" alt="Chat history groups past tasks by date and shows the model and step count for each one.">
+      </button>
+    </div>
+    <div class="captions">
+      <button class="previous" aria-label="Previous screenshot" hidden><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+      <div aria-live="polite" aria-atomic="true">
+        <div inert>
+          <h2>Pick a model</h2>
+          <p>Compare prices, pin your favourites and switch models in the middle of a chat.</p>
+          <a class="more" href="models.html">Models and cost <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+        <div>
+          <h2>Edit a document</h2>
+          <p>Turn meeting notes into a checklist in Google Docs, with a table showing who owns each task.</p>
+          <a class="more" href="site-packs.html">Explore site packs <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+        <div inert>
+          <h2>Reopen a chat</h2>
+          <p>Search your history, reopen a task or export a conversation with the steps TuffAgent took.</p>
+          <a class="more" href="features.html">All features <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+      </div>
+      <button class="next" aria-label="Next screenshot" hidden><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
     </div>
   </section>
 
-  <section class="section ground-inverse" id="features" style="--h: 2; --hm: 2" data-moment="iris-opens" data-moment-opts='{"from": "base"}' aria-labelledby="features-h">
-    <div class="wrap">
-      <div class="section-head">
-          <h2 id="features-h">Your whole browser is its toolbox. <span class="muted">Tabs, history, bookmarks and apps.</span></h2>
-        </div>
-      <div class="grid fill ta-feature-grid">
-        <article class="card card--row m-nolift span-6">
-            <h3>Groups your open tabs</h3>
-            <p>It lists every tab, reads their titles and files them into named tab groups.</p>
-            <div class="panel panel--flush"><div class="ta-rise"><img src="assets/img/panel-tabs-dark.webp" srcset="assets/img/panel-tabs-dark-480.webp 480w, assets/img/panel-tabs-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="Eight tabs grouped as Iberia trip, Reading and TuffAgent" width="800" height="1520" loading="lazy"></div></div>
-          </article>
-        <article class="card card--row m-nolift span-6">
-            <h3>Writes in Google Docs</h3>
-            <p>A site pack sets headings, checklists, tables and comments, then reads the doc back.</p>
-            <div class="panel panel--flush"><div class="ta-rise"><img src="assets/img/panel-docs-dark.webp" srcset="assets/img/panel-docs-dark-480.webp 480w, assets/img/panel-docs-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="Meeting notes rewritten with a title, action items and a table of owners" width="800" height="1520" loading="lazy"></div></div>
-          </article>
-        <article class="card card--row m-nolift span-6">
-          <h3>Keeps every chat in your browser</h3>
-          <p>Reopen any run from History, or export them all. Nothing goes to a TuffAgent server.</p>
-          <div class="panel panel--flush"><div class="ta-rise"><img src="assets/img/panel-history-dark.webp" srcset="assets/img/panel-history-dark-480.webp 480w, assets/img/panel-history-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="The history list, grouped by day, with each chat's model and step count" width="800" height="1520" loading="lazy"></div></div>
-        </article>
-        <article class="card card--row m-nolift span-6">
-          <h3>Routes around slow hosts</h3>
-          <p>Send OpenRouter calls to the fastest host, or skip hosts that charge above the usual price.</p>
-          <div class="panel panel--flush"><div class="ta-rise"><img src="assets/img/panel-settings-dark.webp" srcset="assets/img/panel-settings-dark-480.webp 480w, assets/img/panel-settings-dark.webp 800w" sizes="(max-width: 639px) 300px, 500px" alt="Settings for the model, reasoning, fastest providers and routing" width="800" height="1520" loading="lazy"></div></div>
-        </article>
-      </div>
-    </div>
+  <section class="wrap providers" id="models" aria-labelledby="providers-title">
+    <h2 id="providers-title">Use <span><span class="model-logo"><img src="assets/icons/claude.svg" alt=""></span> Claude,</span>
+      <span><span class="model-logo"><img class="inverted" src="assets/icons/openai.svg" alt=""></span> GPT,</span><br>
+      <span><span class="model-logo"><img src="assets/icons/google-gemini-icon.svg" alt=""></span> Gemini</span> or 300+ more.</h2>
+    <p>Connect directly to your provider or use one OpenRouter key to switch between models. Your browser stores your keys.</p>
+    <a class="more" href="models.html">See models and pricing <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
   </section>
 
-  <section class="section" id="faq" style="--hm: 2" aria-labelledby="faq-h">
-    <div class="wrap">
-      <div class="grid">
-        <div class="span-5 stack-4">
-          <h2 id="faq-h">Questions</h2>
-          <p class="muted">Cost, data, browsers and what it will do without asking.</p>
-          <a class="link" href="faq.html">Read the full FAQ</a>
-          <ul class="ta-browsers" aria-label="Browsers it runs in">
-            <li><img class="ic" src="assets/icons/chrome.svg" alt="" width="32" height="32">Chrome 121+</li>
-            <li><img class="ic" src="assets/icons/edge.svg" alt="" width="32" height="32">Edge 121+</li>
-            <li><img class="ic" src="assets/icons/firefox.svg" alt="" width="32" height="32">Firefox 128+</li>
-          </ul>
-        </div>
-        <div class="faq span-6 start-7">
-          <div class="faq__item"><h3>What does TuffAgent cost?</h3><p>TuffAgent is free. You pay your model provider for the tokens a run uses, and every run shows its cost when it ends.</p></div>
-          <div class="faq__item"><h3>Which models does TuffAgent support?</h3><p>Any model that supports tool calls: 300+ through one OpenRouter key, or Claude, OpenAI, Google Gemini, Kimi, Qwen Cloud, DeepSeek, xAI, Mistral and your own endpoint directly.</p></div>
-          <div class="faq__item"><h3>Where does TuffAgent keep my key and chats?</h3><p>They stay in your browser. There’s no TuffAgent account or server. During a run, page content goes only to the provider you picked.</p></div>
-          <div class="faq__item"><h3>Will TuffAgent buy or send things on its own?</h3><p>It asks first, unless that’s exactly what you asked for. Press Esc to stop any run.</p></div>
-          <div class="faq__item"><h3>Which browsers does TuffAgent run in?</h3><p>Chrome or Edge 121 or later, and Firefox 128 or later. The Google Docs and Canva packs need Chrome or Edge.</p></div>
-          <div class="faq__item"><h3>How do I open the TuffAgent panel?</h3><p>Click its toolbar icon, or press ⌘⇧Y on a Mac and Ctrl+Shift+Y on Windows and Linux.</p></div>
-        </div>
+  <section class="wrap apps" id="apps" aria-labelledby="apps-title">
+    <h2 id="apps-title">Works where you work.</h2>
+    <p>Choose an app to see what you can ask TuffAgent to do.</p>
+    <div class="app-dock" role="group" aria-label="Supported apps">
+      <button title="Google Docs" aria-pressed="false" disabled><img src="assets/icons/docs.png" loading="lazy" alt="Google Docs"></button>
+      <button title="Google Sheets" aria-pressed="false" disabled><img src="assets/icons/sheets.png" loading="lazy" alt="Google Sheets"></button>
+      <button title="Google Slides" aria-pressed="false" disabled><img src="assets/icons/slides.png" loading="lazy" alt="Google Slides"></button>
+      <button title="Gmail" aria-pressed="true" disabled><img src="assets/icons/google-gmail.svg" loading="lazy" alt="Gmail"></button>
+      <button title="GitHub" aria-pressed="false" disabled><img src="assets/icons/github-icon.svg" loading="lazy" alt="GitHub"></button>
+      <button title="Canva" aria-pressed="false" disabled><img src="assets/icons/canva.png" loading="lazy" alt="Canva"></button>
+      <button title="Notion" aria-pressed="false" disabled><img src="assets/icons/notion-icon.svg" loading="lazy" alt="Notion"></button>
+    </div>
+    <div aria-live="polite" aria-atomic="true">
+      <p class="app-name">Gmail</p>
+      <p class="example">“Find the last email from Sam and draft a reply confirming Friday’s meeting.”</p>
+    </div>
+    <button class="another" hidden>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h2c6 0 8 12 14 12h2m-3-3 3 3-3 3M3 18h2q2 0 4-3M15 9q2-3 4-3h2m-3-3 3 3-3 3"/></svg>Another example
+    </button>
+  </section>
+
+  <section class="wrap consult" id="expert" aria-labelledby="expert-title">
+    <h2 id="expert-title">Bring in a second opinion.</h2>
+    <p>Your main model can ask an expert for help on a tricky step, then carry on with the answer.</p>
+    <div class="pair">
+      <svg class="wires" fill="none" stroke="url(#flow)" viewBox="0 0 360 102" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="flow" gradientUnits="userSpaceOnUse" x2="360">
+            <stop stop-color="var(--main-color)"/>
+            <stop offset=".5" stop-color="#c7c9d1"/>
+            <stop offset="1" stop-color="var(--expert-color)"/>
+          </linearGradient>
+          <g id="strands">
+            <path d="M0 56C108 56 95 67 180 51S252 46 360 46" opacity=".875"/>
+            <path d="M0 61C108 61 95 83 180 51S252 41 360 41" opacity=".75"/>
+            <path d="M0 66C108 66 95 99 180 51S252 36 360 36" opacity=".625"/>
+            <path d="M0 71C108 71 95 115 180 51S252 31 360 31" opacity=".5"/>
+            <path d="M0 76C108 76 95 131 180 51S252 26 360 26" opacity=".375"/>
+            <path d="M0 81C108 81 95 147 180 51S252 21 360 21" opacity=".25"/>
+          </g>
+        </defs>
+        <path d="M0 51h360"/>
+        <use href="#strands"/>
+        <use href="#strands" transform="translate(0 102) scale(1 -1)"/>
+      </svg>
+      <label class="role">
+        <span class="chip"><img src="assets/icons/deepseek.svg" loading="lazy" alt=""></span>
+        Main model
+        <span class="model-choice" aria-hidden="true"><span>DeepSeek</span><svg class="icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+        <select aria-label="Main model" disabled>
+          <option selected>DeepSeek</option>
+          <option>Claude</option>
+          <option>GPT</option>
+          <option>Gemini</option>
+        </select>
+      </label>
+      <button class="swap" aria-label="Swap main and expert models" title="Swap models" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16l-4-4M20 16H4l4 4"/></svg>
+      </button>
+      <label class="role">
+        <span class="chip"><img src="assets/icons/claude.svg" loading="lazy" alt=""></span>
+        Expert
+        <span class="model-choice" aria-hidden="true"><span>Claude</span><svg class="icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+        <select aria-label="Expert model" disabled>
+          <option>DeepSeek</option>
+          <option selected>Claude</option>
+          <option>GPT</option>
+          <option>Gemini</option>
+        </select>
+      </label>
+    </div>
+    <p class="pair-hint">Choose a model on each side to try a pairing.</p>
+  </section>
+
+  <section class="wrap studio" id="themes" aria-labelledby="themes-title">
+    <img class="wallpaper" src="assets/img/themes/ocean.webp" alt="" loading="lazy">
+    <div class="theme-settings">
+      <h2 id="themes-title">Make it yours.</h2>
+      <p>Pair a theme with a wallpaper, or use a photo of your own.</p>
+      <div class="swatches" role="group" aria-label="Theme and wallpaper">
+        <button data-theme="Midnight" value="ocean" title="Ocean" aria-label="Midnight with Ocean" aria-pressed="true" disabled>
+          <img src="assets/img/themes/ocean-thumb.jpg" alt="" loading="lazy">
+        </button>
+        <button data-theme="Forest" value="fern" title="Fern" aria-label="Forest with Fern" aria-pressed="false" disabled>
+          <img src="assets/img/themes/fern-thumb.jpg" alt="" loading="lazy">
+        </button>
+        <button data-theme="Ember" value="dunes" title="Dunes" aria-label="Ember with Dunes" aria-pressed="false" disabled>
+          <img src="assets/img/themes/dunes-thumb.jpg" alt="" loading="lazy">
+        </button>
+        <button data-theme="Plum" value="curves" title="Curves" aria-label="Plum with Curves" aria-pressed="false" disabled>
+          <img src="assets/img/themes/curves-thumb.jpg" alt="" loading="lazy">
+        </button>
       </div>
+      <p class="theme-name" aria-live="polite"><strong>Midnight</strong> with <span>Ocean</span></p>
+      <div class="modes" role="group" aria-label="Preview appearance">
+        <button value="dark" aria-pressed="true" disabled>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13a9 9 0 0 1-10-10 9 9 0 1 0 10 10Z"/></svg>Dark
+        </button>
+        <button value="light" aria-pressed="false" disabled>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>Light
+        </button>
+      </div>
+    </div>
+    <img class="theme-panel" src="assets/img/themes/ocean-dark.webp" width="730" height="1064" loading="lazy"
+         alt="TuffAgent in dark mode with the Midnight theme and Ocean wallpaper.">
+  </section>
+
+  <section id="comparison" class="wrap comparison" aria-labelledby="comparison-title">
+    <h2 id="comparison-title">Compared with <span><img src="assets/icons/claude.svg" width="32" height="32" alt=""> Claude in Chrome</span></h2>
+    <div class="metrics">
+      <p><strong>2×</strong> faster</p>
+      <p><strong>1<span>/</span>5</strong> the price</p>
+    </div>
+    <p class="estimate">Estimates vary by task, model and provider.</p>
+  </section>
+
+  <section class="wrap questions" id="faq" aria-labelledby="faq-title">
+    <div>
+      <h2 id="faq-title">Before you install</h2>
+      <p>TuffAgent is free. Bring an API key from your model provider to get started.</p>
+      <a class="more" href="install.html">Installation guide <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </div>
+    <div>
+      <details>
+        <summary>What does a task cost?</summary>
+        <div>
+          <p>Some models are free with usage limits. For paid models, your provider charges for the tokens you use. Set a spending limit in Settings and check the running cost below the message box. <a href="models.html">More on pricing.</a></p>
+        </div>
+      </details>
+      <details id="features">
+        <summary>What can it do in my tabs?</summary>
+        <div>
+          <p>TuffAgent can open links, read across pages, type into forms and group tabs. It also has tools for Google Docs, Sheets, Slides, Gmail, GitHub, Notion and Canva. <a href="features.html">Explore all features.</a></p>
+        </div>
+      </details>
+      <details>
+        <summary>Which browsers can I use?</summary>
+        <div>
+          <p id="firefox-note">Chrome and Edge 121 or later, or Firefox 128 or later. Firefox has a few limits, including read-only access through the Google Docs, Sheets, Slides and Canva site packs. <a href="install.html#firefox">See Firefox support.</a></p>
+        </div>
+      </details>
+      <details>
+        <summary>Where does my data go?</summary>
+        <div>
+          <p>TuffAgent stores your API keys and chats in your browser. During a task, TuffAgent sends your conversation and the page content it reads to your chosen model provider, through OpenRouter if you use it. <a href="privacy.html">Read the privacy policy.</a></p>
+        </div>
+      </details>
+      <details id="steps">
+        <summary>How do I stop a task?</summary>
+        <div>
+          <p>Press <kbd>Esc</kbd> or click the stop button in the sidebar. If you want to do a step yourself, choose Take over, then Continue when you’re ready.</p>
+        </div>
+      </details>
+      <a class="more" href="faq.html">All questions <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
     </div>
   </section>
 </main>
-
-<footer class="footer closing footer--dark ground-inverse" id="contact" aria-labelledby="close-h">
-  <div class="wrap">
-    <div class="closing__cta close--word">
-      <div class="section-head--split">
-        <div><h2 id="close-h">Add TuffAgent to your browser</h2><p class="t-lead">Paste a model key and open the panel with <kbd>⌘</kbd><kbd>⇧</kbd><kbd>Y</kbd>.</p></div>
-        <a class="btn btn--primary" data-store="chrome" href="https://chromewebstore.google.com/detail/nknnbegpmeogngiojobpmempjmjdbien/preview">Add to Chrome<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
-      </div>
-      <p class="close__word" aria-hidden="true">TuffAgent</p>
-    </div>
-    <div class="closing__links">
-      <div class="grid">
-        <div class="span-6 stack-4">
-          <p class="footer__lede">A browser agent that works from your side panel.</p>
-        </div>
-        <div class="span-2 footer__col"><h3>Product</h3><ul><li><a href="features.html">Features</a></li><li><a href="site-packs.html">Site packs</a></li><li><a href="models.html">Models and cost</a></li><li><a href="changelog.html">Changelog</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Help</h3><ul><li><a href="install.html">Install</a></li><li><a href="faq.html">FAQ</a></li><li><a href="https://github.com/beckettclarke/TuffAgent/issues">Report a problem</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Source</h3><ul><li><a href="https://github.com/beckettclarke/TuffAgent">GitHub</a></li><li><a href="install.html#source">Run from source</a></li><li><a href="https://microsoftedge.microsoft.com/addons/detail/tuffagent/bbaikanhlpcldajckepebimnncohdlad" data-store="edge">Edge Add-ons</a></li><li><a href="https://addons.mozilla.org/en-US/firefox/addon/tuffagent/" data-store="firefox">Firefox Add-ons</a></li></ul></div>
-      </div>
-      <div class="footer__legal">
-        <span class="ta-legal"><span>&copy; 2026 Beckett Clarke</span><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></span>
-        <div class="socials"></div>
-        <span>Product names and logos are trademarks of their owners.</span>
-      </div>
-    </div>
+<footer class="wrap" id="contact">
+  <div>
+    <a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>TuffAgent</a>
+    <small>© 2026 Beckett Clarke</small>
+  </div>
+  <div>
+    <a href="features.html">Features</a>
+    <a href="site-packs.html">Site packs</a>
+    <a href="models.html">Models and cost</a>
+    <a href="changelog.html">Changelog</a>
+  </div>
+  <div>
+    <a href="install.html">Installation guide</a>
+    <a href="install.html#source">Run from source</a>
+    <a href="faq.html">FAQ</a>
+    <a href="https://github.com/beckettclarke/TuffAgent/issues">Report a problem</a>
+  </div>
+  <div>
+    <a href="https://github.com/beckettclarke/TuffAgent">GitHub</a>
+    <a href="privacy.html">Privacy</a>
+    <a href="terms.html">Terms</a>
   </div>
 </footer>
-
-<nav class="actionbar" aria-label="Quick actions">
-  <a class="btn btn--primary" data-store="chrome" href="https://chromewebstore.google.com/detail/nknnbegpmeogngiojobpmempjmjdbien/preview">Add to Chrome</a>
-</nav>
-
-<script type="module" src="assets/system.js"></script>
-<script type="module" src="assets/motion/motion.js"></script>
-<script type="module" src="assets/layout/layout.js"></script>
 </body>
 </html>

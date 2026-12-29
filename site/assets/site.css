@@ -1,0 +1,178 @@
+@font-face {
+  font-family: "Satoshi";
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("https://cdn.fontshare.com/wf/NWBQYJIM7GCZ5XWD7D26ARB3VDY55ZRT/K63EV2KZIGKLE7RANQ2U42S6SVHU5RJ7/X6XYTKIVDUW7GZTZPZNN4EUM5KH54KHF.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Schibsted Grotesk";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("fonts/schibsted-grotesk-latin.woff2") format("woff2");
+}
+
+:root {
+  --paper: #030304;
+  --ink: #fafafa;
+  --secondary: #aaaab0;
+  --line: #ffffff26;
+  --accent: #f7a12f;
+  color-scheme: dark;
+  font: 16px/1.55 "Schibsted Grotesk", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  scrollbar-color: #737377 var(--paper);
+  text-underline-offset: .22em;
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body, h1, h2, p { margin: 0; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+@media (prefers-reduced-motion: no-preference) {
+  a, button, summary { transition: color .18s, background-color .18s, border-color .18s; }
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
+::selection { color: var(--paper); background: var(--accent); }
+.wrap { width: min(89%, 1200px); margin-inline: auto; }
+.icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.skip { position: fixed; z-index: 5; padding: 12px; background: var(--paper); transform: translateY(-130%); }
+.skip:focus { transform: none; }
+summary { list-style: none; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+
+header, #menu, .brand, .actions, .github {
+  display: flex;
+  align-items: center;
+}
+header.wrap {
+  position: relative;
+  z-index: 4;
+  width: min(90%, 1320px);
+  min-height: 84px;
+  justify-content: space-between;
+  font-size: clamp(15px, 1.15vw, 17px);
+  font-weight: 500;
+  color: #bcbcc0;
+}
+.brand { gap: 10px; font-size: 23px; font-weight: 675; letter-spacing: -.035em; color: var(--ink); }
+.brand, .intro h1 {
+  font-family: "Satoshi", "Schibsted Grotesk", system-ui, sans-serif;
+  font-weight: 820;
+}
+.brand svg { width: 1.25em; height: 1.2em; }
+#menu, .actions { gap: clamp(22px, 2.8vw, 42px); }
+#menu a, .actions a { padding-block: 10px; }
+#menu a:hover, .actions a:hover, footer a:hover { color: #fff; }
+#toggle { display: none; }
+
+header [aria-current=page] { color: var(--ink); }
+h1, h2 { line-height: 1.05; letter-spacing: -.04em; text-wrap: balance; }
+details + details { border-top: 1px solid var(--line); }
+:is(.questions, .ta-faq) summary {
+  font-weight: 520;
+  font-size: clamp(18px, 1.5vw, 21px);
+  padding: 20px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+}
+:is(.questions, .ta-faq) summary::after {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: linear-gradient(currentColor 0 0) center / 100% 1.5px no-repeat,
+              linear-gradient(currentColor 0 0) center / 1.5px 100% no-repeat;
+}
+details[open] summary::after { background-size: 100% 1.5px, 0 0; }
+:is(.questions, .ta-faq) summary:hover, :is(.questions, .ta-faq) details a { color: var(--accent); }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* A single grid row follows the answer's natural height, even as text wraps. */
+  @supports (transition-behavior: allow-discrete) {
+    details::details-content {
+      display: grid;
+      grid-template-rows: minmax(0, 0fr);
+      overflow: clip;
+      overflow-clip-margin: 8px; /* Leave room for focus rings on answer links. */
+      opacity: 0;
+      transition: grid-template-rows .18s ease, opacity .14s,
+                  content-visibility .18s allow-discrete;
+    }
+    details[open]::details-content {
+      grid-template-rows: minmax(0, 1fr);
+      opacity: 1;
+      transition-duration: .23s, .18s, .23s;
+    }
+  }
+  :is(.questions, .ta-faq) summary::after { transition: background-size .18s ease; }
+}
+
+kbd { font: inherit; color: var(--ink); }
+footer {
+  border-top: 1px solid var(--line);
+  padding-block: 56px 80px;
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr auto;
+  gap: 32px;
+  color: var(--secondary);
+  font-size: 15px;
+}
+footer div { display: flex; flex-direction: column; gap: 12px; align-items: start; }
+
+@media (max-width: 1000px) {
+  .wrap, header.wrap { width: 91%; }
+  .brand { font-size: 20px; }
+}
+@media (max-width: 800px) {
+  header.wrap { gap: 14px; min-height: 70px; flex-wrap: wrap; }
+  .actions { margin-left: auto; gap: 18px; }
+  #toggle { display: grid; order: 2; width: 40px; height: 44px; place-items: center; margin-right: -9px; }
+  #toggle .icon { width: 22px; height: 22px; }
+  #menu {
+    order: 3;
+    width: 100%;
+    background: #191919;
+    padding: 8px;
+    border-radius: 12px;
+    display: grid;
+    gap: 0;
+  }
+  #toggle:not([hidden]) + #menu { position: absolute; top: 100%; box-shadow: 0 15px 30px #0006; }
+  #toggle[aria-expanded=false]:not([hidden]) + #menu {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    #toggle:not([hidden]) + #menu { transition: opacity .16s, transform .18s ease-out, visibility .18s; }
+    #toggle[aria-expanded=false]:not([hidden]) + #menu { transform: translateY(-6px); }
+  }
+  #menu a { padding: 12px; }
+  footer { grid-template-columns: 1fr 1fr; font-size: 14px; }
+  footer div:first-child { grid-column: 1/-1; }
+  footer div:last-child { flex-direction: row; grid-column: 1/-1; gap: 24px; }
+}
+@media (max-width: 600px) {
+  header.wrap { font-size: 14px; }
+}
+@media (max-width: 380px) {
+  .actions .github { display: none; }
+}
+.model-logo {
+  width: .99em;
+  height: .99em;
+  display: inline-block;
+  vertical-align: -.12em;
+  padding: .16em;
+  border-radius: 25%;
+  background: #121213;
+  border: 1px solid #ffffff30;
+  transform: rotate(-10deg);
+}
+.model-logo img { display: block; width: 100%; height: 100%; }
+.model-logo .inverted { filter: invert(1); }

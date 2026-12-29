@@ -130,5 +130,77 @@
     "url": "https://github.com/gilbarbara/logos",
     "trademark": true,
     "markUrl": "https://qwen.ai"
+  },
+  {
+    "file": "github-icon.svg",
+    "icon": "logos:github-icon",
+    "name": "GitHub",
+    "kind": "ink",
+    "source": "gilbarbara/logos",
+    "author": "Gil Barbara",
+    "licence": "CC0-1.0",
+    "url": "https://github.com/gilbarbara/logos",
+    "trademark": true,
+    "markUrl": "https://github.com/"
+  },
+  {
+    "file": "google-gmail.svg",
+    "icon": "logos:google-gmail",
+    "name": "Gmail",
+    "kind": "colour",
+    "source": "gilbarbara/logos",
+    "author": "Gil Barbara",
+    "licence": "CC0-1.0",
+    "url": "https://github.com/gilbarbara/logos",
+    "trademark": true,
+    "markUrl": "https://mail.google.com/"
+  },
+  {
+    "file": "notion-icon.svg",
+    "icon": "logos:notion-icon",
+    "name": "Notion",
+    "kind": "ink",
+    "source": "gilbarbara/logos",
+    "author": "Gil Barbara",
+    "licence": "CC0-1.0",
+    "url": "https://github.com/gilbarbara/logos",
+    "trademark": true,
+    "markUrl": "https://www.notion.com/"
+  },
+  {
+    "file": "docs.png",
+    "name": "Google Docs",
+    "kind": "colour",
+    "source": "Google",
+    "url": "https://ssl.gstatic.com/images/branding/product/2x/docs_2020q4_96dp.png",
+    "trademark": true,
+    "markUrl": "https://workspace.google.com/products/docs/"
+  },
+  {
+    "file": "sheets.png",
+    "name": "Google Sheets",
+    "kind": "colour",
+    "source": "Google",
+    "url": "https://ssl.gstatic.com/images/branding/product/2x/sheets_2020q4_96dp.png",
+    "trademark": true,
+    "markUrl": "https://workspace.google.com/products/sheets/"
+  },
+  {
+    "file": "slides.png",
+    "name": "Google Slides",
+    "kind": "colour",
+    "source": "Google",
+    "url": "https://ssl.gstatic.com/images/branding/product/2x/slides_2020q4_96dp.png",
+    "trademark": true,
+    "markUrl": "https://workspace.google.com/products/slides/"
+  },
+  {
+    "file": "canva.png",
+    "name": "Canva",
+    "kind": "colour",
+    "source": "Canva",
+    "url": "https://static.canva.com/static/images/android-192x192-2.png",
+    "trademark": true,
+    "markUrl": "https://www.canva.com/"
   }
 ]
