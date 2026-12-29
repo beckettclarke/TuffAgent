@@ -88,6 +88,97 @@ h1 { margin: 0; font-weight: 700; letter-spacing: -.045em; line-height: 1.02; fo
 .panel-shot { position: absolute; border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); background: var(--bg); }
 .panel-shot img { display: block; width: 100%; }
 
+/* Social cards use the homepage fonts and its three real panel renders. */
+.social {
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  color: #fafafa;
+  background: #030304;
+  --horizon: radial-gradient(ellipse 94% 86% at 50% 96%, #53555d, #383940 35%, #1c1d22 58%, #0d0d10 78%, #030304);
+  --fade: #030304a8;
+  --panel-shadow: 0 0 0 1.5px #ffffff45, 0 30px 66px #000a;
+}
+.social .name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 23px;
+  position: absolute;
+  top: 84px;
+  width: 100%;
+  font: 820 114px/1 Satoshi, "Schibsted Grotesk", sans-serif;
+  letter-spacing: -.047em;
+}
+.social .mark { position: relative; top: 3px; width: .89em; aspect-ratio: 175 / 158; }
+.social .mark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  mask: url(/branding/logo/logo.svg) center / contain no-repeat;
+}
+.social .mark::after {
+  content: "";
+  position: absolute;
+  right: 13%;
+  bottom: -2%;
+  width: 27%;
+  aspect-ratio: 1;
+  background: #ffa939;
+  border-radius: 50%;
+}
+.social p {
+  position: absolute;
+  top: 222px;
+  width: 100%;
+  color: #c7c7ce;
+  font: 480 43px/1.55 "Schibsted Grotesk", sans-serif;
+  letter-spacing: -.03em;
+}
+.social .fan { position: absolute; top: 359px; width: 100%; height: 324px; }
+.social .fan::before { content: ""; position: absolute; inset: -359px 0 0; background: var(--horizon); }
+.social .fan::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 54%, var(--fade) 86%); }
+.social .fan img {
+  position: absolute;
+  left: 50%;
+  width: 552px;
+  border-radius: 24px;
+  box-shadow: var(--panel-shadow);
+  transform: translateX(-50%);
+  transform-origin: center top;
+}
+.social .fan .left, .social .fan .right { width: 475px; top: 77px; opacity: .8; }
+.social .fan .left { transform: translateX(-125%) rotate(-9deg); }
+.social .fan .right { transform: translateX(25%) rotate(9deg); }
+.social .badge {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 100px;
+  height: 100px;
+  border-radius: 27%;
+  background: linear-gradient(145deg, #313134, #101012 80%);
+  border: 1.8px solid #ffffff36;
+  box-shadow: inset 0 2px 1px #ffffff1f, 0 22px 36px -10px #000c;
+  transform: translate(-50%, -50%) rotate(var(--angle));
+}
+.social .badge img { width: 62%; height: 62%; object-fit: contain; }
+[data-theme=dark] .social .ink { filter: invert(1) brightness(1.4); }
+[data-theme=light] .social {
+  color: #111216;
+  background: #fafafa;
+  --horizon: radial-gradient(ellipse 94% 86% at 50% 96%, #bcbec7, #d8d9df 40%, #fafafa);
+  --fade: #fafafaa8;
+  --panel-shadow: 0 0 0 1.5px #0002, 0 30px 66px #11131b26;
+}
+[data-theme=light] .social p { color: #545762; }
+[data-theme=light] .social .badge {
+  background: linear-gradient(145deg, white, #f9f9fa);
+  border-color: white;
+  box-shadow: 0 12px 26px -6px #10121b24, 0 1px 3px #10121b0f;
+}
+
 /* Icons */
 .icon { position: absolute; inset: 0; display: grid; place-items: center; }
 </style>
@@ -185,12 +276,26 @@ if (shot) {
     <div style="position:absolute;left:28px;bottom:28px;font:500 12px var(--font);color:var(--fg-2)">Chrome · Firefox · Any model</div>
     <div class="panel-shot" style="left:284px;top:32px;width:220px;border-radius:10px"><img src="${panelSrc('live')}" alt=""></div>
   </div>`;
-} else if (tile === 'marquee' || tile === 'og' || tile === 'github') {
-  const L = {
-    marquee: { pad: 88, h1: 70, sub: 21, subW: 540, p1: [820, 64, 330], p2: [1040, 150, 330] },
-    og: { pad: 72, h1: 64, sub: 20, subW: 480, p1: [690, 62, 300], p2: [890, 140, 300] },
-    github: { pad: 80, h1: 66, sub: 20, subW: 510, p1: [740, 60, 310], p2: [950, 140, 310] },
-  }[tile];
+} else if (tile === 'og' || tile === 'github') {
+  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="/site/assets/site.css">');
+  const badges = [
+    ['claude.svg', -463, 127, -14], ['google-gemini-icon.svg', 466, 135, 12],
+    ['openai.svg', -385, 275, 8, 'ink'], ['deepseek.svg', 379, 277, -8],
+  ];
+  document.body.innerHTML += `<div class="social">
+    <div class="fan">
+      <img class="left" src="/site/assets/img/panel-picker-${theme}.webp" alt="">
+      <img class="right" src="/site/assets/img/panel-history-${theme}.webp" alt="">
+      <img src="/site/assets/img/panel-tabs-${theme}.webp" alt="">
+    </div>
+    <div class="name"><span class="mark"></span>TuffAgent</div>
+    <p>Give your browser a task.</p>
+    ${badges.map(([file, x, y, angle, ink = '']) => `<div class="badge" style="left:${W / 2 + x}px;top:${y}px;--angle:${angle}deg">
+      <img src="/site/assets/icons/${file}" alt="" class="${ink}">
+    </div>`).join('')}
+  </div>`;
+} else if (tile === 'marquee') {
+  const L = { pad: 88, h1: 70, sub: 21, subW: 540, p1: [820, 64, 330], p2: [1040, 150, 330] };
   document.body.innerHTML += glow(82, 78) + `<div class="tile">
     <div style="position:absolute;left:${L.pad}px;top:0;bottom:0;width:${L.subW + 70}px;display:flex;flex-direction:column;justify-content:center">
       ${brand('--ms:34px;--ws:20px;--gap:12px')}

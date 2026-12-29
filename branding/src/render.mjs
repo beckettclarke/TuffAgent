@@ -206,7 +206,8 @@ const COMPOSE = [
 
 async function compose([file, query, w, h, scale]) {
   const transparent = /icon=(store|mark|touch|mark-inverse)/.test(query) || query.startsWith('scene=');
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: scale, colorScheme: query.includes('light') ? 'light' : 'dark' });
+  const social = file.startsWith('social/');
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: social ? 2 : scale, colorScheme: query.includes('light') ? 'light' : 'dark' });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.warn(`  [${file}] ${e.message}`));
   await page.goto(`${origin}/branding/src/compose.html?${query}&w=${w}&h=${h}`, { waitUntil: 'networkidle' });
@@ -214,7 +215,7 @@ async function compose([file, query, w, h, scale]) {
   await page.waitForTimeout(250);
   const path = join(out, file);
   await mkdir(dirname(path), { recursive: true });
-  await page.screenshot({ path, omitBackground: transparent });
+  await page.screenshot({ path, omitBackground: transparent, scale: social ? 'css' : 'device' });
   await ctx.close();
   console.log('compose ', file);
 }
