@@ -5265,13 +5265,15 @@ let modelsError = '';
 async function loadModels(force = false) {
   const { modelCache } = await chrome.storage.local.get('modelCache');
   // v2 added cache-read and cache-write prices, v3 each model's reasoning levels.
-  if (modelCache?.list?.length) { models = modelCache.list; paintModel(); }
+  // A saved chat renders before its model's context window is known.
+  if (modelCache?.list?.length) { models = modelCache.list; paintModel(); paintContext(); }
   if (force || !modelCache || modelCache.v !== 3 || Date.now() - modelCache.at > 6 * 3600e3) {
     try {
       models = await listModels();
       modelsError = '';
       chrome.storage.local.set({ modelCache: { at: Date.now(), v: 3, list: models } });
       paintModel();
+      paintContext();
       paintPrices();
     } catch (e) {
       modelsError = e?.message || 'the request failed';
