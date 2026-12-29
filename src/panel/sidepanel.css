@@ -465,16 +465,17 @@ svg { flex: none; }
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 46px;
-  padding: 0 10px 0 14px;
-  border-bottom: 1px solid var(--toolbar-border);
+  height: 48px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--fg) 5%, transparent);
   background: var(--wallpaper);
   background-attachment: fixed;
   z-index: 5;
 }
-.brand { display: flex; align-items: center; gap: 9px; flex: none; }
-.mark { width: 16px; height: 14px; color: var(--fg-strong); }
+.brand { display: flex; align-items: center; gap: 7px; flex: none; }
+.mark { width: 17px; height: 16px; color: var(--fg-strong); }
 .word { font: 600 13px var(--font); letter-spacing: -.015em; color: var(--fg-strong); }
+.brand .word { font-size: 13.5px; font-weight: 635; letter-spacing: -.027em; }
 .prov-wrap { display: inline-grid; place-items: center; width: 14px; height: 14px; flex: none; }
 .prov-ic { width: 100%; height: 100%; display: block; }
 .prov-mono { font: 650 9px/1 var(--mono); color: var(--fg-2); letter-spacing: .02em; }
@@ -501,7 +502,7 @@ svg { flex: none; }
 .model-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 500; }
 .effort-tag { display: none; }
 
-.top-actions { display: flex; gap: 3px; margin-left: auto; }
+.top-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 .icon-btn {
   width: 30px;
   height: 30px;
@@ -511,6 +512,7 @@ svg { flex: none; }
   color: var(--fg-3);
   transition: background .15s, color .15s, box-shadow .15s;
 }
+.top-actions :where(.icon-btn) { color: var(--fg-2); }
 .icon-btn:hover {
   background: var(--selected);
   color: var(--fg-strong);
@@ -518,6 +520,27 @@ svg { flex: none; }
 }
 .icon-btn:active { background: var(--raise-2); color: var(--fg-strong); }
 .icon-btn i { font-size: 13px; }
+#newBtn { border-radius: 10px; }
+#newBtn:not(:hover, :active) {
+  color: var(--fg-strong);
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--toolbar-border);
+}
+/* Keep the chat actions together even where Companion isn't available. */
+#historyBtn { position: relative; margin-right: 11px; }
+#historyBtn::after {
+  content: ""; position: absolute; right: -7px; width: 1px; height: 14px;
+  background: color-mix(in srgb, var(--fg) 14%, transparent); pointer-events: none;
+}
+@media (max-width: 340px) {
+  .brand:has(.priv-badge:not([hidden])) .word { display: none; }
+}
+@media (max-width: 305px) {
+  .top { padding: 0 6px 0 10px; }
+  .brand { gap: 5px; }
+  .top-actions { gap: 0; }
+  .top-actions .icon-btn { width: 26px; }
+}
 /* Companion status on its button: green when connected, yellow when an update is available
    (the update dot hides while a sheet is over the header, where its own row replaces it). */
 .upd-dot, .conn-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
