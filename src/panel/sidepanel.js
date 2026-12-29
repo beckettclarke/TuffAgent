@@ -555,6 +555,12 @@ $('#jump').onclick = () => { scroller.scrollTo({ top: scroller.scrollHeight, beh
 const thread = $('#thread');
 const setEmpty = () => { $('#empty').hidden = thread.children.length > 0; paintJump(); };
 
+// A button's "done" state over (its colour, its opacity), then its usual face back:
+// the two at once would flash "Copy" as the button fades away.
+const undone = (b, face, ms = 1400) => {
+  clearTimeout(b._t);
+  b._t = setTimeout(() => { b.classList.remove('done'); b._t = setTimeout(face, 160); }, ms);
+};
 // Copy button that sits under a message and shows on hover.
 function copyBtn(text) {
   const b = el('button', 'copy', `${fa('copy')}<span>Copy</span>`);
@@ -563,7 +569,7 @@ function copyBtn(text) {
     try { await navigator.clipboard.writeText(text); } catch { toast('Couldn’t copy'); return; }
     b.classList.add('done');
     b.innerHTML = `${fa('check')}<span>Copied</span>`;
-    setTimeout(() => { b.classList.remove('done'); b.innerHTML = `${fa('copy')}<span>Copy</span>`; }, 1400);
+    undone(b, () => { b.innerHTML = `${fa('copy')}<span>Copy</span>`; });
   };
   return b;
 }
@@ -575,8 +581,7 @@ document.addEventListener('click', async (e) => {
   try { await navigator.clipboard.writeText(code?.textContent || ''); } catch { toast('Couldn’t copy'); return; }
   b.classList.add('done');
   b.querySelector('use')?.setAttribute('href', '#i-check');
-  clearTimeout(b._t);
-  b._t = setTimeout(() => { b.classList.remove('done'); b.querySelector('use')?.setAttribute('href', '#i-copy'); }, 1400);
+  undone(b, () => b.querySelector('use')?.setAttribute('href', '#i-copy'));
   announce('Code copied');
 });
 // Remote images in answers (md.js imageHtml) are placeholders until clicked: an
@@ -5012,6 +5017,7 @@ function modelRow(backend, m) {
     e.stopPropagation();
     const v = toggleStar(backend, m.id);
     star.classList.toggle('on', v);
+    star.classList.toggle('pop', v);
     label(v);
   };
   row.append(b, star);
@@ -5552,13 +5558,11 @@ function downloadFile(file) {
 }
 
 function flashSaved(btn, doneText = 'Saved', idleText = 'Download') {
+  // As wide as it was, so the buttons beside it stay under the pointer.
+  btn.style.minWidth = `${btn.offsetWidth}px`;
   btn.classList.add('done');
   btn.innerHTML = `${fa('check')}<span>${esc(doneText)}</span>`;
-  clearTimeout(btn._t);
-  btn._t = setTimeout(() => {
-    btn.classList.remove('done');
-    btn.innerHTML = `${fa('download')}<span>${esc(idleText)}</span>`;
-  }, 1500);
+  undone(btn, () => { btn.innerHTML = `${fa('download')}<span>${esc(idleText)}</span>`; btn.style.minWidth = ''; }, 1500);
 }
 
 function openLightbox(file) {
@@ -5661,8 +5665,7 @@ function renderOutputCard(file) {
     try { await navigator.clipboard.writeText(String(file.content ?? '')); } catch { toast('Couldn’t copy'); return; }
     b.classList.add('done');
     b.innerHTML = fa('check');
-    clearTimeout(b._t);
-    b._t = setTimeout(() => { b.classList.remove('done'); b.innerHTML = fa('copy'); }, 1400);
+    undone(b, () => { b.innerHTML = fa('copy'); });
   };
   head.querySelector('.out-dl').onclick = (e) => { downloadFile(file); flashSaved(e.currentTarget); };
   return card;

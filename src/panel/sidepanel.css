@@ -729,6 +729,9 @@ main#scroll {
 .msg-user:hover .copy, .md:hover + .copy, .copy:hover, .copy:focus-visible, .copy.done { opacity: 1; pointer-events: auto; }
 .copy:hover { color: var(--fg-strong); }
 .copy.done { color: var(--focus-fg); }
+/* Copied, saved: the check lands rather than just being there. */
+:is(.copy, .code-copy, .out-act, .out-dl, .out-all).done > :is(i, svg) { animation: checkIn .3s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes checkIn { from { opacity: .3; transform: scale(.5); } }
 
 /* The entrance animations of what a run adds over and over (text, thinking,
    steps, their icons) fill backwards only. Filled forwards ("both") an animation
