@@ -68,7 +68,7 @@ export function render(md) {
     if (!m) continue; // "1.8.1 and earlier" and the like: the page lists those releases itself
     const [, version, date] = m;
     html += `<article class="release" id="v${version}">`
-      + `<div><div class="v">${version}${first ? '<span class="tag">Latest</span>' : ''}</div><time datetime="${date}">${longDate(date)}</time></div>`
+      + `<div><h2 class="v">${version}${first ? '<span class="tag">Latest</span>' : ''}</h2><time datetime="${date}">${longDate(date)}</time></div>`
       + `<div>${body(rest)}</div></article>\n`;
     first = false;
   }
