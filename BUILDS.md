@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bw (2026-12-28)
+
+Unit tests pass. No benchmark was run.
+
+### Changed
+- Replaced the composer perimeter `.tracer` / `.bouncer` and boxed step `.step-tracer` animations with a borderless 3×3 phase-coded micro-dot matrix and a luminance shimmer on the active status label.
+
 ## 1.39.0bv (2026-12-28)
 
 Unit tests pass. No benchmark was run.
