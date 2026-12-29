@@ -727,6 +727,8 @@ main#scroll {
 /* Between an answer and more steps the gap is only 9px: 14px more keeps it off the next row. */
 .turn > .copy:not(:last-child) { margin-bottom: -9px; }
 .msg-user:hover .copy, .md:hover + .copy, .copy:hover, .copy:focus-visible, .copy.done { opacity: 1; pointer-events: auto; }
+/* The row under a message leaves as one: Edit and Run again wait for Copied. */
+.msg-acts:has(.copy.done) .copy { opacity: 1; pointer-events: auto; }
 .copy:hover { color: var(--fg-strong); }
 .copy.done { color: var(--focus-fg); }
 /* Copied, saved: the check lands rather than just being there. */
