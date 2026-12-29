@@ -670,13 +670,13 @@ main#scroll {
   animation: pop .25s var(--out) both;
   transform-origin: bottom right;
 }
-/* Your messages: dark pill with a top-lit hairline rim (verbatim Antigravity). */
+/* Your messages have a tighter corner on the sender's side. */
 .bubble {
   background: var(--bubble);
   color: var(--fg-strong);
   box-shadow: var(--bubble-shadow);
   padding: 10px 14px;
-  border-radius: 18px;
+  border-radius: 17px 17px 6px 17px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   min-width: 0;
