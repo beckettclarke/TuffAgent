@@ -90,7 +90,7 @@
   --ease: cubic-bezier(.2, .8, .2, 1);
   --out: cubic-bezier(.16, 1, .3, 1);
   --r: 14px;
-  --r-composer: 16px;
+  --r-composer: 18px;
   --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   color-scheme: dark;
@@ -483,14 +483,15 @@ svg { flex: none; }
 .model-chip {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex: 0 1 auto;
   height: 28px;
   min-width: 0;
-  padding: 0 9px;
+  margin-left: auto;
+  padding: 0 7px 0 4px;
   border: 1px solid transparent;
   border-radius: 999px;
-  color: var(--fg-2);
+  color: var(--fg);
   transition: background .15s, border-color .15s, color .15s, box-shadow .15s;
 }
 .model-chip:hover {
@@ -499,7 +500,8 @@ svg { flex: none; }
   box-shadow: inset 0 1px 0 var(--rim-top), inset 0 0 0 1px var(--line-2);
 }
 .model-prov { display: inline-grid; place-items: center; flex: none; }
-.model-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 500; }
+.model-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 500; letter-spacing: -.01em; }
+.model-caret { font-size: 8px; color: var(--fg-2); }
 .effort-tag { display: none; }
 
 .top-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
@@ -1251,17 +1253,15 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
   position: relative;
   max-width: 760px;
   margin: 0 auto;
-  background: var(--raise);
-  border: 1px solid var(--composer-border);
-  border-top-color: var(--rim-top);
+  background: color-mix(in srgb, var(--raise) 97%, var(--fg-2));
+  border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent);
+  border-top-color: color-mix(in srgb, var(--fg) 21%, transparent);
   border-radius: var(--r-composer);
   padding: 13px 10px 9px 14px;
   box-shadow: var(--composer-shadow);
   transition: border-color .2s, box-shadow .2s;
 }
-.input-row { display: flex; align-items: flex-start; gap: 9px; padding: 0 2px 2px 0; }
-.prompt { font: 600 14px/24px var(--mono); color: var(--fg-4); transition: color .2s; flex: none; }
-.composer:focus-within .prompt { color: var(--fg-2); }
+.input-row { padding: 0 2px 2px 0; }
 
 /* Activity strip: sits flush inside the top arc of the composer while running. */
 .activity {
@@ -1401,8 +1401,6 @@ body.paused .act-icon .mtx-d { animation: none; opacity: .28; }
 
 #input {
   display: block;
-  flex: 1;
-  min-width: 0;
   border: 0;
   outline: 0;
   background: none;
@@ -1420,29 +1418,29 @@ body.paused .act-icon .mtx-d { animation: none; opacity: .28; }
 #input:focus-visible { outline: none; }
 #input.is-empty::before {
   content: attr(data-placeholder);
-  color: var(--fg-3);
+  color: var(--fg-2);
   pointer-events: none;
 }
-.composer-row { display: flex; align-items: center; gap: 6px; margin-top: 7px; container: crow / inline-size; }
-.tab-scope { position: relative; flex: 1; min-width: min-content; display: flex; align-items: center; gap: 5px; }
+.composer-row { display: flex; align-items: center; gap: 3px; margin: 11px 0 0 -4px; container: crow / inline-size; }
+.tab-scope { position: relative; flex: none; display: flex; align-items: center; gap: 5px; }
 .mode-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   flex: none;
-  height: 27px;
+  height: 28px;
   min-width: 27px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: var(--raise-2);
-  border: 1px solid var(--line-2);
-  color: var(--fg-2);
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--hover);
+  border: 1px solid var(--toolbar-border);
+  color: var(--fg);
   font-size: 11px;
   font-weight: 500;
   transition: background .15s, color .15s, border-color .15s, box-shadow .15s;
 }
-.mode-btn i { font-size: 10.5px; }
+.mode-btn i { font-size: 11.5px; }
 .mode-btn:hover { background: var(--selected); border-color: var(--line-3); color: var(--fg-strong); }
 .mode-btn .mode-caret { font-size: 8px; opacity: .65; margin-left: 0; transition: transform .2s var(--out); }
 .mode-btn[aria-expanded="true"] .mode-caret { transform: rotate(180deg); }
@@ -1551,16 +1549,16 @@ body.paused .act-icon .mtx-d { animation: none; opacity: .28; }
 /* Paperclip: attach context files to this chat (anchors to .composer-row so menu never clips left) */
 .attach-wrap { flex: none; display: flex; }
 .attach-btn {
-  width: 27px;
-  height: 27px;
+  width: 28px;
+  height: 28px;
   flex: none;
   border-radius: 999px;
   display: grid;
   place-items: center;
-  color: var(--fg-3);
+  color: var(--fg-2);
   transition: background .15s, color .15s;
 }
-.attach-btn i { font-size: 11.5px; }
+.attach-btn i { font-size: 12.5px; }
 .attach-btn:hover, .attach-btn[aria-expanded="true"] { background: var(--hover); color: var(--fg-strong); }
 .attach-btn.on { color: var(--focus-fg); background: var(--focus-surface); }
 .attach-menu {
@@ -1568,8 +1566,7 @@ body.paused .act-icon .mtx-d { animation: none; opacity: .28; }
   right: 0;
   width: auto;
   max-width: 300px;
-  margin-left: auto;
-  transform-origin: bottom right;
+  transform-origin: bottom left;
   max-height: min(320px, 60vh);
   overflow-y: auto;
 }
@@ -1612,9 +1609,32 @@ body.paused .act-icon .mtx-d { animation: none; opacity: .28; }
 .drop-veil .dv-sub { font-size: 12.5px; color: var(--fg-2); max-width: 30ch; }
 @media (prefers-reduced-motion: reduce) { .drop-veil, .drop-veil.on { transition: none; } }
 
+/* Only a visible background tab title needs flexible space on the left. */
+@container crow (width > 400px) {
+  .tab-scope:has(.tab-chip.bg) { flex: 1; min-width: min-content; max-width: 240px; }
+}
 @container crow (max-width: 400px) {
-  .composer-row:has(.tab-chip.bg) .tab-chip #tabTitle { display: none; }
-  .composer-row:has(.tab-chip.bg) .tab-chip { flex: none; }
+  .tab-chip #tabTitle { display: none; }
+  .tab-chip.bg { flex: none; }
+}
+@media (max-width: 342px) {
+  .composer-row { gap: 2px; }
+  .attach-btn { width: 27px; }
+  .model-chip { gap: 4px; padding: 0 5px 0 2px; }
+  .mode-btn { padding: 0 6px; }
+}
+@media (max-width: 324px) {
+  .composer-row { gap: 0; }
+  .model-chip { gap: 3px; padding: 0 5px; }
+}
+@container crow (max-width: 300px) {
+  .tab-chip.bg { contain: none; min-width: 0; padding: 0 3px; }
+  .tab-chip.bg :is(.tab-fallback, img) { display: none; }
+  .composer-row:has(.tab-chip.bg) .model-caret { display: none; }
+}
+@container crow (max-width: 265px) {
+  .tab-scope:has(.tab-chip.bg) { gap: 2px; }
+  .tab-scope:has(.tab-chip.bg) .mode-caret { display: none; }
 }
 
 .totals {
