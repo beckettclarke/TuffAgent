@@ -12,7 +12,7 @@ import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from '
 import { DEFAULT_MAX_CALLS, ConsultRaiseGate } from '../llm/consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
-import { fold } from './motion.js';
+import { fold, glide, places } from './motion.js';
 import { fmtMs, fmtTok, fmtCost, costTip, perfTip, contextPct, contextTip, runTip } from './usage.js';
 import { fa, toolIcon, providerIcon, ONEPASSWORD, BITWARDEN } from './icons.js';
 import { activity, MATRIX_HTML } from './activity.js';
@@ -5341,7 +5341,12 @@ async function loadHistText(all) {
   const got = await chrome.storage.local.get(need.map((c) => headKey(c.id))).catch(() => ({}));
   for (const c of need) histText.set(c.id, { updated: c.updated, text: chatText(got[headKey(c.id)]?.messages) });
 }
-async function renderHistory() {
+// how: 'enter' as the sheet opens (rows come in one after another), 'move' after a
+// change to the list (rows glide to their new places), else drawn as it is (search).
+// touched: the id of the chat whose star was just pressed.
+const histRows = () => histList.querySelectorAll('.hist, .pick-sec');
+const histKey = (e) => e.dataset.id || e.textContent;
+async function renderHistory({ how = '', touched = '' } = {}) {
   document.querySelector('.hist-menu')?.remove();
   const { chats: all = [] } = await chrome.storage.local.get('chats');
   const terms = histQ.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -5349,6 +5354,9 @@ async function renderHistory() {
   // A newer search was typed while the chats were read: it draws instead.
   if (terms.join(' ') !== histQ.value.trim().toLowerCase().split(/\s+/).filter(Boolean).join(' ')) return;
   const chats = sortChats(terms.length ? all.filter((c) => chatMatches(c, terms, histText.get(c.id)?.text)) : all);
+  const before = how === 'move' ? places(histRows(), histKey, histList, $('#history')) : null;
+  // The keyboard was on a star: it stays there in the new list.
+  const onStar = document.activeElement?.matches?.('.hact.star:focus-visible') && document.activeElement.closest('.hist')?.dataset.id;
   histList.innerHTML = '';
   $('#exportAll').disabled = !all.length;
   if (!all.length) { histList.appendChild(el('div', 'pick-empty', 'No chats yet.')); return; }
@@ -5358,7 +5366,11 @@ async function renderHistory() {
     const sec = chatSection(c);
     if (sec !== lastSec) { histList.appendChild(el('div', 'pick-sec', sec)); lastSec = sec; }
     const row = el('div', 'hist' + (c.id === chatId ? ' cur' : ''));
-    row.style.animationDelay = `${Math.min(i, 12) * 18}ms`;
+    row.dataset.id = c.id;
+    if (how === 'enter') row.style.animationDelay = `${Math.min(i, 12) * 18}ms`;
+    else row.style.animation = 'none';
+    // It passes over the others on its way.
+    if (c.id === touched) { row.classList.add('lift'); row.style.animation = 'histLift .34s ease'; }
     const id = String(c.model || '');
     const model = id ? modelName(id, id.includes('/') ? OPENROUTER : 'direct') : '';
     const steps = `${c.steps || 0} step${c.steps === 1 ? '' : 's'}`;
@@ -5370,18 +5382,20 @@ async function renderHistory() {
         <span class="htext"><span class="htitle">${marked(shownTitle(c), terms)}</span>${model ? `<span class="hmodel"><span class="full">${esc(model)}</span><span class="short">${esc(shortModelName(model, id))}</span></span>` : ''}</span>
         <span class="hside"><span class="hwhen">${esc(chatWhen(c.updated, sec))}</span><span class="hrun">${took || cost ? `${took ? `<span class="htook">${esc(took)}</span>` : ''}${cost ? `<span class="hcost">${esc(cost)}</span>` : ''}` : `<span>${steps}</span>`}</span></span>
       </button>
-      <span class="hacts"><button class="hact star${c.starred ? ' on' : ''}" title="${c.starred ? 'Unstar' : 'Star'}" aria-pressed="${!!c.starred}">${fa('star')}</button><button class="hact more" title="More" aria-haspopup="menu" aria-expanded="false">${fa('ellipsis')}</button><button class="hact del" title="Delete">${TRASH}</button></span>`;
+      <span class="hacts"><button class="hact star${c.starred ? ' on' : ''}${c.starred && c.id === touched ? ' pop' : ''}" title="${c.starred ? 'Unstar' : 'Star'}" aria-pressed="${!!c.starred}">${fa('star')}</button><button class="hact more" title="More" aria-haspopup="menu" aria-expanded="false">${fa('ellipsis')}</button><button class="hact del" title="Delete">${TRASH}</button></span>`;
     row.querySelector('.hmain').onclick = () => openChat(c.id);
-    row.querySelector('.star').onclick = async () => { await patchChat(c.id, { starred: !c.starred }); renderHistory(); };
+    row.querySelector('.star').onclick = async () => { await patchChat(c.id, { starred: !c.starred }); renderHistory({ how: 'move', touched: c.id }); };
     row.querySelector('.more').onclick = (e) => { e.stopPropagation(); histMenu(row, c); };
     row.querySelector('.del').onclick = async () => {
       row.classList.add('gone');
       const undo = await deleteChat(c.id);
-      setTimeout(renderHistory, 220);
-      if (undo) undoToast(`Deleted “${shownTitle(c).slice(0, 40)}”`, async () => { await undo(); renderHistory(); });
+      setTimeout(() => renderHistory({ how: 'move' }), 220);
+      if (undo) undoToast(`Deleted “${shownTitle(c).slice(0, 40)}”`, async () => { await undo(); renderHistory({ how: 'move' }); });
     };
     histList.appendChild(row);
   });
+  if (before) glide(histRows(), histKey, histList, $('#history'), before);
+  if (onStar) [...histList.querySelectorAll('.hist')].find((r) => r.dataset.id === onStar)?.querySelector('.star').focus({ preventScroll: true });
 }
 // The ⋯ menu on a history row: Rename, Export as Markdown, Export log.
 function histMenu(row, c) {
@@ -5703,7 +5717,7 @@ async function exportMarkdown(id) {
 $('#historyBtn').onclick = () => {
   openSheet('#history');
   histQ.value = '';
-  renderHistory();
+  renderHistory({ how: 'enter' });
   histList.scrollTop = 0;
   setTimeout(() => histQ.focus({ preventScroll: true }), 60);
 };
@@ -7874,7 +7888,7 @@ function pickChats() {
     if (r.error) { showImport(r.error, { error: true }); return; }
     showImport(importSummary(r) + (r.failed ? ` Storage refused the rest: ${r.failed.slice(0, 80)}` : ''), { error: !r.chats.length });
     paintStorage();
-    if (document.querySelector('#history.show')) renderHistory();
+    if (document.querySelector('#history.show')) renderHistory({ how: 'move' });
   }, { maxBytes: IMPORT_LIMITS.fileBytes });
 }
 $('#importChats').onclick = pickChats;

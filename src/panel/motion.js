@@ -45,14 +45,20 @@ export function fold(root, parts, on, view) {
   anims[0].onfinish = end;
 }
 
-// Where each row is (by key), before a list is drawn again.
-export const places = (rows, key) => new Map([...rows].map((e) => [key(e), e.getBoundingClientRect().top]));
-// After it: rows that were there glide from their old place, new ones fade in.
-export function glide(rows, key, before) {
+// Where each row is in its list (by key) and how tall the sheet around it is,
+// before the list is drawn again.
+const inList = (e, list) => e.getBoundingClientRect().top - list.getBoundingClientRect().top;
+export const places = (rows, key, list, sheet) => ({ at: new Map([...rows].map((e) => [key(e), inList(e, list)])), tall: sheet.offsetHeight });
+// After it: rows that were there glide from their old place, new ones fade in, and
+// a sheet as tall as its list grows or shrinks along with them.
+export function glide(rows, key, list, sheet, before) {
   if (calm()) return;
-  const now = [...rows].map((e) => ({ e, was: before.get(key(e)), top: e.getBoundingClientRect().top }));
+  const opts = { duration: 340, easing: OUT };
+  const now = [...rows].map((e) => ({ e, was: before.at.get(key(e)), top: inList(e, list) }));
+  const tall = sheet.offsetHeight;
+  if (before.tall && tall && before.tall !== tall) sheet.animate([{ height: `${before.tall}px` }, { height: `${tall}px` }], opts);
   for (const { e, was, top } of now) {
     if (was == null) e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' });
-    else if (Math.abs(was - top) > .5) e.animate([{ transform: `translateY(${was - top}px)` }, { transform: 'none' }], { duration: 340, easing: OUT });
+    else if (Math.abs(was - top) > .5) e.animate([{ transform: `translateY(${was - top}px)` }, { transform: 'none' }], opts);
   }
 }

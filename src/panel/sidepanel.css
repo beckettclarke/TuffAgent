@@ -2410,6 +2410,9 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .hist:hover { background: var(--hover); }
 .hist.cur { background: var(--selected); box-shadow: var(--pill-shadow); }
 .hist.gone { opacity: 0; transform: translateX(14px); }
+/* The chat whose star was pressed passes over the others on its way. */
+.hist.lift { z-index: 1; }
+@keyframes histLift { from, 70% { background: var(--surface-overlay); } }
 .hmain { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: inherit; text-align: left; }
 .htext { flex: 1; min-width: 0; }
 .htitle {
@@ -2721,6 +2724,8 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .has-tip .tip:empty { display: none; }
 /* The tiles, context popup and footer pointer also draw from --tooltip-bg. */
 @media not (prefers-reduced-transparency: reduce) {
+  /* Retaining the final opacity creates a backdrop root that blocks the popup blur. */
+  [data-wall] .turn, [data-wall] .totals { animation-fill-mode: backwards; }
   [data-wall] .has-tip .tip {
     --tooltip-bg: transparent;
     --tip-border: var(--wall-rim);
@@ -3428,6 +3433,8 @@ body.running .msg-ver, body.elsewhere .msg-ver { display: none; }
 /* History: star, ⋯ menu, rename, Undo */
 .hact.star.on { color: var(--warn); }
 .hact.star.on svg { fill: currentColor; }
+:is(.hact, .pstar).pop i { animation: starPop .38s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes starPop { from { transform: scale(.5) rotate(-24deg); } }
 .hist.renaming .hacts { display: none; }
 .hist-menu { position: fixed; left: auto; bottom: auto; z-index: 60; width: 210px; transform-origin: top right; }
 .hrename {
