@@ -4,7 +4,7 @@ One entry per lettered build between public releases, newest first; see [`AGENTS
 
 ## 1.39.0cb (2026-12-29)
 
-Unit tests passed. Chrome fixtures passed 626 of 627 checks with the same `headingWait` timing failure as in 1.39.0bz. `check-takeover` fails 3 trusted-input checks (clicks and a drag under the pill's buttons), and fails the same 3 on the code before this work. Each animation was checked frame by frame, most of them with reduced motion too. No benchmark was run.
+Unit tests passed. Chrome fixtures passed 627 of 628 checks with the same `headingWait` timing failure as in 1.39.0bz. `check-takeover` fails 3 trusted-input checks (clicks and a drag under the pill's buttons), and fails the same 3 on the code before this work. Each animation was checked frame by frame, and with reduced motion on. No benchmark was run.
 
 ### Changed
 - The page pill says Done with a check for 1.1 s (`DONE_MS`) when a run finishes, then goes. It starts after the run has ended, so it adds no time to a run. Not shown after a stop, an error or a wait, or when a queued message starts another run.
