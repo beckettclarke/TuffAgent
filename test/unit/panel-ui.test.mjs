@@ -426,6 +426,17 @@ test('composer, boxed chips & user bubbles: use a blurred background over a wall
   assert.match(css, /prefers-reduced-transparency: reduce[\s\S]*?\[data-wall\] \.bubble \{[^}]*backdrop-filter: none !important;/);
 });
 
+test('usage popups: blur the same wallpaper as the composer unless transparency is reduced', () => {
+  const css = read('src/panel/sidepanel.css');
+  const glass = css.match(/@media not \(prefers-reduced-transparency: reduce\) \{([\s\S]*?)\n\}/)?.[1] || '';
+  assert.match(glass, /\[data-wall\] \.turn, \[data-wall\] \.totals \{ animation-fill-mode: backwards;/);
+  const tip = glass.match(/\[data-wall\] \.has-tip \.tip \{([^}]*)\}/)?.[1] || '';
+  assert.match(tip, /--tooltip-bg: transparent;/);
+  assert.match(tip, /background: transparent;/);
+  assert.match(tip, /backdrop-filter: var\(--glass-blur\);/);
+  assert.match(tip, /--tip-border: var\(--wall-rim\);/);
+});
+
 test('slash palette: uses a borderless selected highlight with no keystroke hint footer', () => {
   const html = read('src/panel/sidepanel.html');
   const css = read('src/panel/sidepanel.css');
