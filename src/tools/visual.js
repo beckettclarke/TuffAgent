@@ -691,7 +691,7 @@ export function contextUse(entry, window = 0) {
   if (!used) return null;
   const share = window > 0 ? Math.min(1, used / window) : null;
   const lines = [];
-  if (entry.trimmed) lines.push(`${entry.trimmed} older result${entry.trimmed === 1 ? '' : 's'} shortened to save space`);
+  if (entry.trimmed) lines.push(`${entry.trimmed} older result${entry.trimmed === 1 ? '' : 's'} shortened`);
   if (entry.squeeze) lines.push('The model’s window ran out, so more was cut');
   return { used, window: window || null, share, level: entry.squeeze || share >= 0.9 ? 'full' : share >= 0.7 ? 'high' : '', lines };
 }

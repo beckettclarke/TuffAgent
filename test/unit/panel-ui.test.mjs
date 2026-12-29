@@ -11,10 +11,58 @@ import { shortModelName } from '../../src/llm/backends.js';
 import { endpointReport, probeEndpoint, toolSupport } from '../../src/llm/endpoint.js';
 
 const { fa, iconName, ALIAS, toolIcon, providerIcon } = await import('../../src/panel/icons.js');
+const { costTip, perfTip, runTip, contextTip } = await import('../../src/panel/usage.js');
 const { SYMBOLS } = await import('../../src/panel/iconset.js');
 const { COMMANDS } = await import('../../src/panel/slash.js');
 const root = new URL('../../', import.meta.url);
 const read = (f) => readFileSync(new URL(f, root), 'utf8');
+
+test('run summary: a single provider, separate speed samples and the recorded build', () => {
+  const primary = { cost: 0.0052, tokens: 216100 };
+  const perf = { n: 4, tok: 572, ms: 1000, min: 492, max: 728, ln: 12, lat: 7800, latMin: 362, latMax: 1000 };
+  const html = runTip({ ...primary, providers: { '<Reka>': { ...primary, calls: 12 } }, perf, version: '1.39.0by' });
+  assert.match(html, /&lt;Reka&gt;.*Primary/);
+  assert.equal(html.match(/\$0\.0052/g).length, 1);
+  assert.match(html, /216\.1k tokens.*12 calls/);
+  assert.match(html, /572 .*tok\/s/);
+  assert.match(html, /650 .*ms/);
+  assert.match(html, /362 ms – 1\.0 s/);
+  assert.match(html, /Speed from 4 calls.*v1\.39\.0by/);
+  assert.match(perfTip(perf), /Avg\. of 4 calls.*Avg\. of 12 calls/);
+  assert.equal(runTip({}), '');
+  assert.match(runTip({ version: '<old>' }), /v&lt;old&gt;/);
+});
+
+test('cost popup: keep partial provider totals, expert estimates and provider order', () => {
+  const primary = { cost: 0.012, tokens: 366200 };
+  const provider = { cost: 0.0072, tokens: 300100, calls: 18 };
+  const partial = costTip(primary, null, { Reka: provider });
+  assert.match(partial, /\$0\.012/);
+  assert.match(partial, /Reka.*18 calls.*\$0\.0072/);
+  assert.doesNotMatch(partial, /Expert|21 calls/);
+  const expert = { cost: 0.006, tokens: 18000, calls: 2, est: true };
+  const html = costTip(primary, expert, { Together: { cost: 0.0048, tokens: 66100, calls: 3 }, Reka: provider });
+  assert.match(html, /366\.2k tok · 21 calls.*Expert.*≈\$0\.0060/s);
+  assert.match(html, /Primary providers.*Reka.*Together/s);
+});
+
+test('performance popup: only show measurements and ranges that exist', () => {
+  const latency = perfTip({ ln: 1, lat: 1250, latMin: 1250, latMax: 1250 });
+  assert.match(latency, /First token.*1\.3 .*Avg\. of 1 call</s);
+  assert.doesNotMatch(latency, /Speed| – /);
+  const speed = perfTip({ n: 2, tok: 45, ms: 2000 });
+  assert.match(speed, /22\.5 .*tok\/s/);
+  assert.doesNotMatch(speed, /First token|NaN| – /);
+  assert.equal(perfTip(), '');
+});
+
+test('context popup: keep trimming notices and omit the meter for unknown windows', () => {
+  const known = contextTip({ used: 512, window: 128000, share: 0.004, lines: ['2 older results shortened'] });
+  assert.match(known, /&lt;1%.*tip-meter.*512 of 128\.0k tokens.*2 older results shortened/s);
+  const unknown = contextTip({ used: 1024, share: null, lines: [] });
+  assert.match(unknown, /1\.0k.*window unknown/s);
+  assert.doesNotMatch(unknown, /tip-meter|%/);
+});
 
 test('md: nested lists nest', () => {
   assert.equal(md('- a\n  - b\n    - c\n  - d\n- e'), '<ul><li>a<ul><li>b<ul><li>c</li></ul></li><li>d</li></ul></li><li>e</li></ul>');

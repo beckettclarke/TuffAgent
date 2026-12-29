@@ -7,11 +7,12 @@ import { tighten, runNote, answersFrom, filesFor, logFile, LOG_FILE, runLink, as
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, gapParts, sameTimes, pastRuns, KEEP_CHATS, TASK_LIMIT_MS } from '../agent/schedules.js';
 import { PACKS, packOf, packsForUrl } from '../../sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from '../llm/llm.js';
-import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, fallbackRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, withEfforts, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, avgTps, avgLatency, addProvider, mergeProviders } from '../llm/backends.js';
+import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, fallbackRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, withEfforts, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, addProvider, mergeProviders } from '../llm/backends.js';
 import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from '../llm/routing.js';
 import { DEFAULT_MAX_CALLS, ConsultRaiseGate } from '../llm/consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
+import { fmtMs, fmtTok, fmtCost, costTip, perfTip, contextPct, contextTip, runTip } from './usage.js';
 import { fa, toolIcon, providerIcon, ONEPASSWORD, BITWARDEN } from './icons.js';
 import { activity, MATRIX_HTML } from './activity.js';
 import { systemPrompt as buildPrompt, searchEngine, SEARCH_ENGINES } from '../agent/prompt.js';
@@ -650,9 +651,6 @@ function markLastUser() {
   all.forEach((b, i) => b.classList.toggle('last', i === all.length - 1));
 }
 
-function fmtMs(ms) { return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s`; }
-const fmtTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
-const fmtCost = (c, est) => `${est ? '≈' : ''}$${c === 0 ? '0' : c < 0.01 ? c.toFixed(4) : c < 1 ? c.toFixed(3) : c.toFixed(2)}`;
 const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1)}k` : n.toLocaleString());
 function fmtDur(ms) {
   const s = Math.floor(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60);
@@ -660,33 +658,7 @@ function fmtDur(ms) {
   return h ? `${h}h ${pad(m % 60)}m` : m ? `${m}m ${pad(s % 60)}s` : `${s}s`;
 }
 
-// Hover tooltips share one layout: a label and a value on a row, details on a line below.
-const tipRow = (label, value, sub = '') => `<div class="tip-row"><em>${esc(label)}</em><b>${value}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
 const tipBox = (inner) => (inner ? `<div class="tip" role="tooltip">${inner}</div>` : '');
-const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
-
-// One combined figure, with the split on hover. p and x are the primary model's and the
-// expert's { cost, tokens, est, calls }; the expert row only shows once it exists or is on.
-// pv is the primary model's spend per OpenRouter provider (what each one charged).
-// Returns the tooltip's inner HTML; tipBox() wraps it where there is no .tip element yet.
-function costTip(p, x, pv) {
-  const row = (name, o, calls) => tipRow(name, fmtCost(o.cost, o.est), `${fmtTok(o.tokens)} tok${calls == null ? '' : ` · ${plural(calls || 0, 'call')}`}`);
-  const showX = x && (x.calls > 0 || S.consult?.enabled);
-  const via = Object.entries(pv || {}).sort((a, b) => b[1].cost - a[1].cost).map(([name, o]) => row(name, o, o.calls)).join('');
-  return `${row('Primary', p)}${showX ? row('Expert', x, x.calls) : ''}${via ? `<div class="tip-sub">By provider</div>${via}` : ''}`;
-}
-// How the provider performed: generation speed from its first streamed piece to its last,
-// and latency to that first piece. Speed averages are weighted by tokens.
-const fmtRate = (r) => (r >= 100 ? String(Math.round(r)) : r.toFixed(1));
-function perfTip(p) {
-  if (!p) return '';
-  const range = (a, b) => `min ${a} · max ${b}`;
-  const speed = p.n ? tipRow('Speed', `${fmtRate(avgTps(p))} <u>tok/s</u>`, range(fmtRate(p.min), fmtRate(p.max))) : '';
-  const lat = p.ln ? tipRow('First token', fmtMs(avgLatency(p)), range(fmtMs(p.latMin), fmtMs(p.latMax))) : '';
-  const n = Math.max(p.n || 0, p.ln || 0);
-  const foot = `Avg of ${plural(n, 'call')}${p.n && p.n < n ? ` (${p.n.toLocaleString()} for speed)` : ''}`;
-  return `${speed}${lat}<div class="tip-foot">${foot}</div>`;
-}
 // Keeps a tooltip inside whatever clips it (the panel, a scroller): nudges it sideways,
 // and flips it below its anchor when there's no room above.
 function clipBox(node) {
@@ -847,11 +819,13 @@ function paintTotals() {
   $('#totals').hidden = !live && !ms;
   $('#totTime').textContent = fmtDur(ms);
   $('#totTok').textContent = fmtTok(tokens + ctokens);
-  setTip($('#totPerfTip'), perfTip(perf));
-  $('#totTokWrap').classList.toggle('has-tip', !!perf);
+  const timing = perfTip(perf);
+  $('#totTokWrap').classList.toggle('has-tip', !!timing);
+  setTip($('#totPerfTip'), timing);
   $('#totCost').textContent = fmtCost(cost + ccost, est || cest);
   paintContext();
-  setTip($('#totTip'), costTip({ cost, tokens, est }, { cost: ccost, tokens: ctokens, est: cest, calls: ccalls }, via));
+  const expert = ccalls || S.consult?.enabled ? { cost: ccost, tokens: ctokens, est: cest, calls: ccalls } : null;
+  setTip($('#totTip'), costTip({ cost, tokens, est }, expert, via));
 }
 // How much of the model's window the last request took, beside the cost.
 function paintContext() {
@@ -860,13 +834,11 @@ function paintContext() {
   const box = $('#totCtx');
   box.hidden = !use;
   if (!use) return;
-  const pct = use.share == null ? '' : use.share < 0.01 ? '<1%' : `${Math.round(use.share * 100)}%`;
-  $('#totCtxN').textContent = pct || fmtTok(use.used);
+  $('#totCtxN').textContent = contextPct(use.share) || fmtTok(use.used);
   box.dataset.level = use.level;
   box.style.setProperty('--ctx', use.share ?? 0);
   box.classList.toggle('unknown', use.share == null);
-  setTip($('#totCtxTip'), tipRow('Context', `${fmtTok(use.used)}${use.window ? ` of ${fmtTok(use.window)}` : ''}`, use.window ? 'tokens in the last request' : 'tokens in the last request; this model’s window isn’t known')
-    + use.lines.map((l) => `<div class="tip-foot">${esc(l)}</div>`).join(''));
+  setTip($('#totCtxTip'), contextTip(use));
 }
 function liveTotals(on) {
   clearInterval(liveTick);
@@ -1223,11 +1195,8 @@ class Turn {
   }
 
   // What a run took, from its totals: on hover on its row (the chat's own are in the footer).
-  meta({ steps, ms, cost, tokens, est, consult, perf, providers, version }, { live = false } = {}) {
-    const spent = tokens || cost || consult?.cost ? costTip({ cost, tokens, est }, consult ? { ...consult, est: consult.estimated } : null, providers) : '';
-    // The build that ran it (runs saved before 1.8.2 don't have one).
-    const ver = version ? `<div class="tip-foot">Ran on v${esc(version)}</div>` : '';
-    this.wrapUp({ ms, steps, live, tip: `${spent}${perfTip(perf)}${ver}` });
+  meta(data, { live = false } = {}) {
+    this.wrapUp({ ms: data.ms, steps: data.steps, live, tip: runTip(data) });
     follow();
   }
   notice(text) { this.root.appendChild(el('div', 'notice', esc(text))); follow(); }
