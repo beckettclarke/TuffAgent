@@ -58,7 +58,7 @@ test('performance popup: only show measurements and ranges that exist', () => {
 
 test('context popup: keep trimming notices and omit the meter for unknown windows', () => {
   const known = contextTip({ used: 512, window: 128000, share: 0.004, lines: ['2 older results shortened'] });
-  assert.match(known, /&lt;1%.*tip-meter.*512 of 128\.0k tokens.*2 older results shortened/s);
+  assert.match(known, /&lt;1%.*tip-meter.*512 of 128k tokens.*2 older results shortened/s);
   const unknown = contextTip({ used: 1024, share: null, lines: [] });
   assert.match(unknown, /1\.0k.*window unknown/s);
   assert.doesNotMatch(unknown, /tip-meter|%/);

@@ -2752,6 +2752,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 
 /* Context describes just the last request, including anything trimmed to fit. */
 #totCtxTip { width: min(218px, 100vw - 16px); border-radius: 10px; padding: 11px 13px; background: var(--tooltip-bg); }
+#totCtxTip small { letter-spacing: -.01em; text-wrap: balance; }
 .tip-context { font-weight: 550; margin-bottom: 8px; }
 .tip-context strong { font-size: 12px; }
 .tip-meter { height: 4px; border-radius: 4px; background: var(--line-3); margin-bottom: 9px; }

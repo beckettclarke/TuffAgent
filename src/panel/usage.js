@@ -74,10 +74,10 @@ export function runTip({ cost = 0, tokens = 0, est, consult, providers, perf, ve
 export const contextPct = (share) => share == null ? '' : share < 0.01 ? '<1%' : `${Math.round(share * 100)}%`;
 
 export function contextTip({ used, window, share, lines }) {
-  const size = fmtTok(used);
+  const compact = (n) => fmtTok(n).replace(/\.0+([kM])$/, '$1');
   const meter = window ? '<div class="tip-meter" aria-hidden="true"></div>' : '';
-  const detail = window ? `${size} of ${fmtTok(window)} tokens in last request` : 'Tokens in last request. Model window unknown.';
-  return `<div class="tip-context">Context used<strong>${esc(contextPct(share) || size)}</strong></div>
+  const detail = window ? `${compact(used)} of ${compact(window)} tokens in last request` : 'Tokens in last request. Model window unknown.';
+  return `<div class="tip-context">Context used<strong>${esc(contextPct(share) || fmtTok(used))}</strong></div>
     ${meter}<small>${detail}</small>` +
     lines.map((line) => `<div class="tip-trim">${fa('layers')}${esc(line)}</div>`).join('');
 }
