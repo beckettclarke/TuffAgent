@@ -2,6 +2,18 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0bx (2026-12-29)
+
+Unit and panel checks passed. Chrome fixtures passed 626 of 627 checks. The existing `headingWait` test expects under 700 ms with a 900 ms wait. No benchmark was run.
+
+### Changed
+- Grouped New chat and History in the panel header.
+- Tightened the lower right corner of sent messages.
+- Added space around the activity label and timer.
+- Gave new chat suggestions icon tiles and an arrow on hover or keyboard focus.
+- Linked step icons with a fine line, highlighted the current action and added a check to the summary for delivered answers.
+- Moved attachment and voice controls beside tab access and grouped the model picker with Send.
+
 ## 1.39.0bw (2026-12-28)
 
 Unit tests pass. No benchmark was run.
