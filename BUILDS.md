@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0by (2026-12-29)
+
+Unit and panel checks passed. Chrome fixtures passed 626 of 627 checks with the same `headingWait` timing failure as in 1.39.0bx. No benchmark was run.
+
+### Changed
+- Removed the current step’s gradient and glowing dot. The step icon, completion check and New chat suggestions now use the panel’s text colors.
+
 ## 1.39.0bx (2026-12-29)
 
 Unit and panel checks passed. Chrome fixtures passed 626 of 627 checks. The existing `headingWait` test expects under 700 ms with a 900 ms wait. No benchmark was run.
