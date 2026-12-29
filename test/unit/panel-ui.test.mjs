@@ -98,7 +98,6 @@ test('icons: every name the panel uses draws a bundled symbol', () => {
   add(/icon: '([a-z0-9-]+)'/g, sp);
   add(/icon: '([a-z0-9-]+)'/g, read('src/panel/inputs.js'));
   add(/, '([a-z0-9-]+)'\],/g, sp.slice(sp.indexOf('const SUGGESTIONS'), sp.indexOf('const SUGGESTIONS') + 4000));
-  add(/: '([a-z0-9-]+)'/g, read('src/panel/activity.js').match(/const ICONS = \{[^}]*\}/)[0]);
   for (const c of COMMANDS) names.add(c.icon);
   // Tool names that are switch cases, not icons.
   const cases = new Set([...icons.matchAll(/case '([a-z_]+)'/g)].map((m) => m[1]));
@@ -386,4 +385,24 @@ test('slash palette: uses a borderless selected highlight with no keystroke hint
   const sel = css.match(/\.slash-opt\[aria-selected="true"\] \{([^}]*)\}/)?.[1] || '';
   assert.match(sel, /background:/);
   assert.doesNotMatch(sel, /box-shadow|border/);
+});
+
+test('box loader: uses borderless 3x3 matrix and label shimmer with no perimeter tracer or bouncer', () => {
+  const html = read('src/panel/sidepanel.html');
+  const css = read('src/panel/sidepanel.css');
+  const js = read('src/panel/sidepanel.js');
+  const act = read('src/panel/activity.js');
+  assert.doesNotMatch(html, /class="tracer"|class="bouncer"/);
+  assert.doesNotMatch(js, /step-tracer/);
+  assert.doesNotMatch(css, /\.tracer\b|\.bouncer\b|\.step-tracer\b/);
+  assert.match(html, /id="actIcon"[^>]*><span class="mtx">/);
+  assert.match(act, /export const MATRIX_HTML/);
+  assert.match(js, /boxed \? MATRIX_HTML : icon/);
+  const actIcon = css.match(/\.act-icon \{([^}]*)\}/)?.[1] || '';
+  assert.doesNotMatch(actIcon, /border|background/);
+  const chipRunIcon = css.match(/\.step\.boxed\.running \.sicon \{([^}]*)\}/)?.[1] || '';
+  assert.match(chipRunIcon, /background: transparent/);
+  assert.match(chipRunIcon, /border-color: transparent/);
+  assert.match(css, /body\.running:not\(\.paused\) \.act-label \{[^}]*textShimmer/);
+  assert.match(css, /\.step\.boxed\.running \.slabel \{[^}]*textShimmer/);
 });

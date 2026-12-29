@@ -60,6 +60,8 @@
   --focus: oklch(0.84 0 0);
   --focus-fg: oklch(0.961151 0 0);
   --focus-surface: rgb(255 255 255 / .08);
+  --shimmer-base: var(--fg-2);
+  --shimmer-peak: var(--fg-strong);
   --selection: rgb(255 255 255 / .22);
   --code-inline: oklch(0.92 0 0);
   --code-inline-bg: rgb(255 255 255 / .07);
@@ -145,6 +147,8 @@
   --focus: #27272a;
   --focus-fg: #09090b;
   --focus-surface: rgb(0 0 0 / .065);
+  --shimmer-base: var(--fg);
+  --shimmer-peak: color-mix(in oklch, var(--fg) 38%, var(--raise));
   --selection: rgb(0 0 0 / .14);
   --code-inline: #18181b;
   --code-inline-bg: rgb(0 0 0 / .065);
@@ -221,6 +225,8 @@
     --focus: #27272a;
     --focus-fg: #09090b;
     --focus-surface: rgb(0 0 0 / .065);
+    --shimmer-base: var(--fg);
+    --shimmer-peak: color-mix(in oklch, var(--fg) 38%, var(--raise));
     --selection: rgb(0 0 0 / .14);
     --code-inline: #18181b;
     --code-inline-bg: rgb(0 0 0 / .065);
@@ -427,13 +433,13 @@ svg { flex: none; }
 [data-wall][data-mode="light"] .step.boxed.open .step-body > div { border-top-color: rgb(0 0 0 / .08); }
 [data-wall] .mode-btn:not(.monitor):not(.locked),
 [data-wall] .pin-btn,
-[data-wall] .step.boxed .sicon {
+[data-wall] .step.boxed:not(.running) .sicon {
   background: var(--hover);
   border-color: rgb(255 255 255 / .14);
 }
 [data-wall][data-mode="light"] .mode-btn:not(.monitor):not(.locked),
 [data-wall][data-mode="light"] .pin-btn,
-[data-wall][data-mode="light"] .step.boxed .sicon {
+[data-wall][data-mode="light"] .step.boxed:not(.running) .sicon {
   border-color: rgb(0 0 0 / .12);
 }
 [data-wall] .mode-btn:not(.monitor):not(.locked):hover,
@@ -1114,7 +1120,7 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
 .step-fold.run-fold:hover .tip { transition-delay: .4s; }
 .run-fold[aria-expanded="true"] .tip { display: none; }
 
-/* Chips for the expert and 1Password: a bordered card with its logo & uniform SVG perimeter tracer */
+/* Chips for the expert and 1Password: a bordered card with its logo; borderless matrix + shimmer while running */
 .step.boxed {
   position: relative;
   margin: 4px 0;
@@ -1124,40 +1130,6 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
   box-shadow: inset 0 1px 0 var(--rim-top), var(--card-shadow);
   transition: border-color .25s, box-shadow .25s;
 }
-.step.boxed.running {
-  border-color: var(--composer-border);
-}
-.step-tracer {
-  position: absolute;
-  left: -1px;
-  top: -1px;
-  width: calc(100% + 2px);
-  height: calc(100% + 2px);
-  z-index: 2;
-  overflow: visible;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity .35s;
-  --l1: 10; --l2: 20; --l3: 32; --o2: 5; --o3: 11; --rep: 100; --dur: 2.2s;
-  animation: trace var(--dur) linear infinite;
-}
-.step.boxed.running .step-tracer { opacity: 1; }
-.step-tracer rect {
-  x: .5px;
-  y: .5px;
-  width: calc(100% - 1px);
-  height: calc(100% - 1px);
-  rx: 13px;
-  fill: none;
-  stroke: var(--focus);
-  stroke-width: 1.25px;
-  stroke-linecap: round;
-  stroke-dasharray: var(--l) calc(var(--rep) - var(--l));
-  stroke-dashoffset: calc(var(--o) + var(--trace));
-}
-.step-tracer .ct1 { --l: var(--l1); --o: 0; }
-.step-tracer .ct2 { --l: var(--l2); --o: var(--o2); stroke-opacity: .38; }
-.step-tracer .ct3 { --l: var(--l3); --o: var(--o3); stroke-opacity: .14; }
 .step.boxed.fail {
   border-color: color-mix(in oklch, var(--err) 40%, var(--line-2));
 }
@@ -1177,10 +1149,21 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
   border: 1px solid var(--line-2);
   color: var(--fg-strong);
 }
+.step.boxed.running .sicon {
+  background: transparent;
+  border-color: transparent;
+}
 .step.boxed .sicon .prov-wrap { width: 13px; height: 13px; }
 .step.boxed .sicon .onepass { width: 15px; height: 15px; }
-.step.boxed.running .sicon .prov-wrap:not(.onepass) { animation: breathe 1.4s ease-in-out infinite; }
 .step.boxed .slabel { font-weight: 550; color: var(--fg-strong); }
+.step.boxed.running .slabel {
+  color: transparent;
+  background: linear-gradient(100deg, var(--shimmer-base) 0%, var(--shimmer-base) 38%, var(--shimmer-peak) 50%, var(--shimmer-base) 62%, var(--shimmer-base) 100%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: textShimmer 1.8s linear infinite;
+}
 .step.boxed .consult-cost { font-weight: 450; color: var(--fg-3); }
 .step.boxed:not(.open) .consult-cost { display: none; }
 .step.boxed .step-body { margin-left: 0; }
@@ -1276,19 +1259,22 @@ body.running .activity { grid-template-rows: 1fr; margin: -13px -10px 9px -14px;
   flex: none;
   display: grid;
   place-items: center;
-  font-size: 10.5px;
-  color: var(--fg);
-  border: 1px solid var(--line-2);
-  border-radius: 7px;
-  transition: background .2s, color .2s, border-color .2s;
-}
-.act-icon .prov-wrap { width: 12px; height: 12px; }
-body[data-phase="act"] .act-icon {
-  background: var(--focus-surface);
   color: var(--focus-fg);
-  border-color: color-mix(in oklch, var(--focus) 42%, transparent);
 }
 .act-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 32px; color: var(--fg); }
+body.running:not(.paused) .act-label {
+  color: transparent;
+  background: linear-gradient(100deg, var(--shimmer-base) 0%, var(--shimmer-base) 38%, var(--shimmer-peak) 50%, var(--shimmer-base) 62%, var(--shimmer-base) 100%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: textShimmer var(--shimmer-dur, 2.2s) linear infinite;
+}
+body[data-phase="act"] .act-label { --shimmer-dur: 1.6s; }
+body[data-phase="write"] .act-label { --shimmer-dur: 2s; }
+body[data-phase="plan"] .act-label { --shimmer-dur: 2.3s; }
+body[data-phase="think"] .act-label { --shimmer-dur: 2.6s; }
+body[data-phase="wait"] .act-label { --shimmer-dur: 3.4s; }
 .act-time { font: 10px var(--mono); color: var(--fg-3); font-variant-numeric: tabular-nums; flex: none; }
 /* Take over: pause the run and use the page; the card in the chat has Continue and Stop. */
 .act-take {
@@ -1301,62 +1287,78 @@ body[data-phase="act"] .act-icon {
 .act-take:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 body.paused .act-take, body:not(.running) .act-take { display: none; }
 
-/* Line loader: luminous monochrome line tracing the 22px composer rim */
-.tracer, .bouncer { position: absolute; pointer-events: none; opacity: 0; transition: opacity .35s; }
-.tracer {
-  left: -1px;
-  top: -1px;
-  width: calc(100% + 2px);
-  height: calc(100% + 2px);
-  overflow: visible;
-  --l1: 8; --l2: 16; --l3: 28; --o2: 4; --o3: 10; --rep: 100; --dur: 2.6s;
-  animation: trace var(--dur) linear infinite;
+/* Borderless 3x3 micro-dot matrix: phase-coded cadence in the activity strip and running chips.
+   Every dot has its own class (.mtx-d, .mtx-1..9) so body[data-phase] rules never end in a bare tag. */
+.mtx {
+  display: grid;
+  grid-template-columns: repeat(3, 2.5px);
+  grid-template-rows: repeat(3, 2.5px);
+  gap: 2px;
 }
-.tracer rect {
-  x: .5px;
-  y: .5px;
-  width: calc(100% - 1px);
-  height: calc(100% - 1px);
-  rx: 16px;
-  fill: none;
-  stroke: var(--focus);
-  stroke-width: 1.3px;
-  stroke-linecap: round;
-  stroke-dasharray: var(--l) calc(var(--rep) - var(--l));
-  stroke-dashoffset: calc(var(--o) + var(--trace));
+.mtx-d {
+  display: block;
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: .9px;
+  background: var(--focus-fg);
+  opacity: .22;
+  animation: mtxPulse 1.12s ease-in-out infinite;
 }
-.tracer .t1 { --l: var(--l1); --o: 0; }
-.tracer .t2 { --l: var(--l2); --o: var(--o2); stroke-opacity: .4; }
-.tracer .t3 { --l: var(--l3); --o: var(--o3); stroke-opacity: .14; }
-body[data-phase="plan"] .tracer { --l1: 4; --l2: 8; --l3: 14; --o2: 2; --o3: 5; --rep: 50; --dur: 3.4s; }
-body[data-phase="act"] .tracer { --l1: 6; --l2: 12; --l3: 22; --o2: 3; --o3: 8; --dur: 1.1s; }
+/* Default & act: clockwise perimeter orbit, center steady dim */
+.mtx-1 { animation-delay: 0s; }
+.mtx-2 { animation-delay: .14s; }
+.mtx-3 { animation-delay: .28s; }
+.mtx-6 { animation-delay: .42s; }
+.mtx-9 { animation-delay: .56s; }
+.mtx-8 { animation-delay: .7s; }
+.mtx-7 { animation-delay: .84s; }
+.mtx-4 { animation-delay: .98s; }
+.mtx-5 { animation: none; opacity: .22; }
 
-.bouncer { left: 16px; right: 16px; top: -1px; height: 1.5px; --w: 38%; --dur: 2.4s; }
-.bouncer i {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: var(--w);
-  height: 1.5px;
-  background: linear-gradient(90deg, transparent, var(--focus), var(--fg-strong), var(--focus), transparent);
-  animation: bounce var(--dur) cubic-bezier(.45, 0, .55, 1) infinite alternate;
-}
-.bouncer i::after { content: ""; position: absolute; inset: -2px 15%; background: inherit; filter: blur(3px); opacity: .65; }
-/* The bars are named by class (.bb, .bb2), not as "i" and "i + i": a rule under
-   body[data-phase] that ends in a bare tag restyles every <i> in the panel (every
-   step's icons) each time the phase changes, several times a round. */
-.bouncer .bb2 { display: none; animation-direction: alternate-reverse; }
-body[data-phase="wait"] .bouncer .bb { opacity: .75; }
-body[data-phase="think"] .bouncer { --w: 26%; --dur: 1.7s; }
-body[data-phase="think"] .bouncer .bb2 { display: block; opacity: .65; }
+/* Think: diagonal wave ripple */
+body[data-phase="think"] .act-icon .mtx-d { animation: mtxCalm 1.7s ease-in-out infinite; }
+body[data-phase="think"] .act-icon .mtx-1 { animation-delay: 0s; }
+body[data-phase="think"] .act-icon .mtx-2,
+body[data-phase="think"] .act-icon .mtx-4 { animation-delay: .22s; }
+body[data-phase="think"] .act-icon .mtx-3,
+body[data-phase="think"] .act-icon .mtx-5,
+body[data-phase="think"] .act-icon .mtx-7 { animation-delay: .44s; }
+body[data-phase="think"] .act-icon .mtx-6,
+body[data-phase="think"] .act-icon .mtx-8 { animation-delay: .66s; }
+body[data-phase="think"] .act-icon .mtx-9 { animation-delay: .88s; }
 
-body.running:is([data-phase="write"], [data-phase="plan"], [data-phase="act"]) .tracer,
-body.running:is([data-phase="wait"], [data-phase="think"]) .bouncer { opacity: 1; }
-body.running.timed[data-phase] .tracer { opacity: 0; }
-/* A loader rests while it is out of sight. activity.js sets these a moment after
-   one has faded out and lifts them before it fades back in; left running, they
-   kept the panel drawing 60 frames a second for as long as it was open. */
-body.tracer-off .tracer, body.bouncer-off .bouncer .bb { animation-play-state: paused; }
+/* Write: left-to-right column scan */
+body[data-phase="write"] .act-icon .mtx-d { animation: mtxPulse 1.25s ease-in-out infinite; }
+body[data-phase="write"] .act-icon .mtx-1,
+body[data-phase="write"] .act-icon .mtx-4,
+body[data-phase="write"] .act-icon .mtx-7 { animation-delay: 0s; }
+body[data-phase="write"] .act-icon .mtx-2,
+body[data-phase="write"] .act-icon .mtx-5,
+body[data-phase="write"] .act-icon .mtx-8 { animation-delay: .22s; }
+body[data-phase="write"] .act-icon .mtx-3,
+body[data-phase="write"] .act-icon .mtx-6,
+body[data-phase="write"] .act-icon .mtx-9 { animation-delay: .44s; }
+
+/* Plan: center-out cross then corners */
+body[data-phase="plan"] .act-icon .mtx-d { animation: mtxCalm 1.6s ease-in-out infinite; }
+body[data-phase="plan"] .act-icon .mtx-5 { animation-delay: 0s; }
+body[data-phase="plan"] .act-icon .mtx-2,
+body[data-phase="plan"] .act-icon .mtx-4,
+body[data-phase="plan"] .act-icon .mtx-6,
+body[data-phase="plan"] .act-icon .mtx-8 { animation-delay: .35s; }
+body[data-phase="plan"] .act-icon .mtx-1,
+body[data-phase="plan"] .act-icon .mtx-3,
+body[data-phase="plan"] .act-icon .mtx-7,
+body[data-phase="plan"] .act-icon .mtx-9 { animation-delay: .7s; }
+
+/* Wait: quiet slow center breath */
+body[data-phase="wait"] .act-icon .mtx-d { animation: none; opacity: .14; }
+body[data-phase="wait"] .act-icon .mtx-5 { animation: mtxCalm 2.4s ease-in-out infinite; }
+
+/* Rest while hidden or paused so idle panels never paint 60 fps. */
+body.loader-off .act-icon .mtx-d,
+body.loader-off .act-label { animation-play-state: paused; }
+body.paused .act-icon .mtx-d { animation: none; opacity: .28; }
 
 #input {
   display: block;
@@ -2397,10 +2399,9 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* ── Motion ── */
-@property --trace { syntax: "<number>"; inherits: true; initial-value: 0; }
-@keyframes trace { to { --trace: -100; } }
-@keyframes bounce { from { left: 0; } to { left: calc(100% - var(--w)); } }
-@keyframes breathe { 50% { opacity: .35; } }
+@keyframes textShimmer { 0% { background-position: 130% 0; } 100% { background-position: -130% 0; } }
+@keyframes mtxPulse { 0%, 100% { opacity: .16; transform: scale(.82); } 28% { opacity: 1; transform: scale(1.08); } 62% { opacity: .22; transform: scale(.86); } }
+@keyframes mtxCalm { 0%, 100% { opacity: .18; transform: scale(.86); } 50% { opacity: .92; transform: scale(1.02); } }
 @keyframes settle { from { color: var(--focus-fg); } }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes fade { from { opacity: 0; } }
@@ -2413,6 +2414,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  body.running .act-label, .step.boxed.running .slabel { background: none; color: var(--fg); -webkit-background-clip: border-box; background-clip: border-box; }
 }
 
 /* Reduced transparency fallback (verbatim Antigravity pattern) */

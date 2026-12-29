@@ -13,7 +13,7 @@ import { DEFAULT_MAX_CALLS, ConsultRaiseGate } from '../llm/consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
 import { fa, toolIcon, providerIcon, ONEPASSWORD, BITWARDEN } from './icons.js';
-import { activity } from './activity.js';
+import { activity, MATRIX_HTML } from './activity.js';
 import { systemPrompt as buildPrompt, searchEngine, SEARCH_ENGINES } from '../agent/prompt.js';
 import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from '../agent/rules.js';
 import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
@@ -1115,8 +1115,7 @@ class Turn {
     // The plan bar shows the checklist: its own steps appear only when one fails (or in Verbose).
     const planStep = name === 'checklist';
     const s = el('div', `step${boxed ? ' boxed' : ''}${planStep ? ' plan-step' : ''} running`);
-    const tracer = boxed ? '<svg class="step-tracer" aria-hidden="true"><rect class="ct3" pathLength="100"/><rect class="ct2" pathLength="100"/><rect class="ct1" pathLength="100"/></svg>' : '';
-    s.innerHTML = `${tracer}<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${icon(name, undefined, model)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"></span></button><div class="step-body"><div></div></div>`;
+    s.innerHTML = `<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${boxed ? MATRIX_HTML : icon(name, undefined, model)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"></span></button><div class="step-body"><div></div></div>`;
     const setLabel = (l) => {
       const txt = plainLabel(l);
       const elLab = s.querySelector('.slabel');
@@ -1157,13 +1156,14 @@ class Turn {
       },
       label(l, args) {
         setLabel(l);
-        if (args) s.querySelector('.sicon').innerHTML = icon(name, args, model);
+        if (args && (!boxed || !s.classList.contains('running'))) s.querySelector('.sicon').innerHTML = icon(name, args, model);
       },
       done(ok, { label, args, result, ms, image }) {
         if (streamRaf) cancelAnimationFrame(streamRaf), streamRaf = 0;
         s.classList.remove('running');
         s.classList.add(ok ? 'ok' : 'fail');
         if (!ok) s.parentElement?.classList.remove('only-plan');
+        if (boxed) s.querySelector('.sicon').innerHTML = icon(name, args, model);
         if (label || args) api.label(label || s.querySelector('.slabel').textContent, args);
         const rawLab = plainLabel(label) || '';
         s.querySelector('.slabel').title = [isConsult ? rawLab.replace(/\s·\s≈?\$[\d.]+$/, '') : rawLab, ms != null && fmtMs(ms)].filter(Boolean).join(' · ');
@@ -1195,8 +1195,6 @@ class Turn {
         };
         if (s.classList.contains('open') || document.body.classList.contains('verbose')) fill();
         else { body.textContent = ''; stepBodies.set(s, fill); }
-        // The tracer has faded out by now; left in the page it would go on animating, unseen.
-        if (boxed) setTimeout(() => s.querySelector('.step-tracer')?.remove(), 600);
         follow();
       },
     };
