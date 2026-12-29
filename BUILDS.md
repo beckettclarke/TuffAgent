@@ -2,6 +2,22 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cb (2026-12-29)
+
+Unit tests passed. Chrome fixtures passed 626 of 627 checks with the same `headingWait` timing failure as in 1.39.0bz. `check-takeover` fails 3 trusted-input checks (clicks and a drag under the pill's buttons), and fails the same 3 on the code before this work. Each animation was checked frame by frame, most of them with reduced motion too. No benchmark was run.
+
+### Changed
+- The page pill says Done with a check for 1.1 s (`DONE_MS`) when a run finishes, then goes. It starts after the run has ended, so it adds no time to a run. Not shown after a stop, an error or a wait, or when a queued message starts another run.
+- A finished run's steps fold into their "7 steps · 12s" row, and out of it when it is pressed (`src/panel/motion.js`). Pressing it again halfway turns it round.
+- The plan ring sweeps on to each new count, and an item just done pops its mark in.
+- Starring, deleting or restoring a chat in History glides the rows to their new places, and the sheet's height follows.
+- The check on Copy and Download, and a star just put on, pop in. Download keeps its width while it says Saved.
+
+### Fixed
+- Adding or removing an image in the composer no longer replays the entrance of the others.
+- History rows no longer replay their entrance on each search keystroke, star, rename or delete. A star pressed from the keyboard keeps focus.
+- Copy no longer flashes its usual label while it fades away.
+
 ## 1.39.0ca (2026-12-29)
 
 Unit and panel checks passed. Chrome fixtures passed 627 of 628 checks with the same `headingWait` timing failure as in 1.39.0bz. No benchmark was run.
