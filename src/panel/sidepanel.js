@@ -945,7 +945,10 @@ class Turn {
     this.sumBtn?.remove();
     const n = Math.min(steps || seen, seen);
     const label = `${n} step${n === 1 ? '' : 's'}`, took = this.ms >= LONG_MS ? fmtDur(this.ms) : '';
-    const b = this.sumBtn = el('button', `step-fold run-fold${tip ? ' has-tip' : ''}`, `${fa('chevron-right')}<span>${label}${took ? ` · <span class="rf-time">${took}</span>` : ''}</span>${tipBox(tip)}`);
+    // Only mark a delivered answer or output, not a stop, error or handoff.
+    const check = answered && this.root.lastElementChild?.matches('.copy, .outputs') ? fa('circle-check', 'rf-check') : '';
+    const b = this.sumBtn = el('button', `step-fold run-fold${tip ? ' has-tip' : ''}`,
+      `${check}<span>${label}${took ? ` · <span class="rf-time">${took}</span>` : ''}</span>${fa('chevron-right', 'rf-caret')}${tipBox(tip)}`);
     b.type = 'button';
     b.setAttribute('aria-label', took ? `${label}, ${took}` : label);
     b.onclick = () => this.showSteps(this.root.classList.contains('shut'));

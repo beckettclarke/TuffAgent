@@ -739,7 +739,7 @@ main#scroll {
 .turn { display: flex; flex-direction: column; gap: 9px; animation: rise .3s var(--out) both; }
 .replay-more { display: flex; justify-content: center; padding: 4px 0 8px; }
 .replay-more .btn { font-size: 11.5px; color: var(--fg-2); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; }
-.turn > :is(.steps, .think) + :is(.steps, .think) { margin-top: -6px; }
+.turn > :is(.steps, .think) + :is(.steps, .think) { margin-top: -9px; }
 
 .md { position: relative; z-index: 0; word-wrap: break-word; overflow-wrap: anywhere; animation: fade .25s ease backwards; color: var(--fg); }
 .md > :first-child { margin-top: 0; }
@@ -897,23 +897,33 @@ main#scroll {
   animation: blink 1s steps(2) infinite;
 }
 
-/* Thinking */
-.think { position: relative; z-index: 0; font: 11.5px/1.4 var(--font); color: var(--fg-3); animation: fade .2s ease backwards; }
-.think-head {
-  width: calc(100% + 12px);
-  margin: 0 -6px;
+/* Align thought disclosures and tool icons on the same line. */
+.think-head, .step-head {
+  position: relative;
+  width: 100%;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 10px;
   text-align: left;
-  min-height: 26px;
-  padding: 3px 6px;
+  min-height: 33px;
+  padding: 3px 4px;
   border-radius: 10px;
-  user-select: none;
   transition: color .15s, background .15s;
 }
-.think-head:hover { color: var(--fg); background: var(--hover); }
-.think-head i { width: 15px; flex: none; text-align: center; font-size: 8px; transition: transform .25s var(--out); }
+.think-head:hover, .step-head:hover { background: var(--hover); }
+/* Continue through expanded details but stop at answers and standalone cards. */
+.think:has(+ :is(.think, .steps:not(.only-plan)))::after,
+.steps:has(+ .think) > .step:last-child:not(.boxed)::after,
+.step:not(.boxed):has(+ .step:not(.boxed, .plan-step))::after {
+  content: ""; position: absolute; left: 12.5px; width: 1px; top: 26px; bottom: -6px;
+  background: color-mix(in srgb, var(--fg) 16%, transparent); pointer-events: none;
+}
+
+/* Thinking */
+.think { position: relative; z-index: 0; font: 11.5px/1.4 var(--font); color: var(--fg-3); animation: fade .2s ease backwards; }
+.think-head { user-select: none; }
+.think-head:hover { color: var(--fg); }
+.think-head i { width: 18px; flex: none; text-align: center; font-size: 8px; transition: transform .25s var(--out); }
 .think.open .think-head i { transform: rotate(90deg); }
 .think-body {
   display: grid;
@@ -924,9 +934,8 @@ main#scroll {
 .think.open .think-body { grid-template-rows: 1fr; opacity: 1; }
 .think-body > div { overflow: hidden; min-height: 0; }
 .think .tbody {
-  margin: 3px 0 6px 7px;
-  padding: 3px 6px 5px 14px;
-  border-left: 1.5px solid var(--line-2);
+  margin: 3px 0 6px 32px;
+  padding: 3px 6px 5px 0;
   white-space: pre-wrap;
   max-height: 180px;
   overflow-y: auto;
@@ -939,28 +948,14 @@ main#scroll {
 }
 
 /* Steps */
-.steps { position: relative; display: flex; flex-direction: column; gap: 1px; }
+.steps { position: relative; display: flex; flex-direction: column; }
 /* Checklist steps: the plan bar has them. */
 body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none; }
 .step { position: relative; z-index: 0; animation: stepIn .25s var(--out) backwards; }
-.step-head {
-  position: relative;
-  width: calc(100% + 12px);
-  margin: 0 -6px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 26px;
-  padding: 3px 6px;
-  border-radius: 10px;
-  text-align: left;
-  transition: background .15s;
-}
-.step-head:hover { background: var(--hover); }
 .sicon {
   position: relative;
   z-index: 1;
-  width: 16px;
+  width: 18px;
   height: 16px;
   flex: none;
   display: grid;
@@ -981,12 +976,20 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
   text-overflow: ellipsis;
   font-size: calc(12.5px * var(--ts));
   line-height: 1.35;
-  color: var(--fg-2);
+  color: color-mix(in srgb, var(--fg-2) 76%, var(--fg));
   transition: color .15s;
 }
 .step-head:hover .slabel, .step.open .slabel { color: var(--fg-strong); }
 /* The step going on now is bright and still: the strip on the composer is what moves. */
-.step.running .slabel { color: var(--fg-strong); }
+.step.running:not(.boxed) .step-head {
+  width: calc(100% + 4px); margin: 0 -2px; padding-inline: 6px;
+  background: linear-gradient(100deg, color-mix(in srgb, var(--accent-bg) 15%, transparent), color-mix(in srgb, var(--accent-bg) 4%, transparent));
+}
+.step.running:not(.boxed) .sstate::after {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-bg) 10%, transparent);
+}
+.step.running .slabel { color: var(--fg-strong); font-weight: 500; }
 .step.fail .slabel { color: var(--err-fg); }
 .stime {
   flex: none;
@@ -1012,7 +1015,7 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
   display: grid;
   grid-template-rows: 0fr;
   transition: grid-template-rows .25s var(--out);
-  margin-left: 24px;
+  margin-left: 32px;
 }
 .step.open .step-body, body.verbose .step:not(.boxed):not(.running) .step-body { grid-template-rows: 1fr; }
 .step-body > div { overflow: hidden; }
@@ -1146,11 +1149,11 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
 }
 .step-fold:hover { color: var(--fg-strong); background: var(--hover); }
 .step-fold .ic { font-size: 9px; transition: transform .2s var(--out); }
-.turn:not(.folding) .step-fold:not(.run-fold) .ic, .run-fold[aria-expanded="true"] .ic { transform: rotate(90deg); }
-/* A finished run: its steps behind one row, hung from a line when open (Turn.wrapUp). */
+.turn:not(.folding) .step-fold:not(.run-fold) .ic, .run-fold[aria-expanded="true"] .rf-caret { transform: rotate(90deg); }
+/* A finished run: its steps behind one row (Turn.wrapUp). */
 .turn.shut > :is(.steps, .think) { display: none; }
-.run-fold { align-self: flex-start; margin: 0 0 0 -4px; font-size: 12.5px; cursor: pointer; font-variant-numeric: tabular-nums; }
-.run-fold ~ :is(.steps, .think) { margin-left: 6px; padding-left: 14px; border-left: 1px solid var(--line-2); }
+.run-fold { align-self: flex-start; margin: 0 0 0 -4px; font-size: 12.5px; font-weight: 500; color: var(--fg-2); cursor: pointer; font-variant-numeric: tabular-nums; }
+.run-fold .rf-check { font-size: 12px; color: var(--focus-fg); }
 .run-fold + :is(.steps, .think) { margin-top: -5px; }
 /* Its tooltip waits for a pause, and stays off the steps once they are open. */
 .step-fold.run-fold:hover .tip { transition-delay: .4s; }
