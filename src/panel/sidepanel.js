@@ -6970,12 +6970,13 @@ function paintDensity() {
 
 // ── Live Plan bar (renders current checklist state above the composer) ──
 let planExpanded = false;
+let planShown = null; // what the bar showed last: { chat, label, done: ids }
 const PLAN_ICON = { todo: 'circle', in_progress: 'circle-dot', done: 'circle-check', failed: 'circle-x', blocked: 'circle-slash' };
 function paintPlan() {
   const bar = $('#planBar');
   if (!bar) return;
   const items = plan.items || [];
-  if (!items.length) { bar.hidden = true; bar.innerHTML = ''; return; }
+  if (!items.length) { bar.hidden = true; bar.innerHTML = ''; planShown = null; return; }
   bar.hidden = false;
   const done = items.filter((x) => x.status === 'done').length;
   const now = items.find((x) => x.status === 'in_progress') || items.find((x) => x.status === 'blocked' || x.status === 'failed');
@@ -6986,13 +6987,18 @@ function paintPlan() {
     : `<span class="plan-text">All ${items.length} done</span>`;
   bar.classList.toggle('open', planExpanded);
   bar.classList.toggle('stuck', !!now && now.status !== 'in_progress');
+  // Progress moves; another chat's plan, or the list opened and closed, just shows.
+  const was = planShown?.chat === chatId ? planShown : null;
+  planShown = { chat: chatId, label, done: new Set(items.filter((x) => x.status === 'done').map((x) => x.id)) };
+  bar.classList.toggle('moved', !!was && was.label !== label);
+  bar.style.transition = was ? '' : 'none';
   bar.style.setProperty('--p', String(done / items.length));
   bar.innerHTML = `<button type="button" class="plan-head" aria-expanded="${planExpanded}" title="Plan · revision ${plan.revision}">
       <span class="plan-ring" aria-hidden="true"></span>
       <span class="plan-now">${label}</span>
       <span class="plan-count">${done}<i>/</i>${items.length}</span>
       ${fa('chevron-up', 'plan-caret')}
-    </button>` + (planExpanded ? `<ul class="plan-list">${items.map((it) => `<li class="plan-item ${esc(it.status)}">${fa(PLAN_ICON[it.status] || 'circle', 'pmark')}<span class="plan-id">${esc(it.id)}</span><span class="plan-text">${esc(it.text)}${it.note ? `<span class="pnote">${esc(it.note)}</span>` : ''}</span></li>`).join('')}</ul>` : '');
+    </button>` + (planExpanded ? `<ul class="plan-list">${items.map((it) => `<li class="plan-item ${esc(it.status)}${was && it.status === 'done' && !was.done.has(it.id) ? ' just' : ''}">${fa(PLAN_ICON[it.status] || 'circle', 'pmark')}<span class="plan-id">${esc(it.id)}</span><span class="plan-text">${esc(it.text)}${it.note ? `<span class="pnote">${esc(it.note)}</span>` : ''}</span></li>`).join('')}</ul>` : '');
   bar.querySelector('.plan-head').onclick = () => { planExpanded = !planExpanded; paintPlan(); };
   // The list is rebuilt on every change, so keep the current item in view.
   const list = bar.querySelector('.plan-list');

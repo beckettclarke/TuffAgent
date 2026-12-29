@@ -383,8 +383,10 @@ svg { flex: none; }
 
 [data-wall] #app {
   --over: color-mix(in srgb, var(--canvas) var(--dim), transparent);
+  --wall-rim: rgb(255 255 255 / .14);
   background: linear-gradient(var(--over), var(--over)), var(--wall) center / cover fixed var(--canvas);
 }
+[data-wall][data-mode="light"] #app { --wall-rim: rgb(0 0 0 / .12); }
 [data-wall] #app:has(#empty:not([hidden])) { --over: color-mix(in srgb, var(--canvas) var(--dim-home), transparent); }
 [data-wall] #empty { --fg-2: var(--fg); --fg-3: var(--fg); --line: color-mix(in srgb, var(--fg) 22%, transparent); }
 /* The photo runs on behind the header, with no edge to it. The composer's fade is canvas, which
@@ -401,9 +403,8 @@ svg { flex: none; }
    .composer uses ::before so popup menus inside it keep their own backdrop-filter over the photo. */
 [data-wall] .composer {
   background: transparent;
-  border-color: rgb(255 255 255 / .14);
+  border-color: var(--wall-rim);
 }
-[data-wall][data-mode="light"] .composer { border-color: rgb(0 0 0 / .12); }
 [data-wall] .composer::before {
   content: "";
   position: absolute;
@@ -1016,8 +1017,11 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
 
 /* Live Plan bar in dockbar: one line (ring · current item · count · caret)
    that expands into the full checklist. */
+/* Registered, so it can ease: the ring sweeps on to each new count. */
+@property --p { syntax: "<number>"; inherits: true; initial-value: 0; }
 .plan-bar {
   --p: 0;
+  transition: --p .6s var(--out);
   border-radius: 14px;
   background: var(--bubble);
   box-shadow: var(--bubble-shadow);
@@ -1051,10 +1055,14 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
   background: conic-gradient(var(--focus-fg) calc(var(--p) * 360deg), var(--line-3) 0);
   -webkit-mask: radial-gradient(circle, transparent 3.6px, #000 4.1px);
   mask: radial-gradient(circle, transparent 3.6px, #000 4.1px);
-  transition: background .3s;
 }
 .plan-bar.stuck .plan-ring { background: conic-gradient(var(--err-fg) calc(var(--p) * 360deg), var(--line-3) 0); }
 .plan-now { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 7px; white-space: nowrap; }
+/* Only what changed: the next item's name, and the mark of the one just done. */
+.plan-bar.moved .plan-now { animation: planNext .3s var(--out) backwards; }
+@keyframes planNext { from { opacity: .3; transform: translateY(5px); } }
+.plan-item.just .pmark { animation: markIn .36s cubic-bezier(.34, 1.56, .64, 1) backwards; }
+@keyframes markIn { from { opacity: .3; transform: translateY(1.5px) scale(.4); } }
 .plan-now em { font-style: normal; color: var(--fg-3); flex: none; }
 .plan-bar.stuck .plan-now em { color: var(--err-fg); }
 .plan-now .plan-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
@@ -2702,6 +2710,17 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
   transition: opacity .14s, transform .18s var(--out), visibility 0s .14s;
 }
 .has-tip .tip:empty { display: none; }
+/* The tiles, context popup and footer pointer also draw from --tooltip-bg. */
+@media not (prefers-reduced-transparency: reduce) {
+  [data-wall] .has-tip .tip {
+    --tooltip-bg: transparent;
+    --tip-border: var(--wall-rim);
+    background: transparent;
+    box-shadow: var(--card-shadow);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+  }
+}
 .has-tip .tip.below { bottom: auto; top: calc(100% + 8px); transform: translate(-50%, -4px); }
 .has-tip:hover .tip, .has-tip:focus-visible .tip { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition-delay: 0s; }
 /* Keep the footer pointer over its value when the popup shifts away from a panel edge. */
