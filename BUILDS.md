@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cc (2026-12-29)
+
+Unit tests passed, and the row was checked frame by frame in the panel. No benchmark was run.
+
+### Fixed
+- After Copy on a sent message, Edit and Run again stay beside "Copied" when the pointer leaves, and the row fades as one. Copied used to be left alone in the middle.
+
 ## 1.39.0cb (2026-12-29)
 
 Unit tests passed. Chrome fixtures passed 627 of 628 checks with the same `headingWait` timing failure as in 1.39.0bz. `check-takeover` fails 3 trusted-input checks (clicks and a drag under the pill's buttons), and fails the same 3 on the code before this work. Each animation was checked frame by frame, and with reduced motion on. No benchmark was run.
