@@ -1,6 +1,6 @@
 # TuffAgent website
 
-A static site with no build step: plain HTML, CSS and a few small scripts. It's dark, in TuffAgent's own colours: the obsidian ground and amber dot of the logo, set in Instrument Sans with DM Mono for figures.
+A static site built with plain HTML, CSS and a few small scripts. The homepage and Features titles and the wordmark beside the logo use Satoshi from Fontshare. Locally hosted Schibsted Grotesk is the main text face and the fallback for Satoshi. The sample handwritten note uses Caveat under the SIL Open Font License.
 
 | Page | File |
 | --- | --- |
@@ -19,7 +19,7 @@ A static site with no build step: plain HTML, CSS and a few small scripts. It's 
 
 1. **Store links.** Done. The buttons point at the live Chrome Web Store, Edge Add-ons and Firefox Add-ons listings. They carry `data-store="chrome"`, `data-store="edge"` and `data-store="firefox"`, so they're easy to find if a listing URL changes.
 
-2. **Link previews.** `og:image` is a relative path (`assets/img/og-dark.png`). Most social sites need an absolute URL, so change it to the full address once you know the domain.
+2. **Link previews.** The social preview image and canonical links use absolute URLs on `agent.beckettclarke.ca`.
 
 3. **Terms of use.** The terms are a plain-language starting point, not legal advice. Have them reviewed, and add a governing-law clause for your jurisdiction if you want one. The repository has no `LICENSE` file yet; the terms point at "the license in that repository".
 
@@ -39,22 +39,26 @@ Any static host works. For GitHub Pages, publish the `site` folder with a Pages 
 
 ## How it's built
 
-The pages use a design system copied into `assets/` (from the design-taste-frontend skill):
+The homepage uses `assets/home.css` and `assets/home.js`. Schibsted Grotesk is served locally under the SIL Open Font License. The gallery uses the model picker, Google Docs and chat history renders from `branding/panel/`. They show the real side panel with sample conversations. Select a side panel or use the arrows to bring it forward.
+
+The theme picker pairs Midnight with Ocean, Forest with Fern, Ember with Dunes and Plum with Curves. The files in `assets/img/themes/` use the four Unsplash photos listed in `src/panel/looks.js`. Each preview shows the extension’s empty chat at 365 × 532 CSS pixels, captured at 2× in light and dark modes. The page loads the selected preview and wallpaper locally.
+
+The Features page uses browser scenes from the branding renderer. The compact images in `assets/img/features/` show the actual dark side panel at 400 × 680 CSS pixels, captured at 2× with the matching sample conversations. The before and after documents illustrate a sample editing task.
+
+The expert model picker and app examples are interactive illustrations. They don’t call a model, change extension settings or access a visitor’s apps.
 
 | File | What it does |
 | --- | --- |
-| `assets/system.css`, `system.js` | Grid, type scale, buttons, nav, footer, tabs, the phone menu |
-| `assets/ui/`, `layout/`, `motion/`, `icons/icon.css` | Cards and panels, the hero layouts, hover and entrance motion, icon tiles |
-| `assets/moments/` | The two scroll moments on the home page: the statement's letters and the circle that opens the feature band |
-| `assets/brand.css` | TuffAgent's own parts: the logo, keycaps, the fact list, the legal row |
-| `assets/inner.css` | The inner pages, which are read top to bottom instead of one screen per section |
-| `assets/icons/` | Real provider and browser logos, from `icons.mjs` (credits in `icons-credits.json`) |
-
-Don't edit the system's files; put changes in `brand.css`, `inner.css` or a page's own `<style>`. The palette sits in a `:root` block at the top of every page.
+| `assets/site.css`, `assets/site.js` | Shared typography, navigation, mobile menu, provider icons, FAQ controls and footer |
+| `assets/inner.css` | Guides, tables, installation, FAQ, changelog, policies and 404 layout |
+| `assets/features.css`, `assets/features.js` | Task examples, sample document, run walkthrough and platform shortcuts |
+| `assets/install.js` | Browser tabs for the source installation guide |
+| `assets/faq.js` | Search across questions and answers |
+| `assets/icons/` | App, provider and browser logos, with credits in `icons-credits.json` |
 
 ## Changelog
 
-`changelog.html` reads `CHANGELOG.md` from GitHub when it opens (`assets/changelog.js`), so it stays current without republishing. It also ships a snapshot for readers without script; refresh it before publishing with `node scripts/site-changelog.mjs`. Releases before 1.8.2 are written by hand under Earlier releases.
+`changelog.html` reads `CHANGELOG.md` from GitHub when it opens (`assets/changelog.js`), so it stays current without republishing. It also ships a snapshot for readers without script; refresh it before publishing with `node scripts/release/site-changelog.mjs`. Releases before 1.8.2 are written by hand under Earlier releases.
 
 ## Editing
 
