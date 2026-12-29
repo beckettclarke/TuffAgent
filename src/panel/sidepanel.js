@@ -12,6 +12,7 @@ import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from '
 import { DEFAULT_MAX_CALLS, ConsultRaiseGate } from '../llm/consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
+import { fold } from './motion.js';
 import { fmtMs, fmtTok, fmtCost, costTip, perfTip, contextPct, contextTip, runTip } from './usage.js';
 import { fa, toolIcon, providerIcon, ONEPASSWORD, BITWARDEN } from './icons.js';
 import { activity, MATRIX_HTML } from './activity.js';
@@ -923,11 +924,15 @@ class Turn {
       `${check}<span>${label}${took ? ` · <span class="rf-time">${took}</span>` : ''}</span>${fa('chevron-right', 'rf-caret')}${tipBox(tip)}`);
     b.type = 'button';
     b.setAttribute('aria-label', took ? `${label}, ${took}` : label);
-    b.onclick = () => this.showSteps(this.root.classList.contains('shut'));
+    b.onclick = () => this.showSteps(this.root.classList.contains('shut'), true);
     this.root.querySelector(':scope > :is(.think, .steps:not(.only-plan))').before(b);
-    this.showSteps(open);
+    b.classList.toggle('fresh', live);
+    for (const s of this.root.querySelectorAll(':scope > .think, :scope > .steps > .step')) s.classList.add('was-seen');
+    this.showSteps(open, live && !open);
   }
-  showSteps(on) {
+  // ease: folded into the row, or out of it, rather than at once.
+  showSteps(on, ease = false) {
+    if (ease) fold(this.root, [...this.root.querySelectorAll(':scope > :is(.steps:not(.only-plan), .think)')], on, scroller);
     this.root.classList.toggle('shut', !on);
     this.sumBtn.setAttribute('aria-expanded', String(on));
   }

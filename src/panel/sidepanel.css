@@ -1153,7 +1153,16 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
 .step-fold .ic { font-size: 9px; transition: transform .2s var(--out); }
 .turn:not(.folding) .step-fold:not(.run-fold) .ic, .run-fold[aria-expanded="true"] .rf-caret { transform: rotate(90deg); }
 /* A finished run: its steps behind one row (Turn.wrapUp). */
-.turn.shut > :is(.steps, .think) { display: none; }
+.turn.shut:not(.easing) > :is(.steps, .think), .turn.easing > .fold-rest { display: none; }
+.turn > .fold-part { overflow: clip; overflow-clip-margin: 6px; min-height: 0; }
+/* Steps that have been on show don't make their entrance again when the row opens. */
+.turn .was-seen, .turn .was-seen * { animation: none; }
+/* The row arrives as the steps go into it, its check last. */
+.run-fold.fresh { animation: rowIn .34s var(--out) backwards; }
+.run-fold.fresh .rf-check { animation: tickPop .34s .26s cubic-bezier(.34, 1.56, .64, 1) backwards; }
+@media (prefers-reduced-motion: reduce) { .run-fold.fresh, .run-fold.fresh .rf-check { animation: none; } }
+@keyframes rowIn { from { opacity: 0; height: 0; padding-block: 0; margin-bottom: -9px; } }
+@keyframes tickPop { from { opacity: 0; transform: scale(.4); } }
 .run-fold { align-self: flex-start; margin: 0 0 0 -4px; font-size: 12.5px; font-weight: 500; color: var(--fg-2); cursor: pointer; font-variant-numeric: tabular-nums; }
 .run-fold .rf-check { font-size: 12px; }
 .run-fold + :is(.steps, .think) { margin-top: -5px; }
