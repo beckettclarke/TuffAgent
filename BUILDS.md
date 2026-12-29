@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ca (2026-12-29)
+
+Unit and panel checks passed. Chrome fixtures passed 627 of 628 checks with the same `headingWait` timing failure as in 1.39.0bz. No benchmark was run.
+
+### Changed
+- Use the message box’s glass effect for the run summary and footer popups over wallpaper. They stay solid with no wallpaper or when reduced transparency is on.
+
 ## 1.39.0bz (2026-12-29)
 
 Unit tests and panel hover and keyboard checks passed. Chrome fixtures passed 626 of 627 checks with the same `headingWait` timing failure as in 1.39.0by. No benchmark was run.
