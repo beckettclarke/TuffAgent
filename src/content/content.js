@@ -5598,6 +5598,24 @@
       .pill:not(.on) .ctl { visibility: hidden; }
       .pill.held .dot { display: none; }
       .pill.held .pill-rim i { animation-play-state: paused; }
+      /* The run finished: a check in place of the dot, and the light on the rim fades out. */
+      .tick { display: none; width: 12px; height: 12px; flex: none; margin-left: -3px; }
+      .tick path { stroke-dasharray: 1; animation: tickIn .34s .2s cubic-bezier(.16,1,.3,1) backwards; }
+      @keyframes tickIn { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+      .pill.done .tick { display: block; }
+      .pill.done .dot { display: none; }
+      .pill.done .label { color: #ececef; }
+      .pill-rim i { transition: opacity .3s ease; }
+      .pill.done .pill-rim i { opacity: 0; }
+      .pill.done .brand, .pill.done .s1 { animation: labelFade .2s .09s ease backwards; }
+      .pill.done > .pill-in > .label { animation-delay: .09s; }
+      /* What the pill said until then, fading out over it while it narrows. */
+      .was { position: absolute; left: 0; top: 0; height: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 9px; padding: 0 13px 0 12px;
+        pointer-events: none; animation: labelOut .09s linear forwards; }
+      .was .logo { visibility: hidden; }
+      .was .pb { pointer-events: none !important; }
+      @keyframes labelOut { to { opacity: 0; } }
+      @keyframes labelFade { from { opacity: 0; } to { opacity: 1; } }
       .pill .sep { width: 1px; height: 13px; background: rgba(255,255,255,.14); flex: none; }
       .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9898a0; max-width: min(72ch, calc(100vw - 170px)); min-width: 0;
         font: 450 12px/1.2 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; letter-spacing: 0; }
@@ -5625,7 +5643,7 @@
         border: 1.5px solid rgb(var(--glow) / .85); box-shadow: 0 0 0 1px rgba(10,10,10,.45), 0 0 10px rgb(var(--glow) / .3);
         animation: rip .56s cubic-bezier(.16,1,.3,1) forwards; }
       @keyframes rip { from { transform: scale(.25); opacity: .95; } to { transform: scale(1.55); opacity: 0; } }
-      @media (prefers-reduced-motion: reduce) { .frame.on, .dot, .pill-rim i, .label.swap, .cursor.tap svg, .ripple { animation: none; } .cursor, .pill, .pb { transition: none; } }`;
+      @media (prefers-reduced-motion: reduce) { .frame.on, .dot, .pill-rim i, .label.swap, .tick path, .pill.done .brand, .pill.done .s1, .cursor.tap svg, .ripple { animation: none; } .was { display: none !important; } .cursor, .pill, .pill-rim i, .pb { transition: none; } }`;
     // The colour of the glow, the pill's rim and a click's ring: the panel's accent, "r g b".
     let glow = '255 255 255';
     let curX = null, curY = null;
@@ -5638,7 +5656,7 @@
       // Closed: the page's scripts can't reach the buttons (the API the walkers use can, and skips HOST_ID).
       root = host.attachShadow({ mode: 'closed' });
       root.innerHTML = `<style>${css}</style><div class="frame"></div>
-        <div class="pill"><span class="pill-rim" aria-hidden="true"><i class="t1"></i><i class="t2"></i><i class="t3"></i></span><div class="pill-in"><svg class="logo" viewBox="0 0 175 158" fill="none" aria-hidden="true"><path d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z" fill="#ececef"/></svg><span class="brand">TuffAgent</span><i class="sep s1"></i><span class="label" role="status">Working</span><span class="dot"></span><span class="ctl"><button type="button" class="pb go"></button><button type="button" class="pb stop" aria-label="Stop TuffAgent">Stop</button></span></div></div>
+        <div class="pill"><span class="pill-rim" aria-hidden="true"><i class="t1"></i><i class="t2"></i><i class="t3"></i></span><div class="pill-in"><svg class="logo" viewBox="0 0 175 158" fill="none" aria-hidden="true"><path d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z" fill="#ececef"/></svg><span class="brand">TuffAgent</span><i class="sep s1"></i><span class="label" role="status">Working</span><span class="dot"></span><svg class="tick" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path pathLength="1" d="M2.2 6.4 4.9 9 9.8 3.4" stroke="#ececef" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ctl"><button type="button" class="pb go"></button><button type="button" class="pb stop" aria-label="Stop TuffAgent">Stop</button></span></div></div>
         <div class="cursor" style="--x:-40px;--y:-40px"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.5l15 8.2-6.6 1.6-3.1 6.3z" fill="#0a0a0a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
         <div class="marks"></div>`;
       marksEl = root.querySelector('.marks');
@@ -5697,10 +5715,12 @@
       clearTimeout(orphanT);
       orphanT = setTimeout(() => api.show(false), 3000);
     }
-    function setLabel(next) {
-      if (!next || next === curLabel) return;
+    // also: anything else that changes the pill's width with it, so it eases as one.
+    function setLabel(next, also) {
+      if (!next || next === curLabel) { also?.(); return; }
       const animate = pill.classList.contains('on') && !document.hidden;
       const prevW = animate ? pill.getBoundingClientRect().width : 0;
+      also?.();
       curLabel = next;
       labelEl.textContent = next;
       if (!animate || !prevW) return;
@@ -5718,9 +5738,12 @@
       widthT = setTimeout(() => { if (pill) pill.style.width = ''; }, 360);
     }
     const HELD = 'You’re in control';
+    // How long the pill stays to say how the run ended.
+    const DONE_MS = 1100;
     const api = {
       // ctl: { key, paused, glow } puts the buttons on (key: the run's), null takes them
-      // off, undefined leaves them as they are.
+      // off, undefined leaves them as they are. Off with a label (“Done”): the pill
+      // says it with a check for a moment first, if it is in view.
       show(on, label, ctl) {
         clearTimeout(hideT);
         clearTimeout(orphanT);
@@ -5730,6 +5753,8 @@
           if (/^\d{1,3} \d{1,3} \d{1,3}$/.test(ctl?.glow)) { glow = ctl.glow; host?.style.setProperty('--glow', glow); }
           ensure();
           paintPill();
+          // A new run while the last one's “Done” is still up.
+          if (pill.classList.contains('done')) { pill.classList.remove('done'); if (!label) setLabel('Working'); }
           if (held) { setLabel(HELD); cursorEl.classList.remove('on'); }
           else if (label) setLabel(label);
           const lit = () => { if (!held) frame.classList.add('on'); pill.classList.add('on'); };
@@ -5738,8 +5763,26 @@
         } else if (host) {
           clearTimeout(widthT);
           pillKey = ''; held = false;
-          frame.classList.remove('on'); pill.classList.remove('on'); cursorEl.classList.remove('on');
-          hideT = setTimeout(() => { curLabel = 'Working'; curX = curY = null; host?.remove(); }, 400);
+          frame.classList.remove('on'); cursorEl.classList.remove('on');
+          const leave = () => {
+            pill.classList.remove('on');
+            hideT = setTimeout(() => { curLabel = 'Working'; curX = curY = null; host?.remove(); }, 400);
+          };
+          if (!label || document.hidden || !pill.classList.contains('on')) leave();
+          else {
+            const was = document.createElement('div');
+            was.className = 'was';
+            was.setAttribute('aria-hidden', 'true');
+            was.inert = true;
+            was.style.width = pillIn.offsetWidth + 'px';
+            was.append(...[...pillIn.children].filter((n) => getComputedStyle(n).display !== 'none').map((n) => n.cloneNode(true)));
+            for (const n of was.querySelectorAll('[role]')) n.removeAttribute('role');
+            was.querySelector('.ctl')?.style.setProperty('display', 'flex');
+            setLabel(label, () => { pill.classList.add('done'); paintPill(); });
+            pillIn.append(was);
+            setTimeout(() => was.remove(), 200);
+            hideT = setTimeout(leave, DONE_MS);
+          }
         }
         return true;
       },

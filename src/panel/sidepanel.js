@@ -3110,7 +3110,9 @@ async function run({ resume = false } = {}) {
         });
       }
     }
-    await Promise.all([overlayOff(), stopped || !S.trusted ? detachAll() : scheduleIdleDetach()]).catch(() => {});
+    // The page says so too, unless a queued message sets off another run at once.
+    const done = ending === 'done' && !steerQueue.length ? 'Done' : '';
+    await Promise.all([overlayOff(done), stopped || !S.trusted ? detachAll() : scheduleIdleDetach()]).catch(() => {});
     if (S.mode === 'tab') {
       const alive = agent.lockedTabId != null ? await chrome.tabs.get(agent.lockedTabId).catch(() => null) : null;
       if (!alive) {

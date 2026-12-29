@@ -5940,11 +5940,12 @@ const API = {
   }),
 };
 
-export async function overlayOff() {
+// say: what the pill says for a moment before it goes ("Done").
+export async function overlayOff(say = '') {
   const ids = [...agent.touched];
   agent.touched.clear();
   await Promise.all(ids.map((tabId) => chrome.scripting.executeScript({
-    target: { tabId }, func: () => window.__tuff?.overlay(false),
+    target: { tabId }, func: (s) => window.__tuff?.overlay(false, s), args: [say],
   }).catch(() => {})));
 }
 

@@ -162,6 +162,20 @@ window.runToolspeedChecks = async () => {
       return has(r, 'New on screen', 'button "Shown now"');
     } finally { clear(); }
   });
+  await check('pill: a finished run says Done with a check, then goes; a new run takes it straight over', async () => {
+    const pill = () => T.pillRoot()?.querySelector('.pill');
+    try {
+      T.overlay(true, 'Clicking', { key: 'probe' }); await sleep(120);
+      T.overlay(false, 'Done'); await sleep(320);
+      const p = pill(), said = p?.querySelector('.label').textContent;
+      const a = p?.matches('.on.done:not(.has-ctl)') && said === 'Done' && !p.querySelector('.was');
+      T.overlay(true, 'Reading', { key: 'probe2' }); await sleep(1300);
+      const b = pill()?.matches('.on.has-ctl:not(.done)') && pill().querySelector('.label').textContent === 'Reading';
+      T.overlay(false, 'Done'); await sleep(1700);
+      const c = !document.getElementById('__tuff_host');
+      return (a && b && c) || { pass: false, detail: JSON.stringify({ a, b, c, said }) };
+    } finally { T.overlay(false); await sleep(420); }
+  });
   await check('views: the layout fingerprint ignores the agent\'s own overlay and follows the page', async () => {
     build('<button>One</button> <button id="mv">Two</button>');
     try {
