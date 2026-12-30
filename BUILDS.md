@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cj (2026-12-30)
+
+Unit tests passed. Checked the redesigned Settings sheet in real Chrome at 400 and 320 px across dark and light modes, Pro plan and BYOK states, Access dropdowns, search filtering, and subpages with zero overflow or runtime errors. Not tried in Firefox. No benchmark was run.
+
+### Changed
+- Settings matches the onboarding and website aesthetic: corner-masked `wave.webp` header (inverted in light mode), large credit-count hero and hairline meter above Search, and a circular close button.
+- Models uses the website's paired hardware chips connected by warm-to-cool flowing strands (`#f7a12f` → `#7c98ff`, dimmed when Expert is off), with the amber-dot logo on the Primary chip for TuffAgent plan models and a hairline Routing and fallback row below.
+- Access is a joined two-half control with amber reserved for Full Access, plus a live plain-English summary line below it.
+- Replaced the two-column coloured tile grid with monochrome hairline-ruled rows split into **Agent** (Browsing, Connectors, Providers, Instructions, Spending) and **App** (Appearance, Usage and data, Shortcuts), and updated the footer to use the amber-dot logo.
+
 ## 1.39.0ci (2026-12-30)
 
 Unit tests passed. Both setups passed 65 checks in Chrome at 400 and 320 px, against a stand-in server. In Tuff the plan, email and key screens were opened and looked right. The Chrome fixtures weren't run: nothing they cover changed. Not tried in Firefox. No benchmark was run.
