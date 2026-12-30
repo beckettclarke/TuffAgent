@@ -434,25 +434,46 @@
     </section>
 
     <section id="settings" class="sheet" role="dialog" aria-modal="true" aria-label="Settings" aria-hidden="true">
+      <div class="set-waves" aria-hidden="true"></div>
       <div class="grab"></div>
-      <div class="sheet-title bar"><span class="set-title"><button type="button" class="icon-btn set-back" id="setBack" title="Back" aria-label="Back" hidden><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span id="setTitle">Settings</span></span><button type="button" class="icon-btn" id="setClose" title="Close" aria-label="Close settings"><i class="ic" aria-hidden="true"><svg><use href="#i-x"/></svg></i></button></div>
-      <div class="sheet-head set-search-wrap">
-        <div class="search">
-          <i class="ic" aria-hidden="true"><svg><use href="#i-search"/></svg></i>
-          <input id="setQ" placeholder="Search settings…" spellcheck="false" autocomplete="off" aria-label="Search settings">
-          <button type="button" class="icon-btn set-q-clear" id="setQClear" hidden aria-label="Clear settings search"><i class="ic" aria-hidden="true"><svg><use href="#i-x"/></svg></i></button>
-        </div>
-      </div>
+      <div class="sheet-title bar set-top"><span class="set-title"><button type="button" class="icon-btn set-back" id="setBack" title="Back" aria-label="Back" hidden><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span id="setTitle">Settings</span></span><button type="button" class="icon-btn set-close" id="setClose" title="Close" aria-label="Close settings"><i class="ic" aria-hidden="true"><svg><use href="#i-x"/></svg></i></button></div>
       <div class="set-body">
-        <nav class="set-home" id="setHome" aria-label="Settings pages">
-          <div class="set-card">
-            <button type="button" class="set-nav set-model" id="setNavPlan" data-open="account"><span class="set-tile"><span class="prov-wrap"><svg class="prov-ic own" aria-hidden="true"><use href="#i-mark"/></svg></span></span><span class="set-two"><b><span id="setNavPlanName">TuffAgent plan</span></b><small id="setNavPlanSub"></small><span class="nav-meter" id="setNavPlanBar" aria-hidden="true" hidden></span></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+        <button type="button" class="set-nav set-plan" id="setNavPlan" data-open="account">
+          <span class="set-plan-name"><span id="setNavPlanName">TuffAgent plan</span><i class="ic set-go" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></span>
+          <span class="set-plan-left"><strong id="setNavPlanNum" hidden></strong><span id="setNavPlanSub"></span></span>
+          <span class="nav-meter" id="setNavPlanBar" aria-hidden="true" hidden></span>
+        </button>
+        <div class="set-search-wrap">
+          <div class="search">
+            <i class="ic" aria-hidden="true"><svg><use href="#i-search"/></svg></i>
+            <input id="setQ" placeholder="Search settings…" spellcheck="false" autocomplete="off" aria-label="Search settings">
+            <button type="button" class="icon-btn set-q-clear" id="setQClear" hidden aria-label="Clear settings search"><i class="ic" aria-hidden="true"><svg><use href="#i-x"/></svg></i></button>
           </div>
+        </div>
+        <nav class="set-home" id="setHome" aria-label="Settings pages">
           <p class="set-cap">Models</p>
-          <div class="set-card">
-            <button type="button" class="set-nav set-model" data-open="picker"><span class="set-tile" id="setNavModelIcon"></span><span class="set-two"><b><span id="setNavModel"></span><em id="setNavEffort"></em></b><small>Primary</small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav set-model" data-cat="expert" id="setNavExpertRow"><span class="set-tile" id="setNavExpertIcon"></span><span class="set-two"><b><span id="setNavExpert"></span><em id="setNavExpertEffort"></em></b><small data-sum="expert"></small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-            <button type="button" class="set-nav set-thin" data-cat="route"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-route"/></svg></i></span><b>Routing and fallback</b><span class="set-n" data-sum="route"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+          <div class="set-pair">
+            <svg class="set-wires" viewBox="0 0 360 102" preserveAspectRatio="none" aria-hidden="true">
+              <defs><linearGradient id="setFlow" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="360" y2="0"><stop stop-color="var(--wire-a)" stop-opacity=".88"/><stop offset=".5" stop-color="var(--wire-m)" stop-opacity=".65"/><stop offset="1" stop-color="var(--wire-b)" stop-opacity=".82"/></linearGradient></defs>
+              <path d="M0 51C108 51 95 51 180 51S252 51 360 51" opacity="1"/>
+              <path d="M0 56C108 56 95 67 180 51S252 46 360 46" opacity=".87"/>
+              <path d="M0 46C108 46 95 35 180 51S252 56 360 56" opacity=".87"/>
+              <path d="M0 61C108 61 95 83 180 51S252 41 360 41" opacity=".74"/>
+              <path d="M0 41C108 41 95 19 180 51S252 61 360 61" opacity=".74"/>
+              <path d="M0 66C108 66 95 99 180 51S252 36 360 36" opacity=".61"/>
+              <path d="M0 36C108 36 95 3 180 51S252 66 360 66" opacity=".61"/>
+              <path d="M0 71C108 71 95 115 180 51S252 31 360 31" opacity=".48"/>
+              <path d="M0 31C108 31 95 -13 180 51S252 71 360 71" opacity=".48"/>
+              <path d="M0 76C108 76 95 131 180 51S252 26 360 26" opacity=".35"/>
+              <path d="M0 26C108 26 95 -29 180 51S252 76 360 76" opacity=".35"/>
+              <path d="M0 81C108 81 95 147 180 51S252 21 360 21" opacity=".22"/>
+              <path d="M0 21C108 21 95 -45 180 51S252 81 360 81" opacity=".22"/>
+            </svg>
+            <button type="button" class="set-nav set-model primary" data-open="picker"><span class="set-chip" id="setNavModelIcon"></span><b><span id="setNavModel"></span><i class="ic set-go" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></b><small><em id="setNavEffort"></em>Primary</small></button>
+            <button type="button" class="set-nav set-model expert" data-cat="expert" id="setNavExpertRow"><span class="set-chip" id="setNavExpertIcon"></span><b><span id="setNavExpert"></span><i class="ic set-go" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></b><small><em id="setNavExpertEffort"></em><span data-sum="expert"></span></small></button>
+          </div>
+          <div class="set-rows">
+            <button type="button" class="set-nav set-row" data-cat="route"><i class="ic" aria-hidden="true"><svg><use href="#i-route"/></svg></i><b>Routing and fallback</b><span class="set-n" data-sum="route"></span><i class="ic set-go" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
           </div>
           <p class="set-cap">Access</p>
           <div class="set-accs">
@@ -460,16 +481,20 @@
             <button type="button" class="set-acc" data-acc="perm" aria-haspopup="menu" aria-expanded="false" aria-controls="accMenu"></button>
             <div id="accMenu" class="mode-menu" role="menu" hidden></div>
           </div>
-          <p class="set-cap">Settings</p>
-          <div class="set-grid">
-            <button type="button" class="set-nav set-cell t-look" data-cat="look"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-palette"/></svg></i></span><span class="set-two"><b>Appearance</b><small data-sum="look"></small></span></button>
-            <button type="button" class="set-nav set-cell t-spend" data-cat="spend"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-dollar-sign"/></svg></i></span><span class="set-two"><b>Spending</b><small data-sum="spend"></small></span></button>
-            <button type="button" class="set-nav set-cell t-web" data-cat="web"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-globe"/></svg></i></span><span class="set-two"><b>Browsing</b><small data-sum="web"></small></span></button>
-            <button type="button" class="set-nav set-cell t-conn" data-cat="conn"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i></span><span class="set-two"><b>Connectors</b><small data-sum="conn"></small></span></button>
-            <button type="button" class="set-nav set-cell t-prov" data-open="providers"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-key-round"/></svg></i></span><span class="set-two"><b>Providers</b><small data-sum="prov"></small></span></button>
-            <button type="button" class="set-nav set-cell t-know" data-cat="know"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-scroll-text"/></svg></i></span><span class="set-two"><b>Instructions</b><small data-sum="know"></small></span></button>
-            <button type="button" class="set-nav set-cell t-data" data-cat="data"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-chart-column"/></svg></i></span><span class="set-two"><b>Usage and data</b><small data-sum="data"></small></span></button>
-            <button type="button" class="set-nav set-cell t-keys" data-cat="keys"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-keyboard"/></svg></i></span><span class="set-two"><b>Shortcuts</b><small data-sum="keys"></small></span></button>
+          <p class="set-acc-about" id="setAccAbout" aria-live="polite"></p>
+          <p class="set-cap">Agent</p>
+          <div class="set-rows">
+            <button type="button" class="set-nav set-row" data-cat="web"><i class="ic" aria-hidden="true"><svg><use href="#i-globe"/></svg></i><b>Browsing</b><span class="set-n" data-sum="web"></span><i class="ic set-go" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav set-row" data-cat="conn"><i class="ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i><b>Connectors</b><span class="set-n" data-sum="conn"></span><i class="ic set-go" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav set-row set-cell t-prov" data-open="providers"><i class="ic" aria-hidden="true"><svg><use href="#i-key-round"/></svg></i><b>Providers</b><span class="set-n" data-sum="prov"></span><i class="ic set-go" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav set-row" data-cat="know"><i class="ic" aria-hidden="true"><svg><use href="#i-scroll-text"/></svg></i><b>Instructions</b><span class="set-n" data-sum="know"></span><i class="ic set-go" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav set-row" data-cat="spend"><i class="ic" aria-hidden="true"><svg><use href="#i-dollar-sign"/></svg></i><b>Spending</b><span class="set-n" data-sum="spend"></span><i class="ic set-go" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+          </div>
+          <p class="set-cap">App</p>
+          <div class="set-rows">
+            <button type="button" class="set-nav set-row" data-cat="look"><i class="ic" aria-hidden="true"><svg><use href="#i-palette"/></svg></i><b>Appearance</b><span class="set-n" data-sum="look"></span><i class="ic set-go" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav set-row" data-cat="data"><i class="ic" aria-hidden="true"><svg><use href="#i-chart-column"/></svg></i><b>Usage and data</b><span class="set-n" data-sum="data"></span><i class="ic set-go" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav set-row" data-cat="keys"><i class="ic" aria-hidden="true"><svg><use href="#i-keyboard"/></svg></i><b>Shortcuts</b><span class="set-n" data-sum="keys"></span><i class="ic set-go" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
           </div>
         </nav>
         <section class="set-sec" data-cat="models" data-find aria-labelledby="setH-models">
@@ -545,73 +570,6 @@
                 <small class="set-note">Active Tab brings you to each tab it works in. This Tab keeps it to a single tab, even while you look at another.</small>
               </div>
             </div>
-          </div>
-        </section>
-        <section class="set-sec" data-cat="look" aria-labelledby="setH-look">
-          <h3 class="set-head" id="setH-look"><i class="ic" aria-hidden="true"><svg><use href="#i-palette"/></svg></i>Appearance</h3>
-          <div class="set-item plain look" data-words="theme system dark mode light appearance">
-            <div class="set-line"><span class="set-two sr-only"><b>Mode</b><small>Match the system, or pick one</small></span><span class="seg" id="setTheme" role="radiogroup" aria-label="Mode"><label><input type="radio" name="setTheme" value="system"><span>System</span></label><label><input type="radio" name="setTheme" value="light"><span>Light</span></label><label><input type="radio" name="setTheme" value="dark"><span>Dark</span></label></span></div>
-          </div>
-          <div class="set-item plain look" data-words="colour color background palette appearance">
-            <div class="set-line"><span class="set-two"><b>Theme</b><small data-sum="tone"></small></span><span class="tiles" id="setTone" role="radiogroup" aria-label="Theme"></span></div>
-          </div>
-          <div class="set-item plain look" data-words="colour color highlight appearance">
-            <div class="set-line"><span class="set-two"><b>Accent</b><small data-sum="accent"></small></span><span class="dots" id="setAccent" role="radiogroup" aria-label="Accent"></span></div>
-          </div>
-          <div class="set-item plain look" data-words="wallpaper photo picture image own upload link unsplash appearance">
-            <div class="set-line"><span class="set-two"><b>Background</b><small data-sum="wall"></small></span><span class="tiles" id="setWall" role="radiogroup" aria-label="Background"></span><button type="button" class="btn ghost sm" id="wallRemove" hidden>Remove this one</button></div>
-            <form class="wall-form" id="wallForm" hidden><input type="url" id="wallLink" placeholder="https://… link to a picture" aria-label="Link to a picture" autocomplete="off" spellcheck="false"><button type="submit" class="btn ghost sm" id="wallSave">Add</button><small class="set-need warn" id="wallErr" role="alert" hidden></small><span class="wall-or"><button type="button" class="btn ghost sm" id="wallUpload"><i class="ic" aria-hidden="true"><svg><use href="#i-upload"/></svg></i>Upload a picture</button><button type="button" class="btn ghost sm" id="wallCancel">Cancel</button></span><small class="set-need">An uploaded picture stays on this device. A link is loaded from its site.</small></form>
-            <input type="file" id="wallFile" accept="image/*" hidden>
-          </div>
-          <p class="set-cap">Chat</p>
-          <div class="set-card">
-            <div class="set-item plain" data-words="font bigger smaller zoom appearance">
-              <div class="set-line"><span class="set-two"><b>Text size</b><small>In the chat</small></span><span class="seg" id="setSize" role="radiogroup" aria-label="Text size"><label><input type="radio" name="setSize" value="s" aria-label="Small"><span>S</span></label><label><input type="radio" name="setSize" value="m" aria-label="Medium"><span>M</span></label><label><input type="radio" name="setSize" value="l" aria-label="Large"><span>L</span></label></span></div>
-            </div>
-            <div class="set-item plain wraps" data-words="activity rows technical details density debug appearance">
-              <div class="set-line"><span class="set-two"><b>Step detail</b><small data-sum="steps"></small></span><span class="seg" id="setDensity" role="radiogroup" aria-label="Step detail"><label><input type="radio" name="setDensity" value="compact"><span>Compact</span></label><label><input type="radio" name="setDensity" value="verbose"><span>Verbose</span></label><label><input type="radio" name="setDensity" value="technical"><span>Technical</span></label></span></div>
-            </div>
-          </div>
-          <p class="set-cap">While it works</p>
-          <div class="set-card">
-            <div class="set-item plain" data-words="overlay glow appearance">
-              <label class="set-line"><span class="set-two"><b>Page highlight</b><small>Glow, cursor and the Stop and Take over buttons on pages the agent controls, in your accent colour</small></span><input type="checkbox" class="switch" id="setOverlay" aria-label="Page highlight"></label>
-            </div>
-            <div class="set-item plain" data-words="notifications alert done finished misc">
-              <label class="set-line"><span class="set-two"><b>Notify when a run ends</b><small>Also if it fails or needs you, while the panel is out of view</small></span><input type="checkbox" class="switch" id="setNotify" aria-label="Notify when a run ends"></label>
-            </div>
-          </div>
-        </section>
-        <section class="set-sec" data-cat="spend" aria-labelledby="setH-spend">
-          <h3 class="set-head" id="setH-spend"><i class="ic" aria-hidden="true"><svg><use href="#i-dollar-sign"/></svg></i>Spending</h3>
-          <div class="set-card">
-            <div class="set-item plain" id="capCredits" data-words="spending cap credits budget limit plan" hidden>
-              <label class="set-line"><span class="set-two"><b>Credits per run</b><small>On your plan, expert included</small></span><span class="set-num"><input type="number" class="num" id="setCapCredits" min="0" max="1000" step="5" placeholder="No limit" inputmode="decimal" aria-label="Credits per run"></span></label>
-            </div>
-            <div class="set-item plain cap-money" data-words="spending cap cost budget dollars limit">
-              <label class="set-line"><span class="set-two"><b>Money per run</b><small>US$, expert included</small></span><span class="set-num">$<input type="number" class="num" id="setCapRun" min="0" max="100" step="0.05" placeholder="No limit" inputmode="decimal" aria-label="Money per run in US dollars"></span></label>
-            </div>
-            <div class="set-item plain cap-money" data-words="spending cap cost budget dollars limit">
-              <label class="set-line"><span class="set-two"><b>Money per day</b><small>US$, across today’s runs</small></span><span class="set-num">$<input type="number" class="num" id="setCapDay" min="0" max="1000" step="0.5" placeholder="No limit" inputmode="decimal" aria-label="Money per day in US dollars"></span></label>
-            </div>
-            <div class="set-item plain" data-words="time cap limit">
-              <label class="set-line"><span class="set-two"><b>Time per run</b><small>Waiting for you doesn’t count</small></span><span class="set-num"><input type="number" class="num" id="setCapTime" min="0" max="600" step="5" placeholder="No limit" inputmode="decimal" aria-label="Time per run in minutes">min</span></label>
-            </div>
-            <div class="set-item plain" data-words="no step limit max steps unlimited rounds">
-              <label class="set-line"><span class="set-two"><b>Steps per run</b><small>A step is one round with the model</small></span><span class="set-num"><input type="number" class="num" id="setSteps" min="1" max="500" step="1" placeholder="No limit" inputmode="decimal" aria-label="Steps per run"></span></label>
-            </div>
-            <p class="set-warn" id="capWarn" hidden></p>
-          </div>
-          <p class="set-foot">Leave one empty for no limit. A run that reaches a limit pauses and asks.</p>
-          <div class="set-card" id="priceNav">
-            <button type="button" class="set-nav two" data-cat="prices"><span class="set-two"><b>Prices</b><small>For models whose price isn’t known</small></span><span class="set-n" id="setPricesN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
-          </div>
-        </section>
-        <section class="set-sec" data-cat="prices" data-parent="spend" aria-labelledby="setH-prices">
-          <h3 class="set-head" id="setH-prices"><i class="ic" aria-hidden="true"><svg><use href="#i-dollar-sign"/></svg></i>Prices</h3>
-          <div class="set-item page" id="priceBox" data-words="cost money tokens">
-            <p class="set-lead">What your providers charge, for the cost shown on each run. In US$ per million tokens.</p>
-            <div class="set-card" id="priceList"></div>
           </div>
         </section>
         <section class="set-sec" data-cat="web" aria-labelledby="setH-web">
@@ -807,6 +765,73 @@
             </form>
           </div>
         </section>
+        <section class="set-sec" data-cat="spend" aria-labelledby="setH-spend">
+          <h3 class="set-head" id="setH-spend"><i class="ic" aria-hidden="true"><svg><use href="#i-dollar-sign"/></svg></i>Spending</h3>
+          <div class="set-card">
+            <div class="set-item plain" id="capCredits" data-words="spending cap credits budget limit plan" hidden>
+              <label class="set-line"><span class="set-two"><b>Credits per run</b><small>On your plan, expert included</small></span><span class="set-num"><input type="number" class="num" id="setCapCredits" min="0" max="1000" step="5" placeholder="No limit" inputmode="decimal" aria-label="Credits per run"></span></label>
+            </div>
+            <div class="set-item plain cap-money" data-words="spending cap cost budget dollars limit">
+              <label class="set-line"><span class="set-two"><b>Money per run</b><small>US$, expert included</small></span><span class="set-num">$<input type="number" class="num" id="setCapRun" min="0" max="100" step="0.05" placeholder="No limit" inputmode="decimal" aria-label="Money per run in US dollars"></span></label>
+            </div>
+            <div class="set-item plain cap-money" data-words="spending cap cost budget dollars limit">
+              <label class="set-line"><span class="set-two"><b>Money per day</b><small>US$, across today’s runs</small></span><span class="set-num">$<input type="number" class="num" id="setCapDay" min="0" max="1000" step="0.5" placeholder="No limit" inputmode="decimal" aria-label="Money per day in US dollars"></span></label>
+            </div>
+            <div class="set-item plain" data-words="time cap limit">
+              <label class="set-line"><span class="set-two"><b>Time per run</b><small>Waiting for you doesn’t count</small></span><span class="set-num"><input type="number" class="num" id="setCapTime" min="0" max="600" step="5" placeholder="No limit" inputmode="decimal" aria-label="Time per run in minutes">min</span></label>
+            </div>
+            <div class="set-item plain" data-words="no step limit max steps unlimited rounds">
+              <label class="set-line"><span class="set-two"><b>Steps per run</b><small>A step is one round with the model</small></span><span class="set-num"><input type="number" class="num" id="setSteps" min="1" max="500" step="1" placeholder="No limit" inputmode="decimal" aria-label="Steps per run"></span></label>
+            </div>
+            <p class="set-warn" id="capWarn" hidden></p>
+          </div>
+          <p class="set-foot">Leave one empty for no limit. A run that reaches a limit pauses and asks.</p>
+          <div class="set-card" id="priceNav">
+            <button type="button" class="set-nav two" data-cat="prices"><span class="set-two"><b>Prices</b><small>For models whose price isn’t known</small></span><span class="set-n" id="setPricesN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+          </div>
+        </section>
+        <section class="set-sec" data-cat="prices" data-parent="spend" aria-labelledby="setH-prices">
+          <h3 class="set-head" id="setH-prices"><i class="ic" aria-hidden="true"><svg><use href="#i-dollar-sign"/></svg></i>Prices</h3>
+          <div class="set-item page" id="priceBox" data-words="cost money tokens">
+            <p class="set-lead">What your providers charge, for the cost shown on each run. In US$ per million tokens.</p>
+            <div class="set-card" id="priceList"></div>
+          </div>
+        </section>
+        <section class="set-sec" data-cat="look" aria-labelledby="setH-look">
+          <h3 class="set-head" id="setH-look"><i class="ic" aria-hidden="true"><svg><use href="#i-palette"/></svg></i>Appearance</h3>
+          <div class="set-item plain look" data-words="theme system dark mode light appearance">
+            <div class="set-line"><span class="set-two sr-only"><b>Mode</b><small>Match the system, or pick one</small></span><span class="seg" id="setTheme" role="radiogroup" aria-label="Mode"><label><input type="radio" name="setTheme" value="system"><span>System</span></label><label><input type="radio" name="setTheme" value="light"><span>Light</span></label><label><input type="radio" name="setTheme" value="dark"><span>Dark</span></label></span></div>
+          </div>
+          <div class="set-item plain look" data-words="colour color background palette appearance">
+            <div class="set-line"><span class="set-two"><b>Theme</b><small data-sum="tone"></small></span><span class="tiles" id="setTone" role="radiogroup" aria-label="Theme"></span></div>
+          </div>
+          <div class="set-item plain look" data-words="colour color highlight appearance">
+            <div class="set-line"><span class="set-two"><b>Accent</b><small data-sum="accent"></small></span><span class="dots" id="setAccent" role="radiogroup" aria-label="Accent"></span></div>
+          </div>
+          <div class="set-item plain look" data-words="wallpaper photo picture image own upload link unsplash appearance">
+            <div class="set-line"><span class="set-two"><b>Background</b><small data-sum="wall"></small></span><span class="tiles" id="setWall" role="radiogroup" aria-label="Background"></span><button type="button" class="btn ghost sm" id="wallRemove" hidden>Remove this one</button></div>
+            <form class="wall-form" id="wallForm" hidden><input type="url" id="wallLink" placeholder="https://… link to a picture" aria-label="Link to a picture" autocomplete="off" spellcheck="false"><button type="submit" class="btn ghost sm" id="wallSave">Add</button><small class="set-need warn" id="wallErr" role="alert" hidden></small><span class="wall-or"><button type="button" class="btn ghost sm" id="wallUpload"><i class="ic" aria-hidden="true"><svg><use href="#i-upload"/></svg></i>Upload a picture</button><button type="button" class="btn ghost sm" id="wallCancel">Cancel</button></span><small class="set-need">An uploaded picture stays on this device. A link is loaded from its site.</small></form>
+            <input type="file" id="wallFile" accept="image/*" hidden>
+          </div>
+          <p class="set-cap">Chat</p>
+          <div class="set-card">
+            <div class="set-item plain" data-words="font bigger smaller zoom appearance">
+              <div class="set-line"><span class="set-two"><b>Text size</b><small>In the chat</small></span><span class="seg" id="setSize" role="radiogroup" aria-label="Text size"><label><input type="radio" name="setSize" value="s" aria-label="Small"><span>S</span></label><label><input type="radio" name="setSize" value="m" aria-label="Medium"><span>M</span></label><label><input type="radio" name="setSize" value="l" aria-label="Large"><span>L</span></label></span></div>
+            </div>
+            <div class="set-item plain wraps" data-words="activity rows technical details density debug appearance">
+              <div class="set-line"><span class="set-two"><b>Step detail</b><small data-sum="steps"></small></span><span class="seg" id="setDensity" role="radiogroup" aria-label="Step detail"><label><input type="radio" name="setDensity" value="compact"><span>Compact</span></label><label><input type="radio" name="setDensity" value="verbose"><span>Verbose</span></label><label><input type="radio" name="setDensity" value="technical"><span>Technical</span></label></span></div>
+            </div>
+          </div>
+          <p class="set-cap">While it works</p>
+          <div class="set-card">
+            <div class="set-item plain" data-words="overlay glow appearance">
+              <label class="set-line"><span class="set-two"><b>Page highlight</b><small>Glow, cursor and the Stop and Take over buttons on pages the agent controls, in your accent colour</small></span><input type="checkbox" class="switch" id="setOverlay" aria-label="Page highlight"></label>
+            </div>
+            <div class="set-item plain" data-words="notifications alert done finished misc">
+              <label class="set-line"><span class="set-two"><b>Notify when a run ends</b><small>Also if it fails or needs you, while the panel is out of view</small></span><input type="checkbox" class="switch" id="setNotify" aria-label="Notify when a run ends"></label>
+            </div>
+          </div>
+        </section>
         <section class="set-sec" data-cat="data" aria-labelledby="setH-data">
           <h3 class="set-head" id="setH-data"><i class="ic" aria-hidden="true"><svg><use href="#i-chart-column"/></svg></i>Usage and data</h3>
           <div class="set-card">
@@ -857,7 +882,7 @@
         </section>
         <p class="empty-msg" id="setEmpty" hidden>No matching settings</p>
         <div class="about">
-          <div class="about-id"><svg class="mark"><use href="#i-mark"/></svg><span class="word">TuffAgent</span><span class="ver" id="ver"></span></div>
+          <div class="about-id"><svg class="mark"><use href="#i-logo"/></svg><span class="word">TuffAgent</span><span class="ver" id="ver"></span></div>
           <nav class="about-links">
             <a href="https://github.com/beckettclarke/TuffAgent" target="_blank" rel="noopener">Source</a>
             <a href="https://github.com/beckettclarke/TuffAgent/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a>

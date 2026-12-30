@@ -529,7 +529,18 @@ function paintAccount() {
   accountSheet.paint();
   const me = account.me, c = me?.credits;
   $('#setNavPlanName').textContent = !me ? 'TuffAgent plan' : me.plan ? `${me.plan.name} plan` : 'No plan';
-  $('#setNavPlanSub').textContent = !me ? 'Credits every month, no API key' : me.payment_failed ? 'Payment didn’t go through' : c ? `${fmtLeft(c.left)} of ${fmtCredits(c.total)} credits left` : me.email;
+  const num = $('#setNavPlanNum'), sub = $('#setNavPlanSub');
+  if (c && !me.payment_failed) {
+    num.textContent = fmtLeft(c.left);
+    num.hidden = false;
+    sub.textContent = `of ${fmtCredits(c.total)} credits left`;
+  } else {
+    num.textContent = '';
+    num.hidden = true;
+    sub.textContent = !me ? 'Credits every month, no API key' : me.payment_failed ? 'Payment didn’t go through' : me.email;
+  }
+  $('#setNavPlan').classList.toggle('low', !!c && c.left <= c.total * 0.2);
+  $('#setNavPlan').classList.toggle('warn', !!me?.payment_failed);
   $('#setNavPlanBar').style.setProperty('--left', c ? Math.min(1, c.left / c.total) : 0);
   $('#setNavPlanBar').hidden = !c;
   // Without a key of their own the Providers page is an extra, reached from Account.
@@ -4970,6 +4981,7 @@ function paintAccess(mode, perm) {
     b.innerHTML = `${fa(key === 'mode' ? 'globe' : 'shield-check')}<span>${esc(m.short || m.name)}</span>${fa('chevron-down')}`;
     b.setAttribute('aria-label', `${title}: ${m.name}`);
   }
+  $('#setAccAbout').textContent = `${MODES[mode].about} ${PERMISSIONS[perm].about}`;
 }
 function openAccess(key) {
   for (const b of document.querySelectorAll('.set-acc')) b.setAttribute('aria-expanded', String(b.dataset.acc === key));
@@ -6025,7 +6037,9 @@ function paintSetNav() {
   for (const n of document.querySelectorAll('#settings [data-sum]')) n.textContent = says[n.dataset.sum];
   $('#setNavModel').textContent = text('#setModelName');
   $('#setNavEffort').textContent = EFFORT_LABEL[$('#setReasoning').value] || '';
-  $('#setNavModelIcon').innerHTML = $('#setModelIcon').innerHTML;
+  $('#setNavModelIcon').innerHTML = S.backend === PLAN
+    ? '<span class="prov-wrap"><svg class="prov-ic own" aria-hidden="true" viewBox="0 0 181 165"><use href="#i-logo"/></svg></span>'
+    : $('#setModelIcon').innerHTML;
   $('#setNavExpert').textContent = text('#setConsultName');
   $('#setNavExpertEffort').textContent = expert.enabled ? EFFORT_LABEL[expert.effort] || '' : '';
   $('#setNavExpertIcon').innerHTML = $('#setConsultIcon').innerHTML;
