@@ -2,6 +2,18 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ct (2026-12-30)
+
+Unit tests passed (`node test/unit.mjs`, including new back-edit order and 130 WPM pacing regression tests in `humantype.test.mjs`). Chrome fixture `humantype.html` passed (4/4). Diagnosed from a live Google Docs run (`1.39.0cs`) where a back-edit left the cursor mid-paragraph, Docs smart-delete ate trailing spaces on `replace`, and CDP IPC latency + high pauses stretched 166 words to 183 s. No benchmark was run.
+
+### Agent behaviour
+- `humanTypePrompt` tells the model to match the length the user asked for and omit trailing blank lines.
+
+### Fixed
+- `human_type`: a continuation step with no anchor after a back-edit (`replace`/`after`/`before`/`below`) now automatically returns to `at:"end"` (unless `at:"cursor"` is explicit), and step 0 inherits top-level `at` when given alongside `steps`.
+- `human_type`: on a selected `replace` range, types directly over the selection instead of pressing `Backspace` first (except for pure deletes or leading formatting shortcuts), preventing Google Docs' smart-delete from eating the space after a replaced sentence.
+- `human_type`: `cdpHumanOps` subtracts CDP IPC round-trip time from dwell/delay sleeps and `planTextOps` calibrates burst speed (`0.8×` raw interval) and pause scales (`0.5 / 0.85 / 1.35`) so actual sustained WPM lands near the configured WPM instead of running ~2× slower.
+
 ## 1.39.0cs (2026-12-30)
 
 Unit tests passed (`node test/unit.mjs`, including 9 new tests in `humantype.test.mjs`). Chrome fixtures passed `humantype.html` (4/4) and `fixture.html` (118/119, only the known `headingWait` check). Not tried live against Google Docs or Firefox. No benchmark was run.
