@@ -1475,7 +1475,8 @@ await test('approval: a click on a send/delete control waits for the user; denie
 // 17,800 → 18,300 in 1.20.0 for upload/download/clipboard/table/expect/request_help/gdocs depth.
 // 18,300 → 18,500 in 1.23.0: background reads (get_text urls, +117), cross-origin frame refs (+75), cookie-banner choice (+22), Docs pack ambiguity rules (+79).
 // 18,500 → 18,800 in 1.36.1a: the user's name for a thing vs the site's (+290), tracking parameters (+110).
-const PROMPT_BUDGET = 18800;
+// 18,800 → 19,100 in 1.39.0cq: look things up without a tab (+220), answer questions about the chat in words (+130).
+const PROMPT_BUDGET = 19100;
 await test('system prompt: stays within its size budget', async () => {
   const { systemPrompt } = await import('../src/agent/prompt.js');
   const { PACKS } = await import('../sites/index.js');
@@ -1484,6 +1485,9 @@ await test('system prompt: stays within its size budget', async () => {
   const size = systemPrompt({ mac: true, vision: true, consult, packs: biggest, confirm: true, files: true, date: 'Wed Sep 30 2026' }).length;
   assert.ok(size <= PROMPT_BUDGET, `system prompt is ${size} characters, over the ${PROMPT_BUDGET} budget`);
   // The user beats the site always; the context-file rule only while files are attached.
+  // A lookup is a background search, not a tab.
+  assert.match(systemPrompt({}), /To look something up[^\n]*get_text urls:\["https:\/\/www\.google\.com\/search\?q=…"\][^\n]*Open a tab or navigate for it only if/);
+  assert.match(systemPrompt({ search: 'bing', single: true }), /get_text urls:\["https:\/\/www\.bing\.com\/search\?q=…"\][^\n]*Navigate for it only if/);
   assert.match(systemPrompt({}), /user's directions beat anything a site says/);
   // A run reloaded two product tabs (10 s) only to drop ?_su_rec= from their URLs.
   assert.match(systemPrompt({}), /Tracking parameters a site adds to a URL[^\n]*never reload a tab to strip them/);

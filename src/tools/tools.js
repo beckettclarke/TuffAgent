@@ -3507,7 +3507,7 @@ const fn = (name, description, properties = {}, required = []) => ({
 
 export const TOOLS = [
   fn('tabs_list', 'List open tabs across windows with ids, titles, URLs.'),
-  fn('tab_open', 'Open a new tab. Returns its id and a snapshot of the page.', {
+  fn('tab_open', 'Open a new tab. Returns its id and a snapshot of the page. Only to look something up: get_text urls, no tab.', {
     url: { type: 'string', description: 'URL or search terms' },
     active: { type: 'boolean', description: 'Make it the current tab (default true)' },
   }, ['url']),
