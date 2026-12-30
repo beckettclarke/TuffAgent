@@ -146,35 +146,49 @@ h1 { font-size: clamp(4.6rem, 7.1vw, 6.4rem); font-weight: 670; }
   border-block: 1px solid var(--line);
 }
 .comparison h2 {
-  font-size: clamp(19px, 2.1vw, 30px);
-  line-height: 1.5;
-  letter-spacing: -.025em;
-  font-weight: 460;
-  color: var(--secondary);
+  font: 800 clamp(1.85rem, 6.8vw, 4.25rem)/1.03 "Satoshi", "Schibsted Grotesk", sans-serif;
+  letter-spacing: -.052em;
 }
-.comparison h2 span { color: var(--ink); white-space: nowrap; font-weight: 560; }
-.comparison h2 img { width: 1.12em; height: 1.12em; vertical-align: -.19em; margin-left: .14em; }
-.metrics {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  max-width: 860px;
-  margin: clamp(34px, 4vw, 58px) auto;
-  font-size: clamp(20px, 2.4vw, 34px);
-  font-weight: 510;
-  letter-spacing: -.03em;
+.comparison h2 span, .scorecard tfoot td:nth-child(2) { color: var(--accent); }
+.scorecard {
+  --highlight: rgb(247 161 47 / 7%);
+  --outline: 1px solid rgb(247 161 47 / 25%);
+  width: min(100%, 925px);
+  margin: clamp(24px, 4vw, 42px) auto 19px;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: clamp(15px, 2.4vw, 20px);
+  letter-spacing: -.022em;
+  line-height: 1.35;
 }
-.metrics p + p { border-left: 1px solid var(--line); }
-.metrics strong {
-  display: block;
-  font-size: clamp(68px, 13vw, 180px);
-  line-height: 1;
-  letter-spacing: -.045em;
-  padding-right: .045em;
-  font-weight: 650;
-  margin-bottom: .07em;
+.scorecard :is(th, td) { padding: .9em 0; font-weight: 540; border-top: 1px solid var(--line); }
+.scorecard tr > :first-child { width: 26%; text-align: left; font-size: .9em; }
+.scorecard tr > :nth-child(2) { background: var(--highlight); border-inline: var(--outline); }
+.scorecard thead :is(th, td) { border-top: none; font-weight: 620; }
+.scorecard thead th:nth-child(2) {
+  border-radius: 16px 16px 0 0;
+  border-top: var(--outline);
+  background: linear-gradient(rgb(247 161 47 / 16%), var(--highlight));
 }
-.metrics strong span { font-weight: 400; margin: 0 .08em; }
-.estimate { font-size: clamp(14px, 1.2vw, 16px); color: var(--secondary); text-wrap: balance; }
+.scorecard thead span { display: flex; justify-content: center; align-items: center; gap: .44em; }
+.scorecard thead :is(svg, img) { width: 1.1em; height: 1.1em; }
+.scorecard tbody svg { width: 1em; height: 1em; margin-right: .65em; stroke: currentColor; stroke-width: 4; }
+.scorecard time { font-variant-numeric: tabular-nums; }
+.scorecard td span { color: var(--secondary); font-size: .86em; font-weight: 460; }
+.scorecard td span::before { content: "·"; opacity: .65; margin-right: .32em; }
+.scorecard tfoot td { font-weight: 680; }
+.scorecard tfoot td:nth-child(2) { border-radius: 0 0 16px 16px; border-bottom: var(--outline); }
+#benchmark-note { font-size: clamp(14px, 1.2vw, 16px); color: var(--secondary); text-wrap: balance; }
+@media (max-width: 600px) {
+  .comparison h2 { font-size: clamp(1.65rem, 8.8vw, 2.75rem); }
+  .scorecard { font-size: clamp(14px, 3.9vw, 19px); }
+  .scorecard tr > :first-child { width: 23%; }
+  .scorecard thead span { flex-direction: column; gap: 5px; font-size: clamp(11px, 3.3vw, 15px); }
+  .scorecard thead :is(svg, img) { font-size: 19px; }
+  .scorecard tbody svg, .scorecard td span::before { display: none; }
+  .scorecard td span { display: block; }
+}
+
 .providers h2 { font-size: clamp(2.25rem, 5.9vw, 5.4rem); line-height: 1.2; font-weight: 630; }
 .providers span { white-space: nowrap; }
 .providers span:nth-child(2) .model-logo { transform: rotate(8deg); }

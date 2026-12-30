@@ -235,12 +235,41 @@
   </section>
 
   <section id="comparison" class="wrap comparison" aria-labelledby="comparison-title">
-    <h2 id="comparison-title">Compared with <span><img src="assets/icons/claude.svg" width="32" height="32" alt=""> Claude in Chrome</span></h2>
-    <div class="metrics">
-      <p><strong>2×</strong> faster</p>
-      <p><strong>1<span>/</span>5</strong> the price</p>
-    </div>
-    <p class="estimate">Estimates vary by task, model and provider.</p>
+    <h2 id="comparison-title">Faster on all three.<br><span>Cheaper on all three.</span></h2>
+    <table class="scorecard" aria-label="Benchmark time and estimated API cost" aria-describedby="benchmark-note">
+      <thead>
+        <tr>
+          <td></td>
+          <th scope="col"><span><svg aria-hidden="true"><use href="#mark"/></svg>TuffAgent</span></th>
+          <th scope="col"><span><img src="assets/icons/claude.svg" alt="">Claude in Chrome</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 16V9"/><path stroke="var(--line)" d="M8 16V5M14 16V0"/></svg>Easy</th>
+          <td><time datetime="PT21S">21s</time> <span>$0.0027</span></td>
+          <td><time datetime="PT50S">50s</time> <span>$0.85</span></td>
+        </tr>
+        <tr>
+          <th scope="row"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 16V9M8 16V5"/><path stroke="var(--line)" d="M14 16V0"/></svg>Medium</th>
+          <td><time datetime="PT41S">41s</time> <span>$0.011</span></td>
+          <td><time datetime="PT2M12S">2m 12s</time> <span>$1.04</span></td>
+        </tr>
+        <tr>
+          <th scope="row"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 16V9M8 16V5M14 16V0"/></svg>Hard</th>
+          <td><time datetime="PT1M26S">1m 26s</time> <span>$0.073</span></td>
+          <td><time datetime="PT1M30S">1m 30s</time> <span>$0.60</span></td>
+        </tr>
+      </tbody>
+      <tfoot>
+        <tr>
+          <th scope="row">Total</th>
+          <td><time datetime="PT2M28S">2m 28s</time> <span>$0.0867</span></td>
+          <td><time datetime="PT4M32S">4m 32s</time> <span>$2.49</span></td>
+        </tr>
+      </tfoot>
+    </table>
+    <p id="benchmark-note">One run per agent at each difficulty. Estimated API costs in USD.</p>
   </section>
 
   <section class="wrap questions" id="faq" aria-labelledby="faq-title">
