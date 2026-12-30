@@ -388,7 +388,8 @@ svg { flex: none; }
   flex-direction: column;
   position: relative;
   z-index: 1;
-  overflow: hidden;
+  overflow: hidden; /* where clip is missing */
+  overflow: clip; /* a field that takes focus under a closed sheet can't scroll the panel */
   background: var(--wallpaper);
   background-attachment: fixed;
 }
