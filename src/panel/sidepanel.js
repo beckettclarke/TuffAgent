@@ -29,6 +29,7 @@ import { validateFile, activeFiles, filesBlock, fileSummary, normalizeFile, file
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from '../formats/outputs.js';
 import { confirmMode, plainAction, approvalQuestion, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from '../agent/safety.js';
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from '../agent/memory.js';
+import { cleanSiteUrl, persistableFavIcon, noteRunSite, listRunSites, compactRunSteps, buildRunMetaMessages, parseRunMeta } from '../agent/runmeta.js';
 import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, imageInView, buildHistory, contextUse, deltaFloor, trimBlock, MAX_SQUEEZE, isContinuation } from '../tools/visual.js';
 import { wantedUrls } from '../tools/reader.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, startsTogether, PARALLEL, mergeSteers, steerExtras } from '../agent/runlife.js';
@@ -207,8 +208,18 @@ let chatRules = [];
 let chatFiles = [];
 // Earlier versions of edited messages (versions.js): { id: [messages] }, saved with the chat.
 let chatAlts = {};
-// History's name and star for this chat (kept across saves).
-let chatMeta = { name: '', starred: false };
+// History's name, auto-generated title, main site/favicon and star for this chat (kept across saves).
+const metaOf = (c) => ({
+  name: typeof c?.name === 'string' ? c.name : '',
+  autoName: typeof c?.autoName === 'string' ? c.autoName : '',
+  site: typeof c?.site === 'string' ? c.site : '',
+  siteIcon: typeof c?.siteIcon === 'string' ? c.siteIcon : '',
+  starred: !!c?.starred,
+});
+let chatMeta = metaOf(null);
+// Generation counter per chat so a late post-run summary never overwrites a newer run or manual rename.
+const chatMetaGen = new Map();
+const bumpChatMeta = (id) => { const n = (chatMetaGen.get(id) || 0) + 1; if (id) chatMetaGen.set(id, n); return n; };
 // Files picked for this chat that upload may attach ([{ name, type, size, data }],
 // stored apart from the chat under "userFiles:<id>"), and images waiting to go
 // with the next message ([{ name, url, w, h }]).
@@ -255,8 +266,12 @@ async function saveThread() {
   const meta = {
     id: chatId, title: chatTitle(messages), created: chatCreated, updated: Date.now(), model: S.model,
     steps: messages.filter((m) => m.role === 'tool').length,
-    // History: a name given with Rename, a star, and what the runs cost and took.
-    ...(chatMeta.name ? { name: chatMeta.name } : {}), ...(chatMeta.starred ? { starred: true } : {}), ...chatTotals(chatLog),
+    // History: a manual or auto-generated name, main site/favicon, a star, and what the runs cost and took.
+    ...(chatMeta.name ? { name: chatMeta.name } : {}),
+    ...(chatMeta.autoName ? { autoName: chatMeta.autoName } : {}),
+    ...(chatMeta.site ? { site: chatMeta.site } : {}),
+    ...(chatMeta.siteIcon ? { siteIcon: chatMeta.siteIcon } : {}),
+    ...(chatMeta.starred ? { starred: true } : {}), ...chatTotals(chatLog),
   };
   const id = chatId;
   await chatsLocked(async () => {
@@ -339,7 +354,7 @@ function loadChat(c) {
   // What was typed stays with the chat it was typed in (D6).
   stashDraft();
   chatId = c?.id || null;
-  chatMeta = { name: typeof c?.name === 'string' ? c.name : '', starred: !!c?.starred };
+  chatMeta = metaOf(c);
   endEdit();
   pendingImages = [];
   pendingTabs = [];
@@ -407,7 +422,7 @@ async function reloadChat() {
   if (!id) return;
   const c = await readStoredChat(id);
   if (!c || chatId !== id || running || starting) return;
-  chatMeta = { name: typeof c.name === 'string' ? c.name : '', starred: !!c.starred };
+  chatMeta = metaOf(c);
   takeChat(c);
   replay();
 }
@@ -2183,6 +2198,7 @@ async function run({ resume = false } = {}) {
   running = true;
   // Other windows' panels see this chat as running until its last save is written.
   const runChat = chatId;
+  bumpChatMeta(runChat);
   runs.hold(runChat);
   runModel = runBackend = '';
   badge('');
@@ -2407,7 +2423,19 @@ async function run({ resume = false } = {}) {
   // chat: a chat that once opened a document would otherwise send those tools
   // on every later request, on any site. A run that returns to the site gets
   // them back within a round (packsForUrl, at the top of each round).
-  const startUrl = (await currentTabInfo())?.url;
+  const startTab = await currentTabInfo();
+  const startUrl = startTab?.url;
+  // Sites seen during this chat/run, with their latest tab title and favicon URL,
+  // so the post-run summary can name the main site and History can show its favicon.
+  const runSites = new Map();
+  const noteTab = (t, opts) => {
+    if (!t?.url) return;
+    const cached = t.id ? tabFavCache.get(`${t.id}|${t.url}`) : '';
+    noteRunSite(runSites, { url: t.url, title: t.title, favIconUrl: t.favIconUrl || cached }, opts);
+  };
+  if (chatMeta.site) noteRunSite(runSites, { url: chatMeta.site, favIconUrl: chatMeta.siteIcon }, { hit: false });
+  for (const e of chatLog.slice(0, logStart)) if (e?.type === 'tool' && e.url) noteRunSite(runSites, e.url, { hit: false });
+  noteTab(startTab, { hit: false });
   chatPacks = new Set(packsForUrl(startUrl).map((p) => p.id));
   // Attached files and pictures can hold the actual task, so with any of them nothing is left out.
   packAsk = chatFiles.length || chatUserFiles.length || messages.some((m) => m._userImg) ? null
@@ -2770,6 +2798,9 @@ async function run({ resume = false } = {}) {
         if (pack?.finalCheck === name || read) lastRead = seq;
         else if (ok && (pack || isTableWrite || (EDIT_TOOLS.has(name) && !isClipRead))) lastEdit = seq;
         const tab = agent.tabId != null ? await chrome.tabs.get(agent.tabId).catch(() => null) : null;
+        noteTab(tab, { hit: true });
+        if (typeof args?.url === 'string') noteRunSite(runSites, args.url, { hit: true });
+        if (Array.isArray(args?.urls)) for (const u of args.urls) if (typeof u === 'string') noteRunSite(runSites, u, { hit: true });
         if (name === 'consult' && ok) consultGate.noteCall();
         if (!ok || isPageRejection(content)) consultGate.noteSetback();
         const stall = watch.finish({ name, args, ok, text: content, page: tab?.url, heading: lastHeading });
@@ -3208,16 +3239,38 @@ async function run({ resume = false } = {}) {
     // Already notified for a card still waiting on the user: not again.
     if (ending && !(ending === 'wait' && badgeOn === 'wait')) notifyRun(ending, ending === 'done' ? lastAssistant?.content : '');
     badge(ending);
+    const endBe = mainBackend(), endModel = curModel();
+    const endTab = agent.tabId != null ? await chrome.tabs.get(agent.tabId).catch(() => null) : null;
+    if (endTab?.url && (steps > 0 || runSites.size > 0)) noteTab(endTab, { hit: false });
     runModel = runBackend = '';
     await savesDone();
     await saveThread();
     runs.drop(runChat);
+    // Ask the agent for a short chat name and the main site used, for History (async, never slows the run).
+    if (!TASK && !isPrivateWindow && !stopped && !errored && !hitLimit && !steerQueue.length && runChat && (lastAssistant?.content || steps > 0)) {
+      const myGen = bumpChatMeta(runChat);
+      const first = firstUser(messages);
+      summarizeChatMeta({
+        id: runChat,
+        gen: myGen,
+        task,
+        firstTask: String(first?._display ?? first?.content ?? ''),
+        summary: lastAssistant?.content || '',
+        steps: compactRunSteps(chatLog.slice(logStart)),
+        sites: listRunSites(runSites),
+        prevName: chatMeta.autoName,
+        prevSite: chatMeta.site,
+        prevIcon: chatMeta.siteIcon,
+        be: endBe,
+        model: endModel,
+      }).catch((e) => { console.warn('TuffAgent: chat summary failed', e); });
+    }
     // Optional post-run memory suggestions (one compact extra call when enabled).
     if (S.memSuggest && !isPrivateWindow && !stopped && !errored && !hitLimit && lastAssistant?.content) {
       const visited = [...new Set(chatLog.slice(logStart).filter((e) => e.type === 'tool' && e.url).map((e) => hostOfUrl(e.url)).filter(Boolean))];
       if (visited.length) {
         // A failure is logged, not swallowed: the call was made and paid for.
-        proposeMemoryNotes({ task, summary: lastAssistant.content, hosts: visited, be: mainBackend(), turn }).catch((e) => {
+        proposeMemoryNotes({ task, summary: lastAssistant.content, hosts: visited, be: endBe, turn }).catch((e) => {
           // Only in the chat it was about: another may be open by now.
           if (chatId === runChat) log('memory_suggest', { ok: false, message: String(e?.message || e).slice(0, 200) });
           console.warn('TuffAgent: site-note suggestions failed', e);
@@ -5498,14 +5551,17 @@ async function renderHistory({ how = '', touched = '' } = {}) {
     const model = id ? modelName(id, id.includes('/') ? OPENROUTER : 'direct') : '';
     const steps = `${c.steps || 0} step${c.steps === 1 ? '' : 's'}`;
     const cost = c.cost > 0 || c.credits > 0 ? fmtSpend(c.cost, c.credits) : '', took = c.ms ? fmtDur(c.ms) : '';
-    // What the row has no room for is in its tooltip: the first message, the model's id, the steps and the full date.
-    const tip = [c.title, id, [steps, took, cost].filter(Boolean).join(' · '), new Date(c.updated).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join('\n');
+    const siteHost = c.site ? hostOfUrl(c.site) : '';
+    // What the row has no room for is in its tooltip: the first message, the site, the model's id, the steps and the full date.
+    const tip = [c.title, siteHost, id, [steps, took, cost].filter(Boolean).join(' · '), new Date(c.updated).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join('\n');
     row.innerHTML = `<button class="hmain" title="${esc(tip)}">
         <span class="pav">${providerIcon(id)}</span>
         <span class="htext"><span class="htitle">${marked(shownTitle(c), terms)}</span>${model ? `<span class="hmodel"><span class="full">${esc(model)}</span><span class="short">${esc(shortModelName(model, id))}</span></span>` : ''}</span>
         <span class="hside"><span class="hwhen">${esc(chatWhen(c.updated, sec))}</span><span class="hrun">${took || cost ? `${took ? `<span class="htook">${esc(took)}</span>` : ''}${cost ? `<span class="hcost">${esc(cost)}</span>` : ''}` : `<span>${steps}</span>`}</span></span>
       </button>
       <span class="hacts"><button class="hact star${c.starred ? ' on' : ''}${c.starred && c.id === touched ? ' pop' : ''}" title="${c.starred ? 'Unstar' : 'Star'}" aria-pressed="${!!c.starred}">${fa('star')}</button><button class="hact more" title="More" aria-haspopup="menu" aria-expanded="false">${fa('ellipsis')}</button><button class="hact del" title="Delete">${TRASH}</button></span>`;
+    const fav = historyIconNode(c, id);
+    if (fav) row.querySelector('.pav').replaceChildren(fav);
     row.querySelector('.hmain').onclick = () => openChat(c.id);
     row.querySelector('.star').onclick = async () => { await patchChat(c.id, { starred: !c.starred }); renderHistory({ how: 'move', touched: c.id }); };
     row.querySelector('.more').onclick = (e) => { e.stopPropagation(); histMenu(row, c); };
@@ -5554,8 +5610,9 @@ function histMenu(row, c) {
 }
 // Rename in place: Enter or leaving the field saves, Esc cancels, empty goes back to the first message.
 function renameRow(row, c) {
+  const curShown = c.name || c.autoName || c.title;
   const box = el('input', 'hrename');
-  box.value = c.name || c.title;
+  box.value = curShown;
   box.maxLength = 90;
   box.setAttribute('aria-label', 'Chat name');
   row.classList.add('renaming');
@@ -5566,7 +5623,12 @@ function renameRow(row, c) {
     if (done) return;
     done = true;
     const name = box.value.replace(/\s+/g, ' ').trim();
-    if (keep && name !== (c.name || c.title)) { await patchChat(c.id, { name: name === c.title ? '' : name }); toast(name && name !== c.title ? 'Renamed' : 'Name cleared'); }
+    if (keep && name !== curShown) {
+      bumpChatMeta(c.id);
+      const patch = !name || name === c.title ? { name: '', autoName: '' } : { name };
+      await patchChat(c.id, patch);
+      toast(patch.name ? 'Renamed' : 'Name cleared');
+    }
     renderHistory();
   };
   box.onkeydown = (e) => {
@@ -5574,6 +5636,27 @@ function renameRow(row, c) {
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
   };
   box.onblur = () => finish(true);
+}
+// Site favicon for a History row, falling back to the provider model icon when unavailable.
+function historyIconNode(c, modelId) {
+  const srcs = c?.site || c?.siteIcon ? favIconCandidates(c.siteIcon, c.site) : [];
+  if (!srcs.length) return null;
+  const img = document.createElement('img');
+  img.className = 'hfav';
+  img.alt = '';
+  img.referrerPolicy = 'no-referrer';
+  let i = 0;
+  const next = () => {
+    if (++i < srcs.length) img.src = srcs[i];
+    else {
+      const pav = img.parentNode;
+      if (pav) pav.innerHTML = providerIcon(modelId);
+    }
+  };
+  img.onerror = next;
+  img.onload = () => { if (!img.naturalWidth) next(); };
+  img.src = srcs[0];
+  return img;
 }
 // A history-only change (name, star) to a saved chat, in the list and in the chat itself.
 async function patchChat(id, patch) {
@@ -6237,7 +6320,7 @@ async function runTask() {
     work = await chrome.tabs.create({ url: task.url || 'about:blank', active: false });
     for (let i = 0; i < 60 && (await chrome.tabs.get(work.id)).status !== 'complete'; i++) await new Promise((r) => setTimeout(r, 250));
     await setLockedTab(work.id);
-    chatMeta = { name: `${task.prompt.replace(/\s+/g, ' ').slice(0, 70)} (scheduled)`, starred: false };
+    chatMeta = metaOf({ name: `${task.prompt.replace(/\s+/g, ' ').slice(0, 70)} (scheduled)` });
     taskNote = scheduleNote(task, confirmChoice() === 'off');
     const limit = setTimeout(stop, TASK_LIMIT_MS);
     await send(task.prompt);
@@ -6669,7 +6752,7 @@ async function runBridged() {
     work = await chrome.tabs.create({ url: spec.url || 'about:blank', active: false, ...(me ? { windowId: me.windowId } : {}) });
     for (let i = 0; i < 60 && !stopped && (await chrome.tabs.get(work.id)).status !== 'complete'; i++) await new Promise((r) => setTimeout(r, 250));
     await setLockedTab(work.id);
-    chatMeta = { name: `${spec.prompt.replace(/\s+/g, ' ').slice(0, 70)} (${spec.by})`, starred: false };
+    chatMeta = metaOf({ name: `${spec.prompt.replace(/\s+/g, ' ').slice(0, 70)} (${spec.by})` });
     taskNote = runNote(spec);
     for (let text = spec.prompt; !stopped;) {
       if (text != null) await send(text);
@@ -7149,6 +7232,61 @@ function paintPlan() {
   const list = bar.querySelector('.plan-list');
   const cur = list?.querySelector('.in_progress, .blocked, .failed, .todo');
   if (cur) list.scrollTop = cur.offsetTop - list.clientHeight / 2 + cur.offsetHeight / 2;
+}
+
+async function resolveLiveFavIcon(siteUrl) {
+  const want = cleanSiteUrl(siteUrl);
+  if (!want) return '';
+  let wantOrigin = '', wantHost = '';
+  try {
+    const u = new URL(want);
+    wantOrigin = u.origin;
+    wantHost = u.hostname.toLowerCase().replace(/^www\./, '');
+  } catch { return ''; }
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  const match = tabs.find((t) => cleanSiteUrl(t.url) === want)
+    || tabs.find((t) => { try { return new URL(t.url || '').origin === wantOrigin; } catch { return false; } })
+    || tabs.find((t) => { try { return new URL(t.url || '').hostname.toLowerCase().replace(/^www\./, '') === wantHost; } catch { return false; } });
+  if (!match) return '';
+  const direct = persistableFavIcon(match.favIconUrl) || persistableFavIcon(tabFavCache.get(`${match.id}|${match.url}`));
+  if (direct) return direct;
+  const resolved = await resolveTabFavIcon(match).catch(() => '');
+  return persistableFavIcon(resolved);
+}
+
+async function summarizeChatMeta({ id, gen, task, firstTask, summary, steps, sites, prevName, prevSite, prevIcon, be, model }) {
+  const pickModel = be.id === PLAN ? 'fast' : model;
+  if (!pickModel) return;
+  const msgs = buildRunMetaMessages({ task, firstTask, summary, steps, sites, prevName, prevSite });
+  const info = infoFor(be.id, pickModel);
+  const level = canReason(be, pickModel, info) ? fitEffort('off', info || {}) : null;
+  const r = await complete({
+    backend: be,
+    signal: AbortSignal.timeout(20_000),
+    body: {
+      model: applyRoutingSuffix(be.id, pickModel, S.routing),
+      messages: msgs,
+      // Without thinking where it can be turned off; else with enough room to emit the short JSON line.
+      max_tokens: level === 'off' || !level ? 180 : 1200,
+      ...(level ? { reasoning: { effort: level === 'off' ? 'none' : level } } : {}),
+    },
+  });
+  if (r?.usage?.credits) account.refresh();
+  if (chatMetaGen.get(id) !== gen) return;
+  const parsed = parseRunMeta(r?.msg?.content || '', { sites });
+  const patch = {};
+  if (parsed.name) patch.autoName = parsed.name;
+  if (parsed.site) {
+    let icon = parsed.siteIcon;
+    if (!icon && parsed.site === prevSite && prevIcon) icon = prevIcon;
+    if (!icon) icon = await resolveLiveFavIcon(parsed.site);
+    if (chatMetaGen.get(id) !== gen) return;
+    patch.site = parsed.site;
+    patch.siteIcon = icon || '';
+  }
+  if (!Object.keys(patch).length) return;
+  await patchChat(id, patch);
+  if (document.querySelector('#history.show') && !document.querySelector('.hist.renaming')) renderHistory();
 }
 
 async function proposeMemoryNotes({ task, summary, hosts, be, turn }) {
@@ -8005,7 +8143,7 @@ async function importChats(data) {
         const plan = planChat({ id: c.id, meta, messages: msgs, log: lg, alts }, null, null);
         await commitChat(area, c.id, plan);
         rows.push({ id: c.id, title: c.title, created: c.created, updated: c.updated, model: c.model, steps: c.steps, print: c.print, w: plan.head.w,
-          ...(c.name ? { name: c.name } : {}), ...(c.starred ? { starred: true } : {}), ...chatTotals(lg) });
+          ...(c.name ? { name: c.name } : {}), ...(c.autoName ? { autoName: c.autoName } : {}), ...(c.starred ? { starred: true } : {}), ...chatTotals(lg) });
       }
     } catch (e) {
       res.failed = String(e?.message || e);

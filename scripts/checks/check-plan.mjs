@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { findBrowser, launch, waitFor, extensionId } from '../bench/bench-replay.mjs';
+import { isRunMetaRequest } from '../../src/agent/runmeta.js';
 
 const arg = (k, d = '') => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -42,6 +43,11 @@ async function serve(route) {
   if (at === '/cancel') { srv.ends = body.cancel; return json(200, { account: me() }); }
   if (at === '/auth/logout') return json(200, { ok: true });
   if (at === '/chat/completions') {
+    if (isRunMetaRequest(body)) {
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse([
+        { id: 'gm', choices: [{ delta: { content: '{"name":"Plan Greeting","site":""}' } }] },
+        { id: 'gm', choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 120, completion_tokens: 12, total_tokens: 132 } }]) });
+    }
     srv.chats.push(body);
     if (srv.empty) return json(402, { error: { code: 'out_of_credits', message: "You're out of credits for this month.", resets_at: ENDS } });
     srv.used += 0.2;

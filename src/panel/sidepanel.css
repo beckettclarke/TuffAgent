@@ -2238,6 +2238,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
   border: 1px solid var(--line-2);
 }
 .pav .prov-wrap { width: 15px; height: 15px; }
+.pav .hfav { width: 16px; height: 16px; border-radius: 4px; object-fit: contain; display: block; }
 .pick.sel .pav { border-color: color-mix(in oklch, var(--focus) 42%, var(--line-2)); }
 .pmain { flex: 1; min-width: 0; }
 .pname { font-size: 13px; font-weight: 550; color: var(--fg-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -27,18 +27,18 @@ export function chatText(messages, max = 200_000) {
   return out.replace(/\s+/g, ' ').toLowerCase();
 }
 
-// Every term is in the title, model or name, or (when given) the messages' text.
+// Every term is in the title, site, model or name, or (when given) the messages' text.
 export function chatMatches(meta, terms, text = '') {
   if (!terms?.length) return true;
-  const hay = `${meta?.name || ''} ${meta?.title || ''} ${meta?.model || ''} ${text}`.toLowerCase();
+  const hay = `${meta?.name || ''} ${meta?.autoName || ''} ${meta?.title || ''} ${meta?.site || ''} ${meta?.model || ''} ${text}`.toLowerCase();
   return terms.every((t) => hay.includes(t));
 }
 
 // Starred chats first; otherwise the order they came in (newest first).
 export const sortChats = (chats) => [...(chats || [])].sort((a, b) => (b.starred ? 1 : 0) - (a.starred ? 1 : 0));
 
-// The title a chat shows: the name it was given, else the first message.
-export const shownTitle = (meta) => String(meta?.name || meta?.title || 'New chat');
+// The title a chat shows: a manual name, else the auto-generated name, else the first message.
+export const shownTitle = (meta) => String(meta?.name || meta?.autoName || meta?.title || 'New chat');
 
 // The heading a chat is listed under in History, by the calendar day it was last used.
 const dayStart = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d; };
@@ -215,7 +215,7 @@ export function recallChats(chats, query, { max = 5, steps = 12 } = {}) {
   const need = Math.max(1, Math.ceil(words.length / 2));
   const hits = [];
   for (const c of chats || []) {
-    const hay = `${c?.name || ''} ${c?.title || ''} ${chatText(c?.messages)}`.toLowerCase();
+    const hay = `${c?.name || ''} ${c?.autoName || ''} ${c?.title || ''} ${c?.site || ''} ${chatText(c?.messages)}`.toLowerCase();
     const n = words.filter((w) => hay.includes(w)).length;
     if (words.length && n < need) continue;
     hits.push({ c, n });

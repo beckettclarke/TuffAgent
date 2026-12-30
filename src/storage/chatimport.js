@@ -233,7 +233,7 @@ export function readChatExport(data, { existing = [], newId, packs = [], now = D
   const list = data.chats.slice(0, IMPORT_LIMITS.chats);
   if (data.chats.length > list.length) skipped.push({ title: `${data.chats.length - list.length} more`, why: `only ${IMPORT_LIMITS.chats} chats are read from one file` });
   for (const raw of list) {
-    const title0 = isObj(raw) ? plainStr(raw.name || raw.title, IMPORT_LIMITS.title) : '';
+    const title0 = isObj(raw) ? plainStr(raw.name || raw.autoName || raw.title, IMPORT_LIMITS.title) : '';
     if (!isObj(raw) || !Array.isArray(raw.messages)) { skipped.push({ title: title0 || 'A chat', why: 'it has no messages' }); continue; }
     const ids = new Map();
     const messages = cleanMessages(raw.messages, dropped, ids);
@@ -243,6 +243,7 @@ export function readChatExport(data, { existing = [], newId, packs = [], now = D
     const chat = {
       title,
       ...(plainStr(raw.name, 90) ? { name: plainStr(raw.name, 90) } : {}),
+      ...(plainStr(raw.autoName, 90) ? { autoName: plainStr(raw.autoName, 90) } : {}),
       ...(raw.starred === true ? { starred: true } : {}),
       model: plainStr(raw.model, 200) || '',
       created: num(raw.created) && raw.created > 0 && raw.created <= now ? raw.created : now,

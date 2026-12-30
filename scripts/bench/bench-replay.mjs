@@ -29,6 +29,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isRunMetaRequest } from '../../src/agent/runmeta.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -208,6 +209,15 @@ export function startMockModel(scenario, { think = 0, pace = 0, keep = false, ch
       const raw = Buffer.concat(chunks).toString('utf8');
       let body;
       try { body = JSON.parse(raw); } catch { res.writeHead(400, cors); res.end('bad json'); return; }
+      if (isRunMetaRequest(body)) {
+        const reply = scenario.metaReply ? scenario.metaReply(body) : { name: '', site: '' };
+        res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+        const content = typeof reply === 'string' ? reply : JSON.stringify(reply);
+        res.write(`data: ${JSON.stringify({ id: 'replay-meta', model: 'replay-model', choices: [{ index: 0, delta: { role: 'assistant', content } }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ id: 'replay-meta', model: 'replay-model', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+        res.end('data: [DONE]\n\n');
+        return;
+      }
       const k = state.round;
       const images = (body.messages || []).reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((p) => p?.type === 'image_url').length : 0), 0);
       // A scenario can play a provider's hosts: which one answers, and how long it takes to start.
