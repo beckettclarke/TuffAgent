@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ch (2026-12-30)
+
+Unit tests passed. Chrome fixtures passed all but the known `headingWait` check. A fresh Chrome profile showed the new default in dark and light with no request to Unsplash, and None stayed chosen after a reload. Not tried in Tuff or Firefox. No benchmark was run.
+
+### Changed
+- The default chat background is Curves (black waves) instead of none (`looks.js` `DEFAULT_WALL`). Its picture is in the package now (`src/panel/curves.webp`, 20 KB), so it loads from no other site. Settings already saved keep their background, None included.
+
 ## 1.39.0cg (2026-12-29)
 
 Unit tests passed, `check-ask.mjs` passed, and an end-to-end Chrome panel check verified post-run naming, main-site favicons, manual rename preservation, and provider-icon fallback. No benchmark was run.
