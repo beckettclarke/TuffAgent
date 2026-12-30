@@ -8658,8 +8658,9 @@ function renderProviders() {
   const available = BACKEND_IDS.filter((id) => !isConnected(id));
   const addGroup = (label, ids) => {
     if (!ids.length) return;
-    if (label) box.appendChild(el('div', 'prov-sec', label));
-    for (const id of ids) box.appendChild(providerCard(id));
+    if (label) box.appendChild(el('h3', 'set-cap', label));
+    const card = box.appendChild(el('div', 'set-rows'));
+    for (const id of ids) card.appendChild(providerCard(id));
   };
   if (connected.length) {
     addGroup('Connected', connected);
@@ -8667,6 +8668,7 @@ function renderProviders() {
   } else {
     addGroup('', BACKEND_IDS);
   }
+  box.appendChild(el('p', 'set-foot', 'The main model and the expert can each use a different provider. Keys stay in this browser.'));
   box.scrollTop = keep;
 }
 function providerCard(id) {
@@ -8677,18 +8679,17 @@ function providerCard(id) {
   const customBase = S.bases[id] || '';
   const sub = on
     ? (saved ? `${maskKey(saved)}${customBase ? ` · ${hostOf(customBase)}` : ''}` : hostOf(customBase))
-    : b.blurb;
+    : '';
   const card = el('div', 'prov-card' + (on ? ' on' : '') + (open ? ' open' : ''));
   card.dataset.id = id;
   card.innerHTML = `<button type="button" class="prov-head" aria-expanded="${open}">
-      <span class="set-prov">${providerIcon(id)}</span>
-      <span class="prov-id"><b>${esc(b.name)}</b><small>${esc(sub)}</small></span>
-      <span class="prov-right">${on ? '<span class="prov-state">Connected</span>' : ''}<span class="prov-chev">${fa('chevron-right')}</span></span>
+      <span class="set-prov">${id === 'custom' ? fa('plug') : providerIcon(id)}</span>
+      <span class="prov-id"><b>${esc(b.name)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${fa('chevron-right', 'prov-chev')}
     </button>
     <div class="prov-body"><div><div class="prov-form">
       <p class="prov-desc">${esc(b.blurb)}</p>
       <div class="field">${fa('key')}<input class="pk" type="password" autocomplete="off" spellcheck="false" aria-label="${esc(b.name)} API key" placeholder="${saved ? `${esc(maskKey(saved))}  (saved)` : esc(b.keyHint)}"><button class="reveal" type="button" title="Show key" aria-label="Show key" aria-pressed="false">${fa('eye')}</button></div>
-      <details class="prov-adv"${b.editableBase || customBase ? ' open' : ''}><summary>Base URL${b.editableBase ? '' : ' (optional)'}</summary>
+      <details class="prov-adv"${b.editableBase || customBase ? ' open' : ''}><summary>${fa('chevron-right')}Base URL${b.editableBase ? '' : ' (optional)'}</summary>
         <input class="pb" type="text" spellcheck="false" autocomplete="off" aria-label="${esc(b.name)} base URL" placeholder="${esc(b.base || 'https://your-server/v1')}" value="${esc(customBase)}"></details>
       <div class="prov-acts"></div>
       <p class="prov-err"></p>
@@ -8750,7 +8751,7 @@ function providerCard(id) {
     acts.appendChild(test);
   }
   if (b.keyUrl) {
-    const get = el('a', 'btn ghost sm', 'Get a key ↗');
+    const get = el('a', 'btn ghost sm', `<span>Get a key</span>${fa('arrow-up-right-from-square')}`);
     Object.assign(get, { href: b.keyUrl, target: '_blank', rel: 'noopener' });
     acts.appendChild(get);
   }
@@ -8810,6 +8811,7 @@ function providerCard(id) {
   return card;
 }
 $('#setProvBtn').onclick = () => openProviders();
+$('#provClose').onclick = () => closeSheets();
 
 // How many chats are saved and how much room they take.
 async function paintStorage() {

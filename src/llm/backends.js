@@ -97,7 +97,7 @@ export const BACKENDS = {
     // Reasoning cannot be turned off ("none" returns 400). docs.subq.ai, read 2026-12-10.
     effort: 'reasoning_effort', effortModels: /^subq-savant/, effortMin: 'low', effortMax: 'max', maxParam: 'max_tokens', noParallel: true, publicModels: true,
     suggest: ['subq-savant-latest', 'subq-savant-1.4'],
-    blurb: 'SubQ Savant from Subquadratic — 4M-token reasoning model.',
+    blurb: 'SubQ Savant from Subquadratic, a reasoning model with 4M tokens of context.',
   },
   xai: {
     id: 'xai', name: 'xAI (Grok)', kind: 'openai', base: 'https://api.x.ai/v1',
