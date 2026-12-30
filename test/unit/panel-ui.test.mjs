@@ -153,7 +153,7 @@ test('icons: every name the panel uses draws a bundled symbol', () => {
   assert.deepEqual(missing.filter((n) => !['interactive', 'dismiss', 'select', 'navigate', 'find', 'click', 'batch', 'drag', 'reorder', 'hover', 'screenshot', 'bookmarks', 'downloads', 'consult', 'checklist', 'dialog', 'wait'].includes(n)), []);
   for (const v of Object.values(ALIAS)) assert.ok(SYMBOLS[v], `alias target ${v} is bundled`);
   // Static markup only points at bundled symbols (plus the logo).
-  for (const [, id] of read('src/panel/sidepanel.html').matchAll(/href="#i-([a-z0-9-]+)"/g)) assert.ok(id === 'mark' || SYMBOLS[id], `#i-${id}`);
+  for (const [, id] of read('src/panel/sidepanel.html').matchAll(/href="#i-([a-z0-9-]+)"/g)) assert.ok(id === 'mark' || id === 'logo' || SYMBOLS[id], `#i-${id}`);
   assert.equal(iconName(toolIcon('click', { ref: 'e1' })), 'mouse-pointer-2');
   assert.equal(iconName('no-such-icon'), 'file');
   assert.match(providerIcon('subq'), /data-provider="subq"/);

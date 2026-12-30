@@ -72,13 +72,13 @@ try {
   await page.setViewportSize({ width: WIDTH, height: 720 });
   const text = (s) => page.locator(s).innerText();
   const fits = async (name) => {
-    const over = await page.evaluate(() => [...document.querySelectorAll('#plan:not([hidden]) *, #account.show *')].filter((e) => e.offsetParent && e.getBoundingClientRect().right > innerWidth + 1).length);
+    const over = await page.evaluate(() => [...document.querySelectorAll('#plan:not([hidden]) *, #onboard:not([hidden]) *, #account.show *')].filter((e) => e.offsetParent && e.getBoundingClientRect().right > innerWidth + 1).length);
     ok(`${name} fits ${WIDTH}px`, !over, `${over} elements too wide`);
     const moved = await page.evaluate(() => [document.scrollingElement, document.querySelector('#app')].map((e) => `${e.scrollLeft},${e.scrollTop}`).join(' '));
     ok(`${name}: the panel itself hasn’t scrolled`, moved === '0,0 0,0', moved);
     if (!SHOTS) return;
     await page.waitForTimeout(550);
-    for (const t of ['dark', 'light']) { await page.evaluate((v) => { document.documentElement.dataset.theme = v; }, t); await page.waitForTimeout(200); await page.screenshot({ path: path.join(SHOTS, `${name}-${WIDTH}-${t}.png`) }); }
+    for (const t of ['dark', 'light']) { await page.evaluate((v) => { Object.assign(document.documentElement.dataset, { theme: v, mode: v }); }, t); await page.waitForTimeout(200); await page.screenshot({ path: path.join(SHOTS, `${name}-${WIDTH}-${t}.png`) }); }
   };
 
   srv.down = true;
@@ -91,14 +91,14 @@ try {
   ok('three plans', await page.locator('#plan .plan-row').count() === 3);
   await fits('plans');
   await page.click('[data-plan="pro"]'); await page.keyboard.press('ArrowUp');
-  ok('arrow keys pick a plan', /Continue with Plus/.test(await text('.pl-go')));
+  ok('arrow keys pick a plan', /Continue with Plus/.test(await text('#plan .pl-go')));
   await page.click('.pl-own');
   await page.waitForSelector('#onboard:not([hidden])');
   await page.click('#obBack');
   await page.waitForSelector('#plan[data-screen="plans"]');
   ok('own key and back', true);
 
-  await page.click('.pl-go');
+  await page.click('#plan .pl-go');
   await page.fill('#planEmail', 'sam@example.com');
   await fits('email');
   await page.keyboard.press('Enter');
@@ -116,7 +116,7 @@ try {
   srv.paid = true;
   await page.waitForSelector('#plan[data-screen="safety"]', { timeout: 15000 });
   await fits('safety');
-  await page.click('.pl-go');
+  await page.click('#plan .pl-go');
   const S = () => page.evaluate(() => chrome.storage.local.get(['settings', 'account']));
   await waitFor(async () => (await S()).settings?.backend === 'tuffagent', { what: 'the plan to be saved' });
   const kept = await S();
@@ -182,6 +182,29 @@ try {
   await page.waitForTimeout(1200);
   ok('a key: straight to the chat, and the plan’s server isn’t called', await page.locator('#plan').isHidden() && await page.locator('#onboard').isHidden() && !srv.asked.length, srv.asked.join());
   ok('a key: no credits shown', await page.locator('#planLeft').isHidden());
+
+  // Setup with a key of their own, all six screens.
+  await ctx.route('https://openrouter.ai/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"data":{}}' }));
+  await page.evaluate(() => chrome.storage.local.clear());
+  await page.reload();
+  await page.click('.pl-own');
+  await page.waitForSelector('#onboard:not([hidden])');
+  await fits('own-provider');
+  await page.click('#obGo');
+  await fits('own-key');
+  await page.click('#obGo');
+  ok('own key: it says one is needed', /Paste an API key/.test(await text('#obErr')));
+  await page.fill('#obKey', 'sk-or-v1-test');
+  for (const [k, name] of ['expert', 'limits', 'safety', 'tabs', 'ready'].entries()) {
+    await page.click('#obGo');
+    await page.waitForSelector(`#onboard .ob-screen[data-step="${k + 1}"]:not([hidden])`);
+    await fits(`own-${name}`);
+  }
+  await page.click('#obBack');
+  await page.waitForSelector('#onboard .ob-screen[data-step="4"]:not([hidden])');
+  await page.click('#obGo'); await page.click('#obGo');
+  await page.waitForSelector('#onboard', { state: 'hidden' });
+  ok('own key: set up, and in the chat', (await S()).settings.keys.openrouter === 'sk-or-v1-test' && await page.locator('#input').isVisible());
   ok('no errors in the panel', !errs.length, errs.join('\n'));
   console.log(`${n} checks passed`);
 } catch (e) { console.error(`FAIL ${e.message}\n${await report().catch(() => '')}`); process.exitCode = 1; } finally { b.close(); }

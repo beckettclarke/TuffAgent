@@ -8793,8 +8793,8 @@ const obEl = (step) => document.querySelector(`#onboard .ob-screen[data-step="${
 const obSay = (t) => {
   $('#obErr').textContent = t;
   if (!t) return;
-  const card = $('.ob-card');
-  card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+  const err = $('#obErr');
+  err.classList.remove('shake'); void err.offsetWidth; err.classList.add('shake');
 };
 // The backend the expert would use, and the model picked for a role ('' if none).
 const obXBackend = () => (ob.xSame ? ob.backend : ob.xBackend);
@@ -8920,7 +8920,7 @@ function obPaintModel() {
   const saved = S.keys[ob.backend];
   $('#obChosenIcon').innerHTML = providerIcon(ob.backend);
   $('#obChosenName').textContent = b.name;
-  $('#obKeyTitle').textContent = ob.backend === 'custom' ? 'Point it at your server.' : `Paste your ${shortName(ob.backend)} key.`;
+  $('#obKeyTitle').textContent = ob.backend === 'custom' ? 'Point it at your server' : `Paste your ${shortName(ob.backend)} key`;
   $('#obOrSteps').hidden = ob.backend !== OPENROUTER;
   $('#obBlurb').hidden = ob.backend === OPENROUTER;
   $('#obBlurb').textContent = b.blurb;
@@ -9118,7 +9118,7 @@ $('#obReveal').onclick = () => {
   k.focus();
 };
 
-// Saving each screen. Throws an Error whose message is shown under the card.
+// Saving each screen. Throws an Error whose message is shown over the button.
 async function obSaveModel() {
   const id = ob.backend, b = BACKENDS[id];
   const key = $('#obKey').value.trim() || S.keys[id] || '';

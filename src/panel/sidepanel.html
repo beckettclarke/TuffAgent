@@ -12,6 +12,9 @@
       <symbol id="i-mark" viewBox="0 0 175 158">
         <path d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z" fill="currentColor"/>
       </symbol>
+      <symbol id="i-logo" viewBox="0 0 181 165">
+        <path d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z" fill="currentColor"/><circle cx="131" cy="138" r="24" fill="#f7a12f"/>
+      </symbol>
     </defs>
   </svg>
 
@@ -178,17 +181,18 @@
 
     <section id="onboard" class="onboard" role="dialog" aria-modal="true" aria-label="Set up TuffAgent" hidden>
       <form class="ob-card" id="obForm" novalidate>
-        <div class="eyebrow ob-top"><svg class="mark"><use href="#i-mark"/></svg><span>TuffAgent</span><i></i><span class="ob-dots" id="obDots" role="group" aria-label="Setup steps"></span></div>
+        <div class="wave"><svg aria-hidden="true"><use href="#i-logo"/></svg><span>TuffAgent</span></div>
+        <button class="icon-btn pl-back" id="obBack" type="button" title="Back" aria-label="Back"><i class="ic" aria-hidden="true"><svg><use href="#i-arrow-left"/></svg></i></button>
 
         <div class="ob-screen" data-step="0">
           <div class="ob-phase" data-phase="pick">
-            <h1>Use your own key.</h1>
+            <h1>Use your own key</h1>
             <p class="sub">Choose where your models come from. Keys stay on this device.</p>
             <div class="ob-provs" id="obProvs"></div>
           </div>
           <div class="ob-phase" data-phase="key" hidden>
             <button class="ob-chosen" id="obChosen" type="button" title="Choose another provider"><span class="set-prov" id="obChosenIcon"></span><b id="obChosenName"></b><span class="ob-change">Change</span></button>
-            <h1 id="obKeyTitle">Paste your key.</h1>
+            <h1 id="obKeyTitle">Paste your key</h1>
             <ol class="ob-steps" id="obOrSteps">
               <li><span>01</span>Make a free account at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai</a></li>
               <li><span>02</span>Create a key, and add credit for paid models</li>
@@ -210,7 +214,7 @@
         </div>
 
         <div class="ob-screen" data-step="1" hidden>
-          <h1>Ask an expert.</h1>
+          <h1>Ask an expert</h1>
           <p class="sub">On hard steps the agent can ask a stronger model for advice, up to 10 times a run. Those calls cost more than the main model's.</p>
           <label class="ob-opt">
             <div><b>Ask an expert on hard steps</b><small>Change it any time in Settings › Expert.</small></div>
@@ -236,7 +240,7 @@
         </div>
 
         <div class="ob-screen" data-step="2" hidden>
-          <h1>Set spend limits.</h1>
+          <h1>Set spend limits</h1>
           <p class="sub">A run that reaches a limit pauses and asks you to continue or stop. Expert calls count too. 0 turns a limit off.</p>
           <div class="ob-rows">
             <label class="ob-row">
@@ -256,7 +260,7 @@
         </div>
 
         <div class="ob-screen" data-step="3" hidden>
-          <h1>Choose what needs your OK.</h1>
+          <h1>Choose what needs your OK</h1>
           <p class="sub">TuffAgent works on sites you're signed in to. Pick when it stops and asks before acting.</p>
           <div class="ob-choices" id="obConfirm" role="radiogroup" aria-label="Permission">
             <button type="button" class="ob-choice" role="radio" data-v="risky"><i class="ic" aria-hidden="true"><svg><use href="#i-hand"/></svg></i><span><b>Ask before risky actions</b><small>Asks before paying, sending, posting or deleting. Recommended.</small></span></button>
@@ -271,7 +275,7 @@
         </div>
 
         <div class="ob-screen" data-step="4" hidden>
-          <h1>Choose its reach.</h1>
+          <h1>Choose its reach</h1>
           <p class="sub">How freely it moves between your tabs. Switch any time from the button beside the message box.</p>
           <div class="ob-choices" id="obMode" role="radiogroup" aria-label="Tab access">
             <button type="button" class="ob-choice" role="radio" data-v="full"><i class="ic" aria-hidden="true"><svg><use href="#i-app-window"/></svg></i><span><b>Whole Browser</b><small>Works across all your tabs, opening and switching as it needs.</small></span></button>
@@ -281,7 +285,7 @@
         </div>
 
         <div class="ob-screen" data-step="5" hidden>
-          <h1>Good to know.</h1>
+          <h1>Good to know</h1>
           <ul class="ob-facts">
             <li><i class="ic" aria-hidden="true"><svg><use href="#i-keyboard"/></svg></i><span><b>Open it with <span id="obShortcut">⌘⇧Y</span></b><small id="obPinTip">Or pin TuffAgent to the toolbar from the puzzle-piece menu, then click its icon.</small></span></li>
             <li id="obFactDebug" hidden><i class="ic" aria-hidden="true"><svg><use href="#i-mouse-pointer-2"/></svg></i><span><b>A “started debugging this browser” bar</b><small>Chrome shows it while TuffAgent works: that is TuffAgent sending real mouse and keyboard events. It goes away when the run ends (turn off Real mouse and keyboard in Settings › Browsing to do without).</small></span></li>
@@ -293,10 +297,8 @@
         </div>
 
         <p class="ob-err" id="obErr" role="alert"></p>
-        <div class="ob-nav">
-          <button class="btn ghost" id="obBack" type="button">Back</button>
-          <button class="btn primary" id="obGo" type="submit"><span id="obGoLabel">Continue</span><i class="go ic" aria-hidden="true"><svg><use href="#i-arrow-right"/></svg></i><i class="spin"></i></button>
-        </div>
+        <button class="btn primary pl-go" id="obGo" type="submit"><span id="obGoLabel">Continue</span><i class="spin"></i></button>
+        <div class="pl-foot"><span class="ob-dots" id="obDots" role="group" aria-label="Setup steps"></span></div>
       </form>
     </section>
 

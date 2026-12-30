@@ -1,5 +1,5 @@
-// The plan's screens: choosing one, signing in, paying, and the Account sheet. They look
-// like the chat: its header, its start screen, and the composer as the button that goes on.
+// The plan's screens: choosing one, signing in, paying, and the Account sheet. Setup looks
+// like TuffAgent's emails: its logo on the black waves, then everything centred down to one button.
 // Paying happens on the server's payment page, in a tab; this waits for the server to say it went through.
 import { BACKENDS, PLAN } from '../llm/backends.js';
 import { creditsText, fmtCredits, fmtLeft } from '../llm/credits.js';
@@ -8,7 +8,6 @@ import { fa } from './icons.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const SITE = 'https://agent.beckettclarke.ca';
-const ARROW = fa('arrow-right');
 const credits = (n) => `${Number(n).toLocaleString('en-US')} credits`;
 const RESEND_S = 30;
 
@@ -70,22 +69,24 @@ export function createPlanScreen({ box, account, ownKey, active, fresh, saveSafe
     }
   }
 
-  function draw(screen, { title, sub = '', body = '', go = null, note = '', back = null, side = null, focus = '' }) {
+  function draw(screen, { title, sub = '', body = '', go = null, note = '', foot = '', back = null, side = null, focus = '' }) {
     seq++;
     clearInterval(tick);
     // Picking a row draws the same screen again: it mustn't slide in again.
     box.classList.toggle('still', st.screen === screen || (st.screen === 'loading' && screen === 'plans'));
     st.screen = screen;
     box.dataset.screen = screen;
-    box.innerHTML = `<header class="top">${back ? `<button type="button" class="icon-btn pl-back" title="Back" aria-label="Back">${fa('arrow-left')}</button>` : ''}
-        <div class="brand"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg><span class="word">TuffAgent</span></div>
-        ${side ? `<button type="button" class="pl-side">${side[0]}</button>` : ''}</header>
-      <main><div class="empty"><h1 id="planTitle">${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}${body}<p class="pl-err" role="alert"></p></div></main>
-      <footer class="dock">${note ? `<p class="pl-note">${note}</p>` : ''}${go ? `<button type="submit" class="composer pl-go"><span class="pl-text"><b>${go[0]}</b>${go[1] ? `<small>${go[1]}</small>` : ''}</span><span class="send"><i class="spin"></i>${ARROW}</span></button>` : ''}</footer>`;
+    box.innerHTML = `<main><div class="wave"><svg aria-hidden="true"><use href="#i-logo"/></svg><span>TuffAgent</span></div>
+        ${back ? `<button type="button" class="icon-btn pl-back" title="Back" aria-label="Back">${fa('arrow-left')}</button>` : ''}
+        ${side ? `<button type="button" class="pl-side">${side[0]}</button>` : ''}
+        <div class="empty"><h1 id="planTitle">${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}${body}<p class="pl-err" role="alert"></p>
+          ${go ? `<button type="submit" class="btn primary pl-go"><span>${go[0]}</span><i class="spin"></i></button>` : ''}${note ? `<p class="pl-note">${note}</p>` : ''}</div>
+        ${foot ? `<div class="pl-foot">${foot}</div>` : ''}</main>`;
     if (back) box.querySelector('.pl-back').onclick = back;
     if (side) box.querySelector('.pl-side').onclick = side[1];
-    box.onsubmit = (e) => { e.preventDefault(); if (go) go[2](); };
-    box.querySelector(focus || '.pl-go')?.focus({ preventScroll: true });
+    box.onsubmit = (e) => { e.preventDefault(); if (go) go[1](); };
+    // Enter goes on at once; the ring waits for the keyboard.
+    box.querySelector(focus || '.pl-go')?.focus({ preventScroll: true, focusVisible: false });
   }
 
   const go = {
@@ -93,9 +94,10 @@ export function createPlanScreen({ box, account, ownKey, active, fresh, saveSafe
       const plans = st.plans, at = plans.find((p) => p.id === st.plan) || plans[0];
       draw('plans', {
         title: 'Choose your plan', sub: 'Every plan has the same models and tools. Pick how many credits you want each month.',
-        body: `${planList(plans, at.id, { best: 'plus' })}<button type="button" class="ob-link pl-own">Use your own API key</button>`,
+        body: planList(plans, at.id, { best: 'plus' }),
+        foot: '<button type="button" class="ob-link pl-own">Use your own API key</button>',
         note: 'Canadian dollars. Cancel any time. Never an extra charge.',
-        go: [`Continue with ${esc(at.name)}`, `$${at.price} a month · ${credits(at.credits)}`, () => { st.buying = true; st.returning = false; if (account.signedIn) step(pay); else go.email(); }],
+        go: [`Continue with ${esc(at.name)}`, () => { st.buying = true; st.returning = false; if (account.signedIn) step(pay); else go.email(); }],
         side: account.signedIn ? ['Sign out', () => account.signOut().then(() => go.plans())] : ['Sign in', () => { st.buying = false; st.returning = true; go.email(); }],
         back: st.canLeave ? leave : null, focus: again ? '.plan-row.on' : '',
       });
@@ -109,7 +111,7 @@ export function createPlanScreen({ box, account, ownKey, active, fresh, saveSafe
         sub: st.returning ? 'We’ll send you a code to sign in.' : 'We’ll send a code to check it’s yours. Your plan then works in every browser you sign in to.',
         body: '<input id="planEmail" class="pl-input" type="email" autocomplete="email" spellcheck="false" maxlength="254" placeholder="you@example.com" aria-label="Email address">',
         note: `By continuing you agree to the <a href="${SITE}/terms.html" target="_blank" rel="noopener">terms</a> and <a href="${SITE}/privacy.html" target="_blank" rel="noopener">privacy policy</a>. While it works, what’s on the page goes through TuffAgent’s server to the AI model.`,
-        go: ['Send code', '', () => {
+        go: ['Send code', () => {
           const email = box.querySelector('#planEmail').value.trim();
           if (!email) { say('Enter your email address.'); return; }
           // Firefox only asks while it holds the click, so before anything is waited for.
@@ -139,9 +141,9 @@ export function createPlanScreen({ box, account, ownKey, active, fresh, saveSafe
       };
       draw('code', {
         title: 'Check your email', sub: `Enter the six-digit code sent to <b>${esc(st.email)}</b>.`,
-        body: `<input id="planCode" class="pl-input pl-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" aria-label="Six-digit code">
-          <button type="button" class="ob-link pl-again"></button>`,
-        go: ['Continue', '', enter], back: () => go.email(), focus: '#planCode',
+        body: `<input id="planCode" class="pl-input pl-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" aria-label="Six-digit code">`,
+        note: 'Can’t find it? Check your spam folder.', foot: '<button type="button" class="ob-link pl-again"></button>',
+        go: ['Continue', enter], back: () => go.email(), focus: '#planCode',
       });
       const input = box.querySelector('#planCode'), again = box.querySelector('.pl-again');
       input.oninput = () => { say(''); if (input.value.replace(/\D/g, '').length === 6) enter(); };
@@ -159,7 +161,7 @@ export function createPlanScreen({ box, account, ownKey, active, fresh, saveSafe
       draw('waiting', {
         title: 'Finish in the new tab', sub: 'This page moves on by itself once your payment goes through.',
         body: `<p class="pl-wait" role="status"><i class="spin" aria-hidden="true"></i>Waiting for payment${p ? ` · ${esc(p.name)}, $${p.price} a month` : ''}</p>`,
-        go: ['Open checkout again', '', () => step(pay)], back: () => go.plans(),
+        go: ['Open checkout again', () => step(pay)], back: () => go.plans(),
       });
       const mine = seq, since = Date.now();
       let asking = false, last = 0;
@@ -181,7 +183,8 @@ export function createPlanScreen({ box, account, ownKey, active, fresh, saveSafe
         body: `<div class="plans" role="radiogroup" aria-label="When to ask">${choices.map(([v, icon, name, what]) => `<button type="button" class="plan-row${st.confirm === v ? ' on' : ''}" role="radio" aria-checked="${st.confirm === v}" data-plan="${v}">
             <span class="go">${fa(icon)}</span><span class="pl-text"><b>${name}</b><small>${what}</small></span><span class="pl-dot">${st.confirm === v ? fa('check') : ''}</span></button>`).join('')}</div>
           <label class="pl-rule"><span class="pl-text"><b>Stay off banking sites</b><small>And only read webmail</small></span><input type="checkbox" class="switch"${st.rules ? ' checked' : ''}></label>`,
-        go: ['Start using TuffAgent', account.me?.credits ? `${esc(account.me.plan?.name)} · ${fmtLeft(account.me.credits.left)} credits ready` : '', () => { saveSafety(st.confirm, st.rules); leave(); }],
+        note: account.me?.credits ? `${esc(account.me.plan?.name)} is active, with ${fmtLeft(account.me.credits.left)} credits ready.` : '',
+        go: ['Start using TuffAgent', () => { saveSafety(st.confirm, st.rules); leave(); }],
         focus: again ? '.plan-row.on' : '',
       });
       box.querySelector('.pl-rule input').onchange = (e) => { st.rules = e.target.checked; };
