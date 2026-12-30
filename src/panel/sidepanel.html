@@ -356,36 +356,51 @@
     </section>
 
     <section id="companion" class="sheet" role="dialog" aria-modal="true" aria-label="Companion" aria-hidden="true">
+      <div class="set-waves" aria-hidden="true"></div>
       <div class="grab"></div>
-      <div class="sheet-title bar">Companion<button type="button" class="icon-btn" id="companionClose" title="Close" aria-label="Close companion"><i class="ic" aria-hidden="true"><svg><use href="#i-x"/></svg></i></button></div>
+      <div class="sheet-title bar set-top"><span class="set-title">Companion</span><button type="button" class="icon-btn set-close" id="companionClose" title="Close" aria-label="Close companion"><i class="ic" aria-hidden="true"><svg><use href="#i-x"/></svg></i></button></div>
       <div class="set-body">
-        <div class="comp-apps" role="img" aria-label="Claude, ChatGPT and T3 Code connect to TuffAgent, which connects to 1Password, Bitwarden and Raycast">
-          <img src="/icons/apps/claude.png" alt=""><img src="/icons/apps/chatgpt.png" alt=""><img src="/icons/apps/t3code.png" alt=""><i></i><img class="us" src="/icons/128.png" alt=""><i></i><img src="/icons/apps/1password.png" alt=""><img src="/icons/apps/bitwarden.png" alt=""><img src="/icons/apps/raycast.png" alt="">
-        </div>
-        <small class="set-note">An optional program that lets TuffAgent sign in with 1Password or Bitwarden, and lets Raycast and other agents on this computer, like Claude Code, give it tasks.</small>
+        <label class="comp-status" id="companionRow"><i aria-hidden="true"></i><span id="companionStateN"></span><input type="checkbox" class="switch" id="setCompanion" aria-label="Use the companion"></label>
+        <div class="comp-map" id="companionMap" role="img"></div>
         <div class="set-card" id="companionUpdate" hidden>
           <div class="set-line"><span class="upd-dot" aria-hidden="true"></span><b>Update available</b><button type="button" class="btn ghost sm" id="companionUpdateBtn">Copy command</button></div>
         </div>
-        <div id="companionSetup" class="comp-setup">
-          <b id="companionHead"></b>
-          <code id="companionCmd"></code>
+        <div id="companionSetup" class="comp-install">
+          <h3>Connect your passwords and your other agents</h3>
+          <p>A small optional program. TuffAgent can sign in for you, and agents like Claude Code can give it tasks.</p>
+          <div class="comp-cmd"><b id="companionHead"></b><code id="companionCmd"></code></div>
           <button type="button" class="btn primary" id="companionCopy">Copy command</button>
           <small class="set-note" id="companionHow"></small>
         </div>
         <p class="comp-state" id="companionState" role="status"><i class="spin" aria-hidden="true"></i><span></span></p>
         <button type="button" class="btn ghost sm" id="companionAllow" hidden>Allow</button>
-        <div class="set-card">
-          <div class="set-item" id="companionRow">
-            <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Use the companion</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="companionStateN"></span><input type="checkbox" class="switch" id="setCompanion" aria-label="Use the companion"></div>
-            <div class="set-more" hidden>
-              <small class="set-note">Turning it off stops the tasks other agents started and disconnects it. To remove it, run its <code>uninstall</code> command (<a class="set-link" href="https://github.com/beckettclarke/TuffAgent/tree/main/companion#remove-it" target="_blank" rel="noopener">how</a>).</small>
+        <button type="button" class="set-link comp-flip" id="companionFlip" hidden>Already installed? Turn it on</button>
+        <div id="companionMore" hidden>
+          <h3 class="set-cap">Agents</h3>
+          <div class="set-card">
+            <p class="comp-none" id="companionNone">None yet. Ask one, like Claude Code, to use TuffAgent, and a window asks whether to allow it.</p>
+            <div id="companionList"></div>
+            <div class="set-item" id="raycastRow" hidden>
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="/icons/apps/raycast.png" alt=""><span class="set-two"><b>Raycast</b><small id="raycastSum">Off</small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setRaycast" aria-label="Raycast"></div>
+              <div class="set-more" hidden>
+                <small class="set-note">Start, follow and stop browser tasks from Raycast. Like any agent’s, its tasks ask you before paying, sending or deleting.</small>
+                <small class="set-note" id="raycastState" role="status"></small>
+                <div id="raycastMore" class="mem-form" hidden>
+                  <small class="set-note">In Raycast’s own settings, under <b>Script Commands</b>, press <b>Add Script Directory</b> and choose this folder. <span id="raycastHow"></span></small>
+                  <div class="companion-cmd"><code id="raycastFolder"></code><button type="button" class="btn ghost sm" id="raycastCopy">Copy</button></div>
+                  <small class="set-note">With Raycast Pro, its AI can use TuffAgent too: run <b>Import MCP Servers</b> and choose <code>mcp.json</code> in the same folder.</small>
+                </div>
+                <div id="raycastPaired"></div>
+              </div>
             </div>
           </div>
-          <div id="companionMore" hidden>
+          <p class="set-foot">You allow each agent once. It sees only the tasks it started, and only you can approve paying, sending or deleting.</p>
+          <h3 class="set-cap">Password managers</h3>
+          <div class="set-card">
             <div class="set-item" id="loginsRow">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="/icons/apps/1password.png" alt=""><b>1Password</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setLogins" aria-label="1Password"></div>
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="/icons/apps/1password.png" alt=""><span class="set-two"><b>1Password</b><small id="loginsSum">Off</small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setLogins" aria-label="1Password"></div>
               <div class="set-more" hidden>
-                <small class="set-note">TuffAgent can sign in with your saved logins. It asks you first, unless Permission is on Full Access. The model never sees a password.</small>
+                <small class="set-note">TuffAgent can sign in with your saved logins.</small>
                 <div id="loginsMore" class="mem-form" hidden>
                   <select id="loginsPick" aria-label="Your 1Password accounts" hidden></select>
                   <div class="companion-cmd" id="loginsNamed"><input type="text" id="loginsAccount" aria-label="1Password account" placeholder="Account name" autocomplete="off" spellcheck="false" maxlength="100"><button type="button" class="btn ghost sm" id="loginsTest">Test</button></div>
@@ -396,9 +411,9 @@
               </div>
             </div>
             <div class="set-item" id="bitwardenRow" hidden>
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="/icons/apps/bitwarden.png" alt=""><b>Bitwarden</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setBitwarden" aria-label="Bitwarden"></div>
+              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="/icons/apps/bitwarden.png" alt=""><span class="set-two"><b>Bitwarden</b><small id="bitwardenSum">Off</small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setBitwarden" aria-label="Bitwarden"></div>
               <div class="set-more" hidden>
-                <small class="set-note">TuffAgent can sign in with your saved logins. It asks you first, unless Permission is on Full Access. The model never sees a password, and your master password goes only to Bitwarden’s own tool.</small>
+                <small class="set-note">TuffAgent can sign in with your saved logins. Your master password goes only to Bitwarden’s own tool.</small>
                 <div id="bitwardenMore" class="mem-form" hidden>
                   <small class="set-note" id="bitwardenState" role="status"></small>
                   <form class="companion-cmd" id="bitwardenForm" hidden><input type="password" id="bitwardenPass" aria-label="Bitwarden master password" placeholder="Master password" autocomplete="off" spellcheck="false" maxlength="1000"><button class="btn ghost sm" id="bitwardenUnlock">Unlock</button></form>
@@ -406,26 +421,9 @@
                 </div>
               </div>
             </div>
-            <div class="set-item" id="raycastRow" hidden>
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><img class="set-app" src="/icons/apps/raycast.png" alt=""><b>Raycast</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><input type="checkbox" class="switch" id="setRaycast" aria-label="Raycast"></div>
-              <div class="set-more" hidden>
-                <small class="set-note">Start, follow and stop browser tasks from Raycast. Like any agent’s, its tasks ask you before paying, sending or deleting.</small>
-                <small class="set-note" id="raycastState" role="status"></small>
-                <div id="raycastMore" class="mem-form" hidden>
-                  <small class="set-note">In Raycast’s own settings, under <b>Script Commands</b>, press <b>Add Script Directory</b> and choose this folder. <span id="raycastHow"></span></small>
-                  <div class="companion-cmd"><code id="raycastFolder"></code><button type="button" class="btn ghost sm" id="raycastCopy">Copy</button></div>
-                  <small class="set-note">With Raycast Pro, its AI can use TuffAgent too: run <b>Import MCP Servers</b> and choose <code>mcp.json</code> in the same folder.</small>
-                </div>
-              </div>
-            </div>
-            <div class="set-item">
-              <div class="set-line"><button type="button" class="set-name" aria-expanded="false"><b>Allowed agents</b><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="set-n" id="setAgentsN"></span></div>
-              <div class="set-more" hidden>
-                <small class="set-note">You allow each agent once. It sees only the tasks it started, and only you can approve paying, sending or deleting.</small>
-                <div id="companionList" class="mem-list"></div>
-              </div>
-            </div>
           </div>
+          <p class="set-foot">TuffAgent asks you before signing in, unless Permission is on Full Access. The model never sees a password.</p>
+          <p class="set-foot comp-last">Turning the companion off stops the tasks other agents started and disconnects it. To remove it, run its <code>uninstall</code> command (<a class="set-link" href="https://github.com/beckettclarke/TuffAgent/tree/main/companion#remove-it" target="_blank" rel="noopener">how</a>).</p>
         </div>
       </div>
     </section>

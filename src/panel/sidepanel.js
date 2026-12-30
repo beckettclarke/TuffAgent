@@ -14,6 +14,7 @@ import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
 import { fold, glide, places, closeThumb } from './motion.js';
 import { fmtMs, fmtTok, fmtCost, fmtSpend, costTip, perfTip, contextPct, contextTip, runTip } from './usage.js';
+import { appOf, agentIcon, agentLabel, mapSides, companionMap, mapWords } from './compmap.js';
 import { fa, toolIcon, providerIcon, ONEPASSWORD, BITWARDEN } from './icons.js';
 import { activity, MATRIX_HTML } from './activity.js';
 import { systemPrompt as buildPrompt, searchEngine, SEARCH_ENGINES } from '../agent/prompt.js';
@@ -3878,6 +3879,7 @@ async function askUnlock(turn, m, signal) {
   bitwardenNow = null; // what was known may be old
   openCompanion();
   openItem($('#bitwardenRow'));
+  $('#bitwardenRow').scrollIntoView({ block: 'center' });
   checkBitwarden();
   // Until it is open, or the user closes the sheet.
   while (!signal.aborted && bitwardenNow?.state !== 'unlocked' && $('#companion').classList.contains('show')) await new Promise((r) => setTimeout(r, 200));
@@ -6373,7 +6375,9 @@ async function runTask() {
 }
 // ── Companion: a sheet of its own (companionbg.js holds the connection and what is stored) ──
 let companionPort = null, companionShown = '', companionLate = 0, companionNow = null, asksDone = false;
+let companionKnown = false; // whether it was ever turned on here
 chrome.storage.local.get('companion').then(({ companion }) => {
+  companionKnown = !!companion;
   setSignIcon(managersIn(companion));
   // For the dot on its button: from then on the background script says when anything changes.
   if (companion?.on && !BRIDGED) tellCompanion({ op: 'status' });
@@ -6381,6 +6385,7 @@ chrome.storage.local.get('companion').then(({ companion }) => {
 chrome.storage.onChanged?.addListener((ch, area) => {
   if (area !== 'local' || !ch.companion || BRIDGED) return;
   const c = ch.companion.newValue;
+  companionKnown = !!c;
   setSignIcon(managersIn(c));
   if (c?.on && !companionPort) tellCompanion({ op: 'status' });
   else if (!c?.on && !companionPort) { $('#companionDot').hidden = $('#companionConnDot').hidden = true; }
@@ -6455,15 +6460,20 @@ function paintCompanion(s) {
   companionShown = now;
   $('#setCompanion').checked = s.on;
   if (s.on) $('#compAd').hidden = true;
-  $('#companionStateN').textContent = s.on ? COMPANION_WORDS[s.state] || '' : '';
+  $('#companionStateN').textContent = s.on ? COMPANION_WORDS[s.state] || '' : 'Off';
+  $('#companionRow').dataset.is = here ? 'on' : s.on && ['ungranted', 'version'].includes(s.state) ? 'warn' : '';
   setValue('#setCompanionBtn', '#setCompanionName', s.on ? (old ? 'Update available' : COMPANION_WORDS[s.state] || 'On') : 'Off', 'Companion', 'Open the companion');
   setValue('#setBitwardenBtn', '#setBitwardenName', s.bw?.on ? 'On' : 'Off', 'Bitwarden', 'Open the companion');
   setValue('#setLoginsBtn', '#setLoginsName', s.op.on ? s.op.name || s.op.account || 'On' : 'Off', '1Password', 'Open the companion');
   paintSetNav();
   $('#companionUpdate').hidden = !old;
   // The command, to install it.
-  $('#companionSetup').hidden = s.on && (old || companionUpdating || !due) && !['missing', 'blocked'].includes(s.state);
-  $('#companionHead').textContent = `To install it, paste this into ${TERMINALS[SYSTEM][0]}`;
+  // Turned off after it was set up, its switch is what turns it on again.
+  const setup = s.on ? (due && !old && !companionUpdating) || ['missing', 'blocked'].includes(s.state) : !companionKnown;
+  $('#companionSetup').hidden = !setup;
+  $('#companionRow').hidden = !s.on && setup;
+  $('#companionFlip').hidden = s.on || !setup;
+  $('#companionHead').textContent = `Paste this into ${TERMINALS[SYSTEM][0]}`;
   $('#companionCmd').textContent = old && BETWEEN ? sourceCommand(chrome.runtime.id) : installCommand(SYSTEM, chrome.runtime.id, downloadsFor(chrome.runtime.getManifest().version));
   $('#companionHow').textContent = TERMINALS[SYSTEM][1];
   const line = $('#companionState');
@@ -6471,8 +6481,8 @@ function paintCompanion(s) {
   line.classList.toggle('busy', due);
   line.lastElementChild.textContent = due ? (companionUpdating ? `Paste it into ${TERMINALS[SYSTEM][0]}${BETWEEN ? ', in the TuffAgent folder' : ''}` : 'Waiting for the command to finish. The rest happens by itself.') : COMPANION_STATES[s.state]?.(s) || '';
   $('#companionAllow').hidden = !(s.on && s.state === 'ungranted');
-  $('#companionMore').hidden = !s.on || ['missing', 'blocked', 'version'].includes(s.state);
-  setCount('#setAgentsN', s.agents.length);
+  $('#companionMore').hidden = setup || (s.on && s.state === 'version');
+  $('#companionMore').inert = !s.on;
   // 1Password
   $('#setLogins').checked = s.op.on;
   $('#loginsMore').hidden = !s.op.on;
@@ -6487,15 +6497,50 @@ function paintCompanion(s) {
   if (!here || !$('#companion').classList.contains('show')) asksDone = false;
   else if (!asksDone) { asksDone = true; checkBitwarden(); checkRaycast(); }
   paintLocal();
-  const box = $('#companionList');
-  box.innerHTML = '';
-  for (const a of s.agents) {
-    const row = el('div', 'mem', `<div class="mem-body"><div class="mem-sites"></div><div class="mem-text"></div></div><button type="button" class="mem-del" title="Remove agent" aria-label="Remove agent">${fa('trash-can')}</button>`);
-    row.querySelector('.mem-sites').textContent = a.name;
-    row.querySelector('.mem-text').textContent = `Allowed ${new Date(a.at).toLocaleDateString([], { dateStyle: 'medium' })}`;
-    row.querySelector('.mem-del').onclick = () => tellCompanion({ op: 'forget', id: a.id });
-    box.appendChild(row);
-  }
+  paintSums();
+  paintMap();
+  // Raycast's agent goes with Raycast's own row, where there is one.
+  const paired = $('#raycastPaired'), wasOpen = new Set([...document.querySelectorAll('#companionList .set-item.open')].map((x) => x.dataset.id));
+  const own = $('#raycastRow').hidden ? [] : s.agents.filter((a) => appOf(a.name) === 'raycast'), rest = s.agents.filter((a) => !own.includes(a)).sort((a, b) => b.at - a.at);
+  const since = (a) => `Allowed ${new Date(a.at).toLocaleDateString([], { dateStyle: 'medium' })}`;
+  const remover = (a, text) => {
+    const line = el('div', 'comp-paired', '<span></span><button type="button" class="btn ghost sm">Remove</button>');
+    line.firstChild.textContent = text;
+    line.lastChild.setAttribute('aria-label', `Remove ${agentLabel(a.name)}`);
+    line.lastChild.onclick = () => tellCompanion({ op: 'forget', id: a.id });
+    return line;
+  };
+  paired.replaceChildren(...own.map((a) => remover(a, since(a))));
+  $('#companionNone').hidden = rest.length > 0;
+  $('#companionList').replaceChildren(...rest.map((a) => {
+    const row = el('div', 'set-item', `<div class="set-line"><button type="button" class="set-name" aria-expanded="false">${agentIcon(a.name, 'set-app')}<span class="set-two"><b></b><small></small></span>${fa('chevron-right')}</button></div><div class="set-more" hidden></div>`);
+    row.dataset.id = a.id;
+    row.querySelector('b').textContent = agentLabel(a.name);
+    row.querySelector('small').textContent = since(a);
+    row.querySelector('.set-more').append(remover(a, 'If you remove it, it has to ask you again.'));
+    if (wasOpen.has(a.id)) openItem(row);
+    return row;
+  }));
+}
+// What each app's row says under its name.
+function paintSums() {
+  const { op = {}, bw } = companionNow || {};
+  $('#loginsSum').textContent = !op.on ? 'Off' : [op.name || op.account || 'No account chosen', op.vaults && `${op.vaults.length} vault${op.vaults.length === 1 ? '' : 's'}`].filter(Boolean).join(', ');
+  $('#bitwardenSum').textContent = !bw?.on ? 'Off' : { missing: 'Not installed', out: 'Not logged in', locked: 'Locked', unlocked: 'Unlocked' }[bitwardenNow?.state] || 'On';
+  $('#raycastSum').textContent = raycastNow?.added ? 'On' : 'Off';
+}
+function paintMap() {
+  const s = companionNow, box = $('#companionMap');
+  if (!s) return;
+  const setup = !$('#companionSetup').hidden;
+  const sides = mapSides({ agents: s.agents, raycast: s.can?.includes('raycast') || (setup && SYSTEM === 'mac') ? !!raycastNow?.added : null, bitwarden: setup || !$('#bitwardenRow').hidden, op: s.op.on, bw: !!s.bw?.on, live: s.on && s.state === 'connected', setup });
+  box.classList.toggle('setup', setup);
+  box.classList.toggle('waiting', setup && companionDue > Date.now());
+  const now = JSON.stringify(sides);
+  if (box.dataset.shown === now) return;
+  box.dataset.shown = now;
+  box.innerHTML = companionMap(sides);
+  box.setAttribute('aria-label', setup ? 'Agents like Claude Code and T3 Code connect to TuffAgent, which connects to 1Password and Bitwarden.' : mapWords(sides));
 }
 function openCompanion() {
   document.querySelectorAll('#companion .set-item').forEach((it) => openItem(it, false));
@@ -6507,6 +6552,7 @@ function openCompanion() {
 }
 $('#companionBtn').onclick = $('#setCompanionBtn').onclick = $('#setLoginsBtn').onclick = $('#setBitwardenBtn').onclick = openCompanion;
 $('#companionClose').onclick = () => closeSheets();
+$('#companionFlip').onclick = () => $('#setCompanion').click();
 $('#companion .set-body').addEventListener('click', (e) => { const name = e.target.closest('.set-name'); if (name) flipItem(name); });
 // macOS, Windows and Linux: elsewhere there is nothing to install.
 $('#companionBtn').hidden = $('#setCompanionRow').hidden = $('#setLoginsRow').hidden = $('#setBitwardenRow').hidden = !COMPANION;
@@ -6663,6 +6709,8 @@ function paintBitwarden() {
   $('#bitwardenLock').hidden = state !== 'unlocked';
   if (bitwardenBusy || bitwardenNow?.said) say.textContent = bitwardenBusy || bitwardenNow.said;
   else say.innerHTML = BITWARDEN_STATES[state]?.() || '';
+  paintSums();
+  paintMap();
 }
 async function askBitwarden(method, params, busy) {
   clearTimeout(bitwardenAgain);
@@ -6706,6 +6754,8 @@ function paintRaycast(said = '') {
   $('#raycastMore').hidden = !r?.added;
   $('#raycastFolder').textContent = r?.folder || '';
   $('#raycastState').textContent = said || (r && !r.here && !r.added ? 'Raycast isn’t in your Applications folder.' : '');
+  paintSums();
+  paintMap();
 }
 async function askRaycast(method) {
   try { raycastNow = await askLogins(method, { from: 'raycast' }); paintRaycast(); } catch (e) { paintRaycast(e.message); }
