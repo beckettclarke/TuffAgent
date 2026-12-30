@@ -2357,19 +2357,43 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .set-model em:not(:empty)::after { content: "\00a0·\00a0"; }
 .set-model.off :is(.set-chip, b) { opacity: .48; }
 .set-model.off .set-chip { border-color: var(--set-line); box-shadow: none; }
-/* Hairline-ruled directory rows, as in setup. */
-.set-rows { border-bottom: 1px solid var(--set-line); }
+/* Grouped obsidian cards with mini hardware icon tiles (matches Search, Models chips and Access). */
+.set-rows {
+  background: color-mix(in srgb, var(--fg) 3.5%, var(--set-bg));
+  border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent);
+  border-radius: 14px;
+  overflow: hidden;
+}
+[data-mode="light"] .set-rows { background: var(--set-card); border-color: var(--set-line); }
 .set-row {
-  position: relative; display: flex; align-items: center; gap: 11px; width: 100%; min-height: 42px;
-  padding: 6px 6px; border-top: 1px solid var(--set-line); box-shadow: none; text-align: left;
+  position: relative; display: flex; align-items: center; gap: 10px;
+  width: 100%; min-height: 44px; padding: 7px 11px;
+  box-shadow: none; text-align: left;
   transition: background-color .15s;
 }
-.set-row > .ic:first-child { font-size: 15.5px; color: var(--fg-2); transition: color .15s; }
-.set-row:hover > .ic:first-child { color: var(--fg-strong); }
+.set-row:not([hidden]) ~ .set-row:not([hidden])::before {
+  content: ""; position: absolute; left: 49px; right: 0; top: 0; height: 1px;
+  background: var(--set-line); pointer-events: none;
+}
+.set-row > .ic:first-child {
+  display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--fg) 10%, var(--set-card)) 0%, var(--set-bg) 100%);
+  border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .08);
+  color: var(--fg-2); transition: border-color .15s, color .15s;
+}
+.set-row > .ic:first-child > svg { width: 14px; height: 14px; stroke-width: 1.85; }
+.set-row:hover > .ic:first-child { border-color: color-mix(in srgb, var(--fg) 28%, transparent); color: var(--fg-strong); }
+[data-mode="light"] .set-row > .ic:first-child {
+  background: linear-gradient(155deg, #ffffff 0%, #eff0f4 100%);
+  border-color: rgb(0 0 0 / .1);
+  box-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgb(15 23 42 / .05);
+}
+[data-mode="light"] .set-row:hover > .ic:first-child { border-color: rgb(0 0 0 / .22); }
 .set-row > b { flex: none; font-size: 13.5px; font-weight: 530; color: var(--fg-strong); }
 .set-row > .set-n { flex: 1; min-width: 0; text-align: right; font-size: 12.5px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color .15s; }
 .set-row:hover > .set-n { color: var(--fg-2); }
-.set-row > .set-go { margin-left: -4px; }
+.set-row > .set-go { margin-left: -3px; }
 /* Access: one joined control in two halves. Amber appears only when nothing will be asked. */
 .set-accs {
   position: relative; display: grid; grid-template-columns: 1fr 1fr;
@@ -2416,7 +2440,7 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .set-nav.set-plan:hover, .set-nav.set-plan:active,
 .set-nav.set-model:hover, .set-nav.set-model:active { background: none; }
 .set-nav.set-model { min-height: 0; padding: 6px 2px 4px; gap: 0; }
-.set-nav.set-row { min-height: 42px; padding: 6px 6px; gap: 11px; }
+.set-nav.set-row { width: 100%; min-height: 44px; padding: 7px 11px; gap: 10px; }
 .set-nav.set-row:hover { background: var(--hover); }
 .set-nav.set-row:active { background: var(--set-on); }
 /* A page comes in from the right, and Back brings the last one in from the left. */
