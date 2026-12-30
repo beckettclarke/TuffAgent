@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cm (2026-12-30)
+
+Unit tests passed. Checked History in real Chrome at 373, 400 and 320 px in dark and light modes (menus, star, rename, search, delete, import and export), and its layout, row highlight and ⋯ menu in Tuff in dark mode. Not tried in Firefox. No benchmark was run.
+
+### Changed
+- History matches Settings: wave header, large title, circular ⋯ and close buttons, and an amber search ring. **Import** and **Export all** moved into the ⋯ menu.
+- Rows are two lines over hairlines: a one-line title, then the run time, cost and when it was used. The model is named only when it isn't the one selected now (always in the tooltip), and the current chat says "Open now". The highlight on a row is rounded.
+
+### Fixed
+- A chat's run time and cost no longer run together ("12s0.23 credits").
+
 ## 1.39.0cl (2026-12-30)
 
 Unit tests passed. Checked the grouped Settings cards and hovered rows in real Chrome at 360, 400 and 320 px in dark and light modes with zero overflow or errors. Not tried in Firefox. No benchmark was run.
