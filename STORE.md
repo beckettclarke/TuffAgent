@@ -128,7 +128,7 @@ Data **collected** (sent off the device), all only while a task the user started
 - [x] User activity (the user's requests to the agent)
 - [x] Personally identifiable information (the email address a plan signs in with)
 - [x] Authentication information (the sign-in code and token for a plan)
-- [ ] Health, financial, personal communications, location: not collected. Cards are entered on Stripe's own page, not in the extension. Provider keys are stored locally, and each is sent only to its own provider to authenticate the user's own requests.
+- [ ] Health, financial, personal communications, location: not collected. Cards are entered on a web page, in Square's own fields, not in the extension. Provider keys are stored locally, and each is sent only to its own provider to authenticate the user's own requests.
 
 Certify all three:
 
@@ -158,7 +158,7 @@ Submit at https://partner.microsoft.com/dashboard/microsoftedge (free developer 
 4. **Store listings:** English; description, logo, tiles, screenshots and search terms from sections 2 and 3.
 5. **Submit**, with these **Notes for certification** (the same approach the Chrome review accepted):
 
-> TuffAgent runs on a paid plan (signed in with an emailed code, paid on Stripe's page) or the user's own API key. To test without paying: create a free key at https://openrouter.ai/keys, click the toolbar icon to open the side panel, select "Use your own API key" below the plans, paste the key, and pick a free model in the composer's model picker (for example Muse Ember 1.1 free). Then type a task such as "summarize this page" on any site. `debugger` is used only for trusted mouse and keyboard input on the tab the agent is working on during a task, and can be turned off in Settings › Browsing › Real mouse and keyboard. `run_js` runs model-written JavaScript in the web page (not the extension) to read or act on it for the user's task; no extension code is loaded remotely.
+> TuffAgent runs on a paid plan (signed in with an emailed code, paid on a web page) or the user's own API key. To test without paying: create a free key at https://openrouter.ai/keys, click the toolbar icon to open the side panel, select "Use your own API key" below the plans, paste the key, and pick a free model in the composer's model picker (for example Muse Ember 1.1 free). Then type a task such as "summarize this page" on any site. `debugger` is used only for trusted mouse and keyboard input on the tab the agent is working on during a task, and can be turned off in Settings › Browsing › Real mouse and keyboard. `run_js` runs model-written JavaScript in the web page (not the extension) to read or act on it for the user's task; no extension code is loaded remotely.
 
 Review usually takes up to 7 business days. Updates go through the same page: upload the new zip on **Packages** and submit.
 

@@ -30,11 +30,12 @@ async function serve(route) {
   const json = (status, data) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
   if (srv.down) return route.abort();
   srv.asked.push(`${req.method()} ${at}`);
+  if (at === '/pay') return route.fulfill({ contentType: 'text/html', body: '<title>Pay</title>' });
   if (at === '/plans') return json(200, { plans: PLANS });
   if (at === '/auth/start') return json(200, { ok: true });
   if (at === '/auth/verify') return body.code === '123456' ? json(201, { token: 'ta_test', account: me() }) : json(400, { error: { code: 'bad_code', message: 'That code is wrong or has expired.' } });
   if (req.headers().authorization !== 'Bearer ta_test') return json(401, { error: { code: 'signed_out', message: 'Sign in to continue.' } });
-  if (at === '/checkout') { srv.buying = body.plan; return json(200, { url: 'https://checkout.stripe.com/c/test' }); }
+  if (at === '/checkout') { srv.buying = body.plan; return json(200, { url: 'https://useast.cloud.gettuff.app/v1/agent/pay#test' }); }
   if (at === '/me') { if (srv.paid && !srv.plan) srv.plan = srv.buying; return json(200, me()); }
   if (at === '/usage') return json(200, { days: [3, 14.2, 6, 0.2, 21].map((credits, i) => ({ day: `2026-12-${20 + i}`, credits })) });
   if (at === '/plan') { if (PLANS.find((p) => p.id === body.plan).price > PLANS.find((p) => p.id === srv.plan).price) { srv.plan = body.plan; srv.empty = false; } else srv.next = body.plan === srv.plan ? null : body.plan; return json(200, { account: me() }); }
@@ -58,7 +59,6 @@ try {
   const br = await chromium.connectOverCDP(`http://127.0.0.1:${b.port}`), ctx = br.contexts()[0], id = extensionId(ROOT);
   await waitFor(async () => ctx.serviceWorkers().some((w) => w.url().includes(id)), { what: 'the extension to load', timeout: 20000 });
   await ctx.route('https://useast.cloud.gettuff.app/**', serve);
-  await ctx.route('https://checkout.stripe.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<title>Pay</title>' }));
   const url = `chrome-extension://${id}/src/panel/sidepanel.html`, page = await ctx.newPage(), errs = [];
   page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => errs.push(e.message));
@@ -103,7 +103,7 @@ try {
   ok('a wrong code says so', true);
   await page.fill('#planCode', '123456');
   await page.waitForSelector('#plan[data-screen="waiting"]');
-  await waitFor(async () => ctx.pages().some((p) => p.url().startsWith('https://checkout.stripe.com')), { what: 'the payment page', timeout: 5000 });
+  await waitFor(async () => ctx.pages().some((p) => p.url().startsWith('https://useast.cloud.gettuff.app/v1/agent/pay')), { what: 'the payment page', timeout: 5000 });
   await page.bringToFront();
   await fits('waiting');
   ok('nothing unlocks before payment', srv.plan === '');
@@ -135,7 +135,7 @@ try {
   await page.click('.err-card >> text=Upgrade');
   await page.waitForSelector('#account.show .plan-row');
   await page.click('#account [data-plan="pro"]');
-  ok('the price is said first', /Pay \$10 today and get 550 more credits/.test(await text('.ac-terms')));
+  ok('the price is said first', /Pay CA\$10 today and get 550 more credits/.test(await text('.ac-terms')));
   await fits('upgrade');
   await page.click('[data-do="change-yes"]');
   await page.waitForFunction(() => /of 1,000 credits left/.test(document.querySelector('#account').textContent));

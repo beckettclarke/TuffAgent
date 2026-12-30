@@ -106,7 +106,7 @@ export function changeTerms(me, plans, to) {
   const on = dayOf(me.period_ends);
   if (next.price > now.price) {
     const due = next.price - now.price, more = next.credits - now.credits;
-    return { up: true, due, text: `Pay $${due} today and get ${more.toLocaleString('en-US')} more credits right away. From ${on} it’s $${next.price} a month.`, action: `Upgrade for $${due}` };
+    return { up: true, due, text: `Pay CA$${due} today and get ${more.toLocaleString('en-US')} more credits right away. From ${on} it’s CA$${next.price} a month.`, action: `Upgrade for CA$${due}` };
   }
-  return { up: false, due: 0, text: `You keep ${now.name} until ${on}. Then it’s $${next.price} a month with ${next.credits.toLocaleString('en-US')} credits.`, action: `Switch on ${on}` };
+  return { up: false, due: 0, text: `You keep ${now.name} until ${on}. Then it’s CA$${next.price} a month with ${next.credits.toLocaleString('en-US')} credits.`, action: `Switch on ${on}` };
 }

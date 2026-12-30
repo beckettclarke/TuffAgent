@@ -116,15 +116,15 @@ test('account: no plan means not ready; a failed payment still is, so the run ca
 });
 
 test('account: what a change costs is said before it is made', () => {
-  assert.deepEqual([changeTerms(ME, PLANS, 'pro').action, changeTerms(ME, PLANS, 'pro').up], ['Upgrade for $10', true]);
-  assert.match(changeTerms(ME, PLANS, 'pro').text, /Pay \$10 today and get 550 more credits/);
+  assert.deepEqual([changeTerms(ME, PLANS, 'pro').action, changeTerms(ME, PLANS, 'pro').up], ['Upgrade for CA$10', true]);
+  assert.match(changeTerms(ME, PLANS, 'pro').text, /Pay CA\$10 today and get 550 more credits/);
   assert.equal(changeTerms(ME, PLANS, 'starter').up, false);
   assert.equal(changeTerms(ME, PLANS, 'plus'), null);
 });
 
-test('account: only the payment provider’s pages are opened', () => {
-  assert.ok(payable('https://checkout.stripe.com/c/x') && payable('https://billing.stripe.com/p'));
-  for (const u of ['http://checkout.stripe.com/', 'https://stripe.com.evil.test/', 'https://evilstripe.com/', 'javascript:alert(1)', '', undefined]) assert.equal(payable(u), false, String(u));
+test('account: only TuffAgent’s own payment page is opened', () => {
+  assert.ok(payable('https://useast.cloud.gettuff.app/v1/agent/pay#abc'));
+  for (const u of ['http://useast.cloud.gettuff.app/v1/agent/pay#a', 'https://useast.cloud.gettuff.app.evil.test/v1/agent/pay#a', 'https://useast.cloud.gettuff.app/v1/agent/me', 'javascript:alert(1)', '', undefined]) assert.equal(payable(u), false, String(u));
 });
 
 test('account: a backup has no session in it', () => {

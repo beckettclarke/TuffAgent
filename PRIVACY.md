@@ -45,15 +45,15 @@ This part applies only if you sign in for a plan.
 **What we keep.**
 
 - your email address, and when you signed up and last used your account;
-- your plan, its status and dates, and the ID of your customer record at Stripe;
+- your plan, its status and dates, and the ID of your customer record at Square, your card's brand and last four digits, and a list of your payments;
 - for each request to the model: the time, which of the two models it used, how many credits it took, and an ID for looking up its cost. These are deleted after 90 days;
 - sign-in codes and tokens, only in a scrambled (hashed) form. A code stops working after a few minutes.
 
 We use this to run your account, count credits and stop abuse. Cloudflare also handles your IP address to deliver requests, as any web host does.
 
-**Who else is involved.** Resend sends the sign-in emails, so it receives your address. Stripe takes payments on its own page: it receives your card and billing details, and we never see your full card number. Each has its own privacy policy ([Cloudflare](https://www.cloudflare.com/privacypolicy/), [Resend](https://resend.com/legal/privacy-policy), [Stripe](https://stripe.com/privacy), [OpenRouter](https://openrouter.ai/privacy)).
+**Who else is involved.** Resend sends the sign-in emails, receipts and payment notices, so it receives your address. Square takes payments and keeps your card for renewals: the card fields on our payment page are Square's, so we never receive your full card number. Square also receives your email address. Each has its own privacy policy ([Cloudflare](https://www.cloudflare.com/privacypolicy/), [Resend](https://resend.com/legal/privacy-policy), [Square](https://squareup.com/legal/general/privacy), [OpenRouter](https://openrouter.ai/privacy)).
 
-**Deleting your account.** At the top of Settings, press your plan, then **Delete account**. That cancels the plan and removes your email from our records right away. Records of payments and credits used stay, without your email. Stripe keeps its own payment records, as the law requires it to.
+**Deleting your account.** At the top of Settings, press your plan, then **Delete account**. That cancels the plan and removes your email from our records right away. Records of payments and credits used stay, without your email. Your saved card and customer record are removed from Square, which keeps its own records of past payments.
 
 ## What is sent, and to whom
 

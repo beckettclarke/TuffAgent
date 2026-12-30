@@ -1,6 +1,7 @@
 // The plan's screens: choosing one, signing in, paying, and the Account sheet. They look
 // like the chat: its header, its start screen, and the composer as the button that goes on.
-// Paying happens on the payment provider's own page, in a tab; this waits for the server to say so.
+// Paying happens on the server's payment page, in a tab; this waits for the server to say it went through.
+import { BACKENDS, PLAN } from '../llm/backends.js';
 import { creditsText, fmtCredits, fmtLeft } from '../llm/credits.js';
 import { changeTerms, dayOf } from './account.js';
 import { fa } from './icons.js';
@@ -11,10 +12,8 @@ const ARROW = fa('arrow-right');
 const credits = (n) => `${Number(n).toLocaleString('en-US')} credits`;
 const RESEND_S = 30;
 
-/** Opens a payment page. Only ever the payment provider's: the address comes from a server. */
-export function payable(url) {
-  try { const u = new URL(url); return u.protocol === 'https:' && (u.hostname === 'stripe.com' || u.hostname.endsWith('.stripe.com')); } catch { return false; }
-}
+/** Opens a payment page. Only ever TuffAgent's own: the address comes from a server. */
+export const payable = (url) => String(url).startsWith(`${BACKENDS[PLAN].base}/pay#`);
 function openPay(url) {
   if (!payable(url)) throw new Error('That payment page couldn’t be opened.');
   return chrome.tabs.create({ url });
@@ -95,7 +94,7 @@ export function createPlanScreen({ box, account, ownKey, active, fresh, saveSafe
       draw('plans', {
         title: 'Choose your plan', sub: 'Every plan has the same models and tools. Pick how many credits you want each month.',
         body: `${planList(plans, at.id, { best: 'plus' })}<button type="button" class="ob-link pl-own">Use your own API key</button>`,
-        note: 'US dollars. Cancel any time. Never an extra charge.',
+        note: 'Canadian dollars. Cancel any time. Never an extra charge.',
         go: [`Continue with ${esc(at.name)}`, `$${at.price} a month · ${credits(at.credits)}`, () => { st.buying = true; st.returning = false; if (account.signedIn) step(pay); else go.email(); }],
         side: account.signedIn ? ['Sign out', () => account.signOut().then(() => go.plans())] : ['Sign in', () => { st.buying = false; st.returning = true; go.email(); }],
         back: st.canLeave ? leave : null, focus: again ? '.plan-row.on' : '',
