@@ -60,25 +60,27 @@
   <div class="wrap">
     <h1>Privacy policy</h1>
     <p class="lede">What TuffAgent handles, where it goes, and what stays on your device.</p>
-    <p class="updated">Last updated December 15, 2026</p>
+    <p class="updated">Last updated December 29, 2026</p>
   </div>
 </section>
 
 <section class="sec">
   <div class="wrap with-aside">
-    <nav class="aside" aria-label="Sections"><span class="k">On this page</span><a href="#short">The short version</a><a href="#stored">Stored on your device</a><a href="#sent">What is sent, and to whom</a><a href="#cookies">Cookie banners</a><a href="#exports">Exports</a><a href="#permissions">Permissions</a><a href="#children">Children</a><a href="#changes">Changes</a><a href="#contact">Contact</a></nav>
+    <nav class="aside" aria-label="Sections"><span class="k">On this page</span><a href="#short">The short version</a><a href="#stored">Stored on your device</a><a href="#plans">TuffAgent plans</a><a href="#sent">What is sent, and to whom</a><a href="#cookies">Cookie banners</a><a href="#exports">Exports</a><a href="#permissions">Permissions</a><a href="#children">Children</a><a href="#changes">Changes</a><a href="#contact">Contact</a></nav>
     <div class="prose">
       <div class="ta-summary" id="short">
         <h2>The short version</h2>
         <ul>
-          <li>TuffAgent has no servers, accounts, analytics or tracking. The developer never receives your data.</li>
+          <li>With your own API key, there is no account and nothing goes to a TuffAgent server.</li>
+          <li>With a TuffAgent plan, you sign in with your email, and what the agent sends the model passes through our server on its way there. We don’t store it. We keep your email, your plan and how many credits each request used.</li>
+          <li>There are no analytics or tracking, on either.</li>
           <li>Your API keys and chats are stored only in your browser. Your preferences are also copied to your other browsers through your browser’s own sync, unless you turn <strong>Sync settings</strong> off (see below).</li>
-          <li>While the agent works on a task you gave it, the content it needs (your request, page text, screenshots, tab titles and URLs) is sent to the provider you picked: directly, or through OpenRouter, which passes it on to the model’s provider.</li>
+          <li>While the agent works on a task you gave it, the content it needs (your request, page text, screenshots, tab titles and URLs) is sent to the model: through our server and OpenRouter on a plan, or to the provider you picked if you use your own key.</li>
           <li>Nothing is sold, shared for advertising, or used for anything other than doing the task you asked for.</li>
         </ul>
       </div>
 
-      <p>TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose, through OpenRouter or directly from the provider you connect (Claude, OpenAI, Google Gemini, Kimi, Qwen Cloud, DeepSeek, SubQ, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.</p>
+      <p>TuffAgent is a browser extension that carries out tasks in your browser using an AI model. You can use a TuffAgent plan, or your own API key from OpenRouter or a provider you connect (Claude, OpenAI, Google Gemini, Kimi, Qwen Cloud, DeepSeek, SubQ, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.</p>
 
       <h2 id="stored">What is stored on your device</h2>
       <p>All of this lives in the extension’s local storage and never leaves your browser unless you export it, apart from what <strong>Sync settings</strong> and <strong>Sync notes and prompts</strong> copy (below).</p>
@@ -86,6 +88,7 @@
         <thead><tr><th>Data</th><th>Why</th></tr></thead>
         <tbody>
           <tr><td>API keys</td><td>Your keys for OpenRouter and any other provider you connect, and any base URLs you set, to call the models you chose</td></tr>
+          <tr><td>Plan sign-in</td><td>If you have a plan: a sign-in token, and your email, plan and credits as last seen, to keep you signed in and show what you have left. Never synced, exported or put in a backup</td></tr>
           <tr><td>Settings</td><td>To remember your preferences: model, theme, reasoning effort, custom instructions, site rules and so on</td></tr>
           <tr><td>Chat history</td><td>Your messages, the agent’s replies, tool calls and results, timings, token counts and cost, so you can reopen or export a chat</td></tr>
           <tr><td>Prompts and drafts</td><td>Your last 50 prompts, saved prompts and unsent drafts, so <kbd>↑</kbd> in the composer, the <kbd>/</kbd> menu and a half-typed message bring them back</td></tr>
@@ -99,9 +102,26 @@
       <p><strong>Settings › Usage and data › Sync › Sync notes and prompts</strong> is off by default, and has to be turned on in each browser. While it is on, your site notes, saved prompts and scheduled tasks (what to do, where and when) go through the same sync storage. What a scheduled task reported, its chats and its model are never synced, and neither is an entry with something in it that looks like a password, key or card number. Turning it off removes them from the sync storage; another browser that still has it on puts its own copies back.</p>
       <p>You can delete chats one at a time from <strong>History</strong>, or all at once from <strong>Settings › Usage and data › Chat history › Delete all</strong>. Disconnecting a provider under <strong>Settings › Providers</strong> removes its key. Removing the extension deletes everything it stored in that browser.</p>
 
+      <h2 id="plans">TuffAgent plans</h2>
+      <p>This part applies only if you sign in for a plan.</p>
+      <h3>What passes through our server</h3>
+      <p>Everything listed under OpenRouter below goes to our server (useast.cloud.gettuff.app, run on Cloudflare), which passes it to OpenRouter, which passes it to a company running the model. We don’t store or log your messages, page content, screenshots or the model’s replies. We ask OpenRouter to use only companies that don’t collect prompts.</p>
+      <h3>What we keep</h3>
+      <ul>
+        <li>your email address, and when you signed up and last used your account;</li>
+        <li>your plan, its status and dates, and the ID of your customer record at Stripe;</li>
+        <li>for each request to the model: the time, which of the two models it used, how many credits it took, and an ID for looking up its cost. These are deleted after 90 days;</li>
+        <li>sign-in codes and tokens, only in a scrambled (hashed) form. A code stops working after a few minutes.</li>
+      </ul>
+      <p>We use this to run your account, count credits and stop abuse. Cloudflare also handles your IP address to deliver requests, as any web host does.</p>
+      <h3>Who else is involved</h3>
+      <p>Resend sends the sign-in emails, so it receives your address. Stripe takes payments on its own page: it receives your card and billing details, and we never see your full card number. Each has its own privacy policy (<a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a>, <a href="https://resend.com/legal/privacy-policy">Resend</a>, <a href="https://stripe.com/privacy">Stripe</a>, <a href="https://openrouter.ai/privacy">OpenRouter</a>).</p>
+      <h3>Deleting your account</h3>
+      <p>At the top of Settings, press your plan, then <strong>Delete account</strong>. That cancels the plan and removes your email from our records right away. Records of payments and credits used stay, without your email. Stripe keeps its own payment records, as the law requires it to.</p>
+
       <h2 id="sent">What is sent, and to whom</h2>
       <h3>OpenRouter</h3>
-      <p>When you send a task, TuffAgent sends OpenRouter (openrouter.ai):</p>
+      <p>When you send a task, TuffAgent sends OpenRouter (openrouter.ai), through our server if you use a plan:</p>
       <ul>
         <li>your message and the conversation so far;</li>
         <li>information the agent collects to do the task: the text and structure of pages it reads, screenshots of the tab it is working in, the titles and URLs of your open tabs, and results from your bookmarks, history or downloads when the task calls for them;</li>

@@ -475,7 +475,8 @@ python3 -m http.server
 ## Privacy
 
 - Your API keys are kept in the extension's local storage on this device, and each is sent only to its own provider.
-- Page content goes to the model you choose, on the provider you chose, only while the agent is working on a task. With expert consult on, the questions and any screenshots or page text you let it attach also go to the expert's provider. What the agent reads with its tools goes there too: earlier chats it searches (`history_search` with `source: "chats"`) and, when it asks for it, your system clipboard.
+- With a TuffAgent plan, what the agent sends the model passes through TuffAgent's server, which doesn't store it. The server keeps your email, plan and credits used. With your own key, nothing goes to it.
+- Page content goes to the model you use, only while the agent is working on a task. With expert consult on, the questions and any screenshots or page text you let it attach also go to the expert's provider. What the agent reads with its tools goes there too: earlier chats it searches (`history_search` with `source: "chats"`) and, when it asks for it, your system clipboard.
 - Chats and logs stay in the browser unless you export them.
 - With **Sync settings** on (the default), preferences go through your browser account's sync to your other browsers. Keys, MCP servers, model choices and the form-fill profile don't. Site notes, saved prompts and scheduled tasks go only if you turn on **Sync notes and prompts**.
 - The full policy is in [`PRIVACY.md`](PRIVACY.md).

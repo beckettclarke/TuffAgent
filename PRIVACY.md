@@ -1,14 +1,16 @@
 # TuffAgent privacy policy
 
-_Last updated: December 15, 2026_
+_Last updated: December 29, 2026_
 
-TuffAgent is a browser extension that carries out tasks in your browser using an AI model you choose, through OpenRouter or directly from the provider you connect (Claude, OpenAI, Google Gemini, Kimi, Qwen Cloud, DeepSeek, SubQ, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.
+TuffAgent is a browser extension that carries out tasks in your browser using an AI model. You can use a TuffAgent plan, or your own API key from OpenRouter or a provider you connect (Claude, OpenAI, Google Gemini, Kimi, Qwen Cloud, DeepSeek, SubQ, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.
 
 ## The short version
 
-- TuffAgent has no servers, accounts, analytics or tracking. The developer never receives your data.
+- With your own API key, there is no account and nothing goes to a TuffAgent server.
+- With a TuffAgent plan, you sign in with your email, and what the agent sends the model passes through our server on its way there. We don't store it. We keep your email, your plan and how many credits each request used.
+- There are no analytics or tracking, on either.
 - Your API keys and chats are stored only in your browser. Your preferences are also copied to your other browsers through your browser's own sync, unless you turn **Sync settings** off (see below).
-- While the agent works on a task you gave it, the content it needs (your request, page text, screenshots, tab titles and URLs) is sent to the provider you picked (directly, or through OpenRouter, which passes it on to the model's provider).
+- While the agent works on a task you gave it, the content it needs (your request, page text, screenshots, tab titles and URLs) is sent to the model: through our server and OpenRouter on a plan, or to the provider you picked if you use your own key.
 - Nothing is sold, shared for advertising, or used for anything other than doing the task you asked for.
 
 ## What is stored on your device
@@ -18,6 +20,7 @@ All of this lives in the extension's local storage (`chrome.storage.local` / `br
 | Data | Why |
 | --- | --- |
 | Your API keys (OpenRouter and any other provider you connect), and any base URLs you set | To call the models you chose |
+| If you have a plan: a sign-in token, and your email, plan and credits as last seen | To keep you signed in and show what you have left. Never synced, exported or put in a backup |
 | Settings (model, theme, reasoning effort, custom instructions, site rules and so on) | To remember your preferences |
 | Chat history: your messages, the agent's replies, tool calls and results, timings, token counts and cost | So you can reopen or export a chat |
 | Your last 50 prompts, saved prompts and unsent drafts | So ↑ in the composer, the / menu and a half-typed message bring them back |
@@ -33,9 +36,28 @@ All of this lives in the extension's local storage (`chrome.storage.local` / `br
 
 You can delete chats one at a time from **History**, or all at once from **Settings › Usage and data › Chat history › Delete all**. Disconnecting a provider under **Settings › Providers** removes its key. Removing the extension deletes everything it stored in that browser.
 
+## TuffAgent plans
+
+This part applies only if you sign in for a plan.
+
+**What passes through our server.** Everything listed under OpenRouter below goes to our server (useast.cloud.gettuff.app, run on Cloudflare), which passes it to OpenRouter, which passes it to a company running the model. We don't store or log your messages, page content, screenshots or the model's replies. We ask OpenRouter to use only companies that don't collect prompts.
+
+**What we keep.**
+
+- your email address, and when you signed up and last used your account;
+- your plan, its status and dates, and the ID of your customer record at Stripe;
+- for each request to the model: the time, which of the two models it used, how many credits it took, and an ID for looking up its cost. These are deleted after 90 days;
+- sign-in codes and tokens, only in a scrambled (hashed) form. A code stops working after a few minutes.
+
+We use this to run your account, count credits and stop abuse. Cloudflare also handles your IP address to deliver requests, as any web host does.
+
+**Who else is involved.** Resend sends the sign-in emails, so it receives your address. Stripe takes payments on its own page: it receives your card and billing details, and we never see your full card number. Each has its own privacy policy ([Cloudflare](https://www.cloudflare.com/privacypolicy/), [Resend](https://resend.com/legal/privacy-policy), [Stripe](https://stripe.com/privacy), [OpenRouter](https://openrouter.ai/privacy)).
+
+**Deleting your account.** At the top of Settings, press your plan, then **Delete account**. That cancels the plan and removes your email from our records right away. Records of payments and credits used stay, without your email. Stripe keeps its own payment records, as the law requires it to.
+
 ## What is sent, and to whom
 
-**OpenRouter (openrouter.ai).** When you send a task, TuffAgent sends OpenRouter:
+**OpenRouter (openrouter.ai).** When you send a task, TuffAgent sends OpenRouter (through our server, if you use a plan):
 
 - your message and the conversation so far;
 - information the agent collects to do the task: text and structure of web pages it reads, screenshots of the tab it is working in, the titles and URLs of your open tabs, and results from your bookmarks, history or downloads when the task calls for them;

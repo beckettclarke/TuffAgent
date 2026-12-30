@@ -48,8 +48,8 @@ Don't list model or company names in the description. The Chrome Web Store rejec
 
 > TuffAgent is a browser agent that lives in your sidebar. Tell it what to do in plain words and it does the clicking, typing and tab-juggling for you: fill out forms, compare products across tabs, summarize a page, clean up your tabs into groups, pull a table into a list, or work through a long multi-step task while you watch.
 >
-> BRING YOUR OWN MODEL
-> Connect an OpenRouter key to choose from hundreds of models, or connect a key from a model provider directly. Switch models from the composer at any time.
+> READY TO USE
+> Pick a monthly plan and start: no API keys to set up. Your credits are shown as you go, and you never pay more than the plan. Prefer your own API key? Connect one from OpenRouter or a model provider instead.
 >
 > SEES PAGES LIKE YOU DO
 > TuffAgent reads pages in order, finds buttons by their labels, works inside pop-ups, frames and shadow DOM, and checks that every action actually did something.
@@ -61,9 +61,9 @@ Don't list model or company names in the description. The Chrome Web Store rejec
 > A frame and cursor show which page the agent is working on and what it's doing. Press Esc to stop at any time. It asks before purchases, sending messages, or deleting things.
 >
 > PRIVATE BY DESIGN
-> No account, no servers, no analytics. Your key and chats stay in your browser. Page content goes only to the model you chose, and only while a task is running.
+> No analytics or tracking. Your chats stay in your browser. Page content goes to the model only while a task is running. On a plan it passes through our server, which doesn't store it.
 >
-> Works in Chrome 121+, Edge 121+ and Firefox 128+. Requires an API key from OpenRouter or a supported model provider; you pay them directly for what you use.
+> Works in Chrome 121+, Edge 121+ and Firefox 128+. Requires a paid TuffAgent plan, or your own API key from OpenRouter or a supported model provider.
 
 **Homepage:** https://github.com/beckettclarke/TuffAgent
 **Support:** https://github.com/beckettclarke/TuffAgent/issues
@@ -121,12 +121,14 @@ Paste these into the Chrome developer dashboard's Privacy tab. AMO reviewers rea
 
 ## 6. Data usage answers (Chrome Privacy tab)
 
-Data **collected** (sent off the device), all only while a task the user started is running, and only to OpenRouter and the model provider the user picked:
+Data **collected** (sent off the device), all only while a task the user started is running, and only to the model: through TuffAgent's server and OpenRouter on a plan, or to OpenRouter or the provider the user picked with their own key. A plan's sign-in also sends an email address:
 
 - [x] Website content (page text, screenshots)
 - [x] Web history (only when a task searches history)
 - [x] User activity (the user's requests to the agent)
-- [ ] Personally identifiable information, health, financial, authentication, personal communications, location: not collected. Provider keys are stored locally, and each is sent only to its own provider to authenticate the user's own requests.
+- [x] Personally identifiable information (the email address a plan signs in with)
+- [x] Authentication information (the sign-in code and token for a plan)
+- [ ] Health, financial, personal communications, location: not collected. Cards are entered on Stripe's own page, not in the extension. Provider keys are stored locally, and each is sent only to its own provider to authenticate the user's own requests.
 
 Certify all three:
 
@@ -134,7 +136,7 @@ Certify all three:
 - [x] I do not use or transfer user data for purposes that are unrelated to my item's single purpose
 - [x] I do not use or transfer user data to determine creditworthiness or for lending purposes
 
-**AMO:** `manifest.json` already declares `data_collection_permissions` (`websiteContent`, `browsingActivity`) under `browser_specific_settings.gecko`, which Firefox shows to users at install.
+**AMO:** `manifest.json` already declares `data_collection_permissions` (`websiteContent`, `browsingActivity`; and `personallyIdentifyingInfo` as optional, asked for when someone signs in for a plan) under `browser_specific_settings.gecko`, which Firefox shows to users at install.
 
 ## 7. Review risks
 
@@ -156,7 +158,7 @@ Submit at https://partner.microsoft.com/dashboard/microsoftedge (free developer 
 4. **Store listings:** English; description, logo, tiles, screenshots and search terms from sections 2 and 3.
 5. **Submit**, with these **Notes for certification** (the same approach the Chrome review accepted):
 
-> TuffAgent needs an API key from OpenRouter or a model provider; it has no account or server of its own. To test: create a free key at https://openrouter.ai/keys (no payment needed), click the toolbar icon to open the side panel, paste the key in onboarding, and pick a free model in the composer's model picker (for example Muse Ember 1.1 free). Then type a task such as "summarize this page" on any site. `debugger` is used only for trusted mouse and keyboard input on the tab the agent is working on during a task, and can be turned off in Settings › Browsing › Real mouse and keyboard. `run_js` runs model-written JavaScript in the web page (not the extension) to read or act on it for the user's task; no extension code is loaded remotely.
+> TuffAgent runs on a paid plan (signed in with an emailed code, paid on Stripe's page) or the user's own API key. To test without paying: create a free key at https://openrouter.ai/keys, click the toolbar icon to open the side panel, select "Use your own API key" below the plans, paste the key, and pick a free model in the composer's model picker (for example Muse Ember 1.1 free). Then type a task such as "summarize this page" on any site. `debugger` is used only for trusted mouse and keyboard input on the tab the agent is working on during a task, and can be turned off in Settings › Browsing › Real mouse and keyboard. `run_js` runs model-written JavaScript in the web page (not the extension) to read or act on it for the user's task; no extension code is loaded remotely.
 
 Review usually takes up to 7 business days. Updates go through the same page: upload the new zip on **Packages** and submit.
 
