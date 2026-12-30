@@ -3,6 +3,7 @@
 // whole text at every step; a step's details built on demand are the HTML that
 // used to be built up front; a request body assembled around its screenshots is
 // byte for byte what JSON.stringify writes.
+import '../helpers/stub-chrome.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -102,7 +103,7 @@ test('MdStream: only the unsettled tail is parsed again, and settled blocks keep
   assert.deepEqual(s.update(''), []);
 });
 
-test('step details: built on demand, the same HTML as before', () => {
+test('ordinary step details: built on demand, the same HTML as before', () => {
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   // What Turn.step's done() wrote into the step body up to 1.22.0.
   const before = ({ ok, args, result, reasoning }) => {
@@ -122,6 +123,31 @@ test('step details: built on demand, the same HTML as before', () => {
     { ok: false, args: { nested: { list: [1, 2, { deep: '"' }] } }, result: 'Skipped', reasoning: '' },
   ];
   for (const c of cases) assert.equal(stepBodyHtml(c), before(c));
+});
+
+test('expert details show the question in plain text and keep the complete JSON available', () => {
+  const args = { last_view: true, questions: ['A < B & C?'], screenshots: [{ region: [1, 2, 3, 4] }] };
+  const html = stepBodyHtml({ name: 'consult', ok: true, args, result: 'Yes <indeed>' });
+  assert.match(html, /Question<span>JSON/);
+  assert.match(html, /<div dir="auto">A &lt; B &amp; C\?<\/div>/);
+  assert.match(html, /Last view/);
+  assert.match(html, /1 screenshot</);
+  assert.match(html, /Answer<\/span>.*Yes &lt;indeed&gt;/);
+  const raw = html.match(/<pre>([\s\S]*?)<\/pre>/)[1];
+  assert.deepEqual(JSON.parse(raw.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&amp;', '&')), args);
+  assert.doesNotMatch(stepBodyHtml({ name: 'ask_user', args }), /expert-input/);
+  assert.match(stepBodyHtml({ name: 'consult', args: { questions: [] } }), /Input<\/span><pre>/);
+});
+
+test('expert details number batches and escape context, reasoning and errors', () => {
+  const args = { question: 'First?', questions: ['<second>'], context: '<context>', text_selector: 'p', effort: 'high' };
+  const html = stepBodyHtml({ name: 'consult', ok: false, args, reasoning: '<thought>', result: '<error>' });
+  assert.match(html, /Questions<span>JSON/);
+  assert.match(html, /<ol>.*First\?.*&lt;second&gt;.*<\/ol>/);
+  assert.match(html, /Context<\/span>.*&lt;context&gt;/);
+  assert.match(html, /Page text.*High effort/);
+  assert.match(html, /Thinking<\/span>.*&lt;thought&gt;.*Error<\/span>.*&lt;error&gt;/);
+  assert.doesNotMatch(html, /<(second|context|thought|error)>/);
 });
 
 test('encodeBody: byte for byte what JSON.stringify writes', async () => {

@@ -1100,6 +1100,7 @@ class Turn {
     // The plan bar shows the checklist: its own steps appear only when one fails (or in Verbose).
     const planStep = name === 'checklist';
     const s = el('div', `step${boxed ? ' boxed' : ''}${planStep ? ' plan-step' : ''} running`);
+    if (isConsult) s.classList.add('expert-step');
     s.innerHTML = `<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${boxed ? MATRIX_HTML : icon(name, undefined, model)}</span><span class="slabel"></span><span class="stime"></span><span class="sstate"></span></button><div class="step-body"><div></div></div>`;
     const setLabel = (l) => {
       const txt = plainLabel(l);
@@ -1161,7 +1162,7 @@ class Turn {
         const reasoning = streamed.reasoning;
         const fill = () => {
           stepBodies.delete(s);
-          body.innerHTML = stepBodyHtml({ ok, args, result, reasoning });
+          body.innerHTML = stepBodyHtml({ name, ok, args, result, reasoning });
           if (image) {
             body.appendChild(el('span', 'k', 'View'));
             // Opens full size in the same lightbox as output images.

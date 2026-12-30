@@ -1225,6 +1225,79 @@ body:not(.verbose) :is(.steps.only-plan, .plan-step:not(.fail)) { display: none;
 .step.boxed .step-body > div { padding: 0 11px; }
 .step.boxed.open .step-body > div { padding: 4px 11px 10px; border-top: 1px solid var(--line); }
 
+/* Expert calls read like the exchange. The original tool arguments are one disclosure away. */
+.expert-step .step-body .k {
+  margin: 9px 0 5px;
+  font: 600 calc(11.5px * var(--ts))/1.4 var(--font);
+  color: var(--fg-2);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.expert-step .expert-input .k, .expert-step .step-body .expert-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-strong);
+}
+.expert-step .step-body .expert-heading:not(:first-child) {
+  border-top: 1px solid var(--toolbar-border);
+  padding-top: 10px;
+  margin-top: 11px;
+}
+.expert-step .step-body .expert-heading.error { color: var(--err-fg); }
+.expert-step .expert-input .k {
+  margin: 5px 0 6px;
+  cursor: pointer;
+  user-select: none;
+  border-radius: 5px;
+}
+.expert-step:not(.open) .expert-input { visibility: hidden; }
+.expert-input summary::-webkit-details-marker { display: none; }
+.expert-input summary span {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding: 5px 6px 5px 8px;
+  border-radius: 7px;
+  background: var(--hover);
+  color: var(--fg-2);
+  font: 500 10px/1.4 var(--mono);
+}
+.expert-input summary:is(:hover, :focus-visible) span, .expert-input[open] summary span {
+  color: var(--fg-strong);
+  background: var(--focus-surface);
+}
+.expert-input[open] summary span .ic { transform: rotate(90deg); }
+.expert-input[open] + .expert-prompt { display: none; }
+.expert-copy, .expert-step .live pre {
+  margin: 0;
+  padding: 0;
+  max-height: max(280px, 42vh);
+  overflow: auto;
+  scrollbar-width: thin;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: calc(12.5px * var(--ts))/1.55 var(--font);
+  color: color-mix(in srgb, var(--fg) 80%, var(--fg-2));
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.expert-copy ol { margin: 0; padding-inline-start: 1.6em; }
+.expert-copy li::marker { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.expert-copy li:not(:first-child) { margin-top: 6px; }
+.expert-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  margin-top: 9px;
+  color: var(--fg-2);
+  font: 500 calc(11px * var(--ts))/1.45 var(--font);
+  overflow-wrap: anywhere;
+}
+.expert-info span { display: flex; align-items: center; gap: 5px; }
+
 /* Notices */
 .notice { font: 11.5px var(--font); color: var(--fg-3); display: flex; align-items: center; gap: 6px; animation: fade .25s ease both; }
 .err-card {
