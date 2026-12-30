@@ -14,14 +14,18 @@ export const ACCENTS = {
   green: { name: 'Green', glow: '92 200 122' },
 };
 
-// Backgrounds are links: nothing is bundled, and a picture is fetched from its site only while it is
-// shown. These are the ones to start with; the user's own links go in the settings (S.walls).
+// Backgrounds are links, and a picture is fetched from its site only while it is shown. The default's
+// picture is bundled (file), so a new install asks no other site for anything; its link is still its
+// name in the settings. The user's own links go in the settings (S.walls).
 export const WALLS = [
   { name: 'Fern', url: 'https://images.unsplash.com/photo-1531156992292-d36397ee9184' },
   { name: 'Ocean', url: 'https://images.unsplash.com/photo-1620245605605-8ab2cdd2ba91' },
   { name: 'Dunes', url: 'https://images.unsplash.com/photo-1616272963049-da2d8efc0c57' },
-  { name: 'Curves', url: 'https://images.unsplash.com/photo-1663517768994-a65e6ab3a40a' },
+  { name: 'Curves', url: 'https://images.unsplash.com/photo-1663517768994-a65e6ab3a40a', file: 'curves.webp' },
 ];
+// S.wall: its link (or UPLOAD) and its darkest and brightest greys (greyRange).
+export const NO_WALL = { url: '', lo: 0, hi: 255 };
+export const DEFAULT_WALL = { url: WALLS.find((w) => w.file).url, lo: 0, hi: 17 };
 export const WALLS_MAX = 8;
 // The address of the picture uploaded on this device, which is kept apart from the settings.
 export const UPLOAD = 'upload';
@@ -36,6 +40,8 @@ export function wallUrl(raw) {
 // The same picture at the size it is needed: 'full', 'tile' (its square) or 'probe' (to read how bright it is). Unsplash's links are to the full photo (often over 5 MB)
 // unless they say otherwise; any other link is used as it is.
 export function wallAt(url, size = 'full') {
+  const file = WALLS.find((w) => w.url === url)?.file;
+  if (file) return new URL(file, import.meta.url).href;
   const u = new URL(url);
   if (u.hostname !== 'images.unsplash.com') return url;
   const [w, h] = { tile: [240, 170], probe: [150, 270] }[size] || [1000, 1800];

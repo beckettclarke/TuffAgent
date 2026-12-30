@@ -1,6 +1,6 @@
 # TuffAgent privacy policy
 
-_Last updated: December 29, 2026_
+_Last updated: December 30, 2026_
 
 TuffAgent is a browser extension that carries out tasks in your browser using an AI model. You can use a TuffAgent plan, or your own API key from OpenRouter or a provider you connect (Claude, OpenAI, Google Gemini, Kimi, Qwen Cloud, DeepSeek, SubQ, xAI, Mistral or an endpoint you set). This policy explains what data it handles, where that data goes, and what stays on your device.
 
@@ -82,7 +82,7 @@ TuffAgent also asks OpenRouter for the list of available models and checks your 
 
 **MCP servers you add (none by default).** If you add a remote MCP server under **Settings › Connectors › MCP servers**, TuffAgent asks it for its list of tools when a run starts, and sends it the arguments of each of its tools the agent calls, which can include text from pages the agent read. A token you give for a server is stored only on this device, sent only to that server, and never synced or put in a backup. If a server asks you to sign in, TuffAgent opens its sign-in page in a tab, registers itself there by name (no details about you), and keeps the tokens it gets back the same way; they are sent only to that server and its sign-in server. That server's own privacy policy applies. A server that is a program on your computer is started by the optional companion, and gets the same things without leaving the computer, unless that program sends them on.
 
-**Background pictures (none by default).** **Settings › Appearance › Background** shows small versions of a few photos, which load from Unsplash (images.unsplash.com) when you open that page. If you choose one, or add a link to a picture, it loads from its site while the panel is open, so that site sees your IP address as it would for any picture. Nothing else about you or your chats is sent. A picture you upload stays on this device.
+**Background pictures.** The default, Curves, comes with TuffAgent, so showing it contacts no site. **Settings › Appearance › Background** shows small versions of a few photos. All but Curves load from Unsplash (images.unsplash.com) when you open that page. If you choose one of those, or add a link to a picture, it loads from its site while the panel is open, so that site sees your IP address as it would for any picture. Nothing else about you or your chats is sent. A picture you upload stays on this device.
 
 **The companion (off by default).** If you install the companion (the **Companion** button at the top of TuffAgent), other agents on your computer that you allow, such as Claude Code, can start TuffAgent tasks. A task sends your model's provider what any run sends. The agent that started it gets that task's progress, questions, final answer, and the address and title of the page it ended on, which can include text from pages you are signed in to; what the agent does with that is covered by its own terms. It gets nothing from your other chats, and never your keys or settings. The connection stays on your computer. The browser keeps each allowed agent's name and a hash of its token, on this device only; the token itself is in a file only your user account can read.
 

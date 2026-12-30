@@ -1,8 +1,8 @@
 // Settings › Appearance (looks.js): background links, their sizes, and the dimming that keeps text readable.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { TONES, ACCENTS, WALLS, wallUrl, wallAt, greyRange, wallDim, pickOf } from '../../src/panel/looks.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { TONES, ACCENTS, WALLS, NO_WALL, DEFAULT_WALL, wallUrl, wallAt, greyRange, wallDim, pickOf } from '../../src/panel/looks.js';
 
 test('looks: a background is an https link and nothing else', () => {
   assert.equal(wallUrl(' https://a.example/b.jpg '), 'https://a.example/b.jpg');
@@ -38,6 +38,12 @@ test('looks: the dimmed picture leaves 4.5:1 for the faintest text, at its worst
   assert.match(css, /:root\[data-wall\]\[data-mode="light"\] \{[^}]*--fg-3: oklch\(\.36 /);
   // A picture whose brightness was never read counts as the worst.
   assert.deepEqual(wallDim(undefined, 'dark'), wallDim({ lo: 0, hi: 255 }, 'dark'));
+});
+
+test('looks: the default background is Curves, from the package', () => {
+  assert.equal(WALLS.find((w) => w.url === DEFAULT_WALL.url)?.name, 'Curves');
+  for (const size of ['full', 'tile', 'probe']) assert.ok(existsSync(new URL(wallAt(DEFAULT_WALL.url, size))), size);
+  assert.equal(NO_WALL.url, '');
 });
 
 test('looks: greyRange finds the dark and bright ends', () => {

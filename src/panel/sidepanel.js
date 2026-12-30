@@ -34,7 +34,7 @@ import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort,
 import { wantedUrls } from '../tools/reader.js';
 import { CAP_DEFAULTS, capLimits, capReached, liftCap, capText, spentToday, addDaySpend, looksOffline, probeDelay, fallbackReason, progressReport, resumeMessage, BADGE, runNotification, diagnostics, startInGroup, startsTogether, PARALLEL, mergeSteers, steerExtras } from '../agent/runlife.js';
 import { explainLog } from './explain.js';
-import { TONES, ACCENTS, WALLS, WALLS_MAX, UPLOAD, wallUrl, wallAt, pickOf, greyRange, wallDim } from './looks.js';
+import { TONES, ACCENTS, WALLS, WALLS_MAX, UPLOAD, NO_WALL, DEFAULT_WALL, wallUrl, wallAt, pickOf, greyRange, wallDim } from './looks.js';
 import { setUserFiles } from '../tools/tools.js';
 import { fileKind, fitSize, keepImage, userImageMessage, userImages, textOnly, userFilesBlock, readableKind, readableUserFiles, validateUserFile, selectionBlock, handoffText, freshHandoff, setDraft, isPrivateContext, suggestionsForUrl, parseMentionQuery, referencedTabsBlock, pickedElementBlock, IMAGE_MAX_SIDE, IMAGE_QUALITY, IMAGE_MAX_COUNT, IMAGE_MAX_BYTES } from './inputs.js';
 import { promptParams, nextSlot, validatePrompt, exportPrompts, importPrompts, matchPrompts, fillPageVars, parseRun, applyRun, promptsForUrl, PROMPT_MAX } from '../agent/prompts.js';
@@ -79,7 +79,7 @@ const DEFAULTS = {
   mcp: [],
   trusted: true, mode: 'full', maxSteps: 300, unlimited: true, instructions: '', theme: 'system', tone: 'obsidian', accent: 'mono', textSize: 'm', recent: [], v: 5,
   // The background (looks.js): its link (or UPLOAD) and how dark and bright it gets. walls: links the user added.
-  wall: { url: '', lo: 0, hi: 255 }, walls: [],
+  wall: { ...DEFAULT_WALL }, walls: [],
   // Spending and time caps (runlife.js): a run that reaches one pauses with Continue / Stop. 0 is off.
   ...CAP_DEFAULTS,
   // The model, on any connected provider (a modelRef), the run switches to when its own can't go on ('' for none).
@@ -7138,7 +7138,7 @@ async function rangeOf(blob) {
 let wallAsked = 0;
 async function setWall(url) {
   const turn = ++wallAsked;
-  const wall = url === UPLOAD ? { ...DEFAULTS.wall, url } : url ? await readWall(url) : { ...DEFAULTS.wall };
+  const wall = url === UPLOAD ? { ...NO_WALL, url } : url ? await readWall(url) : { ...NO_WALL };
   if (turn !== wallAsked) return false; // another was picked meanwhile
   S.wall = wall;
   paintTheme();
