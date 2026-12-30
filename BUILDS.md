@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cs (2026-12-30)
+
+Unit tests passed (`node test/unit.mjs`, including 9 new tests in `humantype.test.mjs`). Chrome fixtures passed `humantype.html` (4/4) and `fixture.html` (118/119, only the known `headingWait` check). Not tried live against Google Docs or Firefox. No benchmark was run.
+
+### Agent behaviour
+- On-demand `human_type` tool and realistic-typing prompt block (`src/tools/humantype.js`), gated at run start by `wantsHumanType` on typed messages, pinned rules and custom instructions: zero tool or prompt overhead on normal runs.
+- `human_type` runs multi-step drafting, pauses, slowdowns, self-corrected QWERTY typos, local word hesitations, keyboard-shortcut formatting, Q&A `below` anchoring, and back-edits (`replace`/`after`/`before`) locally in one call across Google Docs, rich editors and plain inputs, with pre-flight step validation (`expected_final` convergence check) and `StallWatch` `LONG_OK` exemption.
+
+### Added
+- **Settings › Browsing › Realistic typing**: WPM slider (40–200, default 130) with 500-word time estimate and live inline `Try` cadence preview, plus Pauses, Typos, Word hesitations, Drafts and revisions (with Revision amount), and Keyboard formatting switches.
+
 ## 1.39.0cr (2026-12-30)
 
 Unit tests passed. `check-plan.mjs` passed at 320, 364 and 400 px (65 checks each). The Chrome fixtures passed all but the known `headingWait` check. Checked Account, the model picker and Providers in real Chrome in dark mode at 320, 364 and 400 px, and the main ones in light, with made-up account data. Not tried in Tuff or Firefox, or with a real account. No benchmark was run.
