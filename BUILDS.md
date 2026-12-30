@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cl (2026-12-30)
+
+Unit tests passed. Checked the grouped Settings cards and hovered rows in real Chrome at 360, 400 and 320 px in dark and light modes with zero overflow or errors. Not tried in Firefox. No benchmark was run.
+
+### Changed
+- Settings directory groups (**Routing and fallback**, **Agent**, and **App**) now sit inside rounded obsidian cards with inset row dividers and monochrome 28×28 sculpted hardware icon tiles matching the Models chips and Access control, with clean full-bleed hover fills inside each card.
+
 ## 1.39.0ck (2026-12-30)
 
 Unit tests passed. Checked hovered Settings rows in real Chrome at 360, 400 and 320 px in dark and light modes. Not tried in Firefox. No benchmark was run.
