@@ -97,7 +97,7 @@ test('planTextOps: exact final text invariant holds across typos, hesitations, p
     // Every char op has realistic positive dwell and flight delay.
     for (const op of ops) {
       if (op.op === 'char') {
-        assert.ok(op.dwell >= 18 && op.delay >= 6);
+        assert.ok(op.dwell >= 16 && op.delay >= 6);
       }
     }
   }
@@ -174,6 +174,46 @@ test('simulateSteps: validates user-provided text drafts convergence and Q&A bel
   assert.equal(qaRes.ok, true);
   assert.match(qaRes.result, /1\. Explain ATP\.\nATP stores and transfers chemical energy within cells\./);
   assert.match(qaRes.result, /2\. Compare aerobic and anaerobic respiration\.\nAerobic uses oxygen and yields more ATP\./);
+});
+
+test('normalizeSteps & simulateSteps: continuation after back-edit auto-returns to end and keeps order', () => {
+  const steps = normalizeSteps({
+    at: 'end',
+    steps: [
+      { text: 'Para 1 old sentence.\n\n' },
+      { text: 'Para 2 first sentence. Para 2 second sentence.\n\n' },
+      { replace: 'old sentence.', text: 'new sentence.' },
+      { text: 'Para 3 text.' }, // omits at:"end" — must return to end, not glue onto Para 1
+      { replace: 'Para 2 first sentence.', text: 'Para 2 revised sentence.' },
+    ],
+  });
+  assert.equal(steps[0].at, 'end', 'step 0 inherits top-level at');
+  assert.equal(steps[3].at, 'end', 'bare continuation after replace returns to end');
+  const sim = simulateSteps(steps, { initialText: '' });
+  assert.equal(sim.ok, true);
+  assert.equal(sim.result, 'Para 1 new sentence.\n\nPara 2 revised sentence. Para 2 second sentence.\n\nPara 3 text.');
+
+  // Explicit at:"cursor" after a back-edit is preserved.
+  const explicit = normalizeSteps({
+    steps: [
+      { text: 'Hello world.' },
+      { replace: 'Hello', text: 'Hi' },
+      { at: 'cursor', text: ' there' },
+    ],
+  });
+  assert.equal(explicit[2].at, 'cursor');
+  assert.equal(simulateSteps(explicit, { initialText: '' }).result, 'Hi there world.');
+});
+
+test('planTextOps: calibrated 130 WPM pacing lands near target WPM even with pauses:high', () => {
+  const words165 = ('The doorknob is an everyday object that meets your hand before you even think about it. ').repeat(11).trim();
+  const stdWords = words165.length / 5; // 193.4 standard 5-char words
+  const normMs = estimateOpsMs(planTextOps(words165, { wpm: 130, pauses: 'normal', typos: 'light', hesitations: true, rng: mulberry32(9) }));
+  const highMs = estimateOpsMs(planTextOps(words165, { wpm: 130, pauses: 'high', typos: 'medium', hesitations: true, rng: mulberry32(9) }));
+  const normWpm = stdWords / (normMs / 60_000);
+  const highWpm = stdWords / (highMs / 60_000);
+  assert.ok(normWpm >= 110 && normWpm <= 145, `expected normal 130 WPM effective in 110-145 WPM, got ${Math.round(normWpm)} WPM (${Math.round(normMs / 1000)}s)`);
+  assert.ok(highWpm >= 85 && highWpm <= 130, `expected high-pause 130 WPM effective in 85-130 WPM, got ${Math.round(highWpm)} WPM (${Math.round(highMs / 1000)}s)`);
 });
 
 test('normalizeSteps & exec: invalid arguments fail before touching browser APIs', async () => {

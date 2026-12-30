@@ -1628,20 +1628,29 @@ async function cdpType(tabId, text) {
 // Type realistically, character by character, with dwell/flight delays, natural
 // pauses, and self-corrected typos. Uses real CDP keyDown/keyUp for US-layout keys
 // and single-char Input.insertText only for Unicode characters with no US key.
+// Subtracts CDP IPC round-trip time from remaining dwell/delay sleeps so actual
+// wall-clock WPM matches the configured pace instead of dragging on IPC latency.
 async function cdpHumanOps(tabId, ops, { onTick } = {}) {
   if (!dbg.has(tabId)) await ready(tabId);
   await ensureBackgroundFocus(tabId);
   let typed = 0, lastTick = performance.now();
+  const sleepLeft = async (targetAt) => {
+    const rem = targetAt - performance.now();
+    if (rem > 2) await sleep(rem);
+  };
   for (let i = 0; i < ops.length; i++) {
     if (halted()) throw stoppedError();
     const op = ops[i];
+    const start = performance.now();
     if (op.op === 'pause') {
       if (op.ms > 0) await sleep(op.ms);
     } else if (op.op === 'shortcut') {
       await cdpKeys(tabId, op.keys);
-      if (op.delay > 0) await sleep(op.delay);
+      if (op.delay > 0) await sleepLeft(start + op.delay);
     } else if (op.op === 'key') {
       const parsed = globalThis.TuffKeys.parse(op.keys)[0];
+      const dwellEnd = start + (op.dwell || 0);
+      const totalEnd = dwellEnd + (op.delay || 0);
       if (!parsed || parsed.text) {
         await cdpKeys(tabId, op.keys);
       } else {
@@ -1649,22 +1658,24 @@ async function cdpHumanOps(tabId, ops, { onTick } = {}) {
         const text = parsed.key === 'Enter' ? '\r' : undefined;
         const base = { key: parsed.key, code: parsed.code, windowsVirtualKeyCode: parsed.keyCode, nativeVirtualKeyCode: parsed.keyCode, modifiers: mods };
         await cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: text ? 'keyDown' : 'rawKeyDown', text, unmodifiedText: text });
-        try { if (op.dwell > 0) await sleep(op.dwell); }
+        try { await sleepLeft(dwellEnd); }
         finally { await cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyUp' }).catch(() => {}); }
       }
-      if (op.delay > 0) await sleep(op.delay);
+      await sleepLeft(totalEnd);
     } else if (op.op === 'char') {
       const ch = op.ch;
       const k = globalThis.TuffKeys.charKey(ch);
+      const dwellEnd = start + (op.dwell || 0);
+      const totalEnd = dwellEnd + (op.delay || 0);
       if (!k.keyCode) {
         await cdp(tabId, 'Input.insertText', { text: ch });
-        if ((op.dwell || 0) + (op.delay || 0) > 0) await sleep((op.dwell || 0) + (op.delay || 0));
+        await sleepLeft(totalEnd);
       } else {
         const base = { key: ch, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode, modifiers: k.shift ? 8 : 0 };
         await cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyDown', text: ch, unmodifiedText: ch });
-        try { if (op.dwell > 0) await sleep(op.dwell); }
+        try { await sleepLeft(dwellEnd); }
         finally { await cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyUp' }).catch(() => {}); }
-        if (op.delay > 0) await sleep(op.delay);
+        await sleepLeft(totalEnd);
       }
       typed++;
     }
@@ -3901,7 +3912,7 @@ export function waitSpan(name, a = {}) {
     const list = Array.isArray(a.steps) ? a.steps : [a];
     const chars = list.reduce((n, s) => n + String(s?.text ?? s?.markdown ?? '').length, 0);
     const pauses = list.reduce((n, s) => n + (Number(s?.pause_ms) || 0), 0);
-    const mult = cfg.pauses === 'high' ? 1.6 : cfg.pauses === 'low' ? 1.18 : 1.35;
+    const mult = cfg.pauses === 'high' ? 1.45 : cfg.pauses === 'low' ? 1.12 : 1.25;
     const ms = Math.round((chars / (cfg.wpm * 5)) * 60000 * mult + pauses + Math.max(0, list.length - 1) * 900);
     return Math.min(Math.max(ms, 800), WAIT_MAX);
   }
@@ -4948,15 +4959,21 @@ async function run(name, a, hooks = {}) {
             await ready(id);
             await ensureBackgroundFocus(id);
             const pos = await gdocsHumanPosition(API, id, step);
-            if (pos.selected) {
-              await sleep(Math.round((240 + Math.random() * 280) * Math.max(0.7, pScale)));
-              await cdpKeys(id, 'Backspace');
-              docsTouched = true;
-              await sleep(Math.round((150 + Math.random() * 200) * Math.max(0.7, pScale)));
-            }
             const ops = step.markdown != null
               ? planMarkdownOps(step.markdown, { ...cfg, mac: MAC, mode: 'gdocs' })
               : planTextOps(step.text || '', { ...cfg });
+            if (pos.selected) {
+              await sleep(Math.round((220 + Math.random() * 240) * Math.max(0.7, pScale)));
+              // Only press Backspace when deleting or when the replacement opens with a
+              // formatting shortcut. Pressing Backspace on a selected sentence in Google Docs
+              // triggers smart-space deletion and eats the space after the sentence; typing
+              // the first character directly over the selection replaces only the selected range.
+              if (!ops.length || ops[0].op === 'shortcut') {
+                await cdpKeys(id, 'Backspace');
+                docsTouched = true;
+                await sleep(Math.round((130 + Math.random() * 170) * Math.max(0.7, pScale)));
+              }
+            }
             if (ops.length) {
               notify(`Typing realistically${stepTag ? ` · ${stepTag}` : ''}`);
               await cdpHumanOps(id, ops, { onTick: onStepTick });
@@ -4982,21 +4999,23 @@ async function run(name, a, hooks = {}) {
               await cdpKeys(id, MAC ? 'Meta+a' : 'Control+a');
               await cdpKeys(id, 'Backspace');
             }
-            if (caret.selected) {
-              await sleep(Math.round((220 + Math.random() * 260) * Math.max(0.7, pScale)));
-              if (trusted) await cdpKeys(id, 'Backspace');
-              else await cs(at, 'humanOp', { op: 'key', keys: 'Backspace' });
-              await sleep(Math.round((140 + Math.random() * 190) * Math.max(0.7, pScale)));
-            }
             const newlineKey = caret.composer ? 'Shift+Enter' : 'Enter';
-            if (caret.needNewline) {
-              if (trusted) await cdpKeys(id, newlineKey);
-              else await cs(at, 'humanOp', { op: 'key', keys: newlineKey });
-              await sleep(Math.round((140 + Math.random() * 200) * Math.max(0.7, pScale)));
-            }
             const ops = step.markdown != null
               ? planMarkdownOps(step.markdown, { ...cfg, mac: MAC, mode: caret.mode, newlineKey })
               : planTextOps(step.text || '', { ...cfg, newlineKey });
+            if (caret.selected) {
+              await sleep(Math.round((200 + Math.random() * 220) * Math.max(0.7, pScale)));
+              if (!ops.length || ops[0].op === 'shortcut') {
+                if (trusted) await cdpKeys(id, 'Backspace');
+                else await cs(at, 'humanOp', { op: 'key', keys: 'Backspace' });
+                await sleep(Math.round((120 + Math.random() * 160) * Math.max(0.7, pScale)));
+              }
+            }
+            if (caret.needNewline) {
+              if (trusted) await cdpKeys(id, newlineKey);
+              else await cs(at, 'humanOp', { op: 'key', keys: newlineKey });
+              await sleep(Math.round((120 + Math.random() * 180) * Math.max(0.7, pScale)));
+            }
             if (ops.length) {
               notify(`Typing realistically${stepTag ? ` · ${stepTag}` : ''}`);
               if (trusted) await cdpHumanOps(id, ops, { onTick: onStepTick });

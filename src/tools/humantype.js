@@ -18,7 +18,7 @@ export const WPM_MIN = 15;
 export const WPM_MAX = 240;
 export const STEP_MAX = 30;
 
-const PAUSE_SCALES = { low: 0.55, normal: 1.0, high: 1.65 };
+const PAUSE_SCALES = { low: 0.5, normal: 0.85, high: 1.35 };
 const TYPO_RATES = { off: 0, light: 0.022, medium: 0.05 };
 const REV_LEVELS = new Set(['light', 'normal', 'heavy']);
 
@@ -48,8 +48,8 @@ export function typoRateOf(v) {
 // Estimated minutes to type `words` words at this pace (accounting for pauses/slowdowns).
 export function estimateMinutes(words, { wpm = HUMAN_TYPE_DEFAULTS.wpm, pauses = HUMAN_TYPE_DEFAULTS.pauses } = {}) {
   const speed = Math.max(WPM_MIN, Number(wpm) || HUMAN_TYPE_DEFAULTS.wpm);
-  // Real pacing includes pauses, slowdowns and self-corrections (~1.25x-1.6x raw burst time).
-  const mult = pauses === 'high' ? 1.6 : pauses === 'low' ? 1.18 : 1.35;
+  // Real pacing includes pauses, slowdowns and self-corrections.
+  const mult = pauses === 'high' ? 1.45 : pauses === 'low' ? 1.12 : 1.25;
   return (Math.max(0, words) / speed) * mult;
 }
 
@@ -91,7 +91,7 @@ export function humanTypePrompt(rawCfg = {}, { gdocs = false } = {}) {
     ? `- Formatting: pass markdown (# headings, **bold**, *italic*, <u>underline</u>, - / 1. lists) to human_type so formatting is applied via keyboard shortcuts while typing, never pasted.${gdocs ? ' Use gdocs_format only afterwards for fonts, colors, or alignment if asked.' : ''}`
     : '- Formatting: pass plain text to human_type (keyboard formatting shortcuts are off).';
   return `Realistic typing is active for this request (user defaults: ${cfg.wpm} WPM, pauses:${cfg.pauses}, typos:${cfg.typos}, drafts:${cfg.drafts ? cfg.revisions : 'off'}, hesitations:${cfg.hesitations ? 'on' : 'off'}). Override any default only if the user's message asks for something different.
-- Use human_type (NEVER paste, instant type, or bulk gdocs_write) to write and revise body text. The local engine handles slowdowns, pauses, typos and cursor jumps at zero extra token cost.
+- Use human_type (NEVER paste, instant type, or bulk gdocs_write) to write and revise body text. Match the length the user asked for (e.g. for "a paragraph", write one paragraph and revise sentences inside it). Omit trailing blank lines at the end of the final paragraph. The local engine handles slowdowns, pauses, typos and cursor jumps at zero extra token cost.
 ${draftLine}
 - Documents with existing questions (question / <work> / question / <work>): read the document first if not already supplied, then answer all questions in ONE human_type call using steps:[...]. Use below:"<unique end of question>" to place each answer cleanly beneath its question (or per-step ref/target on multi-box web forms). With drafts ON, include a step or two that goes back to an earlier answer to expand or polish it before continuing.
 ${fmtLine}`;
@@ -152,8 +152,10 @@ export function planTextOps(rawText, rawOpts = {}) {
   const newlineKey = rawOpts.newlineKey || 'Enter';
   const rng = rawOpts.rng || Math.random;
 
-  // Base average character interval in ms (130 WPM => ~92ms/char).
-  const baseMs = 60000 / (wpm * 5);
+  // Burst keystroke interval calibrated ~20% brisker than raw WPM so that after
+  // slowdowns, punctuation/thinking pauses, and self-corrected typos, sustained
+  // typing pace lands right around the requested WPM.
+  const baseMs = (60000 / (wpm * 5)) * 0.8;
   const ops = [];
 
   // Split into word/non-word tokens so typos, hesitations, and slowdown stretches stay realistic.
@@ -168,15 +170,15 @@ export function planTextOps(rawText, rawOpts = {}) {
   const charTiming = (ch, prevCh) => {
     const bg = (prevCh + ch).toLowerCase();
     let mult = pace;
-    if (slowLeft > 0) { mult *= randBetween(rng, 1.32, 1.75); slowLeft--; }
+    if (slowLeft > 0) { mult *= randBetween(rng, 1.22, 1.52); slowLeft--; }
     if (FAST_BIGRAMS.has(bg)) mult *= randBetween(rng, 0.72, 0.88);
     else if (ch === prevCh && /[a-z]/i.test(ch)) mult *= randBetween(rng, 0.78, 0.92);
-    if (SHIFT_CHARS.has(ch)) mult *= randBetween(rng, 1.18, 1.42);
-    else if (/\d/.test(ch)) mult *= randBetween(rng, 1.15, 1.35);
-    else if (/[,.;:!?'"()\-/]/.test(ch)) mult *= randBetween(rng, 1.12, 1.32);
-    const jitter = Math.exp(gauss(rng) * 0.27);
-    const total = Math.max(24, Math.min(520, Math.round(baseMs * mult * Math.max(0.55, Math.min(1.95, jitter)))));
-    const dwell = Math.max(18, Math.min(Math.round(total * 0.55), Math.round(randBetween(rng, 24, 68))));
+    if (SHIFT_CHARS.has(ch)) mult *= randBetween(rng, 1.15, 1.36);
+    else if (/\d/.test(ch)) mult *= randBetween(rng, 1.12, 1.3);
+    else if (/[,.;:!?'"()\-/]/.test(ch)) mult *= randBetween(rng, 1.08, 1.26);
+    const jitter = Math.exp(gauss(rng) * 0.24);
+    const total = Math.max(22, Math.min(420, Math.round(baseMs * mult * Math.max(0.58, Math.min(1.75, jitter)))));
+    const dwell = Math.max(16, Math.min(Math.round(total * 0.48), Math.round(randBetween(rng, 22, 56))));
     return { dwell, delay: Math.max(6, total - dwell) };
   };
 
@@ -212,12 +214,12 @@ export function planTextOps(rawText, rawOpts = {}) {
       ops.push({ op: 'key', keys: newlineKey, dwell, delay: Math.round(randBetween(rng, 70, 150)) });
       // Blank line (paragraph break) gets a longer natural pause before the next paragraph.
       if (next === '\n') {
-        const dwell2 = Math.round(randBetween(rng, 26, 52));
-        ops.push({ op: 'key', keys: newlineKey, dwell: dwell2, delay: Math.round(randBetween(rng, 60, 120)) });
-        ops.push({ op: 'pause', ms: Math.round(randBetween(rng, 850, 2300) * pauseScale) });
+        const dwell2 = Math.round(randBetween(rng, 22, 44));
+        ops.push({ op: 'key', keys: newlineKey, dwell: dwell2, delay: Math.round(randBetween(rng, 50, 100)) });
+        ops.push({ op: 'pause', ms: Math.round(randBetween(rng, 650, 1650) * pauseScale) });
         i += 2;
       } else {
-        ops.push({ op: 'pause', ms: Math.round(randBetween(rng, 320, 900) * pauseScale) });
+        ops.push({ op: 'pause', ms: Math.round(randBetween(rng, 260, 720) * pauseScale) });
         i += 1;
       }
       prev = '\n';
@@ -231,24 +233,24 @@ export function planTextOps(rawText, rawOpts = {}) {
       sinceHesit++;
       sinceTypo++;
       // Gentle random walk on typing pace (bursts vs slight slowdowns).
-      pace = Math.max(0.78, Math.min(1.38, pace + randBetween(rng, -0.12, 0.12)));
+      pace = Math.max(0.82, Math.min(1.24, pace + randBetween(rng, -0.1, 0.1)));
 
       const wordEnd = isAlphaWord(i);
       const word = chars.slice(i, wordEnd).join('');
       const wordLen = word.length;
       const followedByUrl = chars[wordEnd] === ':' || chars[wordEnd] === '/' || chars[wordEnd] === '@';
 
-      // Periodic "re-read / think" pause every ~30-60 words.
+      // Periodic "re-read / think" pause every ~35-70 words.
       if (wordsTyped >= nextThinkAt) {
-        ops.push({ op: 'pause', ms: Math.round(randBetween(rng, 1200, 3400) * pauseScale) });
-        nextThinkAt = wordsTyped + Math.round(randBetween(rng, 28, 62));
-      } else if (wordLen >= 8 && rng() < 0.18 * pauseScale) {
+        ops.push({ op: 'pause', ms: Math.round(randBetween(rng, 950, 2400) * pauseScale) });
+        nextThinkAt = wordsTyped + Math.round(randBetween(rng, 35, 70));
+      } else if (wordLen >= 8 && rng() < 0.14 * Math.min(1.2, pauseScale)) {
         // Brief hesitation before a longer/more deliberate word + slowdown across it.
-        ops.push({ op: 'pause', ms: Math.round(randBetween(rng, 200, 620) * pauseScale) });
-        slowLeft = Math.min(wordLen, Math.round(randBetween(rng, 4, 9)));
-      } else if (rng() < 0.10) {
+        ops.push({ op: 'pause', ms: Math.round(randBetween(rng, 160, 480) * pauseScale) });
+        slowLeft = Math.min(wordLen, Math.round(randBetween(rng, 3, 7)));
+      } else if (rng() < 0.08) {
         // Occasional natural slowdown stretch mid-sentence (simulates composing while typing).
-        slowLeft = Math.round(randBetween(rng, 4, 11));
+        slowLeft = Math.round(randBetween(rng, 4, 8));
       }
 
       // Optional local mid-word hesitation / false start ($0 extra LLM cost).
@@ -322,9 +324,9 @@ export function planTextOps(rawText, rawOpts = {}) {
     // Post-punctuation natural pauses.
     const next = chars[i + 1] || '';
     if ((ch === '.' || ch === '!' || ch === '?') && (!next || /[\s"'”)]/.test(next)) && !/\d/.test(prev)) {
-      ops.push({ op: 'pause', ms: Math.round(randBetween(rng, 340, 1050) * pauseScale) });
+      ops.push({ op: 'pause', ms: Math.round(randBetween(rng, 260, 820) * pauseScale) });
     } else if ((ch === ',' || ch === ';' || ch === ':' || ch === '—') && (!next || next === ' ')) {
-      ops.push({ op: 'pause', ms: Math.round(randBetween(rng, 140, 420) * pauseScale) });
+      ops.push({ op: 'pause', ms: Math.round(randBetween(rng, 110, 320) * pauseScale) });
     }
 
     prev = ch;
@@ -550,13 +552,24 @@ export function normalizeSteps(a = {}) {
       throw new Error(`INVALID_ARGUMENT: steps[${i}].text is empty (use replace:"..." with text:"" to delete). Nothing was changed.`);
     }
     const pauseMs = s.pause_ms != null ? Math.max(0, Math.min(30000, Math.round(Number(s.pause_ms) || 0))) : 0;
+    const prev = steps[i - 1];
+    const sameField = prev && prev.ref === (s.ref ?? a.ref) && prev.target === (s.target ?? a.target) && prev.selector === (s.selector ?? a.selector);
+    const prevWasAnchor = !!(prev && (prev.replace || prev.after || prev.before || prev.below));
+    // After a back-edit (replace/after/before/below), a plain continuation step with no anchor
+    // and no explicit `at` returns to the end of the document instead of typing into the middle
+    // of the edited paragraph. Step 0 also inherits top-level `at` if given alongside `steps`.
+    let resolvedAt = s.at || null;
+    if (!anchors.length && !resolvedAt) {
+      if (i === 0 && rawSteps && a.at && AT_VALUES.has(a.at)) resolvedAt = a.at;
+      else if (sameField && prevWasAnchor) resolvedAt = 'end';
+    }
     steps.push({
       ref: s.ref ?? a.ref,
       target: s.target ?? a.target,
       near: s.near ?? a.near,
       nth: s.nth ?? a.nth,
       selector: s.selector ?? a.selector,
-      at: s.at || null,
+      at: resolvedAt,
       after: s.after != null && String(s.after) !== '' ? String(s.after) : null,
       before: s.before != null && String(s.before) !== '' ? String(s.before) : null,
       below: s.below != null && String(s.below) !== '' ? String(s.below) : null,

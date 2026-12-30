@@ -5037,10 +5037,12 @@ export async function gdocsHumanPosition(api, id, step) {
   await focusDoc(api, id);
   if (step.at === 'start') {
     await api.keys(id, MAC ? 'Meta+ArrowUp' : 'Control+Home');
+    await sleep(80);
     return { where: 'at the start', selected: false };
   }
   if (step.at === 'end') {
     await api.keys(id, MAC ? 'Meta+ArrowDown' : 'Control+End');
+    await sleep(80);
     return { where: 'at the end', selected: false };
   }
   return { where: 'at the cursor', selected: false };
