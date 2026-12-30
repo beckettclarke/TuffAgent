@@ -2,6 +2,21 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cr (2026-12-30)
+
+Unit tests passed. `check-plan.mjs` passed at 320, 364 and 400 px (65 checks each). The Chrome fixtures passed all but the known `headingWait` check. Checked Account, the model picker and Providers in real Chrome in dark mode at 320, 364 and 400 px, and the main ones in light, with made-up account data. Not tried in Tuff or Firefox, or with a real account. No benchmark was run.
+
+### Changed
+- Account matches Settings: wave header, large title and round close button. Under the credits left is the month they last for (`monthOf` in `src/panel/account.js`), a bar for each day that used some, up to the day new ones come. Pointing at a day says what it used.
+- The plan, payment, own API key and email are one card with icon tiles. **Cancel plan** and **Delete account** are links under it, and each asks in the same place.
+- **Change plan** shows the plans in one card, and the sheet keeps its height when it opens.
+- The model picker matches Settings. On a plan, its two models are side by side. Otherwise models are in cards, with the full name on its own line, then context and price. Model ids moved to the tooltip. The sort list is our own menu, not the browser's.
+- Providers has one card for the connected ones and one for the rest. What a provider is shows when its row is opened.
+
+### Fixed
+- Typing or clicking while a sheet was still opening could scroll the whole panel out of place (`#app` is now `overflow: clip`).
+- Two descriptions in the `/` menu were cut off.
+
 ## 1.39.0cq (2026-12-30)
 
 Unit tests passed. The new prompt rules were not tried with a live model. No benchmark was run.
