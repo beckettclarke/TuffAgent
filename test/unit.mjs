@@ -1485,6 +1485,8 @@ await test('system prompt: stays within its size budget', async () => {
   const size = systemPrompt({ mac: true, vision: true, consult, packs: biggest, confirm: true, files: true, date: 'Wed Sep 30 2026' }).length;
   assert.ok(size <= PROMPT_BUDGET, `system prompt is ${size} characters, over the ${PROMPT_BUDGET} budget`);
   // The user beats the site always; the context-file rule only while files are attached.
+  // A question about the run is answered, not acted on.
+  assert.match(systemPrompt({}), /question about this chat or what you did[^\n]*with no tool calls/);
   // A lookup is a background search, not a tab.
   assert.match(systemPrompt({}), /To look something up[^\n]*get_text urls:\["https:\/\/www\.google\.com\/search\?q=…"\][^\n]*Open a tab or navigate for it only if/);
   assert.match(systemPrompt({ search: 'bing', single: true }), /get_text urls:\["https:\/\/www\.bing\.com\/search\?q=…"\][^\n]*Navigate for it only if/);
