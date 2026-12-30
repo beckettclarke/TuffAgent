@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cd (2026-12-29)
+
+Unit tests passed. Chrome passed 627 of 628 checks with toolspeed and widgets run separately. The same `headingWait` timing check failed on 1.39.0cc. Checked the card in dark and light themes, including keyboard access to JSON and wrapping at narrow widths. No benchmark was run.
+
+### Changed
+- Opening an expert step shows the questions, context and attachments in plain language. Expand JSON to inspect the original input.
+- Steps you stop show a neutral cancellation message. Errors still appear in red.
+
 ## 1.39.0cc (2026-12-29)
 
 Unit tests passed, and the row was checked frame by frame in the panel. No benchmark was run.
