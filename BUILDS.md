@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cn (2026-12-30)
+
+Unit tests passed. Checked the companion sheet in real Chrome with a stand-in for the companion, in every state (never on, waiting, connected, off, no agents, many agents, update, not installed, needs permission, too old), at 400 px in dark, the main ones in light, and at 320, 373 and 760 px. Connected and never on were also checked in Tuff in dark mode. The Chrome fixtures passed all but the known `headingWait` check. `check-companion.mjs` wasn't run: it needs Go, which isn't on this Mac. Not tried in Firefox. No benchmark was run.
+
+### Changed
+- The companion sheet matches Settings and History. A picture at the top (`src/panel/compmap.js`) shows allowed agents on the left and password managers on the right, joined to TuffAgent by strings that go grey for whatever is off.
+- Agents and password managers have a list each, with what each one is set to under its name. Allowed agents are rows of their own, newest first, and Raycast is with the agents. Raycast's own permission is in its row.
+- Before the companion has ever been turned on, the sheet shows only what it does, the command and one button, with a link to turn it on if it is already installed. Turned off later, what was set up stays in view, dimmed, under its switch.
+- When a task asks to unlock Bitwarden, the sheet scrolls to it.
+
 ## 1.39.0cm (2026-12-30)
 
 Unit tests passed. Checked History in real Chrome at 373, 400 and 320 px in dark and light modes (menus, star, rename, search, delete, import and export), and its layout, row highlight and ⋯ menu in Tuff in dark mode. Not tried in Firefox. No benchmark was run.
