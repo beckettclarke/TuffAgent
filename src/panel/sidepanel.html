@@ -578,6 +578,7 @@
           <div class="set-card">
             <button type="button" class="set-nav two" data-cat="profile"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-clipboard-list"/></svg></i></span><span class="set-two"><b>Form-fill profile</b><small>Your contact details, for forms</small></span><span class="set-n" data-sum="profile"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
             <button type="button" class="set-nav two" data-cat="rules"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-shield-check"/></svg></i></span><span class="set-two"><b>Site rules</b><small>Blocked or read-only sites</small></span><span class="set-n" id="setRulesN"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+            <button type="button" class="set-nav two" data-cat="typing"><span class="set-tile"><i class="ic" aria-hidden="true"><svg><use href="#i-keyboard"/></svg></i></span><span class="set-two"><b>Realistic typing</b><small>Pace, typos and drafts</small></span><span class="set-n" data-sum="typing"></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
           </div>
           <div class="set-card">
             <div class="set-item plain" id="trustedRow" data-words="trusted input debugger">
@@ -622,6 +623,46 @@
               <p class="set-warn" id="ruleErr" hidden></p>
             </form>
           </div>
+        </section>
+        <section class="set-sec" data-cat="typing" data-parent="web" aria-labelledby="setH-typing">
+          <h3 class="set-head" id="setH-typing"><i class="ic" aria-hidden="true"><svg><use href="#i-keyboard"/></svg></i>Realistic typing</h3>
+          <div class="ht-hero" data-words="realistic human slow typing speed wpm pace">
+            <div class="ht-row">
+              <div class="ht-num"><strong id="htWpmVal">130</strong><span>WPM</span></div>
+              <span class="ht-est" id="htEst">~5 min per 500 words</span>
+            </div>
+            <div class="ht-range-wrap">
+              <input type="range" class="ht-range" id="setHtWpm" min="40" max="200" step="5" value="130" aria-label="Typing speed in WPM">
+              <div class="ht-marks"><span>40</span><span style="left:18.75%">Slow</span><span style="left:56.25%">Natural</span><span style="left:81.25%">Fast</span><span>200</span></div>
+            </div>
+            <div class="ht-try">
+              <span class="ht-txt" id="htStage">Cells break down glucose into ATP.<span class="ht-caret"></span></span>
+              <button type="button" class="btn ghost sm ht-try-btn" id="htTry">Try</button>
+            </div>
+          </div>
+          <div class="set-card">
+            <div class="set-item plain" data-words="realistic human typing pauses slowdowns thinking">
+              <div class="set-line"><span class="set-two"><b>Pauses</b><small>Thinking and sentence</small></span><span class="seg" id="setHtPauses" role="radiogroup" aria-label="Pauses"><label><input type="radio" name="setHtPauses" value="low"><span>Low</span></label><label><input type="radio" name="setHtPauses" value="normal"><span>Normal</span></label><label><input type="radio" name="setHtPauses" value="high"><span>High</span></label></span></div>
+            </div>
+            <div class="set-item plain" data-words="realistic human typing typos mistakes backspace">
+              <div class="set-line"><span class="set-two"><b>Typos</b><small>Self-corrected</small></span><span class="seg" id="setHtTypos" role="radiogroup" aria-label="Typos"><label><input type="radio" name="setHtTypos" value="off"><span>Off</span></label><label><input type="radio" name="setHtTypos" value="light"><span>Light</span></label><label><input type="radio" name="setHtTypos" value="medium"><span>Med</span></label></span></div>
+            </div>
+            <div class="set-item plain" data-words="realistic human typing hesitations restarts false starts">
+              <label class="set-line"><span class="set-two"><b>Word hesitations</b><small>Occasional mid-word restarts</small></span><input type="checkbox" class="switch" id="setHtHesit" aria-label="Word hesitations"></label>
+            </div>
+          </div>
+          <div class="set-card">
+            <div class="set-item plain" data-words="realistic human typing drafts revisions edit earlier sections">
+              <label class="set-line"><span class="set-two"><b>Drafts and revisions</b><small>Write rough first, then revisit earlier parts</small></span><input type="checkbox" class="switch" id="setHtDrafts" aria-label="Drafts and revisions"></label>
+            </div>
+            <div class="set-item plain" id="htRevRow" data-words="realistic human typing revision amount depth passes">
+              <div class="set-line"><span class="set-two"><b>Revision amount</b><small>Back-edits per document</small></span><span class="seg" id="setHtRev" role="radiogroup" aria-label="Revision amount"><label><input type="radio" name="setHtRev" value="light"><span>Light</span></label><label><input type="radio" name="setHtRev" value="normal"><span>Normal</span></label><label><input type="radio" name="setHtRev" value="heavy"><span>Heavy</span></label></span></div>
+            </div>
+            <div class="set-item plain" data-words="realistic human typing keyboard formatting shortcuts bold italic headings">
+              <label class="set-line"><span class="set-two"><b>Keyboard formatting</b><small>Headings, bold, italic and lists without pasting</small></span><input type="checkbox" class="switch" id="setHtShortcuts" aria-label="Keyboard formatting"></label>
+            </div>
+          </div>
+          <p class="set-foot">Only active when requested in chat. Uses one model call for the plan and runs all typing locally.</p>
         </section>
         <section class="set-sec" data-cat="conn" aria-labelledby="setH-conn">
           <h3 class="set-head" id="setH-conn"><i class="ic" aria-hidden="true"><svg><use href="#i-plug"/></svg></i>Connectors</h3>

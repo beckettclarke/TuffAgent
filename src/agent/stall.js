@@ -20,8 +20,8 @@ const isAction = (name, args) => (!READS.has(name) || editsBookmarks(name, args)
   && !/_(read|list|find|get|inspect|selection)$/.test(name)
   && !(name === 'table' && args?.action === 'read')
   && !(name === 'clipboard' && args?.action === 'read');
-// Waits, expert calls and questions to the user run long on purpose.
-const LONG_OK = new Set(['wait', 'consult', 'ask_user', 'sign_in']);
+// Waits, expert calls, realistic typing and questions to the user run long on purpose.
+const LONG_OK = new Set(['wait', 'consult', 'ask_user', 'sign_in', 'human_type']);
 const isUndo = (name, args) => name === 'key' && /(?:^|\s)(?:Meta|Control)\+z\b/i.test(String(args?.keys || ''));
 const SELECTION_KEY_TOK = /^(?:(?:Meta|Control|Alt)\+)*Shift\+(?:Arrow(?:Left|Right|Up|Down)|Home|End|PageUp|PageDown)(?:\*\d+)?$/i;
 export function isSelectionKeys(name, args) {
@@ -43,7 +43,7 @@ export function isPageRejection(text) {
 // No evidence either way: the view was skipped (view:"none"), the pixel check
 // had no baseline, or a batch ran steps whose effect isn't reported as a diff.
 const UNKNOWN = /screenshotSkipped=true|pixel_changed[:=] ?null/;
-const SELF_EVIDENT = new Set(['type', 'paste', 'select_option', 'navigate', 'tab_open', 'tab_switch', 'tab_close', 'dialog']);
+const SELF_EVIDENT = new Set(['type', 'human_type', 'paste', 'select_option', 'navigate', 'tab_open', 'tab_switch', 'tab_close', 'dialog']);
 // Tools whose result is a value, not a report of what the page did: a script
 // used as a calculator or to read something says nothing about the page either
 // way. (Counted as "changed nothing", five sums done in run_js told a quiz run

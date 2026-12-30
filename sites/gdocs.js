@@ -4969,6 +4969,83 @@ async function menuSearchRun(api, id, a) {
   return text;
 }
 
+export const isGdocsUrl = (url) => DOC_RE.test(String(url || ''));
+
+export async function gdocsHumanText(api, id) {
+  const ex = await exportDoc(api, id, 'txt', 1).catch(() => null);
+  return ex?.body ?? null;
+}
+
+export function gdocsHumanMarkEdited(api) {
+  markEdited(api);
+}
+
+// Position the caret/selection inside Google Docs for a human_type step.
+// Supports replace, after, before, below (Q&A worksheets), and at (start/end/cursor).
+export async function gdocsHumanPosition(api, id, step) {
+  if (step.replace) {
+    const m = await select(api, id, step.replace, step.occurrence, 'select', { strict: true, where: step.in });
+    return { where: `replacing “${clip(step.replace, 30)}” (${m})`, selected: true };
+  }
+  if (step.after) {
+    const m = await select(api, id, step.after, step.occurrence, 'end', { strict: true, where: step.in });
+    return { where: `after “${clip(step.after, 30)}” (${m})`, selected: false };
+  }
+  if (step.before) {
+    const m = await select(api, id, step.before, step.occurrence, 'start', { strict: true, where: step.in });
+    return { where: `before “${clip(step.before, 30)}” (${m})`, selected: false };
+  }
+  if (step.below) {
+    const m = await select(api, id, step.below, step.occurrence, 'end', { strict: true, where: step.in });
+    const place = lastPlace;
+    // Move to end of the question line if the matched phrase wasn't at its very end.
+    if (place && !place.last) await api.keys(id, MAC ? 'Meta+ArrowRight' : 'End');
+    // Check whether an empty answer paragraph already sits directly beneath the question.
+    let blankBelow = false;
+    try {
+      const ex = await exportDoc(api, id, 'html', 1);
+      if (ex?.body && typeof DOMParser !== 'undefined') {
+        const { blocks } = docBlocks(ex.body);
+        const needle = norm(step.below).toLowerCase();
+        let seen = 0, targetN = place?.n || 1;
+        for (let bi = 0; bi < blocks.length; bi++) {
+          const hay = blocks[bi].text.toLowerCase();
+          for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) {
+            seen++;
+            if (seen === targetN) {
+              blankBelow = bi + 1 < blocks.length && !blocks[bi + 1].text;
+              bi = blocks.length;
+              break;
+            }
+          }
+        }
+      }
+    } catch {}
+    if (blankBelow) {
+      await api.keys(id, 'ArrowRight');
+    } else {
+      await api.keys(id, 'Enter');
+      // If the question was a numbered/bulleted list item, exit the list so the answer
+      // sits cleanly under the question without renumbering the next question.
+      if (place?.kind === 'list') await api.keys(id, 'Backspace');
+    }
+    // If the question paragraph was bold, turn bold off for the answer body.
+    const boldOn = await api.page(id, pageToolbar, ['Bold']).catch(() => null);
+    if (boldOn === true || boldOn === 'true') await api.keys(id, `${M}+b`);
+    return { where: `below “${clip(step.below, 30)}” (${m})`, selected: false };
+  }
+  await focusDoc(api, id);
+  if (step.at === 'start') {
+    await api.keys(id, MAC ? 'Meta+ArrowUp' : 'Control+Home');
+    return { where: 'at the start', selected: false };
+  }
+  if (step.at === 'end') {
+    await api.keys(id, MAC ? 'Meta+ArrowDown' : 'Control+End');
+    return { where: 'at the end', selected: false };
+  }
+  return { where: 'at the cursor', selected: false };
+}
+
 export default {
   id: 'gdocs',
   title: 'Google Docs',

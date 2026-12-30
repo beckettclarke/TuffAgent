@@ -1,5 +1,6 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
 import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, runView, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from '../tools/tools.js';
+import { HUMAN_TYPE_DEFAULTS, cleanHumanType, wantsHumanType, formatEstDuration, planTextOps } from '../tools/humantype.js';
 import { cleanServers, serverSlug, localName, localUrl, parseHeaders, MAX_TOOLS as MCP_MAX } from '../agent/mcp.js';
 import { signIn } from '../agent/mcpauth.js';
 import { pickLogin, findIn, whose } from '../agent/signin.js';
@@ -87,6 +88,8 @@ const DEFAULTS = {
   fallback: '',
   // Form-fill profile (profile.js): non-sensitive contact details shared when enabled.
   profile: { ...EMPTY_PROFILE },
+  // Settings › Browsing › Realistic typing (humantype.js): only used when requested in chat.
+  humanType: { ...HUMAN_TYPE_DEFAULTS },
   // Settings › Usage and data › Sync › Sync settings (settingsync.js): mirror preferences to chrome.storage.sync. Per device.
   syncSettings: true,
   // Sync notes and prompts, scheduled tasks too (listsync.js). Off until the user turns it on. Per device.
@@ -120,7 +123,7 @@ const searchChoice = () => searchEngine(S.search);
 function pageLabel(name, args) {
   const [n] = normalize(name, args);
   if (PARALLEL.has(n) || n === 'checklist' || n === 'consult') return '';
-  if (n === 'type' || n === 'paste') return 'Typing';
+  if (n === 'type' || n === 'paste' || n === 'human_type') return 'Typing';
   return preLabel(name, args);
 }
 // Retries per model call (rate limits, overloaded providers, dropped streams).
@@ -203,6 +206,8 @@ let chatPacks = new Set();
 // What the user typed in this chat when the run started, for the site tools it is
 // offered (sites/index.js packTools). null: all of them.
 let packAsk = null;
+// Resolved realistic typing config for the active run, or null when not requested.
+let runHumanType = null;
 // Rules pinned with /pin, sent along with each of this chat's messages.
 let chatRules = [];
 // Context files attached to this chat (ids in the contextFiles library).
@@ -1960,6 +1965,7 @@ function systemPrompt() {
     cookies: running ? agent.consent : cookieChoice(),
     search: running ? agent.search : searchChoice(),
     files: agent.contextFiles.length > 0,
+    humanType: running ? runHumanType : null,
   });
 }
 
@@ -1997,7 +2003,7 @@ const confirmsAnswer = (m) => !m?.tool_calls?.length && /^\s*ok(?:ay)?\b[\s.!]*$
 // again), and those that put content into it (the final summary is checked
 // against a fresh read after them, as it is after a site pack's edits).
 const READ_TOOLS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'navigate', 'tab_switch', 'tab_open', 'table']);
-const EDIT_TOOLS = new Set(['type', 'paste', 'select_option', 'key', 'batch', 'menu', 'dialog', 'run_js', 'drag', 'drag_paths', 'reorder', 'click_points', 'upload', 'clipboard']);
+const EDIT_TOOLS = new Set(['type', 'human_type', 'paste', 'select_option', 'key', 'batch', 'menu', 'dialog', 'run_js', 'drag', 'drag_paths', 'reorder', 'click_points', 'upload', 'clipboard']);
 // Screenshots a request carries (they slow its first token).
 const countImages = (msgs = []) => msgs.reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((p) => p?.type === 'image_url' || p?.type === 'image').length : 0), 0);
 function requestBody(effort = S.reasoning) {
@@ -2006,7 +2012,7 @@ function requestBody(effort = S.reasoning) {
   const body = {
     model: applyRoutingSuffix(be.id, curModel(), S.routing),
     messages: buildMessages(),
-    tools: toolsFor(info?.vision !== false, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: agent.logins?.name || false }),
+    tools: toolsFor(info?.vision !== false, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: agent.logins?.name || false, humanType: !!runHumanType }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
     max_tokens: outputCap(info, moreOutput),
@@ -2450,8 +2456,10 @@ async function run({ resume = false } = {}) {
   noteTab(startTab, { hit: false });
   chatPacks = new Set(packsForUrl(startUrl).map((p) => p.id));
   // Attached files and pictures can hold the actual task, so with any of them nothing is left out.
-  packAsk = chatFiles.length || chatUserFiles.length || messages.some((m) => m._userImg) ? null
-    : [...chatRules, ...messages.filter((m) => typed(m) && !m._steer).map((m) => m._display ?? '')].join('\n');
+  const askedText = [...chatRules, ...messages.filter((m) => typed(m) && !m._steer).map((m) => m._display ?? '')].join('\n');
+  packAsk = chatFiles.length || chatUserFiles.length || messages.some((m) => m._userImg) ? null : askedText;
+  agent.humanType = cleanHumanType(S.humanType);
+  runHumanType = wantsHumanType(`${askedText}\n${S.instructions || ''}`) ? { ...agent.humanType } : null;
   // MCP servers' tools (E5): listed while the opening view is read, then fixed for the run.
   const mcpServers = cleanServers(S.mcp).filter((x) => x.enabled);
   const mcpLoad = mcpServers.length ? loadMcp(mcpServers, { signal, onOauth: keepMcpAuth }).catch((e) => [{ name: 'MCP', error: e.message }]) : Promise.resolve([]);
@@ -6002,6 +6010,7 @@ function paintSettings() {
   $('#setConfirm').value = confirmChoice();
   $('#setRunJs').checked = S.runJs !== false;
   paintSiteRules();
+  paintHumanType();
   paintSchedules();
   paintMcp();
   if (COMPANION) { companionShown = ''; tellCompanion({ op: 'status' }); }
@@ -6029,6 +6038,7 @@ const setBody = $('#settings .set-body');
 const setSecs = [...document.querySelectorAll('#settings .set-sec')];
 let setPage = '';
 function showSetPage(cat = '', move = '') {
+  stopHtPreview();
   setBody.classList.remove('push', 'pop');
   setPage = cat;
   closeAdds();
@@ -6074,6 +6084,7 @@ function paintSetNav() {
     cookies: { reject: 'Declined if possible', accept: 'Accepted for you', off: 'Left on the page' }[cookieChoice()],
     search: SEARCH_ENGINES[searchChoice()].label,
     profile: $('#setProfileOn').checked ? 'On' : 'Off',
+    typing: `${cleanHumanType(S.humanType).wpm} WPM`,
     data: `${text('#setUsageN')} ${S.backend === PLAN ? 'used' : 'spent'}`,
     sync: !$('#syncNote').hidden || !$('#syncListsNote').hidden ? 'Needs a look' : !$('#setSync').checked && !$('#setSyncLists').checked ? 'Off' : 'On',
     keys: 'All keys',
@@ -6102,7 +6113,7 @@ function openSettings() {
   openSheet('#settings');
 }
 $('#settingsBtn').onclick = openSettings;
-$('#setClose').onclick = () => closeSheets();
+$('#setClose').onclick = () => { stopHtPreview(); closeSheets(); };
 
 function openItem(item, on = true) {
   item.classList.toggle('open', on);
@@ -6205,6 +6216,77 @@ $('#setCookies').onchange = (e) => { S.cookies = e.target.value; save(); paintSe
 $('#setSearch').onchange = (e) => { S.search = searchEngine(e.target.value); save(); paintSetNav(); };
 $('#setConfirm').onchange = (e) => setPermission(e.target.value);
 $('#setRunJs').onchange = (e) => { S.runJs = e.target.checked; save(); };
+
+// ── Settings › Browsing › Realistic typing (humantype.js) ──
+const HT_SAMPLE = 'Cells break down glucose into ATP.';
+let htPreviewTimer = 0;
+function stopHtPreview() {
+  if (htPreviewTimer) { clearTimeout(htPreviewTimer); htPreviewTimer = 0; }
+  const btn = $('#htTry'), stage = $('#htStage');
+  if (btn) btn.textContent = 'Try';
+  if (stage) stage.innerHTML = `${esc(HT_SAMPLE)}<span class="ht-caret"></span>`;
+}
+function paintHumanType() {
+  const cfg = cleanHumanType(S.humanType);
+  S.humanType = cfg;
+  agent.humanType = cfg;
+  const r = $('#setHtWpm');
+  if (!r) return;
+  const sliderVal = Math.max(40, Math.min(200, Math.round(cfg.wpm / 5) * 5));
+  r.value = sliderVal;
+  const pct = ((sliderVal - 40) / (200 - 40)) * 100;
+  r.style.background = `linear-gradient(90deg, var(--fg-strong) ${pct}%, var(--set-line) ${pct}%)`;
+  $('#htWpmVal').textContent = cfg.wpm;
+  $('#htEst').textContent = formatEstDuration(500, cfg);
+  pickRadio('setHtPauses', cfg.pauses);
+  pickRadio('setHtTypos', cfg.typos);
+  $('#setHtHesit').checked = cfg.hesitations;
+  $('#setHtDrafts').checked = cfg.drafts;
+  $('#htRevRow').hidden = !cfg.drafts;
+  pickRadio('setHtRev', cfg.revisions);
+  $('#setHtShortcuts').checked = cfg.shortcuts;
+}
+function updateHumanType(patch) {
+  S.humanType = cleanHumanType({ ...cleanHumanType(S.humanType), ...patch });
+  agent.humanType = S.humanType;
+  paintHumanType();
+  save();
+  paintSetNav();
+}
+$('#setHtWpm').oninput = (e) => {
+  const w = Number(e.target.value);
+  const cfg = cleanHumanType({ ...S.humanType, wpm: w });
+  const pct = ((w - 40) / (200 - 40)) * 100;
+  e.target.style.background = `linear-gradient(90deg, var(--fg-strong) ${pct}%, var(--set-line) ${pct}%)`;
+  $('#htWpmVal').textContent = cfg.wpm;
+  $('#htEst').textContent = formatEstDuration(500, cfg);
+};
+$('#setHtWpm').onchange = (e) => updateHumanType({ wpm: Number(e.target.value) });
+$('#setHtPauses').onchange = (e) => updateHumanType({ pauses: e.target.value });
+$('#setHtTypos').onchange = (e) => updateHumanType({ typos: e.target.value });
+$('#setHtHesit').onchange = (e) => updateHumanType({ hesitations: e.target.checked });
+$('#setHtDrafts').onchange = (e) => updateHumanType({ drafts: e.target.checked });
+$('#setHtRev').onchange = (e) => updateHumanType({ revisions: e.target.value });
+$('#setHtShortcuts').onchange = (e) => updateHumanType({ shortcuts: e.target.checked });
+$('#htTry').onclick = () => {
+  if (htPreviewTimer) { stopHtPreview(); return; }
+  const cfg = cleanHumanType(S.humanType);
+  const ops = planTextOps(HT_SAMPLE, cfg);
+  const stage = $('#htStage'), btn = $('#htTry');
+  btn.textContent = 'Stop';
+  let out = '', idx = 0;
+  const draw = (active) => { stage.innerHTML = `${esc(out)}<span class="ht-caret${active ? ' typing' : ''}"></span>`; };
+  draw(true);
+  const step = () => {
+    if (idx >= ops.length) { htPreviewTimer = 0; btn.textContent = 'Try'; draw(false); return; }
+    const op = ops[idx++];
+    if (op.op === 'char') out += op.ch;
+    else if (op.op === 'key' && op.keys === 'Backspace') out = out.slice(0, -1);
+    draw(true);
+    htPreviewTimer = setTimeout(step, op.op === 'pause' ? op.ms : (op.dwell || 0) + (op.delay || 0));
+  };
+  htPreviewTimer = setTimeout(step, 160);
+};
 // Settings › Browsing › Site rules: one row per host, Blocked or Read-only (safety.js).
 // ── Settings › Instructions › Scheduled tasks (schedules.js) ──
 let schedules = [];

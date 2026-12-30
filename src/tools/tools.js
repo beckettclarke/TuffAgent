@@ -36,6 +36,8 @@ import { NO_CHANGE, PanLog, SnapshotDeltas, viewPageUrl, ViewRegistry, sameView,
 import { cleanQuestions, answerText } from '../agent/ask.js';
 import { signInTool, signIn, scrub, forgetSecrets } from '../agent/signin.js';
 import { confirmMode, labelAsks, enterAsks, keyChunks, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from '../agent/safety.js';
+import { HUMAN_TYPE_DEFAULTS, cleanHumanType, planTextOps, planMarkdownOps, estimateOpsMs, normalizeSteps, simulateSteps, pauseScaleOf, STEP_MAX, WPM_MIN, WPM_MAX } from './humantype.js';
+import { isGdocsUrl, gdocsHumanText, gdocsHumanPosition, gdocsHumanMarkEdited } from '../../sites/gdocs.js';
 
 export const agent = {
   tabId: null,
@@ -61,6 +63,8 @@ export const agent = {
   touched: new Set(),
   // The expert model the consult tool asks (set by the panel per run; null when off).
   consult: null,
+  // Realistic typing defaults from Settings › Browsing › Realistic typing (humantype.js).
+  humanType: { ...HUMAN_TYPE_DEFAULTS },
   // async ({ action, site }) => approved? The run waits on the user's answer.
   // The panel always sets it: some asks (a disk path to upload, a password the
   // user didn't give) happen whatever `confirm` says. null (tests, no panel):
@@ -1619,6 +1623,58 @@ async function cdpType(tabId, text) {
     }
     await Promise.all(sent);
   }
+}
+
+// Type realistically, character by character, with dwell/flight delays, natural
+// pauses, and self-corrected typos. Uses real CDP keyDown/keyUp for US-layout keys
+// and single-char Input.insertText only for Unicode characters with no US key.
+async function cdpHumanOps(tabId, ops, { onTick } = {}) {
+  if (!dbg.has(tabId)) await ready(tabId);
+  await ensureBackgroundFocus(tabId);
+  let typed = 0, lastTick = performance.now();
+  for (let i = 0; i < ops.length; i++) {
+    if (halted()) throw stoppedError();
+    const op = ops[i];
+    if (op.op === 'pause') {
+      if (op.ms > 0) await sleep(op.ms);
+    } else if (op.op === 'shortcut') {
+      await cdpKeys(tabId, op.keys);
+      if (op.delay > 0) await sleep(op.delay);
+    } else if (op.op === 'key') {
+      const parsed = globalThis.TuffKeys.parse(op.keys)[0];
+      if (!parsed || parsed.text) {
+        await cdpKeys(tabId, op.keys);
+      } else {
+        const mods = (parsed.alt ? 1 : 0) | (parsed.ctrl ? 2 : 0) | (parsed.meta ? 4 : 0) | (parsed.shift ? 8 : 0);
+        const text = parsed.key === 'Enter' ? '\r' : undefined;
+        const base = { key: parsed.key, code: parsed.code, windowsVirtualKeyCode: parsed.keyCode, nativeVirtualKeyCode: parsed.keyCode, modifiers: mods };
+        await cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: text ? 'keyDown' : 'rawKeyDown', text, unmodifiedText: text });
+        try { if (op.dwell > 0) await sleep(op.dwell); }
+        finally { await cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyUp' }).catch(() => {}); }
+      }
+      if (op.delay > 0) await sleep(op.delay);
+    } else if (op.op === 'char') {
+      const ch = op.ch;
+      const k = globalThis.TuffKeys.charKey(ch);
+      if (!k.keyCode) {
+        await cdp(tabId, 'Input.insertText', { text: ch });
+        if ((op.dwell || 0) + (op.delay || 0) > 0) await sleep((op.dwell || 0) + (op.delay || 0));
+      } else {
+        const base = { key: ch, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode, modifiers: k.shift ? 8 : 0 };
+        await cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyDown', text: ch, unmodifiedText: ch });
+        try { if (op.dwell > 0) await sleep(op.dwell); }
+        finally { await cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyUp' }).catch(() => {}); }
+        if (op.delay > 0) await sleep(op.delay);
+      }
+      typed++;
+    }
+    const nowMs = performance.now();
+    if (onTick && nowMs - lastTick >= 1100) {
+      lastTick = nowMs;
+      onTick(i + 1, ops.length, typed);
+    }
+  }
+  return typed;
 }
 
 const mouseMods = (s) => {
@@ -3765,13 +3821,62 @@ export const contextTool = (names) => fn('read_context', 'Read a file the user a
   name: { type: 'string', enum: [...names], description: 'The file name as listed' },
 }, ['name']);
 
+// Realistic human-like typing, offered ONLY when the user requests it (0 bytes on normal runs).
+// Supports Google Docs, rich editors, and plain inputs, plus multi-step drafts & revisions
+// and Q&A worksheets (`below`) all executed locally in one call.
+const HUMAN_STEP_PROPS = {
+  after: { type: 'string', description: 'Place caret right after this text' },
+  at: { type: 'string', enum: ['cursor', 'start', 'end'] },
+  before: { type: 'string', description: 'Place caret right before this text' },
+  below: { type: 'string', description: 'Place caret on the line below this question/heading text' },
+  clear: { type: 'boolean' },
+  in: { type: 'string', enum: ['heading', 'body', 'list', 'table', 'contents'], description: 'Google Docs paragraph kind for anchor disambiguation' },
+  markdown: { type: 'string', description: 'Formatted text (# headings, **bold**, *italic*, <u>underline</u>, lists) typed via keyboard shortcuts' },
+  near: { type: 'string' },
+  nth: { type: 'integer', minimum: 1 },
+  occurrence: { description: '1-based match index or "last"' },
+  pause_ms: { type: 'integer', minimum: 0, maximum: 30000, description: 'Explicit thinking pause before this step (ms)' },
+  ref: { type: 'string' },
+  replace: { type: 'string', description: 'Select this earlier text, delete it, and type replacement' },
+  selector: { type: 'string' },
+  submit: { type: 'boolean' },
+  target: { type: 'string' },
+  text: { type: 'string', description: 'Plain text to type ("" with replace deletes the passage)' },
+};
+export const humanTypeTool = () => fn('human_type', `Type text realistically key-by-key with natural speed variation, slowdowns, pauses, and self-corrected typos. Works in Google Docs, rich editors, and plain fields. Prefer steps:[...] (1–${STEP_MAX} steps) to draft, pause, jump back to revise earlier passages ({replace:"...", text:"..."}), answer questions ({below:"...", text:"..."}), and continue at the end ({at:"end", text:"..."}) in ONE call.`, {
+  after: HUMAN_STEP_PROPS.after,
+  at: HUMAN_STEP_PROPS.at,
+  before: HUMAN_STEP_PROPS.before,
+  below: HUMAN_STEP_PROPS.below,
+  clear: HUMAN_STEP_PROPS.clear,
+  expected_final: { type: 'string', description: 'For user-provided exact text with drafts: pre-validates that steps converge to this plain text before typing' },
+  hesitations: { type: 'boolean', description: 'Override local mid-word false starts' },
+  in: HUMAN_STEP_PROPS.in,
+  markdown: HUMAN_STEP_PROPS.markdown,
+  near: HUMAN_STEP_PROPS.near,
+  nth: HUMAN_STEP_PROPS.nth,
+  occurrence: HUMAN_STEP_PROPS.occurrence,
+  pauses: { type: 'string', enum: ['low', 'normal', 'high'] },
+  ref: HUMAN_STEP_PROPS.ref,
+  replace: HUMAN_STEP_PROPS.replace,
+  selector: HUMAN_STEP_PROPS.selector,
+  shortcuts: { type: 'boolean', description: 'Use keyboard shortcuts for markdown formatting' },
+  steps: { type: 'array', minItems: 1, maxItems: STEP_MAX, items: { type: 'object', additionalProperties: false, properties: HUMAN_STEP_PROPS }, description: 'Sequential typing, Q&A, and back-editing steps run locally in one call' },
+  submit: HUMAN_STEP_PROPS.submit,
+  tab_id: tabId,
+  target: HUMAN_STEP_PROPS.target,
+  text: HUMAN_STEP_PROPS.text,
+  typos: { description: '"off", "light", "medium", or numeric rate 0–0.1' },
+  wpm: { type: 'number', minimum: WPM_MIN, maximum: WPM_MAX, description: 'Target typing speed in WPM' },
+});
+
 // Core tools, plus site packs (e.g. Google Docs) only when active.
 // runJs:false (Settings › Browsing › Run JavaScript off) leaves run_js out.
 // ask: what the user typed, for packs that offer some tools only on request (packTools).
-export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false, ask = null, signIn: canSignIn = false } = {}) => {
+export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false, ask = null, signIn: canSignIn = false, humanType = false } = {}) => {
   const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name) && (runJs || t.function.name !== 'run_js'));
   const core = vision ? enabled : enabled.filter((t) => t.function.name !== 'screenshot');
-  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => packTools(p, ask)), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(canSignIn ? [signInTool(tabId, canSignIn === true ? undefined : canSignIn)] : []), ...(mcp ? mcpDefs : [])];
+  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => packTools(p, ask)), ...(humanType ? [humanTypeTool()] : []), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(canSignIn ? [signInTool(tabId, canSignIn === true ? undefined : canSignIn)] : []), ...(mcp ? mcpDefs : [])];
   if (!singleTab) return all;
   return all.filter((t) => !BROWSER_ONLY_TOOLS.has(t.function.name)).map(stripTabId);
 };
@@ -3791,6 +3896,15 @@ const fixedWait = (a) => Math.min(+a.ms || 500, WAIT_MAX);
 // other tool.
 export function waitSpan(name, a = {}) {
   [name, a] = normalize(name, a);
+  if (name === 'human_type') {
+    const cfg = cleanHumanType({ ...agent.humanType, ...(a.wpm != null ? { wpm: a.wpm } : {}), ...(a.pauses != null ? { pauses: a.pauses } : {}) });
+    const list = Array.isArray(a.steps) ? a.steps : [a];
+    const chars = list.reduce((n, s) => n + String(s?.text ?? s?.markdown ?? '').length, 0);
+    const pauses = list.reduce((n, s) => n + (Number(s?.pause_ms) || 0), 0);
+    const mult = cfg.pauses === 'high' ? 1.6 : cfg.pauses === 'low' ? 1.18 : 1.35;
+    const ms = Math.round((chars / (cfg.wpm * 5)) * 60000 * mult + pauses + Math.max(0, list.length - 1) * 900);
+    return Math.min(Math.max(ms, 800), WAIT_MAX);
+  }
   if (name !== 'wait') return 0;
   return a.stable ? Math.min(+a.timeout_ms || STABLE.timeout, WAIT_MAX)
     : a.url || a.idle || a.text || a.selector ? Math.min(+a.timeout_ms || 5000, WAIT_MAX) : fixedWait(a);
@@ -3825,6 +3939,13 @@ export function preLabel(name, a = {}) {
     case 'click_points': return `Clicking ${a.points?.length || ''} canvas points`;
     case 'batch': return `Running ${Array.isArray(a.actions) ? a.actions.length + ' ' : ''}actions`;
     case 'type': return `Typing ${q(a.text)}`;
+    case 'human_type': {
+      if (a._status) return a._status;
+      if (a.replace) return `Revising ${q(a.replace)}`;
+      if (a.below) return `Answering ${q(a.below)}`;
+      if (Array.isArray(a.steps)) return `Typing realistically (${a.steps.length} step${a.steps.length === 1 ? '' : 's'})`;
+      return 'Typing realistically';
+    }
     case 'drag': return a.paths ? `Dragging ${a.paths.length} surface paths` : `Dragging${at}${a.to_target ? ` to ${q(a.to_target)}` : ''}`;
     case 'drag_paths': return `Dragging ${a.paths?.length || ''} surface paths`;
     case 'reorder': return `Reordering ${a.order?.length || ''} items`;
@@ -3886,7 +4007,7 @@ async function onDocument(id) {
 // Edges met while panning a surface (PanLog). Anything that may zoom it, swap it or
 // move it another way starts the record again; clicks on the surface itself do not.
 const pans = new PanLog();
-const endsPan = (name, a) => ['navigate', 'scroll', 'key', 'menu', 'run_js', 'batch', 'select_option', 'type'].includes(name)
+const endsPan = (name, a) => ['navigate', 'scroll', 'key', 'menu', 'run_js', 'batch', 'select_option', 'type', 'human_type'].includes(name)
   || (name === 'click' && (a.ref != null || a.target != null || a.selector != null));
 
 // ── Execution ──
@@ -4739,6 +4860,183 @@ async function run(name, a, hooks = {}) {
       }
       const current = await cs(at, 'reorderStatus', plan.first_ref, a.order);
       return { text: `Reordered list with ${done} sequential drag${done === 1 ? '' : 's'}.${current}`, label: `Reordered ${a.order.length} items` };
+    }
+
+    case 'human_type': {
+      const steps = normalizeSteps(a);
+      const cfg = cleanHumanType({
+        ...agent.humanType,
+        ...(a.wpm != null ? { wpm: a.wpm } : {}),
+        ...(a.pauses != null ? { pauses: a.pauses } : {}),
+        ...(a.typos != null ? { typos: a.typos } : {}),
+        ...(a.hesitations != null ? { hesitations: a.hesitations } : {}),
+        ...(a.shortcuts != null ? { shortcuts: a.shortcuts } : {}),
+      });
+      const id = await resolveTab(a);
+      const tab = await chrome.tabs.get(id).catch(() => null);
+      const isDocs = isGdocsUrl(tab?.url);
+      if (isDocs && !CAN_DEBUG) {
+        throw new Error('Realistic typing in Google Docs requires Chrome (DevTools input). Nothing was changed.');
+      }
+
+      // Pre-flight validation: catch broken revision anchors or non-converging expected_final
+      // BEFORE spending minutes typing.
+      let initialText = null;
+      if (isDocs && (a.expected_final != null || steps.some((s) => s.replace || s.after || s.before || s.below))) {
+        initialText = await gdocsHumanText(API, id).catch(() => null);
+      } else if (!isDocs && a.expected_final != null) {
+        initialText = steps[0].clear ? '' : '';
+      }
+      const sim = simulateSteps(steps, { initialText, expectedFinal: a.expected_final ?? null });
+      if (!sim.ok) throw new Error(sim.error);
+
+      const pScale = pauseScaleOf(cfg.pauses);
+      const totalChars = steps.reduce((n, s) => n + String(s.text ?? s.markdown ?? '').length, 0);
+      let doneChars = 0, completedSteps = 0, docsTouched = false;
+      const report = [];
+      const notify = (label) => hooks.onWait?.('human_type', { _status: label });
+
+      const runFirefoxOps = async (at, ops, onTick) => {
+        let typed = 0, lastTick = performance.now();
+        for (let i = 0; i < ops.length; i++) {
+          if (halted()) throw stoppedError();
+          const op = ops[i];
+          if (op.op === 'pause') { if (op.ms > 0) await sleep(op.ms); continue; }
+          await cs(at, 'humanOp', op);
+          if (op.op === 'char') typed++;
+          const waitMs = (op.dwell || 0) + (op.delay || 0);
+          if (waitMs > 0) await sleep(waitMs);
+          const nowMs = performance.now();
+          if (onTick && nowMs - lastTick >= 1100) { lastTick = nowMs; onTick(i + 1, ops.length, typed); }
+        }
+        return typed;
+      };
+
+      const prevTrusted = agent.trusted;
+      if (isDocs) agent.trusted = CAN_DEBUG;
+      try {
+        for (let i = 0; i < steps.length; i++) {
+          if (halted()) throw stoppedError();
+          const step = steps[i];
+          const isBackEdit = !!(step.replace || step.before || step.after);
+          const stepTag = steps.length > 1
+            ? `Step ${i + 1}/${steps.length}${step.replace ? ' (revising)' : step.below ? ' (answering)' : ''}`
+            : (step.replace ? 'Revising' : step.below ? 'Answering' : '');
+
+          // Natural transition pause between steps (longer when pausing to revisit an earlier passage).
+          const gapMs = step.pause_ms > 0
+            ? step.pause_ms
+            : i > 0 ? Math.round((isBackEdit ? 950 + Math.random() * 1150 : 480 + Math.random() * 780) * pScale) : 0;
+          if (gapMs > 0) {
+            notify(stepTag ? `${stepTag}…` : 'Pausing…');
+            await sleep(gapMs);
+          }
+
+          const contentStr = step.markdown != null ? step.markdown : (step.text ?? '');
+          if (!contentStr && !step.replace && !step.clear) {
+            completedSteps++;
+            report.push(`${i + 1}. Paused ${Math.round(gapMs)}ms`);
+            continue;
+          }
+
+          const onStepTick = (_opIdx, _opLen, stepTyped) => {
+            const pct = totalChars > 0 ? Math.min(99, Math.round(((doneChars + stepTyped) / totalChars) * 100)) : 0;
+            notify(`Typing realistically${stepTag ? ` · ${stepTag}` : ''}${pct > 0 ? ` · ${pct}%` : ''}`);
+          };
+
+          if (isDocs) {
+            await ready(id);
+            await ensureBackgroundFocus(id);
+            const pos = await gdocsHumanPosition(API, id, step);
+            if (pos.selected) {
+              await sleep(Math.round((240 + Math.random() * 280) * Math.max(0.7, pScale)));
+              await cdpKeys(id, 'Backspace');
+              docsTouched = true;
+              await sleep(Math.round((150 + Math.random() * 200) * Math.max(0.7, pScale)));
+            }
+            const ops = step.markdown != null
+              ? planMarkdownOps(step.markdown, { ...cfg, mac: MAC, mode: 'gdocs' })
+              : planTextOps(step.text || '', { ...cfg });
+            if (ops.length) {
+              notify(`Typing realistically${stepTag ? ` · ${stepTag}` : ''}`);
+              await cdpHumanOps(id, ops, { onTick: onStepTick });
+              docsTouched = true;
+            }
+            if (docsTouched) gdocsHumanMarkEdited(API);
+            doneChars += contentStr.length;
+            completedSteps++;
+            report.push(`${i + 1}. ${pos.where} (${contentStr.length} chars)`);
+          } else {
+            const at = step.ref != null || step.target != null || step.selector != null ? await FR.place(id, step) : await FR.focused(id, step);
+            await approveField(at, { ...step, text: contentStr });
+            let trusted = agent.trusted || (CAN_DEBUG && await cs(at, 'fieldKind', step) === 'rich');
+            if (trusted) {
+              await ready(id);
+              await ensureBackgroundFocus(id);
+            }
+            const caret = await cs(at, 'placeCaret', step);
+            if (!caret) throw new Error('Page is navigating; try again.');
+            if (typeof at === 'object' && trusted && await FR.focused(id) !== at) trusted = false;
+            await FR.watch(at);
+            if (step.clear && trusted) {
+              await cdpKeys(id, MAC ? 'Meta+a' : 'Control+a');
+              await cdpKeys(id, 'Backspace');
+            }
+            if (caret.selected) {
+              await sleep(Math.round((220 + Math.random() * 260) * Math.max(0.7, pScale)));
+              if (trusted) await cdpKeys(id, 'Backspace');
+              else await cs(at, 'humanOp', { op: 'key', keys: 'Backspace' });
+              await sleep(Math.round((140 + Math.random() * 190) * Math.max(0.7, pScale)));
+            }
+            const newlineKey = caret.composer ? 'Shift+Enter' : 'Enter';
+            if (caret.needNewline) {
+              if (trusted) await cdpKeys(id, newlineKey);
+              else await cs(at, 'humanOp', { op: 'key', keys: newlineKey });
+              await sleep(Math.round((140 + Math.random() * 200) * Math.max(0.7, pScale)));
+            }
+            const ops = step.markdown != null
+              ? planMarkdownOps(step.markdown, { ...cfg, mac: MAC, mode: caret.mode, newlineKey })
+              : planTextOps(step.text || '', { ...cfg, newlineKey });
+            if (ops.length) {
+              notify(`Typing realistically${stepTag ? ` · ${stepTag}` : ''}`);
+              if (trusted) await cdpHumanOps(id, ops, { onTick: onStepTick });
+              else await runFirefoxOps(at, ops, onStepTick);
+            }
+            if (step.submit) {
+              if (trusted) await cdpKeys(id, 'Enter');
+              else await cs(at, 'humanOp', { op: 'key', keys: 'Enter' });
+            }
+            doneChars += contentStr.length;
+            completedSteps++;
+            const where = step.replace ? `replaced “${clip(step.replace, 28)}”`
+              : step.below ? `below “${clip(step.below, 28)}”`
+              : step.after ? `after “${clip(step.after, 28)}”`
+              : step.before ? `before “${clip(step.before, 28)}”`
+              : `into ${caret.desc}`;
+            report.push(`${i + 1}. ${where} (${contentStr.length} chars)`);
+          }
+        }
+      } catch (e) {
+        if (isDocs && docsTouched) gdocsHumanMarkEdited(API);
+        if (e?.name === 'AbortError') throw e;
+        if (completedSteps > 0 || docsTouched) {
+          e.message += ` (${completedSteps}/${steps.length} steps completed; the document may be partly edited.)`;
+        } else if (!/Nothing was changed/.test(e.message)) {
+          e.message += ' Nothing was changed.';
+        }
+        throw e;
+      } finally {
+        if (isDocs) agent.trusted = prevTrusted;
+      }
+
+      const elapsed = Math.max(1, Math.round((performance.now() - t0) / 1000));
+      let summary = `Typed realistically: ${doneChars} chars across ${completedSteps} step${completedSteps === 1 ? '' : 's'} in ${elapsed}s (~${cfg.wpm} WPM target, pauses:${cfg.pauses}, typos:${cfg.typos}).`
+        + (steps.length > 1 ? `\n${report.slice(0, 20).join('\n')}${report.length > 20 ? `\n… (${report.length - 20} more)` : ''}` : '');
+      if (!isDocs) {
+        const state = { tabId: id };
+        summary = await afterAction(id, t0, summary, state);
+      }
+      return { text: summary, label: `Typed realistically (${doneChars} chars)` };
     }
 
     case 'type': {

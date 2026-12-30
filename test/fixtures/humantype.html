@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tuff-checks" content="runHumanTypeChecks">
+<title>TuffAgent realistic typing</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; }
+  textarea, .editor { display: block; width: 460px; min-height: 110px; padding: 8px; border: 1px solid #999; margin: 10px 0; font: 14px/1.4 system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<h1>Realistic typing fixtures</h1>
+
+<label for="ta">Worksheet textarea</label>
+<textarea id="ta" aria-label="Worksheet textarea">1. Explain ATP.
+
+2. Compare aerobic and anaerobic.</textarea>
+
+<label>Rich document</label>
+<div id="rich" class="editor" contenteditable="true" role="textbox" aria-label="Rich document">
+  <p>Question 1: What is mitosis?</p>
+  <p><br></p>
+  <p>Question 2: What is meiosis?</p>
+</div>
+
+<script src="/src/content/keys.js"></script>
+<script src="/src/content/obstacles.js"></script>
+<script src="/src/content/content.js"></script>
+<script src="/test/fixtures/humantype-checks.js"></script>
+</body>
+</html>

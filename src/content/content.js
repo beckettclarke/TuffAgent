@@ -4550,6 +4550,204 @@
     }
   }
 
+  // Position the caret or selection inside a plain input/textarea or contenteditable
+  // editor for human_type: supports at ("start"|"end"|"cursor"), after, before, below,
+  // and replace (with optional occurrence). Returns { mode, composer, desc, selected,
+  // needNewline, value } so the panel can drive realistic keystrokes from there.
+  function placeCaret(t = {}) {
+    const hasTarget = t.ref != null || t.target != null || t.selector != null;
+    const info = hasTarget
+      ? prepField({ ref: t.ref, target: t.target, near: t.near, nth: t.nth, selector: t.selector, clear: !!t.clear, keyboardClear: true })
+      : prepField({ clear: !!t.clear, keyboardClear: true });
+    const el = info.el;
+    if (!el) throw new Error('No editable field is focused. Click into an editor or pass ref/target.');
+    const isPlain = info.kind === 'plain';
+    const mode = isPlain ? 'plain' : 'rich';
+    const anchor = t.replace || t.after || t.before || t.below || null;
+
+    const pickIdx = (hits) => {
+      if (!hits.length) throw new Error(`"${clip(anchor, 50)}" was not found in ${info.desc}. Nothing was changed.`);
+      if (t.occurrence != null && t.occurrence !== '') {
+        const raw = String(t.occurrence).trim().toLowerCase();
+        if (raw === 'last' || raw === '-1') return hits[hits.length - 1];
+        const n = Math.floor(Number(raw));
+        if (!(n >= 1 && n <= hits.length)) throw new Error(`Only ${hits.length} match${hits.length === 1 ? '' : 'es'} for "${clip(anchor, 40)}" (requested occurrence ${t.occurrence}). Nothing was changed.`);
+        return hits[n - 1];
+      }
+      if (hits.length > 1) throw new Error(`"${clip(anchor, 40)}" matches ${hits.length} places in ${info.desc}; pass occurrence (1–${hits.length}) or a more specific phrase. Nothing was changed.`);
+      return hits[0];
+    };
+
+    let selected = false, needNewline = false;
+    if (isPlain) {
+      const val = String(el.value ?? '');
+      if (anchor) {
+        const low = val.toLowerCase(), q = anchor.toLowerCase();
+        const hits = [];
+        let pos = 0;
+        while ((pos = low.indexOf(q, pos)) !== -1) { hits.push({ start: pos, end: pos + anchor.length }); pos += Math.max(1, anchor.length); }
+        const m = pickIdx(hits);
+        if (t.replace) { el.setSelectionRange(m.start, m.end); selected = true; }
+        else if (t.before) { el.setSelectionRange(m.start, m.start); }
+        else if (t.after) { el.setSelectionRange(m.end, m.end); }
+        else if (t.below) {
+          const nl = val.indexOf('\n', m.end);
+          if (nl === -1) { el.setSelectionRange(val.length, val.length); needNewline = true; }
+          else {
+            const afterNl = nl + 1;
+            const nextNl = val.indexOf('\n', afterNl);
+            const nextLine = (nextNl === -1 ? val.slice(afterNl) : val.slice(afterNl, nextNl)).trim();
+            if (!nextLine) el.setSelectionRange(afterNl, afterNl);
+            else { el.setSelectionRange(nl, nl); needNewline = true; }
+          }
+        }
+      } else if (t.at === 'start') {
+        el.setSelectionRange(0, 0);
+      } else if (t.at === 'end') {
+        el.setSelectionRange(val.length, val.length);
+      }
+      return { mode, composer: !!info.composer, desc: info.desc, own: !!info.own, ref: info.ref, selected, needNewline, value: val };
+    }
+
+    // Contenteditable / rich editor: walk text nodes to map character offsets to DOM Ranges.
+    const doc = el.ownerDocument, win = doc.defaultView || window, sel = win.getSelection();
+    const root = el.isContentEditable ? el : (deepActive()?.isContentEditable ? deepActive() : el);
+    const nodes = [];
+    let full = '';
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const txt = node.nodeValue || '';
+      if (!txt) continue;
+      nodes.push({ node, start: full.length, end: full.length + txt.length });
+      full += txt;
+    }
+    const locateOffset = (off) => {
+      for (const n of nodes) {
+        if (off >= n.start && off <= n.end) return { node: n.node, offset: off - n.start };
+      }
+      const last = nodes[nodes.length - 1];
+      return last ? { node: last.node, offset: last.end - last.start } : { node: root, offset: 0 };
+    };
+
+    if (anchor) {
+      const low = full.toLowerCase(), q = anchor.toLowerCase();
+      const hits = [];
+      let pos = 0;
+      while ((pos = low.indexOf(q, pos)) !== -1) { hits.push({ start: pos, end: pos + anchor.length }); pos += Math.max(1, anchor.length); }
+      const m = pickIdx(hits);
+      const r = doc.createRange();
+      const a = locateOffset(m.start), b = locateOffset(m.end);
+      if (t.replace) {
+        r.setStart(a.node, a.offset);
+        r.setEnd(b.node, b.offset);
+        selected = true;
+      } else if (t.before) {
+        r.setStart(a.node, a.offset);
+        r.collapse(true);
+      } else if (t.after) {
+        r.setStart(b.node, b.offset);
+        r.collapse(true);
+      } else if (t.below) {
+        // Place caret in an empty block right below the matched question block, else at end of the question block + newline.
+        const block = b.node.parentElement?.closest('p,div,li,h1,h2,h3,h4,h5,h6,blockquote');
+        const next = block && root.contains(block) && block !== root ? block.nextElementSibling : null;
+        if (next && root.contains(next) && !next.textContent.trim()) {
+          r.selectNodeContents(next);
+          r.collapse(true);
+        } else if (block && root.contains(block) && block !== root) {
+          r.selectNodeContents(block);
+          r.collapse(false);
+          needNewline = true;
+        } else {
+          r.setStart(b.node, b.offset);
+          r.collapse(true);
+          needNewline = true;
+        }
+      }
+      sel.removeAllRanges();
+      sel.addRange(r);
+      const rect = r.getBoundingClientRect?.();
+      if (rect && (rect.top < 20 || rect.bottom > win.innerHeight - 20)) {
+        (b.node.parentElement || root).scrollIntoView?.({ block: 'center', behavior: 'instant' });
+      }
+    } else if (t.at === 'start' || t.at === 'end') {
+      const r = doc.createRange();
+      r.selectNodeContents(root);
+      r.collapse(t.at === 'start');
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+    return { mode, composer: !!info.composer, desc: info.desc, own: !!info.own, ref: info.ref, selected, needNewline, value: full };
+  }
+
+  // Single keystroke op for Firefox (CDP-free) realistic typing.
+  function humanOp(op = {}) {
+    const el = deepActive() || document.body, doc = el.ownerDocument;
+    if (op.op === 'char') {
+      const ch = String(op.ch ?? '');
+      if (!ch) return true;
+      const parsed = TuffKeys.parse(ch === ' ' ? 'Space' : ch)[0] || { key: ch, keyCode: 0, code: '' };
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: parsed.key || ch, code: parsed.code || '', keyCode: parsed.keyCode || 0, bubbles: true, cancelable: true }));
+      if ('value' in el && !el.isContentEditable) {
+        if (!doc.execCommand('insertText', false, ch)) {
+          const v = el.value, a = el.selectionStart ?? v.length, b = el.selectionEnd ?? v.length;
+          setNative(el, v.slice(0, a) + ch + v.slice(b));
+          el.setSelectionRange(a + ch.length, a + ch.length);
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: ch }));
+        }
+      } else if (!offered(el, 'insertText', ch)) {
+        doc.execCommand('insertText', false, ch);
+      }
+      el.dispatchEvent(new KeyboardEvent('keyup', { key: parsed.key || ch, code: parsed.code || '', keyCode: parsed.keyCode || 0, bubbles: true }));
+      return true;
+    }
+    if (op.op === 'key' || op.op === 'shortcut') {
+      const k = String(op.keys || '');
+      if (k === 'Backspace') {
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, bubbles: true, cancelable: true }));
+        if ('value' in el && !el.isContentEditable) {
+          if (!doc.execCommand('delete')) {
+            const v = el.value, a = el.selectionStart ?? v.length, b = el.selectionEnd ?? v.length;
+            const from = a === b ? Math.max(0, a - 1) : a;
+            setNative(el, v.slice(0, from) + v.slice(b));
+            el.setSelectionRange(from, from);
+            el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'deleteContentBackward', data: null }));
+          }
+        } else if (!offered(el, 'deleteContentBackward')) {
+          doc.execCommand('delete');
+        }
+        el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Backspace', code: 'Backspace', keyCode: 8, bubbles: true }));
+        return true;
+      }
+      if (k === 'Enter' || k === 'Shift+Enter') {
+        const shift = k === 'Shift+Enter';
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: shift, bubbles: true, cancelable: true }));
+        if ('value' in el && !el.isContentEditable) {
+          if (!doc.execCommand('insertText', false, '\n')) {
+            const v = el.value, a = el.selectionStart ?? v.length, b = el.selectionEnd ?? v.length;
+            setNative(el, v.slice(0, a) + '\n' + v.slice(b));
+            el.setSelectionRange(a + 1, a + 1);
+            el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertLineBreak', data: null }));
+          }
+        } else {
+          const it = shift ? 'insertLineBreak' : 'insertParagraph';
+          if (!offered(el, it)) doc.execCommand(it);
+        }
+        el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: shift, bubbles: true }));
+        return true;
+      }
+      if (op.op === 'shortcut' && el.isContentEditable) {
+        const low = k.toLowerCase();
+        if (/\+b$/.test(low)) doc.execCommand('bold');
+        else if (/\+i$/.test(low)) doc.execCommand('italic');
+        else if (/\+u$/.test(low)) doc.execCommand('underline');
+        return true;
+      }
+    }
+    return true;
+  }
+
   // Text at the caret, over whatever is selected: what the DevTools protocol's
   // insertText does, for the site tools where there is none.
   function insertAtCaret(text) {
@@ -6867,7 +7065,7 @@
   }
 
   window.__tuff = {
-    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, insertAtCaret, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, menuSubs, elementRect,
+    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, insertAtCaret, placeCaret, humanOp, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, menuSubs, elementRect,
     fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, dropWatch, dropSeen, dropRelease, dropFiles, tableRead, tableWrite, tableSlice, tableRestore,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock, backgroundHint,

@@ -157,6 +157,7 @@ export function toolIcon(name, a = {}) {
     case 'click_points': return 'crosshairs';
     case 'batch': return 'list-ol';
     case 'type': return a.submit ? 'paper-plane' : 'keyboard';
+    case 'human_type': return 'keyboard';
     case 'key': return forKey(a.keys);
     case 'paste': return a.html || a.markdown ? 'clipboard-list' : 'paste';
     case 'menu': return 'bars-staggered';
