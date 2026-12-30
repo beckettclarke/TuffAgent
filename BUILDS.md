@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cg (2026-12-29)
+
+Unit tests passed, `check-ask.mjs` passed, and an end-to-end Chrome panel check verified post-run naming, main-site favicons, manual rename preservation, and provider-icon fallback. No benchmark was run.
+
+### Agent behaviour
+- After each finished interactive run, a compact background model call (`src/agent/runmeta.js`, reasoning off where supported, `fast` on TuffAgent plans) asks for a short chat name based on the result and the main website the run used from the pages observed during the chat. It runs asynchronously after the run ends so it adds no time to runs.
+
+### Changed
+- History rows show the main site’s favicon in place of the provider model icon (falling back to the provider icon when no site was used or the icon fails to load) and display the result-based chat name unless the user renamed the chat manually.
+
 ## 1.39.0cf (2026-12-29)
 
 Unit tests passed, and the plan flow passed 49 checks in Chrome at 400 and 320 px against a stand-in server. The Chrome fixtures weren't run again: nothing they cover changed. No benchmark was run.
