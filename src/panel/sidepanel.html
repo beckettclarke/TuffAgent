@@ -305,20 +305,17 @@
     <div id="scrim" class="scrim"></div>
 
     <section id="picker" class="sheet" role="dialog" aria-modal="true" aria-label="Choose a model" aria-hidden="true">
+      <div class="set-waves" aria-hidden="true"></div>
       <div class="grab"></div>
-      <div class="sheet-title" id="pickTitle">Main model</div>
+      <div class="sheet-title bar set-top"><span class="set-title" id="pickTitle">Main model</span><button type="button" class="icon-btn set-close" id="pickClose" title="Close" aria-label="Close model picker"><i class="ic" aria-hidden="true"><svg><use href="#i-x"/></svg></i></button></div>
       <div class="sheet-head">
         <div class="pick-backends" id="pickBackends" role="tablist" aria-label="Provider"></div>
+        <div class="pick-effort" id="pickEffortBox"><h3 class="set-cap">Reasoning</h3><div class="effort-seg" id="pickEffort" role="radiogroup" aria-label="Reasoning effort"></div></div>
         <div class="search">
           <i class="ic" aria-hidden="true"><svg><use href="#i-search"/></svg></i>
           <input id="pickQ" placeholder="Search 300+ models…" spellcheck="false" autocomplete="off" aria-label="Search models">
-          <select id="pickSort" class="pick-sort" aria-label="Sort models" title="Sort the model list">
-            <option value="default">Default</option>
-            <option value="price">Cheapest</option>
-            <option value="name">A–Z</option>
-          </select>
+          <button type="button" id="pickSort" class="pick-sort" aria-haspopup="menu" aria-expanded="false" title="Sort the model list"><span></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-down"/></svg></i></button>
         </div>
-        <div class="effort-seg" id="pickEffort" role="radiogroup" aria-label="Reasoning effort"></div>
       </div>
       <div id="pickList" class="pick-list"></div>
     </section>

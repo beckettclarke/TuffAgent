@@ -5123,7 +5123,7 @@ const pick = { role: 'main', backend: OPENROUTER };
 const roleModel = () => (pick.role === 'consult' ? { backend: S.consult.backend, model: S.consult.model }
   : pick.role === 'fallback' ? (S.fallback ? parseRef(S.fallback) : { backend: S.backend, model: '' }) : { backend: S.backend, model: S.model });
 const price = (p) => (p == null ? '—' : p === 0 ? 'free' : p * 1e6 < 0.1 ? `$${(p * 1e6).toFixed(3)}` : `$${(p * 1e6).toFixed(2)}`);
-const ctxFmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : `${Math.round(n / 1000)}K`);
+const ctxFmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : `${Math.round(n / 1000)}K`);
 const shortName = (id) => BACKENDS[id].name.replace(/ \(.*\)$/, '').replace(/ endpoint$/, '');
 // Picker preferences, kept apart from settings: the models the user starred
 // (refs, shown with the pinned ones) and how the list is sorted.
@@ -5131,9 +5131,11 @@ const pickPrefs = { starred: [], sort: 'default' };
 chrome.storage.local.get('pickPrefs').then(({ pickPrefs: p }) => {
   if (Array.isArray(p?.starred)) pickPrefs.starred = p.starred.filter((r) => typeof r === 'string');
   if (SORTS.includes(p?.sort)) pickPrefs.sort = p.sort;
-  const sel = $('#pickSort');
-  if (sel) sel.value = pickPrefs.sort;
+  paintSort();
 }).catch(() => {});
+const SORT_NAME = { default: 'Default', price: 'Cheapest', name: 'A to Z' };
+const paintSort = () => { $('#pickSort span').textContent = SORT_NAME[pickPrefs.sort]; };
+paintSort();
 const savePickPrefs = () => chrome.storage.local.set({ pickPrefs }).catch(() => {});
 const starredOn = (backend) => pickPrefs.starred.map(parseRef).filter((r) => r.backend === backend).map((r) => r.model);
 function toggleStar(backend, id) {
@@ -5168,15 +5170,21 @@ async function loadBackendModels(id, force = false) {
   repaint();
 }
 
+// TuffAgent's mark with its amber dot: the plan's everyday model.
+const PLAN_MARK = '<span class="prov-wrap"><svg class="prov-ic own" aria-hidden="true" viewBox="0 0 181 165"><use href="#i-logo"/></svg></span>';
 function modelRow(backend, m) {
   const cur = roleModel();
   const info = backend === OPENROUTER ? m : infoFor(backend, m.id);
   const p = backend === OPENROUTER ? { in: m.pin, out: m.pout } : priceOf(backend, m.id);
   const name = backend === OPENROUTER ? m.name : (m.name && m.name !== m.id ? m.name : info?.name || m.id);
   const b = el('button', 'pick' + (cur.backend === backend && cur.model === m.id ? ' sel' : ''));
+  // What it can hold and, when it can't see, that. The id is in the tooltip.
+  const ours = pick.role !== 'consult' && backend === DEFAULTS.backend && m.id === DEFAULTS.model;
+  const about = [ours && 'Our pick', info?.ctx && `${ctxFmt(info.ctx)} context`, info?.vision === false && 'No images'].filter(Boolean).join(' · ');
+  const cost = p ? `<span class="pside" title="Input / output price per 1M tokens">${p.in === 0 && p.out === 0 ? 'Free' : `${price(p.in)} / ${price(p.out)}`}</span>` : '';
+  b.title = m.id;
   b.innerHTML = `<span class="pav">${providerIcon(m.id)}</span>
-    <span class="pmain"><div class="pname">${esc(name)}${pick.role !== 'consult' && backend === DEFAULTS.backend && m.id === DEFAULTS.model ? `<span class="pbest" title="Our pick">${fa('trophy')}</span>` : ''}</div><div class="pid">${esc(m.id)}</div></span>
-    <span class="pside"><div class="badges">${info?.vision ? '<span class="badge">vision</span>' : info?.vision === false ? '<span class="badge dim" title="Text only: no screenshots">text</span>' : ''}${info?.ctx ? `<span class="badge">${ctxFmt(info.ctx)}</span>` : ''}</div><div${p ? ' title="Input / output price per 1M tokens"' : ''}>${p ? `${price(p.in)} / ${price(p.out)}` : 'no price'}</div></span>`;
+    <span class="pmain"><span class="pname"><b>${esc(name)}</b></span>${about || cost ? `<small><span>${about}</span>${cost}</small>` : ''}</span><span class="pick-ck">${fa('check')}</span>`;
   b.onclick = () => chooseModel(backend, m.id);
   // The star sits beside the row button (a button can't hold another one).
   const row = el('div', 'pick-row');
@@ -5213,9 +5221,10 @@ function renderBackendTabs() {
   }
   // On the plan alone there is nothing to choose between, and a key is an extra that lives in Account.
   box.hidden = !ownKeys().length && isConnected(PLAN);
-  const add = el('button', 'chip add', `${fa('plus')}<span>Provider</span>`);
+  const add = el('button', 'chip add', fa('plus'));
   add.type = 'button';
   add.title = 'Connect another provider';
+  add.setAttribute('aria-label', add.title);
   add.onclick = () => openProviders();
   box.appendChild(add);
 }
@@ -5229,17 +5238,22 @@ function renderPicker() {
   kbIndex = -1;
   renderBackendTabs();
   if (pick.role === 'fallback' && !q) {
-    const none = el('button', 'pick' + (S.fallback ? '' : ' sel'), `<span class="pav">${fa('x')}</span><span class="pmain"><div class="pname">None</div><div class="pid">The run stops if the main model fails</div></span>`);
+    const none = el('button', 'pick none' + (S.fallback ? '' : ' sel'), `<span class="pav">${fa('x')}</span><span class="pmain"><span class="pname"><b>None</b></span><small>The run stops if the main model fails</small></span><span class="pick-ck">${fa('check')}</span>`);
     none.onclick = () => chooseModel(bid, '');
-    pickList.appendChild(none);
+    pickList.appendChild(el('div', 'set-rows')).appendChild(none);
   }
   pickQ.closest('.search').hidden = bid === PLAN;
+  // The plan's two models come first, as they are the whole choice. A long list goes under its search.
+  const effort = $('#pickEffortBox'), alone = bid === PLAN && $('#pickBackends').hidden;
+  $('#picker').classList.toggle('short', alone);
+  if (alone) pickList.after(effort); else pickQ.closest('.search').before(effort);
   if (bid === PLAN) {
+    const duo = pickList.appendChild(el('div', 'pick-duo'));
     for (const m of PLAN_MODELS) {
       const cur = roleModel();
-      const b = el('button', 'pick own' + (cur.backend === PLAN && cur.model === m.id ? ' sel' : ''), `<span class="pav">${providerIcon(m.id)}</span><span class="pmain"><div class="pname">${esc(m.name)}</div><div class="pid">${esc(m.note)}</div></span>`);
+      const b = el('button', `pick own ${m.id}` + (cur.backend === PLAN && cur.model === m.id ? ' sel' : ''), `<span class="set-chip">${m.id === 'fast' ? PLAN_MARK : providerIcon(m.id)}</span><b>${esc(m.name)}</b><small>${esc(m.note)}</small><span class="pick-ck">${fa('check')}</span>`);
       b.onclick = () => chooseModel(PLAN, m.id);
-      pickList.appendChild(b);
+      duo.appendChild(b);
     }
     return;
   }
@@ -5249,8 +5263,9 @@ function renderPicker() {
     if (!list.length) return;
     const h = pickList.appendChild(el('div', 'pick-sec', title));
     // The first heading says what the price column means.
-    if (legend) { h.insertAdjacentHTML('beforeend', '<span class="pick-legend">in / out per 1M</span>'); legend = false; }
-    list.forEach((m) => pickList.appendChild(modelRow(bid, m)));
+    if (legend) { h.insertAdjacentHTML('beforeend', '<span class="pick-legend">Price in / out per 1M</span>'); legend = false; }
+    const rows = pickList.appendChild(el('div', 'set-rows'));
+    list.forEach((m) => rows.appendChild(modelRow(bid, m)));
   };
   const match = (m) => terms.every((t) => (m.id + ' ' + (m.name || '')).toLowerCase().includes(t));
   const st = backendModels[bid] || {};
@@ -5300,17 +5315,23 @@ function renderPicker() {
   sec(`${hits.length} result${hits.length === 1 ? '' : 's'}`, hits);
   // Direct providers: any id the list leaves out can still be typed in.
   if (bid !== OPENROUTER && !hits.some((m) => m.id.toLowerCase() === q.toLowerCase())) {
-    const b = el('button', 'pick', `<span class="pav">${fa('keyboard')}</span><span class="pmain"><div class="pname">Use “${esc(q)}”</div><div class="pid">Model id on ${esc(BACKENDS[bid].name)}</div></span>`);
+    const b = el('button', 'pick', `<span class="pav">${fa('keyboard')}</span><span class="pmain"><span class="pname"><b>Use “${esc(q)}”</b></span><small>Model id on ${esc(BACKENDS[bid].name)}</small></span>`);
     b.onclick = () => chooseModel(bid, q);
-    pickList.appendChild(b);
+    pickList.appendChild(el('div', 'set-rows')).appendChild(b);
   }
 }
 pickQ.addEventListener('input', renderPicker);
-$('#pickSort').addEventListener('change', (e) => {
-  pickPrefs.sort = SORTS.includes(e.target.value) ? e.target.value : 'default';
-  savePickPrefs();
-  renderPicker();
-});
+$('#pickSort').onclick = (e) => {
+  e.stopPropagation();
+  popMenu($('#pickSort'), SORTS.map((sort) => ['', SORT_NAME[sort], () => {
+    pickPrefs.sort = sort;
+    savePickPrefs();
+    paintSort();
+    renderPicker();
+    pickQ.focus({ preventScroll: true });
+  }, { on: sort === pickPrefs.sort }]));
+};
+$('#pickClose').onclick = () => closeSheets();
 pickQ.addEventListener('keydown', (e) => {
   const rows = [...pickList.querySelectorAll('.pick')];
   if (!rows.length) return;
@@ -5345,7 +5366,7 @@ function paintEffort() {
   if (tag) tag.textContent = EFFORT_LABEL[S.reasoning === 'auto' ? 'auto' : fitEffort(S.reasoning, modelInfo() || {}) || S.reasoning] || 'Auto';
   const seg = $('#pickEffort');
   // The fallback uses the main model's reasoning setting.
-  seg.hidden = pick.role === 'fallback';
+  $('#pickEffortBox').hidden = pick.role === 'fallback';
   const choices = effortChoices(info, pick.role);
   seg.style.setProperty('--n', choices.length);
   seg.innerHTML = '';
@@ -5446,7 +5467,7 @@ function openPicker(role = 'main') {
   pick.backend = isConnected(cur.backend) ? cur.backend : connectedIds()[0] || OPENROUTER;
   openSheet('#picker');
   pickQ.value = '';
-  $('#pickTitle').textContent = { consult: 'Expert model for hard questions', fallback: 'Fallback if the main model fails' }[pick.role] || 'Main model';
+  $('#pickTitle').textContent = { consult: 'Expert model', fallback: 'Fallback model' }[pick.role] || 'Main model';
   paintEffort();
   renderPicker();
   pickList.scrollTop = 0;
@@ -5608,9 +5629,11 @@ function popMenu(btn, items) {
     histList.removeEventListener('scroll', close);
     if (closePop.now === close) closePop.now = closePop.btn = null;
   };
-  for (const [ic, label, fn, { note = '', disabled = false } = {}] of items) {
-    const o = menu.appendChild(el('button', 'mode-opt', `${fa(ic)}<span><b>${esc(label)}</b>${note ? `<small>${esc(note)}</small>` : ''}</span>`));
-    o.type = 'button'; o.disabled = disabled; o.setAttribute('role', 'menuitem');
+  // on: this is one of a set of choices, and whether it is the one picked.
+  for (const [ic, label, fn, { note = '', disabled = false, on } = {}] of items) {
+    const o = menu.appendChild(el('button', 'mode-opt', `${ic ? fa(ic) : ''}<span><b>${esc(label)}</b>${note ? `<small>${esc(note)}</small>` : ''}</span>${on === undefined ? '' : fa('check', 'ck')}`));
+    o.type = 'button'; o.disabled = disabled; o.setAttribute('role', on === undefined ? 'menuitem' : 'menuitemradio');
+    if (on !== undefined) o.setAttribute('aria-checked', String(on));
     o.onclick = (e) => { e.stopPropagation(); close(); fn(); };
   }
   // Fixed to the button, so the list's scroll box doesn't clip it; above when there's no room below.
@@ -5628,7 +5651,7 @@ function popMenu(btn, items) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); opts[(i + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length].focus(); }
     else if (e.key === 'Escape') { e.stopPropagation(); close(); btn.focus(); }
   };
-  menu.querySelector('.mode-opt:not(:disabled)')?.focus();
+  (menu.querySelector('[aria-checked="true"]') || menu.querySelector('.mode-opt:not(:disabled)'))?.focus();
   setTimeout(() => { if (closePop.now === close) document.addEventListener('click', close); }, 0);
 }
 const histMenu = (row, c) => popMenu(row.querySelector('.more'), [
@@ -6059,7 +6082,7 @@ function paintSetNav() {
   $('#setNavModel').textContent = text('#setModelName');
   $('#setNavEffort').textContent = EFFORT_LABEL[$('#setReasoning').value] || '';
   $('#setNavModelIcon').innerHTML = S.backend === PLAN
-    ? '<span class="prov-wrap"><svg class="prov-ic own" aria-hidden="true" viewBox="0 0 181 165"><use href="#i-logo"/></svg></span>'
+    ? PLAN_MARK
     : $('#setModelIcon').innerHTML;
   $('#setNavExpert').textContent = text('#setConsultName');
   $('#setNavExpertEffort').textContent = expert.enabled ? EFFORT_LABEL[expert.effort] || '' : '';
