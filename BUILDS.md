@@ -2,6 +2,23 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ce (2026-12-29)
+
+Unit tests passed. The whole plan flow passed 49 checks in Chrome at 400 and 320 px, against a stand-in server. Chrome fixtures passed all but the known `headingWait` timing check. Not tried yet: the real server, Tuff and Firefox. No benchmark was run.
+
+### Agent behaviour
+- On a TuffAgent plan the primary model is `fast` and the expert is `smart`, turned on when someone subscribes. A run pauses at 40 credits (`capRunCredits`). Neither the plan nor a personal key takes over from the other.
+- With a personal key nothing changes: same models, requests and caps.
+
+### Added
+- TuffAgent plans: Starter, Plus and Pro, with 200, 450 and 1,000 credits a month. New installs choose a plan, sign in with an emailed code and pay on Stripe's page. If the plan server can't be reached, the API key setup shows instead.
+- Account, at the top of Settings: credits left, daily use, change or cancel the plan, receipts, sign out and delete the account.
+- Credits count in decimals, and show for each run and chat in place of money.
+
+### Changed
+- "Use your own API key" is a small link below the plans and in Account. People who already have a key aren't asked for a plan.
+- Firefox asks before an email address is sent (optional `personallyIdentifyingInfo`).
+
 ## 1.39.0cd (2026-12-29)
 
 Unit tests passed. Chrome passed 627 of 628 checks with toolspeed and widgets run separately. The same `headingWait` timing check failed on 1.39.0cc. Checked the card in dark and light themes, including keyboard access to JSON and wrapping at narrow widths. No benchmark was run.
