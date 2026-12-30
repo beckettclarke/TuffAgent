@@ -685,7 +685,7 @@ export async function readUrls(a = {}, o = {}) {
   const engine = one && ok ? searchedOn(one.finalUrl) : null;
   return {
     text: formatAll(pages, a, over),
-    label: engine ? `Searched ${engine}` : one ? (ok ? `Read ${hostOf(one.finalUrl)}` : `Could not read ${hostOf(one.finalUrl || one.raw)}`) : `Read ${ok === pages.length ? ok : `${ok} of ${pages.length}`} pages`,
+    label: engine ? `${/^(blocked|login|error|shell|thin)$/.test(one.kind) ? 'Could not search' : 'Searched'} ${engine}` : one ? (ok ? `Read ${hostOf(one.finalUrl)}` : `Could not read ${hostOf(one.finalUrl || one.raw)}`) : `Read ${ok === pages.length ? ok : `${ok} of ${pages.length}`} pages`,
     metrics: { read_urls: pages.length, read_ok: ok, read_ms: Math.round(performance.now() - t0), read_bytes: pages.reduce((n, p) => n + (p.fromTab ? 0 : p.bytes || 0), 0), read_kinds: pages.map((p) => (p.error ? 'error' : p.fromTab ? 'tab' : p.kind || (p.lines ? 'text' : 'none'))).join(',') },
   };
 }

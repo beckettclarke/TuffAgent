@@ -790,6 +790,10 @@ test('readUrls: reading a results page is labelled as a search', async () => {
   const { fetchFn } = net({ 'https://www.google.com/search?q=height': reply(page('height - Google Search', words(10))) });
   const r = await readUrls({ urls: ['https://www.google.com/search?q=height'] }, { fetchFn, extract });
   assert.equal(r.label, 'Searched Google');
+  // An empty page that wants JavaScript is not a search that worked.
+  const bare = net({ 'https://www.google.com/search?q=height': reply(page('Google Search', '')) });
+  const b = await readUrls({ urls: ['https://www.google.com/search?q=height'] }, { fetchFn: bare.fetchFn, extract });
+  assert.equal(b.label, 'Could not search Google');
 });
 
 test('readUrls: a redirect whose target cannot be learnt is followed signed out; a loop is capped', async () => {
