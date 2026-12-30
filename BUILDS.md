@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cq (2026-12-30)
+
+Unit tests passed. The new prompt rules were not tried with a live model. No benchmark was run.
+
+### Agent behaviour
+- System prompt: to look something up, search with `get_text` `urls` and answer from that; open a tab or navigate only if it comes back empty or blocked, or the user wants to see the page. The `tab_open` description says the same. The agent had opened a tab for "What is X's height?".
+- System prompt: a question about the chat or what the agent did is answered in words, with no tool calls. Asked "why u open new tab", it had switched to a Discord tab and clicked there.
+- `PROMPT_BUDGET` 18,800 → 19,100 for the two rules.
+
 ## 1.39.0cp (2026-12-30)
 
 Unit tests passed. Checked in Tuff with a throwaway profile and no Google tab open: after one earlier visit to Google, a background search returned results; in a profile that had never opened Google it still came back empty. Not tried in Chrome or Firefox. No benchmark was run.
