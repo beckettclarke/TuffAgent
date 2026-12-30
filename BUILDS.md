@@ -2,6 +2,14 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cf (2026-12-29)
+
+Unit tests passed, and the plan flow passed 49 checks in Chrome at 400 and 320 px against a stand-in server. The Chrome fixtures weren't run again: nothing they cover changed. No benchmark was run.
+
+### Changed
+- Plans are paid on TuffAgent's own payment page, with Square's card fields, instead of Stripe's. The panel only opens that page.
+- Plan prices are in Canadian dollars, since a Canadian Square account can't charge in others.
+
 ## 1.39.0ce (2026-12-29)
 
 Unit tests passed. The whole plan flow passed 49 checks in Chrome at 400 and 320 px, against a stand-in server. Chrome fixtures passed all but the known `headingWait` timing check. Not tried yet: the real server, Tuff and Firefox. No benchmark was run.
