@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ck (2026-12-30)
+
+Unit tests passed. Checked hovered Settings rows in real Chrome at 360, 400 and 320 px in dark and light modes. Not tried in Firefox. No benchmark was run.
+
+### Fixed
+- Settings rows no longer collapse to 8px side padding at `<= 380px` (`16px` under `380px`, `14px` under `340px`, plus `6px` inner row inset), and row hover uses a clean hairline-flush monochrome highlight instead of a negative-inset pill or amber icon flash.
+
 ## 1.39.0cj (2026-12-30)
 
 Unit tests passed. Checked the redesigned Settings sheet in real Chrome at 400 and 320 px across dark and light modes, Pro plan and BYOK states, Access dropdowns, search filtering, and subpages with zero overflow or runtime errors. Not tried in Firefox. No benchmark was run.
