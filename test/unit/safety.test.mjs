@@ -104,6 +104,13 @@ test('background reads: cookies only for sites open in the window or opened by t
   assert.equal(S.credentialsFor('https://docs.google.com/x', known), 'include');
   assert.equal(S.credentialsFor('https://evil.test/x', known), 'omit');
   assert.equal(S.credentialsFor('nonsense', known), 'omit');
+  // The chosen engine's results pages, and nothing else of its site.
+  const none = new Set(), g = 'https://www.google.com/search?q=x';
+  assert.equal(S.credentialsFor(g, none, 'google'), 'include');
+  assert.equal(S.credentialsFor(g, none), 'omit');
+  assert.equal(S.credentialsFor(g, none, 'bing'), 'omit');
+  assert.equal(S.credentialsFor('https://www.bing.com/search?q=x', none, 'bing'), 'include');
+  for (const u of ['http://www.google.com/search?q=x', 'https://www.google.com/url?q=x', 'https://mail.google.com/search?q=x', 'https://evil.test/search?q=x']) assert.equal(S.credentialsFor(u, none, 'google'), 'omit', u);
 });
 
 test('reader: passes the credentials mode, and never fetches or keeps a blocked site', async () => {

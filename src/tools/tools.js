@@ -4213,8 +4213,8 @@ async function readBackground(a) {
   let tab = id != null ? await chrome.tabs.get(id).catch(() => null) : null;
   // A blocked open page lends nothing: not its links, not its text.
   if (siteRuleFor(agent.siteRules, tab?.url)?.rule === 'blocked') tab = null;
-  // Cookies go only to sites open in this window or opened by this run; a page
-  // read for the first time is read signed out.
+  // Cookies go only to sites open in this window or opened by this run, and to the
+  // chosen search engine's results; any other page is read signed out.
   const known = new Set(runSites);
   const open = await Promise.resolve().then(() => chrome.tabs.query(agent.windowId != null ? { windowId: agent.windowId } : {})).catch(() => null);
   for (const t of Array.isArray(open) ? open : []) {
@@ -4222,7 +4222,7 @@ async function readBackground(a) {
   }
   return readUrls(a, {
     signal: callSignal(), base: tab?.url, single: agent.lockedTabId != null,
-    credentials: (url) => credentialsFor(url, known),
+    credentials: (url) => credentialsFor(url, known, agent.search || 'google'),
     allow: (url) => { const r = siteRuleFor(agent.siteRules, url); return r?.rule === 'blocked' ? blockedText(r.host) : null; },
     // A frame's link refs (f2e7) are asked of that frame.
     refs: async (list) => {

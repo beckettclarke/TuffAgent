@@ -4,6 +4,7 @@
 // background read carries the user's cookies, and the label on page text that
 // tries to steer the agent.
 import { normalizeSite, hostOfUrl, siteMatches, looksInjected } from './memory.js';
+import { SEARCH_ENGINES, searchEngine, searchedOn } from './prompt.js';
 
 // ── Ask before acting ──
 // 'off' asks only where nothing else protects the user (a disk path to upload,
@@ -190,10 +191,13 @@ export function siteOf(host) {
   const n = tld.length === 2 && (PUBLIC_SECOND.has(second) || (tld === 'br' && second.length <= 3)) ? 3 : 2;
   return labels.slice(-n).join('.');
 }
-// Cookies go only to sites the user has open in this window or the run has opened.
-export function credentialsFor(url, known) {
+// Cookies go only to sites the user has open in this window or the run has opened,
+// and to results pages of their chosen search engine (search: its id). Signed out,
+// Google answers with an empty page that asks for JavaScript (seen in Tuff, 2026-12-30).
+export function credentialsFor(url, known, search) {
   let host;
   try { host = new URL(String(url)).hostname; } catch { return 'omit'; }
+  if (search && /^https:/i.test(url) && searchedOn(url) === SEARCH_ENGINES[searchEngine(search)].label) return 'include';
   return known?.has(siteOf(host)) ? 'include' : 'omit';
 }
 
