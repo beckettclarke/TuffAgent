@@ -3,7 +3,7 @@
 // Paying happens on the server's payment page, in a tab; this waits for the server to say it went through.
 import { BACKENDS, PLAN } from '../llm/backends.js';
 import { creditsText, fmtCredits, fmtLeft } from '../llm/credits.js';
-import { changeTerms, dayOf } from './account.js';
+import { changeTerms, dayOf, monthOf } from './account.js';
 import { fa } from './icons.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -247,7 +247,7 @@ export function createPlanScreen({ box, account, ownKey, active, fresh, saveSafe
 export function createAccountSheet({ sheet, account, show, choosePlan, ownKey, toast, hasKeys }) {
   const box = sheet.querySelector('.set-body');
   const back = sheet.querySelector('.set-back'), title = sheet.querySelector('.ac-title');
-  let view = '', plans = [], to = '', days = [], busy = false, sure = '', gone = 0;
+  let view = '', plans = [], to = '', days = [], busy = false, sure = '', gone = 0, grow = false, asked = false, turn = '';
   const isOpen = () => sheet.classList.contains('show');
 
   async function run(button, fn) {
@@ -262,41 +262,48 @@ export function createAccountSheet({ sheet, account, show, choosePlan, ownKey, t
   }
   const portal = async () => { await openPay(await account.portal()); };
 
-  const row = (id, name, sub = '', end = fa('chevron-right')) => `<button type="button" class="set-nav two" data-do="${id}"><span class="set-two"><b>${name}</b>${sub ? `<small>${sub}</small>` : ''}</span>${end}</button>`;
-  const ask = (text, yes, id, danger = false) => `<div class="ac-ask" role="alertdialog" aria-label="${esc(yes)}"><p>${text}</p><div><button type="button" class="btn ghost sm" data-do="no">Not now</button><button type="button" class="btn sm ${danger ? 'danger' : 'primary'}" data-do="${id}">${yes}<i class="spin"></i></button></div></div>`;
+  const text = (name, sub) => `<span class="set-two"><b>${name}</b>${sub ? `<small>${sub}</small>` : ''}</span>`;
+  const row = (id, icon, name, sub = '', end = fa('chevron-right', 'set-go')) => `<button type="button" class="set-nav set-row" data-do="${id}">${icon}${text(name, sub)}${end}</button>`;
+  const ASK = {
+    cancel: (on) => ['Cancel your plan?', `You keep your credits until ${on || 'the end of the month'}. After that you won’t be charged again.`, 'Cancel plan'],
+    delete: () => ['Delete your account?', 'This cancels your plan now and removes your account. Credits you have left are lost. Chats on this device stay.', 'Delete account'],
+  };
+  function ask(on) {
+    const [name, what, yes] = ASK[sure](on);
+    return `<div class="ac-ask" role="alertdialog" aria-label="${name}"><b>${name}</b><p>${what}</p><div><button type="button" class="btn ghost" data-do="no">Not now</button><button type="button" class="btn danger" data-do="${sure}-yes">${yes}<i class="spin"></i></button></div></div>`;
+  }
 
-  function bars() {
-    if (days.length < 2) return '';
-    const most = Math.max(...days.map((d) => d.credits), 0.01);
-    const when = (d) => new Date(`${d.day}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' });
-    return `<div class="ac-days" role="img" aria-label="Credits by day: ${esc(days.map((d) => `${when(d)} ${fmtCredits(d.credits)}`).join(', '))}">${days.map((d) => `<span title="${esc(`${when(d)}: ${creditsText(d.credits)}`)}"><i style="height:${Math.max(3, Math.round((100 * d.credits) / most))}%"></i></span>`).join('')}</div>`;
+  const when = (day) => new Date(`${day}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  /** The month the credits are for: a bar for each day that used some, up to the day new ones come. */
+  function month(me) {
+    const all = monthOf(me.period_ends, days);
+    if (!all.length) return '';
+    const most = Math.max(...all.map((d) => d.credits), 0.01), spent = all.filter((d) => d.credits > 0);
+    return `<div class="ac-days${grow ? ' grow' : ''}${asked && !spent.length ? ' none' : ''}" role="img" aria-label="${spent.length ? `Credits by day: ${esc(spent.map((d) => `${when(d.day)} ${fmtCredits(d.credits)}`).join(', '))}` : 'No credits used yet'}">${all.map((d) =>
+      `<span class="${d.is}${d.credits ? ' used' : ''}" data-say="${esc(`${when(d.day)} · ${creditsText(d.credits)}`)}"><i${d.credits ? ` style="height:${Math.max(10, Math.round((100 * d.credits) / most))}%"` : ''}></i></span>`).join('')}</div>
+      <div class="ac-ends"><span data-is="${when(all[0].day)}">${when(all[0].day)}</span><span>${me.ends ? 'Plan ends' : 'New credits'} ${dayOf(me.period_ends)}</span></div>`;
   }
 
   function home(me) {
-    const c = me.credits, on = dayOf(me.period_ends), next = plans.find((p) => p.id === me.next_plan);
-    const status = me.payment_failed ? `<div class="ac-warn">${fa('triangle-exclamation')}<span>Your last payment didn’t go through. Update your card to keep your plan.</span><button type="button" class="btn ghost sm" data-do="portal">Update card<i class="spin"></i></button></div>`
+    const c = me.credits, on = dayOf(me.period_ends), next = plans.find((p) => p.id === me.next_plan), at = plans.findIndex((p) => p.id === me.plan?.id);
+    const status = me.payment_failed ? `<div class="ac-warn">${fa('triangle-exclamation')}<span>Your last payment didn’t go through</span><button type="button" class="btn ghost sm" data-do="portal">Update card<i class="spin"></i></button></div>`
       : me.ends ? `<div class="ac-warn calm"><span>Your plan ends on ${on}. You can use your credits until then.</span><button type="button" class="btn ghost sm" data-do="resume">Keep plan<i class="spin"></i></button></div>`
         : next ? `<div class="ac-warn calm"><span>Switching to ${esc(next.name)} on ${on}.</span><button type="button" class="btn ghost sm" data-do="stay">Keep ${esc(me.plan.name)}<i class="spin"></i></button></div>` : '';
     const left = c ? Math.min(1, c.left / c.total) : 0;
-    return `${status}
-      ${c ? `<div class="ac-left${left <= 0.2 ? ' low' : ''}"><strong>${fmtLeft(c.left)}</strong><span>of ${credits(c.total)} left</span>
-        <div class="ac-meter" aria-hidden="true"><i style="width:${(100 * left).toFixed(1)}%"></i></div>
-        <small>${me.ends ? `Until ${on}` : `New credits on ${on}`}${c.held > 0 ? ` · ${fmtCredits(c.held)} set aside for running tasks` : ''}</small>${bars()}</div>` : me.status === 'renewing' ? '<p class="set-foot">Your plan is renewing. New credits arrive in a moment.</p>' : ''}
-      <p class="set-cap">Plan</p>
-      <div class="set-card">
-        ${me.status === 'none' ? row('choose', 'Choose a plan', 'You don’t have one right now') : ''}
-        ${me.plan && me.status === 'active' ? row('change', esc(me.plan.name), `$${me.plan.price} a month`, me.ends ? '' : `<span class="set-n">Change</span>${fa('chevron-right')}`) : ''}
-        ${me.had_plan ? row('portal', 'Payment and receipts', '', `<i class="spin"></i>${fa('arrow-up-right-from-square')}`) : ''}
-        ${me.status !== 'none' && !me.ends ? row('cancel', 'Cancel plan', '', '') : ''}
-        ${sure === 'cancel' ? ask(`You keep your credits until ${on || 'the end of the month'}. After that you won’t be charged again.`, 'Cancel plan', 'cancel-yes', true) : ''}
+    const lead = c ? `<div class="ac-left${left <= 0.2 ? ' low' : ''}"><p><strong>${fmtLeft(c.left)}</strong><span>of ${credits(c.total)} left</span></p>
+        <div class="ac-meter" aria-hidden="true"><i style="width:${(100 * left).toFixed(1)}%"></i></div>${month(me)}
+        ${c.held > 0 ? `<small>${fmtCredits(c.held)} set aside for running tasks</small>` : ''}</div>`
+      : me.status === 'renewing' ? '<div class="ac-none"><h3>Your plan is renewing</h3><p>New credits arrive in a moment.</p></div>'
+        : me.status === 'none' ? '<div class="ac-none"><h3>You don’t have a plan right now</h3><button type="button" class="btn primary" data-do="choose">Choose a plan</button></div>' : '';
+    const quiet = [me.status !== 'none' && !me.ends && ['cancel', 'Cancel plan'], ['delete', 'Delete account']].filter(Boolean);
+    return `${status}${lead}
+      <div class="set-rows">
+        ${me.plan && me.status === 'active' ? row('change', `<i class="ic">${tier(Math.max(0, at))}</i>`, esc(me.plan.name), `$${me.plan.price} a month`, me.ends ? '' : `<span class="set-n">Change</span>${fa('chevron-right', 'set-go')}`) : ''}
+        ${me.had_plan ? row('portal', fa('credit-card'), 'Payment and receipts', '', `<i class="spin"></i>${fa('arrow-up-right-from-square', 'set-go')}`) : ''}
+        ${hasKeys() ? '' : row('own', fa('key'), 'Use your own API key')}
+        <div class="set-row">${fa('user-round')}${text(esc(me.email))}<button type="button" class="btn ghost sm" data-do="signout">Sign out<i class="spin"></i></button></div>
       </div>
-      <p class="set-cap">Account</p>
-      <div class="set-card">
-        <div class="set-item plain"><div class="set-line"><span class="set-two"><b>${esc(me.email)}</b></span><button type="button" class="btn ghost sm" data-do="signout">Sign out<i class="spin"></i></button></div></div>
-        ${row('delete', 'Delete account', '', '')}
-        ${sure === 'delete' ? ask('This cancels your plan now and removes your account. Credits you have left are lost. Chats on this device stay.', 'Delete account', 'delete-yes', true) : ''}
-      </div>
-      ${hasKeys() ? '' : '<button type="button" class="ob-link ac-own" data-do="own">Use your own API key</button>'}`;
+      ${sure ? ask(on) : `<div class="ac-quiet">${quiet.map(([id, name]) => `<button type="button" class="ob-link" data-do="${id}">${name}</button>`).join('')}</div>`}`;
   }
   function change(me) {
     const pick = to && to !== me.plan?.id ? to : '', t = pick && changeTerms(me, plans, pick);
@@ -309,20 +316,35 @@ export function createAccountSheet({ sheet, account, show, choosePlan, ownKey, t
     if (!me) { if (isOpen()) show(false); return; }
     if (view === 'change' && (me.status !== 'active' || me.ends || !plans.length)) view = '';
     const at = box.scrollTop, had = box.contains(document.activeElement) ? document.activeElement.dataset.do || '' : '';
+    // Changing plan keeps the height the sheet had, so it doesn't drop away under the pointer.
+    if (view !== 'change') sheet.style.minHeight = '';
+    else if (turn) sheet.style.minHeight = `${sheet.offsetHeight}px`;
+    sheet.classList.toggle('paged', view === 'change');
+    box.classList.toggle('push', turn === 'push');
+    box.classList.toggle('pop', turn === 'pop');
+    turn = '';
     back.hidden = view !== 'change';
     title.textContent = view === 'change' ? 'Change plan' : 'Account';
     box.innerHTML = view === 'change' ? change(me) : home(me);
+    grow = false;
     box.scrollTop = at;
     if (view === 'change') wirePlans(box, (id) => { to = id; paint(); refocus(box); });
     if (had) box.querySelector(`[data-do="${had}"]`)?.focus({ preventScroll: true });
   }
+  // Asked where the link was, and brought into view.
+  function question(what) {
+    sure = what;
+    paint();
+    box.querySelector('[data-do="no"]').focus({ preventScroll: true, focusVisible: false });
+    box.querySelector('.ac-ask').scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
   const DO = {
     choose: () => choosePlan(),
     portal: (b) => run(b, portal),
-    change: () => { if (!account.me.ends) { view = 'change'; to = ''; paint(); refocus(box); } },
-    cancel: () => { sure = sure === 'cancel' ? '' : 'cancel'; paint(); },
-    delete: () => { sure = sure === 'delete' ? '' : 'delete'; paint(); },
-    no: () => { sure = ''; paint(); },
+    change: () => { if (!account.me.ends) { view = 'change'; to = ''; sure = ''; turn = 'push'; paint(); back.focus({ focusVisible: false }); } },
+    cancel: () => question('cancel'),
+    delete: () => question('delete'),
+    no: () => { const was = sure; sure = ''; paint(); box.querySelector(`[data-do="${was}"]`)?.focus({ preventScroll: true, focusVisible: false }); },
     'cancel-yes': (b) => run(b, async () => { await account.cancel(true); sure = ''; toast('Plan cancelled. Your credits last until it ends'); }),
     resume: (b) => run(b, async () => { await account.cancel(false); toast('Your plan carries on'); }),
     stay: (b) => run(b, async () => { await account.change(account.me.plan.id); toast(`You’re staying on ${account.me.plan.name}`); }),
@@ -349,7 +371,12 @@ export function createAccountSheet({ sheet, account, show, choosePlan, ownKey, t
     setTimeout(again, 5000);
   }
   box.onclick = (e) => { const b = e.target.closest('[data-do]'); if (b && !busy) DO[b.dataset.do]?.(b); };
-  back.onclick = () => { view = ''; paint(); box.querySelector('[data-do="change"]')?.focus(); };
+  // Pointing at a day says what it used, where its first day is named.
+  box.onpointerover = (e) => {
+    const from = box.querySelector('.ac-ends > span');
+    if (from) from.textContent = e.target.closest('.ac-days > :not(.ahead)')?.dataset.say || from.dataset.is;
+  };
+  back.onclick = () => { view = ''; turn = 'pop'; paint(); box.querySelector('[data-do="change"]')?.focus(); };
 
   return {
     isOpen,
@@ -360,7 +387,7 @@ export function createAccountSheet({ sheet, account, show, choosePlan, ownKey, t
       paint();
       show(true);
       const [p, d] = await Promise.all([account.plans().catch(() => []), account.usage().catch(() => []), account.refresh()]);
-      plans = p; days = d;
+      plans = p; days = d; grow = d.length > 0; asked = true;
       if (at === 'change') view = 'change';
       if (isOpen()) paint();
     },

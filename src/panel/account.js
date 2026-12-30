@@ -99,6 +99,24 @@ export function createAccount({ onChange = () => {}, store = chrome.storage.loca
   };
 }
 
+const DAY = 86400e3;
+/**
+ * The days credits last for, first to last, with what each one used: [{ day, credits, is: 'past' | 'today' | 'ahead' }].
+ * Plans renew monthly, so it starts a month before they end. Days are the server's, which are UTC.
+ */
+export function monthOf(ends, used = [], now = Date.now()) {
+  if (!ends) return [];
+  const to = new Date(ends * 1000), last = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate());
+  // Mar 30 less a month is the last day of February, not Mar 2.
+  const from = Date.UTC(to.getUTCFullYear(), to.getUTCMonth() - 1, Math.min(to.getUTCDate(), new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), 0)).getUTCDate()));
+  const by = new Map(used.map((d) => [d.day, +d.credits || 0])), today = new Date(now).toISOString().slice(0, 10), out = [];
+  for (let t = from; t < last; t += DAY) {
+    const day = new Date(t).toISOString().slice(0, 10);
+    out.push({ day, credits: by.get(day) || 0, is: day === today ? 'today' : day < today ? 'past' : 'ahead' });
+  }
+  return out;
+}
+
 /** What changing plan means, before it is done. */
 export function changeTerms(me, plans, to) {
   const from = me?.plan, next = plans.find((p) => p.id === to), now = plans.find((p) => p.id === from?.id);

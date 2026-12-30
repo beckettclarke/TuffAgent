@@ -6,7 +6,7 @@ import '../helpers/stub-chrome.mjs';
 import { creditsText, fmtCredits, fmtLeft } from '../../src/llm/credits.js';
 import { BACKEND_IDS, PLAN, PLAN_MODELS, backendOf, setPlanKey, usageCost, sessionKey } from '../../src/llm/backends.js';
 import { complete } from '../../src/llm/llm.js';
-import { ACCOUNT_KEY, changeTerms, createAccount, planProblem } from '../../src/panel/account.js';
+import { ACCOUNT_KEY, changeTerms, createAccount, monthOf, planProblem } from '../../src/panel/account.js';
 import { costTip, fmtSpend } from '../../src/panel/usage.js';
 import { chatTotals } from '../../src/storage/chats.js';
 import { capLimits, capReached, capText, liftCap } from '../../src/agent/runlife.js';
@@ -120,6 +120,15 @@ test('account: what a change costs is said before it is made', () => {
   assert.match(changeTerms(ME, PLANS, 'pro').text, /Pay CA\$10 today and get 550 more credits/);
   assert.equal(changeTerms(ME, PLANS, 'starter').up, false);
   assert.equal(changeTerms(ME, PLANS, 'plus'), null);
+});
+
+test('account: the month runs from the day credits came to the day before new ones, with what each day used', () => {
+  const at = (d) => Date.parse(`${d}T15:00:00Z`), ends = (d) => at(d) / 1000;
+  const m = monthOf(ends('2027-01-30'), [{ day: '2026-12-29', credits: 9 }, { day: '2026-12-31', credits: 3.6 }], at('2027-01-01'));
+  assert.deepEqual([m.length, m[0], m[1], m[2].is, m[3].is, m.at(-1).day], [31, { day: '2026-12-30', credits: 0, is: 'past' }, { day: '2026-12-31', credits: 3.6, is: 'past' }, 'today', 'ahead', '2027-01-29']);
+  // A month before Mar 30 is the end of February, in a leap year too.
+  assert.deepEqual([monthOf(ends('2027-03-30'))[0].day, monthOf(ends('2028-03-31'))[0].day, monthOf(ends('2027-01-31'))[0].day], ['2027-02-28', '2028-02-29', '2026-12-31']);
+  assert.deepEqual(monthOf(null), []);
 });
 
 test('account: only TuffAgent’s own payment page is opened', () => {
