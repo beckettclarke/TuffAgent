@@ -4,14 +4,15 @@
 
 // Cost (with the expert's) and working time of every run in a chat's log.
 export function chatTotals(log) {
-  let cost = 0, ms = 0, runs = 0;
+  let cost = 0, credits = 0, ms = 0, runs = 0;
   for (const e of log || []) {
     if (e?.type !== 'end') continue;
     runs++;
     cost += (+e.cost || 0) + (+e.consult?.cost || 0);
+    credits += (+e.credits || 0) + (+e.consult?.credits || 0);
     ms += +e.ms || 0;
   }
-  return runs ? { cost, ms } : {};
+  return runs ? { cost, ...(credits ? { credits } : {}), ms } : {};
 }
 
 // The words a chat can be found by: what the user typed and what the agent said.

@@ -10,7 +10,7 @@
     "gecko": {
       "id": "tuffagent@beckettclarke.ca",
       "strict_min_version": "128.0",
-      "data_collection_permissions": { "required": ["websiteContent", "browsingActivity"] }
+      "data_collection_permissions": { "required": ["websiteContent", "browsingActivity"], "optional": ["personallyIdentifyingInfo"] }
     }
   },
   "permissions": [

@@ -3,6 +3,8 @@
 // writing, tools, the rest), failed calls, screenshots, expert calls, retries
 // and cost. The same sums as scripts/analyze-latency.mjs, for one chat.
 
+import { creditsText } from '../llm/credits.js';
+
 const sec = (ms) => {
   const s = Math.round((ms || 0) / 1000);
   if (s < 60) return `${s}s`;
@@ -36,9 +38,9 @@ export function runFacts({ run, events, end }, now = Date.now()) {
     version: end?.version || run.version || '', model: run.model || '', prompt: run.prompt || '',
     wall: end?.ms ?? Math.max(0, now - (run.t ?? now)), live: !end,
     rounds: 0, firstToken: 0, writing: 0, tools: 0, toolCalls: 0, failed: [], shots: 0, askedShots: 0,
-    expert: { calls: 0, ms: 0, failed: 0, cost: end?.consult?.cost || 0 },
+    expert: { calls: 0, ms: 0, failed: 0, cost: end?.consult?.cost || 0, credits: end?.consult?.credits || 0 },
     retries: 0, retryWhy: {}, slow: end?.slow_resends || 0, routeMoves: 0, stalls: 0, offline: { n: 0, ms: 0 }, caps: 0, fallback: '',
-    approvals: 0, cost: (end?.cost || 0) + (end?.consult?.cost || 0), tokens: (end?.tokens || 0) + (end?.consult?.tokens || 0),
+    approvals: 0, cost: (end?.cost || 0) + (end?.consult?.cost || 0), credits: (end?.credits || 0) + (end?.consult?.credits || 0), tokens: (end?.tokens || 0) + (end?.consult?.tokens || 0),
     ending: end ? (end.error ? 'ended on an error' : end.stopped ? 'stopped by you' : end.hitLimit ? 'paused at the step limit' : 'finished') : 'still running',
     error: '', byTool: new Map(),
   };
@@ -88,7 +90,7 @@ export function explainLog(log = [], { max = 3, now = Date.now() } = {}) {
     out.push(`**Run ${n}${runs.length > 1 ? ` of ${runs.length}` : ''}** · ${plain(f.ending)}${f.version ? ` · v${plain(f.version)}` : ''}${f.model ? ` · ${plain(f.model.split('/').pop())}` : ''}`);
     if (f.prompt) out.push(`> ${plain(clip(f.prompt, 140))}`, '');
     const lines = [];
-    lines.push(`Took ${sec(f.wall)} over ${f.rounds} round${f.rounds === 1 ? '' : 's'} and ${f.toolCalls} tool call${f.toolCalls === 1 ? '' : 's'}${f.cost ? `, ${usd(f.cost)}` : ''}${f.tokens ? ` (${tok(f.tokens)} tokens)` : ''}.`);
+    lines.push(`Took ${sec(f.wall)} over ${f.rounds} round${f.rounds === 1 ? '' : 's'} and ${f.toolCalls} tool call${f.toolCalls === 1 ? '' : 's'}${f.credits ? `, ${creditsText(f.credits)}` : ''}${f.cost ? `, ${usd(f.cost)}` : ''}${f.tokens ? ` (${tok(f.tokens)} tokens)` : ''}.`);
     if (f.wall > 0) {
       // Tools start while the model is still writing, so the parts can overlap: "the rest" is what none of them covers.
       const rest = Math.max(0, f.wall - f.firstToken - f.writing - f.tools);
@@ -102,7 +104,7 @@ export function explainLog(log = [], { max = 3, now = Date.now() } = {}) {
       lines.push(`Failed calls: ${f.failed.length}. ${list}${f.failed.length > 6 ? `; and ${f.failed.length - 6} more` : ''}.`);
     } else if (f.toolCalls) lines.push('Failed calls: none.');
     lines.push(f.shots ? `Screenshots: ${f.shots}${f.askedShots && f.askedShots !== f.shots ? ` (${f.askedShots} asked for, ${f.shots - f.askedShots} returned with an action or the first view)` : ''}.` : 'Screenshots: none; it worked from the page text.');
-    if (f.expert.calls) lines.push(`Expert: ${f.expert.calls} call${f.expert.calls === 1 ? '' : 's'}, ${sec(f.expert.ms)}${f.expert.cost ? `, ${usd(f.expert.cost)}` : ''}${f.expert.failed ? `, ${f.expert.failed} without an answer` : ''}.`);
+    if (f.expert.calls) lines.push(`Expert: ${f.expert.calls} call${f.expert.calls === 1 ? '' : 's'}, ${sec(f.expert.ms)}${f.expert.credits ? `, ${creditsText(f.expert.credits)}` : ''}${f.expert.cost ? `, ${usd(f.expert.cost)}` : ''}${f.expert.failed ? `, ${f.expert.failed} without an answer` : ''}.`);
     else lines.push('Expert: not asked.');
     const hiccups = [];
     if (f.retries) hiccups.push(`${f.retries} retr${f.retries === 1 ? 'y' : 'ies'} (${Object.entries(f.retryWhy).map(([w, c]) => `${plain(w)}${c > 1 ? ` ×${c}` : ''}`).join(', ')})`);

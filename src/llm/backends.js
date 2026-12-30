@@ -3,6 +3,8 @@
 // base URL) or Anthropic's Messages protocol. Pure data and helpers, no browser APIs.
 
 export const OPENROUTER = 'openrouter';
+// TuffAgent's own plan: its account pays, in credits (account.js). Its server takes OpenRouter's shapes.
+export const PLAN = 'tuffagent';
 
 // kind: wire protocol.
 // effort: how a reasoning-effort choice is sent ('reasoning' = OpenRouter's object,
@@ -18,8 +20,14 @@ export const OPENROUTER = 'openrouter';
 // echoReasoning: send the model's reasoning_content back on tool-call turns (required there).
 // noParallel: the provider rejects or ignores parallel_tool_calls, so it is left out.
 // signsCalls: tool calls carry a signature (extra_content) that has to come back with them.
+// managed: TuffAgent's plan. No key or base URL of the user's, so it is never listed as a provider.
 // publicModels: GET /models answers without checking auth, so checkBackend probes auth separately.
 export const BACKENDS = {
+  tuffagent: {
+    id: PLAN, name: 'TuffAgent', kind: 'openai', base: 'https://useast.cloud.gettuff.app/v1/agent',
+    effort: 'reasoning', maxParam: 'max_tokens', managed: true,
+    blurb: 'Your plan, with nothing to set up.',
+  },
   openrouter: {
     id: 'openrouter', name: 'OpenRouter', kind: 'openai', base: 'https://openrouter.ai/api/v1',
     keyUrl: 'https://openrouter.ai/keys', billUrl: 'https://openrouter.ai/settings/credits', keyHint: 'sk-or-v1-…',
@@ -116,11 +124,23 @@ export const BACKENDS = {
     blurb: 'Any OpenAI-compatible server: Ollama, LM Studio, vLLM, Together, Groq and so on. Set its base URL.',
   },
 };
-export const BACKEND_IDS = Object.keys(BACKENDS);
+// The ones a person connects with a key of their own.
+export const BACKEND_IDS = Object.keys(BACKENDS).filter((id) => !BACKENDS[id].managed);
+// The plan's two models. The server decides what runs behind each name.
+export const PLAN_MODELS = [
+  { id: 'fast', name: 'TuffAgent Fast', note: 'Quick and light on credits. For most tasks', ctx: 900000, vision: true, reasoning: true, efforts: ['none', 'low', 'high', 'max'], maxOut: 64000 },
+  { id: 'smart', name: 'TuffAgent Smart', note: 'For hard problems. Uses credits much faster', ctx: 260000, vision: true, reasoning: true, efforts: ['low', 'medium', 'high', 'xhigh', 'max'], mandatory: true, maxOut: 32000 },
+];
+// The session of the signed-in account. Kept out of the settings, which are backed up, synced and exported.
+let planKey = '';
+export const setPlanKey = (key) => { planKey = String(key || ''); };
+// Whether a backend takes OpenRouter's own request fields and reports its own charges.
+export const speaksOpenRouter = (be) => be?.id === OPENROUTER || !!be?.managed;
 
 // A backend as the transport needs it: static facts, the user's base-URL override and key.
 export function backendOf(id, settings = {}) {
   const b = BACKENDS[id] || BACKENDS[OPENROUTER];
+  if (b.managed) return { ...b, key: planKey };
   const base = String(settings.bases?.[b.id] || b.base || '').trim().replace(/\/+$/, '');
   return { ...b, base, key: String(settings.keys?.[b.id] || '').trim() };
 }
@@ -234,6 +254,7 @@ export function priceFor(backend, model, { catalog = [], overrides = {} } = {}) 
   if (Array.isArray(o) && o.length === 2 && o.every((n) => Number.isFinite(+n) && +n >= 0)) {
     return { in: per(+o[0]), out: per(+o[1]), source: 'override' };
   }
+  if (backend === PLAN) return null;
   if (backend === OPENROUTER) {
     const m = catalog.find((x) => x.id === model);
     return m ? { in: m.pin || 0, out: m.pout || 0, cr: m.pcr, cw: m.pcw, source: 'reported' } : null;
@@ -302,6 +323,8 @@ export function mergeProviders(a = {}, b = {}) {
 // worked out from token counts and the model's price. Returns { cost, estimated }.
 export function usageCost(usage, price, { anthropic = false } = {}) {
   if (!usage) return { cost: 0, estimated: false };
+  // On the plan: credits, never money.
+  if (Number.isFinite(usage.credits)) return { cost: 0, credits: usage.credits, estimated: false };
   if (Number.isFinite(usage.cost)) return { cost: usage.cost, estimated: false };
   if (!price) return { cost: 0, estimated: true, unpriced: true };
   const cr = usage.cached_tokens || 0, cw = usage.cache_write_tokens || 0;
@@ -328,7 +351,7 @@ export function canReason(backend, model, info, asked = false) {
   if (backend.effortAsked) return asked;
   if (backend.kind === 'anthropic') return /claude-(opus|sonnet|haiku|fable|mythos)-(5|4-[6-9])/.test(String(model));
   if (!backend.effort) return false;
-  if (backend.id === OPENROUTER) return info?.reasoning !== false;
+  if (speaksOpenRouter(backend)) return info?.reasoning !== false;
   return info?.reasoning === true || !!backend.effortModels?.test(String(model));
 }
 
@@ -348,7 +371,7 @@ export function cacheMarks(backend, model = '') {
 // it also groups the chat's requests in the account's own Logs. At most 256 chars.
 export function sessionKey(backendId, chatId) {
   const id = String(chatId || '').replace(/[^\w-]/g, '').slice(0, 64);
-  return backendId === OPENROUTER && id ? `tuff-${id}` : undefined;
+  return (backendId === OPENROUTER || backendId === PLAN) && id ? `tuff-${id}` : undefined;
 }
 
 // The output limit to ask for. Room for reasoning plus a long paste or a batch of

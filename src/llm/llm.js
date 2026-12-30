@@ -1,7 +1,7 @@
 // Streaming model client. Speaks the OpenAI chat-completions protocol (OpenRouter
 // and every OpenAI-compatible provider) and Anthropic's Messages protocol, and
 // hands the rest of the panel one message shape either way.
-import { BACKENDS, OPENROUTER, backendOf, normUsage } from './backends.js';
+import { BACKENDS, OPENROUTER, backendOf, normUsage, speaksOpenRouter } from './backends.js';
 import { toAnthropic, anthropicParser } from './anthropic.js';
 import { encodeBody } from './wire.js';
 
@@ -218,7 +218,7 @@ const THINKING_BUDGET = { minimal: 1024, low: 2048, medium: 8192 };
 // the parts they accept.
 function openaiBody(be, body) {
   const b = { ...body, stream: true };
-  if (be.id === OPENROUTER) {
+  if (speaksOpenRouter(be)) {
     // reasoning_content belongs to other providers' histories; OpenRouter has reasoning_details.
     if (b.messages?.some((m) => m.reasoning_content != null)) b.messages = b.messages.map(({ reasoning_content, ...m }) => m);
     return b;
@@ -367,10 +367,12 @@ const NOT_CHAT = /embed|whisper|tts|dall-e|moderation|transcri|rerank|image|audi
 
 async function readError(r, be) {
   const t = await r.text().catch(() => '');
-  let msg = t;
-  try { const j = JSON.parse(t); msg = j.error?.metadata?.raw || j.error?.message || j.message || t; } catch {}
+  let msg = t, said = null;
+  try { const j = JSON.parse(t); said = j.error; msg = j.error?.metadata?.raw || j.error?.message || j.message || t; } catch {}
   // Some servers put an object where the message goes (a list of field errors): keep what it says.
   if (msg && typeof msg === 'object') { try { msg = JSON.stringify(msg); } catch { msg = t; } }
+  // The plan's own server says exactly what is wrong, and the panel has a card for each (account.js).
+  if (be?.managed && typeof said?.code === 'string') return Object.assign(apiError(String(msg).slice(0, 400), { status: r.status, retryAfter: retryAfterOf(r.headers) }), { code: said.code, resetsAt: said.resets_at });
   return apiError(`${r.status} · ${String(msg).slice(0, 400)}`, { status: r.status, retryAfter: retryAfterOf(r.headers) });
 }
 

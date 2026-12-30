@@ -174,7 +174,7 @@ test('settings: every page has a row that opens it, every setting says what it d
   const all = [...sheet.matchAll(/<section class="set-sec" data-cat="(\w+)"(?: data-parent="(\w+)")?( data-find)?/g)];
   const pages = all.filter((m) => !m[3]).map((m) => [m[1], m[2] || '']);
   assert.deepEqual(all.filter((m) => m[3]).map((m) => m[1]), ['models', 'access', 'prov']);
-  assert.deepEqual(cats(/data-open="(\w+)"/g), ['picker', 'providers']);
+  assert.deepEqual(cats(/data-open="(\w+)"/g), ['account', 'picker', 'providers']);
   assert.deepEqual(cats(/data-acc="(\w+)"/g), ['mode', 'perm']);
   // One row per page: on the menu, or on the page Back goes to.
   const rows = (html) => [...html.matchAll(/class="set-nav[^"]*" data-cat="(\w+)"/g)].map((m) => m[1]);

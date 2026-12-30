@@ -20,7 +20,7 @@ test('caps: the defaults stop the $0.455 runaway (on time) and none of the norma
 
 test('caps: 0 or nonsense turns a cap off', () => {
   const limits = capLimits({ capRunCost: 0, capRunMinutes: '', capDayCost: -1 });
-  assert.deepEqual(limits, { runCost: 0, runMs: 0, dayCost: 0 });
+  assert.deepEqual(limits, { runCredits: 0, runCost: 0, runMs: 0, dayCost: 0 });
   assert.equal(capReached({ cost: 99, ms: 1e9, today: 1e3 }, limits), null);
 });
 

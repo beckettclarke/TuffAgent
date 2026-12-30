@@ -1,5 +1,6 @@
 // The chat footer and a finished run use the same numbers and formatting.
 import { avgLatency, avgTps } from '../llm/backends.js';
+import { creditsText } from '../llm/credits.js';
 import { fa } from './icons.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -7,6 +8,9 @@ const time = (ms) => ms < 1000 ? [Math.round(ms), 'ms'] : [(ms / 1000).toFixed(m
 export const fmtMs = (ms) => time(ms).join('');
 export const fmtTok = (n = 0) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 export const fmtCost = (c = 0, est) => `${est ? '≈' : ''}$${c === 0 ? '0' : c < 0.01 ? c.toFixed(4) : c < 1 ? c.toFixed(3) : c.toFixed(2)}`;
+// Money, credits, or both for a chat that used a key and the plan. plan: which of them nothing is said in.
+export const fmtSpend = (cost = 0, credits = 0, est = false, plan = false) =>
+  [credits || (plan && !cost) ? creditsText(credits) : '', cost || !(credits || plan) ? fmtCost(cost, est) : ''].filter(Boolean).join(' + ');
 const rate = (r) => r >= 100 ? String(Math.round(r)) : r.toFixed(1);
 const calls = (n) => `${n.toLocaleString()} ${n === 1 ? 'call' : 'calls'}`;
 const tiles = (inner) => inner ? `<div class="tip-tiles">${inner}</div>` : '';
@@ -25,7 +29,7 @@ function spending(primary, expert, providers, run) {
   const count = complete && totalCalls ? totalCalls : null;
   const single = complete && rows.length === 1;
   const model = (name, o, n) => {
-    const amount = fmtCost(o.cost, o.est);
+    const amount = fmtSpend(o.cost, o.credits, o.est, primary.credits > 0 || expert?.credits > 0);
     const tokens = fmtTok(o.tokens);
     if (run) return `<div class="tip-model">
       <div><b>${name}</b><strong>${amount}</strong></div>
@@ -65,9 +69,9 @@ export function perfTip(p, runCalls, version) {
   return tiles(speed + latency) + samples + foot;
 }
 
-export function runTip({ cost = 0, tokens = 0, est, consult, providers, perf, version }) {
+export function runTip({ cost = 0, credits = 0, tokens = 0, est, consult, providers, perf, version }) {
   const expert = consult?.calls ? { ...consult, est: consult.estimated } : null;
-  const spent = tokens || cost || expert ? spending({ cost, tokens, est }, expert, providers, true) : null;
+  const spent = tokens || cost || expert ? spending({ cost, credits, tokens, est }, expert, providers, true) : null;
   return (spent?.html || '') + perfTip(perf, spent?.count, version);
 }
 

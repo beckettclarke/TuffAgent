@@ -3,6 +3,7 @@
 // the page: it sees only the text and images the main model attaches, and its
 // answer comes back as the tool result. Pure logic; the browser captures and the
 // network call are passed in, so it runs the same in tests.
+import { creditsText } from './credits.js';
 import { validateRegion, fitEffort } from '../tools/visual.js';
 import { usageCost } from './backends.js';
 
@@ -238,7 +239,8 @@ async function ask(cfg, messages, effort, signal, onProgress, how = { attempts: 
 
 function explain(e, cfg) {
   const s = e?.status;
-  const hint = s === 401 || s === 403 ? ' Check the key under Settings › Providers.'
+  const hint = cfg.backend?.managed ? ''
+    : s === 401 || s === 403 ? ' Check the key under Settings › Providers.'
     : s === 402 ? ' The account is out of credit.'
     : s === 404 ? ' That model is not available on this provider.'
     : e?.overflow ? ' The request was too large: attach fewer or smaller images.' : '';
@@ -303,18 +305,19 @@ export async function runConsult(a, env) {
   const answer = (res.msg?.content || '').trim();
   const priced = usageCost(res.usage, cfg.price, { anthropic: cfg.backend?.kind === 'anthropic' });
   // A reply cut at the budget never sent its usage: the bill is unknown, not zero.
-  const { cost, unpriced } = priced, estimated = priced.estimated || !!res.cut;
+  const { cost, credits = 0, unpriced } = priced, estimated = priced.estimated || !!res.cut;
   const tokens = res.usage?.total_tokens || 0;
   // Spend is counted either way; only a real answer uses up one of the calls.
   if (answer) stats.calls++;
   stats.cost += cost;
+  if (credits) stats.credits = (stats.credits || 0) + credits;
   stats.tokens += tokens;
   stats.ms += ms;
   if (estimated) stats.estimated = true;
   if (unpriced) stats.unpriced = true;
-  const consult = { calls: 1, cost, tokens, ms, estimated: !!estimated, unpriced: !!unpriced, backend: cfg.backend?.id, model: cfg.model };
+  const consult = { calls: 1, cost, ...(credits ? { credits } : {}), tokens, ms, estimated: !!estimated, unpriced: !!unpriced, backend: cfg.backend?.id, model: cfg.model };
   const metrics = {
-    ...base(), consult_ms: Math.round(ms), consult_tokens: tokens, consult_cost: cost, consult_estimated: !!estimated,
+    ...base(), consult_ms: Math.round(ms), consult_tokens: tokens, consult_cost: cost, ...(credits ? { consult_credits: credits } : {}), consult_estimated: !!estimated,
     consult_out_tokens: res.usage?.completion_tokens || 0,
     consult_reasoning_tokens: res.usage?.completion_tokens_details?.reasoning_tokens ?? res.usage?.reasoning_tokens ?? 0,
     ...(res.cut ? { consult_cut: true } : {}),
@@ -328,7 +331,7 @@ export async function runConsult(a, env) {
       ? `${cfg.name} answered, but was cut off after ${minutes(res.cut)} (the time allowed for one call), so the end may be missing:\n${answer}\n\n(Use the parts that are complete. Decide the rest with what you have, or ask one narrower question.)`
       : off ? `${cfg.name} answered:\n${answer}\n\n(The list has ${off.listed} positions but the total says ${off.said}, so this count is not settled. Look at a detail:"high" crop yourself, or ask once more with one attached, before you submit it.)`
       : `${cfg.name} answered:\n${answer}\n\n(Act on this answer directly — do not re-count, re-derive, or re-consult unless the page rejects it.)`) + views,
-    label: `Asked ${cfg.name}${unpriced ? '' : ` · ${estimated ? '≈' : ''}${money(cost)}`}`,
+    label: `Asked ${cfg.name}${unpriced ? '' : ` · ${credits ? creditsText(credits) : `${estimated ? '≈' : ''}${money(cost)}`}`}`,
     preview: images[0]?.url,
     consult, metrics,
   };

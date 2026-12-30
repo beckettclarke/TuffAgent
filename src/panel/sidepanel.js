@@ -7,13 +7,13 @@ import { tighten, runNote, answersFrom, filesFor, logFile, LOG_FILE, runLink, as
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, gapParts, sameTimes, pastRuns, KEEP_CHATS, TASK_LIMIT_MS } from '../agent/schedules.js';
 import { PACKS, packOf, packsForUrl } from '../../sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from '../llm/llm.js';
-import { BACKENDS, BACKEND_IDS, OPENROUTER, backendOf, modelRef, parseRef, fallbackRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, withEfforts, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, addProvider, mergeProviders } from '../llm/backends.js';
+import { BACKENDS, BACKEND_IDS, OPENROUTER, PLAN, PLAN_MODELS, setPlanKey, backendOf, modelRef, parseRef, fallbackRef, catalogMatch, knownModel, shortModelName, priceFor, priceKey, priceCap, usageCost, canReason, withEfforts, cacheMarks, sessionKey, outputCap, applyRoutingSuffix, providerRouting, mergePerf, addProvider, mergeProviders } from '../llm/backends.js';
 import { HostRouter, PICK, pickHosts, mergeHostStats, nextBase, nextTps } from '../llm/routing.js';
 import { DEFAULT_MAX_CALLS, ConsultRaiseGate } from '../llm/consult.js';
 import { md, mdBlocks, MdStream, mdPatch, growText } from './md.js';
 import { stepBodyHtml } from './stepbody.js';
 import { fold, glide, places, closeThumb } from './motion.js';
-import { fmtMs, fmtTok, fmtCost, costTip, perfTip, contextPct, contextTip, runTip } from './usage.js';
+import { fmtMs, fmtTok, fmtCost, fmtSpend, costTip, perfTip, contextPct, contextTip, runTip } from './usage.js';
 import { fa, toolIcon, providerIcon, ONEPASSWORD, BITWARDEN } from './icons.js';
 import { activity, MATRIX_HTML } from './activity.js';
 import { systemPrompt as buildPrompt, searchEngine, SEARCH_ENGINES } from '../agent/prompt.js';
@@ -48,6 +48,9 @@ import { cutVersion, switchVersion, pruneVersions, versionOf } from './versions.
 import { SETUP_STEPS, LAST_STEP, setupModels, resumeStep, canJump } from './onboard.js';
 import { PROFILE_FIELDS, EMPTY_PROFILE, validateProfile, profileFilledCount, profileBlock } from '../agent/profile.js';
 import { COMMANDS as SLASH_COMMANDS } from './slash.js';
+import { ACCOUNT_KEY, createAccount, dayOf, planProblem } from './account.js';
+import { createAccountSheet, createPlanScreen } from './planscreen.js';
+import { fmtCredits, fmtLeft } from '../llm/credits.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -468,6 +471,75 @@ function slashCommand(text) {
 const waitingOn = () => `Waiting on ${modelInfo()?.name || curModel().split('/').pop()}`;
 const log = (type, data) => chatLog.push({ t: Date.now(), type, ...data });
 
+// ── TuffAgent's plan ──
+// The account (account.js) and its screens (planscreen.js). A key of the user's own is the other
+// way to run it, and the two never stand in for each other: each is paid for separately.
+const account = createAccount({ onChange: () => paintAccount() });
+const planScreen = createPlanScreen({
+  box: $('#plan'), account, shade: () => shadeUnderOnboard(), done: () => { paintAccount(); input.focus(); },
+  active: usePlan, fresh: () => !ownKeys().length && S.backend !== PLAN,
+  // Also where someone lands when the plans can't be loaded. With a key already there, only told.
+  ownKey: (err) => { if (err && ownKeys().length) toast(err.message, 4500); else if (ownKeys().length) openProviders(); else showOnboard(); },
+  saveSafety(choice, rules) {
+    S.confirm = confirmMode(choice);
+    if (rules) S.siteRules = cleanSiteRules([...siteRulesNow(), ...SUGGESTED_SITE_RULES]);
+    save();
+    paintMode();
+  },
+  // Firefox lists an email address among what an extension may send, and asks for it by itself.
+  askEmail: async () => {
+    if (!FIREFOX) return true;
+    try { return await chrome.permissions.request({ data_collection: ['personallyIdentifyingInfo'] }); } catch { return true; }
+  },
+});
+const accountSheet = createAccountSheet({
+  sheet: $('#account'), account, toast, hasKeys: () => ownKeys().length > 0,
+  show: (on) => { if (on) openSheet('#account'); else closeSheets(); },
+  choosePlan: () => { closeSheets(true); scrim.classList.remove('show'); planScreen.open(); },
+  ownKey: () => openProviders(),
+});
+// The plan runs the tasks from now on, and its stronger model is the expert.
+function usePlan() {
+  if (S.backend !== PLAN) {
+    S.backend = PLAN;
+    S.model = PLAN_MODELS[0].id;
+    S.consult = { ...S.consult, enabled: true, backend: PLAN, model: PLAN_MODELS[1].id };
+    save();
+  }
+  paintModel();
+}
+function paintAccount() {
+  paintLeft();
+  updateSend();
+  accountSheet.paint();
+  const me = account.me, c = me?.credits;
+  $('#setNavPlanName').textContent = !me ? 'TuffAgent plan' : me.plan ? `${me.plan.name} plan` : 'No plan';
+  $('#setNavPlanSub').textContent = !me ? 'Credits every month, no API key' : me.payment_failed ? 'Payment didn’t go through' : c ? `${fmtLeft(c.left)} of ${fmtCredits(c.total)} credits left` : me.email;
+  $('#setNavPlanBar').style.setProperty('--left', c ? Math.min(1, c.left / c.total) : 0);
+  $('#setNavPlanBar').hidden = !c;
+  // Without a key of their own the Providers page is an extra, reached from Account.
+  $('#settings .set-cell.t-prov').hidden = isConnected(PLAN) && !ownKeys().length;
+  if ($('#settings').classList.contains('show')) { paintCaps(); paintSetNav(); }
+}
+// What is left, under the composer: on a new chat, and in any once it runs low.
+function paintLeft() {
+  const c = S.backend === PLAN && account.me?.credits, low = !!c && c.left <= c.total * 0.2;
+  const b = $('#planLeft');
+  b.hidden = !c || !(low || $('#totals').hidden);
+  if (b.hidden) return;
+  b.classList.toggle('low', low);
+  b.textContent = c.left > 0 ? `${fmtLeft(c.left)} credits left` : `Out of credits. ${account.me.ends ? 'Your plan ends' : 'More'} on ${dayOf(account.me.period_ends)}`;
+}
+$('#planLeft').onclick = () => accountSheet.open();
+function openAccount() {
+  if (account.signedIn) { accountSheet.open(); return; }
+  closeSheets(true);
+  scrim.classList.remove('show');
+  planScreen.open();
+}
+$('#accountClose').onclick = () => closeSheets();
+chrome.storage.onChanged?.addListener((ch, area) => { if (area === 'local' && ch[ACCOUNT_KEY]) account.seen(ch[ACCOUNT_KEY].newValue); });
+
 // ── Providers ──
 // OpenRouter models come straight from its catalog; a model on any other provider
 // borrows capabilities and prices from the catalog entry with the same name.
@@ -479,6 +551,7 @@ let infoModels = null;
 function infoFor(backend, id) {
   if (infoModels !== models) { infoCache.clear(); infoModels = models; }
   const k = `${backend}\n${id}`;
+  if (backend === PLAN) return PLAN_MODELS.find((m) => m.id === id);
   if (!infoCache.has(k)) infoCache.set(k, (backend === OPENROUTER ? models.find((m) => m.id === id) : withEfforts(BACKENDS[backend], id, catalogMatch(models, id) || knownModel(id))) || undefined);
   return infoCache.get(k);
 }
@@ -486,11 +559,20 @@ function infoFor(backend, id) {
 const curModel = () => runModel || S.model;
 const curBackend = () => runBackend || S.backend;
 const modelInfo = (id = curModel(), backend = curBackend()) => infoFor(backend, id);
-const isConnected = (id) => !!S.keys[id] || (id === 'custom' && !!S.bases.custom);
-const anyConnected = () => BACKEND_IDS.some(isConnected);
+const isConnected = (id) => (id === PLAN ? account.ready() : !!S.keys[id] || (id === 'custom' && !!S.bases.custom));
+// Providers with a key of the user's own, and everything a model can be picked from: the plan first.
+const ownKeys = () => BACKEND_IDS.filter(isConnected);
+const connectedIds = () => [PLAN, ...BACKEND_IDS].filter(isConnected);
+const anyConnected = () => connectedIds().length > 0;
+// The main model has nothing to run on: the plan's screens for the plan, its provider's sheet for a key.
+function connectMain() {
+  if (S.backend === PLAN) { planScreen.open(); return; }
+  toast(`Connect ${BACKENDS[S.backend].name} first`);
+  openProviders();
+}
 const mainBackend = () => backendOf(curBackend(), S);
 const priceOf = (backend, model) => priceFor(backend, model, { catalog: models, overrides: S.prices });
-const modelName = (id, backend = curBackend()) => infoFor(backend, id)?.name || String(id).split('/').pop();
+const modelName = (id, backend = curBackend()) => infoFor(backend, id)?.name || PLAN_MODELS.find((m) => m.id === id)?.name || String(id).split('/').pop();
 // Whether this provider takes Anthropic-style cache breakpoints.
 const cachesPrompts = () => cacheMarks(mainBackend(), curModel());
 
@@ -708,7 +790,7 @@ function setTip(el, html) {
 // input/cached/output/reasoning split the main model's tokens (cached is part of
 // input, reasoning part of output); since is when counting began. Deleting chat
 // history leaves all of this alone.
-const EMPTY_STATS = { tokens: 0, cost: 0, steps: 0, ms: 0, longestMs: 0, runs: 0, ccalls: 0, ctokens: 0, ccost: 0, cms: 0, input: 0, cached: 0, output: 0, reasoning: 0, since: 0, perf: undefined };
+const EMPTY_STATS = { tokens: 0, cost: 0, steps: 0, ms: 0, longestMs: 0, runs: 0, ccalls: 0, ctokens: 0, ccost: 0, cms: 0, credits: 0, ccredits: 0, input: 0, cached: 0, output: 0, reasoning: 0, since: 0, perf: undefined };
 let stats = { ...EMPTY_STATS };
 // Settings › Usage and data: what it all cost, the tokens by kind as a bar and its key, then time and the expert.
 // Totals from before the split by kind have only the sum: no bar then.
@@ -717,8 +799,8 @@ function paintUsage() {
   if (!box) return;
   const since = stats.since ? new Date(stats.since).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : 'today';
   const plural = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
-  const { runs = 0, input = 0, cached = 0, output = 0, reasoning = 0, tokens = 0, ms = 0, longestMs = 0, ccalls = 0, ctokens = 0, ccost = 0 } = stats;
-  $('#setUsageN').textContent = fmtCost((stats.cost || 0) + ccost);
+  const { runs = 0, input = 0, cached = 0, output = 0, reasoning = 0, tokens = 0, ms = 0, longestMs = 0, ccalls = 0, ctokens = 0, ccost = 0, credits = 0, ccredits = 0 } = stats;
+  $('#setUsageN').textContent = fmtSpend((stats.cost || 0) + ccost, credits + ccredits);
   $('#usageSince').textContent = `${plural(runs, 'run')} since ${since}`;
   const kinds = [['cached', 'Cached input', cached], ['fresh', 'New input', Math.max(0, input - cached)], ['output', 'Output', output, reasoning && `${fmtTok(reasoning)} reasoning`]];
   const bar = $('#usageBar');
@@ -727,7 +809,7 @@ function paintUsage() {
   const row = (name, value, sub = '', kind = '') => `<div>${kind && `<i class="k-${kind}" aria-hidden="true"></i>`}<dt>${name}${sub ? ` <small>${sub}</small>` : ''}</dt><dd>${value}</dd></div>`;
   box.innerHTML = (bar.hidden ? '' : kinds.map(([k, name, n, sub]) => row(name, fmtTok(n), sub, k)).join('')) +
     row('Total tokens', fmtTok(tokens)) +
-    (ccalls ? row('Expert', fmtCost(ccost), `${plural(ccalls, 'call')}, ${fmtTok(ctokens)} tokens`) : '') +
+    (ccalls ? row('Expert', fmtSpend(ccost, ccredits, false, credits > 0), `${plural(ccalls, 'call')}, ${fmtTok(ctokens)} tokens`) : '') +
     row('Time working', fmtDur(ms), longestMs ? `longest run ${fmtDur(longestMs)}` : '');
 }
 async function loadStats() {
@@ -754,6 +836,8 @@ async function loadStats() {
           acc.ms += e.ms || 0;
           acc.longestMs = Math.max(acc.longestMs || 0, e.ms || 0);
           acc.cost += e.cost || 0;
+          acc.credits += e.credits || 0;
+          acc.ccredits += e.consult?.credits || 0;
           acc.tokens += e.tokens || 0;
           acc.ccalls += e.consult?.calls || 0;
           acc.ctokens += e.consult?.tokens || 0;
@@ -768,6 +852,7 @@ async function loadStats() {
           acc.steps += m.steps || 0;
           acc.ms += m.ms || 0;
           acc.cost += m.cost || 0;
+          acc.credits += m.credits || 0;
           acc.tokens += m.tokens || 0;
           acc.perf = mergePerf(acc.perf, m.perf);
         }
@@ -779,7 +864,7 @@ async function loadStats() {
   putShared('stats', stats);
   paintUsage();
 }
-function recordStats({ steps = 0, ms = 0, cost = 0, tokens = 0, consult, usage, perf }) {
+function recordStats({ steps = 0, ms = 0, cost = 0, credits = 0, tokens = 0, consult, usage, perf }) {
   stats = {
     perf: mergePerf(stats.perf, perf),
     since: stats.since || Date.now(),
@@ -790,6 +875,8 @@ function recordStats({ steps = 0, ms = 0, cost = 0, tokens = 0, consult, usage, 
     ccalls: (stats.ccalls || 0) + (consult?.calls || 0),
     ctokens: (stats.ctokens || 0) + (consult?.tokens || 0),
     ccost: (stats.ccost || 0) + (consult?.cost || 0),
+    credits: (stats.credits || 0) + credits,
+    ccredits: (stats.ccredits || 0) + (consult?.credits || 0),
     cms: (stats.cms || 0) + Math.round(consult?.ms || 0),
     runs: (stats.runs || 0) + 1,
     steps: (stats.steps || 0) + steps,
@@ -810,15 +897,15 @@ let liveTick = 0;
 // The run's working time so far; it stands still while the run waits on the user or the connection.
 const liveMs = () => Math.max(0, (live.holding || performance.now()) - live.t0 - live.held);
 function paintTotals() {
-  let ms = 0, cost = 0, tokens = 0, est = false, ccalls = 0, ccost = 0, ctokens = 0, cest = false, perf, via = {};
+  let ms = 0, cost = 0, credits = 0, tokens = 0, est = false, ccalls = 0, ccost = 0, ccredits = 0, ctokens = 0, cest = false, perf, via = {};
   for (const e of chatLog) {
     if (e.type !== 'end') continue;
-    ms += e.ms || 0; cost += e.cost || 0; tokens += e.tokens || 0; est ||= !!e.estimated;
+    ms += e.ms || 0; cost += e.cost || 0; credits += e.credits || 0; ccredits += e.consult?.credits || 0; tokens += e.tokens || 0; est ||= !!e.estimated;
     perf = mergePerf(perf, e.perf); via = mergeProviders(via, e.providers);
     ccalls += e.consult?.calls || 0; ccost += e.consult?.cost || 0; ctokens += e.consult?.tokens || 0; cest ||= !!e.consult?.estimated;
   }
   if (live) {
-    ms += liveMs(); cost += live.cost; tokens += live.tokens;
+    ms += liveMs(); cost += live.cost; credits += live.credits || 0; ccredits += live.consult.credits || 0; tokens += live.tokens;
     perf = mergePerf(perf, live.perf); via = mergeProviders(via, live.providers);
     ccalls += live.consult.calls; ccost += live.consult.cost; ctokens += live.consult.tokens; cest ||= !!live.consult.estimated;
   }
@@ -828,10 +915,11 @@ function paintTotals() {
   const timing = perfTip(perf);
   $('#totTokWrap').classList.toggle('has-tip', !!timing);
   setTip($('#totPerfTip'), timing);
-  $('#totCost').textContent = fmtCost(cost + ccost, est || cest);
+  $('#totCost').textContent = fmtSpend(cost + ccost, credits + ccredits, est || cest, S.backend === PLAN);
+  paintLeft();
   paintContext();
-  const expert = ccalls || S.consult?.enabled ? { cost: ccost, tokens: ctokens, est: cest, calls: ccalls } : null;
-  setTip($('#totTip'), costTip({ cost, tokens, est }, expert, via));
+  const expert = ccalls || S.consult?.enabled ? { cost: ccost, credits: ccredits, tokens: ctokens, est: cest, calls: ccalls } : null;
+  setTip($('#totTip'), costTip({ cost, credits, tokens, est }, expert, via));
 }
 // How much of the model's window the last request took, beside the cost.
 function paintContext() {
@@ -1213,9 +1301,9 @@ class Turn {
   }
   notice(text) { this.root.appendChild(el('div', 'notice', esc(text))); follow(); }
   // progress: what the checklist says is done and left (runlife.js progressReport).
-  error(text, retry, status, { progress = '' } = {}) {
-    const help = errorHelp(status, text);
-    const c = el('div', 'err-card', `<div class="et"><b>${fa('triangle-exclamation')}${esc(help.title)}</b>${help.hint ? `${esc(help.hint)}<br><small class="raw">${esc(text)}</small>` : esc(text)}</div>`);
+  error(text, retry, status, { progress = '', code = '', resetsAt = 0 } = {}) {
+    const help = (code && planHelp(code, text, resetsAt)) || errorHelp(status, text);
+    const c = el('div', 'err-card', `<div class="et"><b>${fa('triangle-exclamation')}${esc(help.title)}</b>${help.hint ? `${esc(help.hint)}${help.raw === false ? '' : `<br><small class="raw">${esc(text)}</small>`}` : esc(text)}</div>`);
     c.setAttribute('role', 'alert');
     if (progress) c.querySelector('.et').appendChild(el('div', 'err-progress')).textContent = progress;
     const acts = el('div', 'err-acts');
@@ -1390,6 +1478,17 @@ addEventListener('focus', () => { if (badgeOn && badgeOn !== 'wait') badge(''); 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && badgeOn && badgeOn !== 'wait') badge(''); });
 
 // Plain-language help for the errors people can fix themselves (key, credits, model).
+// What TuffAgent's own server refused a call over (account.js), with the button that sorts it out.
+function planHelp(code, text, resetsAt) {
+  const p = planProblem(code, text, { me: account.me, resetsAt });
+  const run = {
+    signin: ['Sign in', () => planScreen.open('email')], plans: ['Choose a plan', () => planScreen.open()],
+    upgrade: ['Upgrade', () => accountSheet.open('change')], card: ['Update card', () => accountSheet.portal()], account: ['Open Account', () => accountSheet.open()],
+  };
+  const actions = p.actions.map((a) => ({ label: run[a][0], keep: true, run: run[a][1] }));
+  if (p.actions.length && ownKeys().length) actions.push({ label: 'Use my own key', keep: true, run: () => openPicker() });
+  return { ...p, actions, raw: false };
+}
 function errorHelp(status, text) {
   const be = BACKENDS[S.backend] || BACKENDS.openrouter;
   if (status === 401 || /\b401\b|invalid api key|no auth/i.test(text)) {
@@ -1454,7 +1553,7 @@ function renderReplayRange(slices, from, to, results, { lastTyped, lastReply }) 
         if (m._error) {
           turn ||= new Turn(frag);
           turn.root.style.animation = 'none';
-          turn.error(m._error.text, at === messages.length - 1 && !running && !m._gap ? retryRun : null, m._error.status, { progress: m._error.progress });
+          turn.error(m._error.text, at === messages.length - 1 && !running && !m._gap ? retryRun : null, m._error.status, { progress: m._error.progress, code: m._error.code, resetsAt: m._error.resetsAt });
           turn.root.lastElementChild.style.animation = 'none';
         }
       }
@@ -1994,7 +2093,7 @@ async function send(text, { images = [], cut = null, tabs = [], picked = null } 
     if (tabs.length && !pendingTabs.length) { pendingTabs = tabs; paintMentions(); }
     if (picked && !pickedElement) { pickedElement = picked; paintMentions(); }
     if (elsewhere) toast('This chat is running in another window');
-    else if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); } else openPicker('main');
+    else if (!isConnected(S.backend)) connectMain(); else openPicker('main');
     return;
   }
   if (cut && !cutChat(cut)) return;
@@ -2149,7 +2248,7 @@ async function run({ resume = false } = {}) {
   };
   const workedMs = () => Math.max(0, performance.now() - t0 - heldMs);
   liveTotals(true);
-  let steps = 0, cost = 0, tokens = 0, estimated = false, lastAssistant = null, hitLimit = true, stopped = false;
+  let steps = 0, cost = 0, credits = 0, tokens = 0, estimated = false, lastAssistant = null, hitLimit = true, stopped = false;
   let turnOutputs = [];
   const runUsage = { input: 0, cached: 0, output: 0, reasoning: 0 };
   let perf;
@@ -2158,7 +2257,8 @@ async function run({ resume = false } = {}) {
   let be = mainBackend();
   const fallback = S.fallback && parseRef(S.fallback);
   const otherProvider = !!fallback && fallback.backend !== S.backend;
-  const canFallBack = () => !runModel && !!fallback && isConnected(fallback.backend) && (otherProvider || fallback.model !== S.model);
+  // Between the plan and a key of the user's own, never: the other one is a different bill.
+  const canFallBack = () => !runModel && !!fallback && (fallback.backend === PLAN) === (S.backend === PLAN) && isConnected(fallback.backend) && (otherProvider || fallback.model !== S.model);
   let price = priceOf(S.backend, S.model);
   // Spending and time caps (Settings › Spending): Continue raises the one hit for this run.
   const capBase = capLimits(S);
@@ -2391,7 +2491,7 @@ async function run({ resume = false } = {}) {
   // A spending or time cap reached: the run waits for Continue (that cap goes up
   // for this run) or Stop. Returns false to stop.
   const capCheck = async () => {
-    const hit = capReached({ cost: cost + (consultCfg?.stats.cost || 0), ms: workedMs(), today: spentBefore }, caps);
+    const hit = capReached({ cost: cost + (consultCfg?.stats.cost || 0), credits: credits + (consultCfg?.stats.credits || 0), ms: workedMs(), today: spentBefore }, caps);
     if (!hit) return true;
     const { title, detail } = capText(hit);
     log('cap', { kind: hit.kind, value: hit.kind === 'time' ? Math.round(hit.value) : +hit.value.toFixed(4), limit: hit.limit });
@@ -2756,7 +2856,7 @@ async function run({ resume = false } = {}) {
           const u = res.usage;
           if (u) {
             const c = usageCost(u, price, { anthropic: be.kind === 'anthropic' });
-            cost += c.cost; tokens += u.total_tokens || 0; if (c.estimated) estimated = true;
+            cost += c.cost; credits += c.credits || 0; tokens += u.total_tokens || 0; if (c.estimated) estimated = true;
             runUsage.input += u.prompt_tokens || 0; runUsage.cached += u.cached_tokens || 0; runUsage.output += u.completion_tokens || 0;
             runUsage.reasoning += +(u.completion_tokens_details?.reasoning_tokens ?? u.reasoning_tokens ?? 0) || 0;
             perf = mergePerf(perf, { ...res.speed, ttft: res.ttft });
@@ -2781,7 +2881,7 @@ async function run({ resume = false } = {}) {
             if (slowResends && res.ttft >= lastSlowLimit) slowStats.off = true;
             // Only OpenRouter routes between providers, each with its own price.
             if (be.id === OPENROUTER) addProvider(providers, res.provider, c.cost, u.total_tokens);
-            live.cost = cost; live.tokens = tokens; live.perf = perf; live.providers = providers; paintTotals();
+            live.cost = cost; live.credits = credits; live.tokens = tokens; live.perf = perf; live.providers = providers; paintTotals();
           }
           const m = res.msg;
           // Malformed mid-run reply: model emitted tool calls whose JSON arguments are all unparseable
@@ -2804,9 +2904,9 @@ async function run({ resume = false } = {}) {
           // A reply thrown away (call markup as text) still cost its tokens.
           if (e?.usage) {
             const c = usageCost(e.usage, price, { anthropic: be.kind === 'anthropic' });
-            cost += c.cost; tokens += e.usage.total_tokens || 0; if (c.estimated) estimated = true;
+            cost += c.cost; credits += c.credits || 0; tokens += e.usage.total_tokens || 0; if (c.estimated) estimated = true;
             runUsage.input += e.usage.prompt_tokens || 0; runUsage.cached += e.usage.cached_tokens || 0; runUsage.output += e.usage.completion_tokens || 0;
-            live.cost = cost; live.tokens = tokens; paintTotals();
+            live.cost = cost; live.credits = credits; live.tokens = tokens; paintTotals();
           }
         }
         finally { if (steerCall === call) steerCall = null; }
@@ -3040,10 +3140,11 @@ async function run({ resume = false } = {}) {
       log('error', { message: e.message, status: e.status, stack: e.stack });
       // What the checklist says is done and left, so a run that dies isn't a blank.
       const progress = progressReport(plan.items || []);
-      turn.error(e.message, retryRun, e.status, { progress });
+      if (e.code === 'signed_out') account.forget();
+      turn.error(e.message, retryRun, e.status, { progress, code: e.code, resetsAt: e.resetsAt });
       // Kept with the chat, so it reopens with its error (replay draws it).
       const last = messages.at(-1);
-      if (last) last._error = { text: e.message, status: e.status || undefined, progress: progress || undefined };
+      if (last) last._error = { text: e.message, status: e.status || undefined, code: e.code || undefined, resetsAt: e.resetsAt || undefined, progress: progress || undefined };
     }
   } finally {
     // open: an expert call the run ended in. Its tool entry only says "Cancelled",
@@ -3054,7 +3155,7 @@ async function run({ resume = false } = {}) {
     const { open, ...cstats } = consultCfg?.stats || {};
     const consult = consultCfg && cstats.calls ? { ...cstats, ms: Math.round(cstats.ms), estimated: !!cstats.estimated || undefined } : null;
     const consultOpen = open ? { ms: Date.now() - open.at, effort: open.effort, images: open.images, attempts: open.how.attempts, first_ms: open.how.firstMs } : undefined;
-    log('end', { version: VERSION, steps, ms: Math.round(workedMs()), cost, tokens, estimated: estimated || undefined, perf, providers: Object.keys(providers).length ? providers : undefined, consult, consult_open: consultOpen, stopped, hitLimit, error: errored || undefined, effort,
+    log('end', { version: VERSION, steps, ms: Math.round(workedMs()), cost, ...(credits ? { credits } : {}), tokens, estimated: estimated || undefined, perf, providers: Object.keys(providers).length ? providers : undefined, consult, consult_open: consultOpen, stopped, hitLimit, error: errored || undefined, effort,
       slow_resends: slowStats.resends || undefined, slow_lost_ms: slowStats.lostMs ? Math.round(slowStats.lostMs) : undefined,
       held_ms: heldMs ? Math.round(heldMs) : undefined, fallback: runModel ? modelRef(runBackend, runModel) : undefined,
       route: route?.events.length ? { base: Math.round(route.base), avoided: route.avoid.slice(), moves: route.events.length } : undefined, tasks: summarizeRun(chatLog.slice(logStart)) });
@@ -3088,7 +3189,7 @@ async function run({ resume = false } = {}) {
     // Errors announce themselves (the error card is role="alert"); waiting is said where it starts.
     if (stopped) announce('Stopped');
     else if (!errored && !(Date.now() - (announce.last?.at || 0) < 5000 && /^Waiting for you/.test(announce.last.text))) announce(hitLimit ? 'Stopped at the step limit' : 'Finished');
-    const meta = { version: VERSION, steps, ms: workedMs(), cost, tokens, est: estimated || undefined, consult: consult || undefined, perf, providers: Object.keys(providers).length ? providers : undefined };
+    const meta = { version: VERSION, steps, ms: workedMs(), cost, ...(credits ? { credits } : {}), tokens, est: estimated || undefined, consult: consult || undefined, perf, providers: Object.keys(providers).length ? providers : undefined };
     if (turnOutputs.length) {
       turn.outputs(turnOutputs);
       if (lastAssistant) lastAssistant._outputs = turnOutputs;
@@ -3096,6 +3197,7 @@ async function run({ resume = false } = {}) {
     }
     turn.meta(meta, { live: true });
     recordStats({ ...meta, usage: runUsage });
+    if (credits || consult?.credits) account.refresh();
     // Today's spend, for the daily cap (the expert's bill included).
     chrome.storage.local.get('daySpend').then(({ daySpend: d }) => chrome.storage.local.set({ daySpend: addDaySpend(d, cost + (consult?.cost || 0)) })).catch(() => {});
     if (lastAssistant) lastAssistant._meta = meta;
@@ -4928,7 +5030,8 @@ function openSheet(id) {
 // Setup covers the panel, so what is under it can't be reached while it is up.
 function shadeUnderOnboard() {
   const box = $('#onboard');
-  for (const n of $('#app').children) if (n !== box) n.inert = !box.hidden;
+  const up = [box, $('#plan')].find((b) => !b.hidden);
+  for (const n of $('#app').children) n.inert = !!up && n !== up;
 }
 function closeSheets(silent) {
   const fromProviders = $('#providers').classList.contains('show');
@@ -4939,7 +5042,7 @@ function closeSheets(silent) {
     scrim.classList.remove('show');
     const back = sheetOpener?.isConnected && !sheetOpener.closest('.sheet') && !sheetOpener.closest('[hidden]') ? sheetOpener : input;
     sheetOpener = null;
-    if (fromProviders && !anyConnected()) showOnboard(); else back.focus();
+    if (fromProviders && !anyConnected()) planScreen.open(); else back.focus();
   }
 }
 scrim.onclick = () => closeSheets();
@@ -5029,7 +5132,7 @@ function modelRow(backend, m) {
 function renderBackendTabs() {
   const box = $('#pickBackends');
   box.innerHTML = '';
-  for (const id of BACKEND_IDS.filter(isConnected)) {
+  for (const id of connectedIds()) {
     const b = el('button', 'chip' + (id === pick.backend ? ' on' : ''), `<span class="chip-ic">${providerIcon(id)}</span><span>${esc(shortName(id))}</span>`);
     b.type = 'button';
     b.onclick = () => {
@@ -5037,10 +5140,12 @@ function renderBackendTabs() {
       pickQ.value = '';
       renderPicker();
       pickList.scrollTop = 0;
-      if (id !== OPENROUTER) loadBackendModels(id);
+      if (id !== OPENROUTER && id !== PLAN) loadBackendModels(id);
     };
     box.appendChild(b);
   }
+  // On the plan alone there is nothing to choose between, and a key is an extra that lives in Account.
+  box.hidden = !ownKeys().length && isConnected(PLAN);
   const add = el('button', 'chip add', `${fa('plus')}<span>Provider</span>`);
   add.type = 'button';
   add.title = 'Connect another provider';
@@ -5049,7 +5154,7 @@ function renderBackendTabs() {
 }
 
 function renderPicker() {
-  if (!isConnected(pick.backend)) pick.backend = BACKEND_IDS.find(isConnected) || OPENROUTER;
+  if (!isConnected(pick.backend)) pick.backend = connectedIds()[0] || OPENROUTER;
   const bid = pick.backend;
   const q = pickQ.value.trim();
   const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -5060,6 +5165,16 @@ function renderPicker() {
     const none = el('button', 'pick' + (S.fallback ? '' : ' sel'), `<span class="pav">${fa('x')}</span><span class="pmain"><div class="pname">None</div><div class="pid">The run stops if the main model fails</div></span>`);
     none.onclick = () => chooseModel(bid, '');
     pickList.appendChild(none);
+  }
+  pickQ.closest('.search').hidden = bid === PLAN;
+  if (bid === PLAN) {
+    for (const m of PLAN_MODELS) {
+      const cur = roleModel();
+      const b = el('button', 'pick own' + (cur.backend === PLAN && cur.model === m.id ? ' sel' : ''), `<span class="pav">${providerIcon(m.id)}</span><span class="pmain"><div class="pname">${esc(m.name)}</div><div class="pid">${esc(m.note)}</div></span>`);
+      b.onclick = () => chooseModel(PLAN, m.id);
+      pickList.appendChild(b);
+    }
+    return;
   }
   pickQ.placeholder = bid === OPENROUTER ? 'Search 300+ models…' : 'Search, or type a model id…';
   let legend = true;
@@ -5261,15 +5376,15 @@ function paintModel() {
 function openPicker(role = 'main') {
   pick.role = ['consult', 'fallback'].includes(role) ? role : 'main';
   const cur = roleModel();
-  pick.backend = isConnected(cur.backend) ? cur.backend : BACKEND_IDS.find(isConnected) || OPENROUTER;
+  pick.backend = isConnected(cur.backend) ? cur.backend : connectedIds()[0] || OPENROUTER;
   openSheet('#picker');
   pickQ.value = '';
   $('#pickTitle').textContent = { consult: 'Expert model for hard questions', fallback: 'Fallback if the main model fails' }[pick.role] || 'Main model';
   paintEffort();
   renderPicker();
   pickList.scrollTop = 0;
-  if (pick.backend !== OPENROUTER) loadBackendModels(pick.backend);
-  setTimeout(() => pickQ.focus({ preventScroll: true }), 60);
+  if (pick.backend !== OPENROUTER && pick.backend !== PLAN) loadBackendModels(pick.backend);
+  setTimeout(() => { if (!pickQ.closest('.search').hidden) pickQ.focus({ preventScroll: true }); }, 60);
 }
 $('#modelBtn').onclick = () => openPicker('main');
 $('#setModelBtn').onclick = () => openPicker('main');
@@ -5382,7 +5497,7 @@ async function renderHistory({ how = '', touched = '' } = {}) {
     const id = String(c.model || '');
     const model = id ? modelName(id, id.includes('/') ? OPENROUTER : 'direct') : '';
     const steps = `${c.steps || 0} step${c.steps === 1 ? '' : 's'}`;
-    const cost = c.cost > 0 ? fmtCost(c.cost) : '', took = c.ms ? fmtDur(c.ms) : '';
+    const cost = c.cost > 0 || c.credits > 0 ? fmtSpend(c.cost, c.credits) : '', took = c.ms ? fmtDur(c.ms) : '';
     // What the row has no room for is in its tooltip: the first message, the model's id, the steps and the full date.
     const tip = [c.title, id, [steps, took, cost].filter(Boolean).join(' · '), new Date(c.updated).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join('\n');
     row.innerHTML = `<button class="hmain" title="${esc(tip)}">
@@ -5812,7 +5927,7 @@ function paintSetNav() {
     accent: ACCENTS[pickOf(ACCENTS, S.accent, 'mono')].name,
     wall: !wallNow() ? 'None' : S.wall.url === UPLOAD ? 'Yours' : WALLS.find((w) => w.url === S.wall.url)?.name || linkName(S.wall.url),
     steps: { compact: 'One line a step', verbose: 'Each step’s details are open', technical: 'Open details, with element refs and roles' }[stepDetail()],
-    spend: money('#setCapRun', 'run') || money('#setCapDay', 'day') || 'No limit',
+    spend: (S.backend === PLAN && +S.capRunCredits ? `${+S.capRunCredits} credits/run` : '') || money('#setCapRun', 'run') || money('#setCapDay', 'day') || 'No limit',
     web: list(SEARCH_ENGINES[searchChoice()].label, $('#setProfileOn').checked && 'Autofill'),
     conn: list(COMPANION && linked('#setLoginsName') && '1Password', COMPANION && linked('#setBitwardenName') && 'Bitwarden', COMPANION && linked('#setCompanionName') && 'Companion', count('#setMcpN', 'MCP server')) || 'No MCP servers',
     prov: text('#setProvName'),
@@ -5820,7 +5935,7 @@ function paintSetNav() {
     cookies: { reject: 'Declined if possible', accept: 'Accepted for you', off: 'Left on the page' }[cookieChoice()],
     search: SEARCH_ENGINES[searchChoice()].label,
     profile: $('#setProfileOn').checked ? 'On' : 'Off',
-    data: `${text('#setUsageN')} spent`,
+    data: `${text('#setUsageN')} ${S.backend === PLAN ? 'used' : 'spent'}`,
     sync: !$('#syncNote').hidden || !$('#syncListsNote').hidden ? 'Needs a look' : !$('#setSync').checked && !$('#setSyncLists').checked ? 'Off' : 'On',
     keys: 'All keys',
   };
@@ -5865,7 +5980,7 @@ const flipItem = (name) => { const it = name.closest('.set-item'); openItem(it, 
 setBody.addEventListener('click', (e) => {
   const nav = e.target.closest('.set-nav');
   if (nav?.dataset.cat) { showSetPage(nav.dataset.cat, 'push'); $('#setBack').focus({ preventScroll: true }); return; }
-  if (nav) { if (nav.dataset.open === 'picker') openPicker('main'); else openProviders(); return; }
+  if (nav) { if (nav.dataset.open === 'picker') openPicker('main'); else if (nav.dataset.open === 'account') openAccount(); else openProviders(); return; }
   const name = e.target.closest('.set-name'), add = e.target.closest('[data-add]'), close = e.target.closest('[data-add-close]');
   if (name) flipItem(name);
   else if (add) showAdd(add.dataset.add, true);
@@ -6116,7 +6231,7 @@ async function runTask() {
       S.backend = own.backend; S.model = own.model;
     }
     if (task.confirm) S.confirm = task.confirm;
-    if (!isConnected(S.backend) || !S.model) { await finish('fail', 'No model is connected.'); return; }
+    if (!isConnected(S.backend) || !S.model) { await finish('fail', 'TuffAgent has no plan or model to run on.'); return; }
     await Promise.all([loadMemory(), loadContextFiles(), Promise.race([loadModels().catch(() => {}), new Promise((r) => setTimeout(r, 8000))])]);
     paintModel();
     work = await chrome.tabs.create({ url: task.url || 'about:blank', active: false });
@@ -6548,7 +6663,7 @@ async function runBridged() {
     S.memSuggest = false;
     Object.assign(S, tighten(S, spec.limits));
     agent.follow = false;
-    if (!isConnected(S.backend) || !S.model) { out.error = 'No model is connected in TuffAgent. The user has to add one in its settings.'; return; }
+    if (!isConnected(S.backend) || !S.model) { out.error = 'TuffAgent isn’t set up yet. The user has to choose a plan or connect a model in it.'; return; }
     await Promise.all([loadMemory(), loadContextFiles(), Promise.race([loadModels().catch(() => {}), new Promise((r) => setTimeout(r, 8000))])]);
     paintModel();
     work = await chrome.tabs.create({ url: spec.url || 'about:blank', active: false, ...(me ? { windowId: me.windowId } : {}) });
@@ -6825,18 +6940,24 @@ const capField = (id, key, max) => {
 capField('#setCapRun', 'capRunCost', 100);
 capField('#setCapDay', 'capDayCost', 1000);
 capField('#setCapTime', 'capRunMinutes', 600);
+capField('#setCapCredits', 'capRunCredits', 1000);
 function paintCaps() {
   const money = (v) => (+v > 0 ? (+v).toFixed(2) : '');
   $('#setCapRun').value = money(S.capRunCost);
   $('#setCapDay').value = money(S.capDayCost);
   $('#setCapTime').value = +S.capRunMinutes || '';
+  $('#setCapCredits').value = +S.capRunCredits || '';
+  // Credits for the plan, money for keys: only the ones that can be spent.
+  const keys = ownKeys().length > 0 || !isConnected(PLAN);
+  for (const n of document.querySelectorAll('#settings .cap-money')) n.hidden = !keys;
+  $('#capCredits').hidden = !isConnected(PLAN);
   $('#setSteps').value = S.unlimited ? '' : S.maxSteps;
   // No step limit and nothing else to stop a runaway: say so plainly.
   const warn = $('#capWarn');
-  const spend = +S.capRunCost > 0 || +S.capDayCost > 0;
+  const spend = S.backend === PLAN ? +S.capRunCredits > 0 : +S.capRunCost > 0 || +S.capDayCost > 0;
   warn.hidden = !S.unlimited || (spend && +S.capRunMinutes > 0);
   warn.textContent = !spend
-    ? 'No limit on steps or money: a run that loops keeps paying for every round until you stop it. Set a money limit above.'
+    ? `No limit on steps or ${S.backend === PLAN ? 'credits' : 'money'}: a run that loops keeps paying for every round until you stop it. Set a limit above.`
     : 'No limit on steps or time: a run can keep working (and paying) for hours. A time limit pauses it.';
 }
 // The fallback model, on any connected provider (a modelRef), used when the main model
@@ -6848,7 +6969,7 @@ function paintFallback() {
   $('#setFallbackIcon').innerHTML = id ? providerIcon(id) : fa('route');
 }
 $('#setFallbackBtn').onclick = () => {
-  if (!isConnected(S.backend)) { toast(`Connect ${BACKENDS[S.backend].name} first`); openProviders(); return; }
+  if (!isConnected(S.backend)) { connectMain(); return; }
   openPicker('fallback');
 };
 $('#setInstr').oninput = (e) => { S.instructions = e.target.value; save(); };
@@ -8008,7 +8129,8 @@ $('#settingsReset').onclick = () => askBackup('Put every setting back to its def
   save();
   repaintAll();
   toast(keepKeys ? 'Settings reset (keys kept)' : 'Settings reset and keys removed');
-  if (!anyConnected()) showOnboard();
+  if (isConnected(PLAN) && !isConnected(S.backend)) usePlan();
+  if (!anyConnected()) planScreen.open();
 });
 
 // ── Settings › Usage and data › Sync › Sync settings (D10): settingsync.js. ──
@@ -8208,10 +8330,11 @@ function fitConsult() {
   if (!S.consult.enabled || isConnected(S.consult.backend)) return;
   if (isConnected('anthropic')) S.consult = { ...S.consult, backend: 'anthropic', model: 'claude-sonnet-5-5' };
   else if (isConnected(OPENROUTER)) S.consult = { ...S.consult, backend: OPENROUTER, model: 'anthropic/claude-sonnet-5.5' };
+  else if (isConnected(PLAN)) S.consult = { ...S.consult, backend: PLAN, model: 'smart' };
 }
 $('#setConsult').onchange = (e) => {
   S.consult = { ...S.consult, enabled: e.target.checked };
-  if (S.consult.enabled && !anyConnected()) { S.consult = { ...S.consult, enabled: false }; toast('Connect a provider first'); openProviders(); }
+  if (S.consult.enabled && !anyConnected()) { S.consult = { ...S.consult, enabled: false }; connectMain(); }
   fitConsult();
   save();
   paintConsult();
@@ -8234,7 +8357,7 @@ function paintPrices() {
   box.innerHTML = '';
   const rows = [['Main', S.backend, S.model]];
   if (S.consult.enabled && S.consult.model) rows.push(['Expert', S.consult.backend, S.consult.model]);
-  const direct = rows.filter(([, b]) => b !== OPENROUTER);
+  const direct = rows.filter(([, b]) => b !== OPENROUTER && b !== PLAN);
   $('#priceBox').hidden = $('#priceNav').hidden = !direct.length;
   $('#setPricesN').textContent = direct.length || '';
   for (const [role, backend, model] of direct) {
@@ -8574,7 +8697,6 @@ function obGo(step, { phase } = {}) {
   ({ 0: obPaintModel, 1: obPaintExpert, 2: obPaintLimits, 3: obPaintSafety, 4: obPaintTabs, 5: obPaintReady })[step]?.();
   obPaintDots();
   const last = step === LAST_STEP;
-  $('#obBack').hidden = step === 0 && ob.phase === 'pick';
   $('#obGoLabel').textContent = last ? 'Start' : step === 0 && ob.phase === 'key' ? 'Connect' : 'Continue';
   $('#onboard').scrollTop = 0;
   setTimeout(() => {
@@ -8844,7 +8966,8 @@ $('#obHostBtn').onclick = () => {
 $('#obChosen').onclick = () => obGo(0, { phase: 'pick' });
 $('#obBack').onclick = () => {
   if (ob.busy) return;
-  if (ob.step === 0) obGo(0, { phase: 'pick' });
+  if (ob.step === 0 && ob.phase === 'pick') { $('#onboard').hidden = true; planScreen.open(); }
+  else if (ob.step === 0) obGo(0, { phase: 'pick' });
   else obGo(ob.step - 1, { phase: ob.step - 1 === 0 ? 'key' : undefined });
 };
 $('#obReveal').onclick = () => {
@@ -8968,6 +9091,7 @@ function obFinish() {
   S.consult = { ...DEFAULTS.consult, ...(settings?.consult || {}) };
   S.profile = { ...EMPTY_PROFILE, ...(settings?.profile || {}) };
   if (!BACKENDS[S.backend]) S.backend = OPENROUTER;
+  if (S.backend === PLAN && !PLAN_MODELS.some((m) => m.id === S.model)) S.model = PLAN_MODELS[0].id;
   S.fallback = fallbackRef(S.fallback, S.backend, settings?.v);
   // Another browser may have changed settings while this panel was closed (painted just below).
   syncSent = { ...settingsSent };
@@ -8992,6 +9116,7 @@ function obFinish() {
   agent.tabId = activeTabId;
   if (!MODES[S.mode]) S.mode = 'full';
   agent.follow = S.mode === 'monitor';
+  await account.load();
   if (BRIDGED) { await runBridged(); return; }
   if (TASK) { await runTask(); return; }
   if (S.mode === 'tab' && activeTabId != null) await setLockedTab(activeTabId);
@@ -9005,6 +9130,7 @@ function obFinish() {
   }
   paintModel();
   paintMode();
+  paintAccount();
   refreshTab();
   replay();
   checkElsewhere();
@@ -9015,13 +9141,14 @@ function obFinish() {
   showWhatsNew();
   const { setupStep } = await chrome.storage.local.get('setupStep').catch(() => ({}));
   if (!resumeStep(setupStep)) showCompanionAd();
-  if (!anyConnected()) showOnboard();
+  if (!anyConnected()) planScreen.open();
   else if (resumeStep(setupStep)) showOnboard(resumeStep(setupStep));
   else input.focus();
   updateSend();
   // A right-click "Ask TuffAgent about…" that opened the panel (D2).
   checkHandoff();
   loadSchedules();
+  account.refresh();
   if (!isPrivateWindow) setTimeout(moveOldChats, 5000);
 })();
 

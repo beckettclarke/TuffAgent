@@ -9,18 +9,21 @@
 // Docs run on 1.25.0 cost $0.455 over 105 minutes (the time cap stops that one).
 // 0 turns a cap off.
 import { editsBookmarks } from './safety.js';
+import { creditsText, fmtCredits } from '../llm/credits.js';
 
-export const CAP_DEFAULTS = { capRunCost: 0.5, capRunMinutes: 30, capDayCost: 5 };
+// capRunCredits is for runs on TuffAgent's plan, which has no money to count (src/panel/account.js).
+export const CAP_DEFAULTS = { capRunCost: 0.5, capRunMinutes: 30, capDayCost: 5, capRunCredits: 40 };
 
 const positive = (v) => (Number.isFinite(+v) && +v > 0 ? +v : 0);
 // The limits a run starts with, from the settings.
 export function capLimits(s = {}) {
-  return { runCost: positive(s.capRunCost), runMs: positive(s.capRunMinutes) * 60_000, dayCost: positive(s.capDayCost) };
+  return { runCredits: positive(s.capRunCredits), runCost: positive(s.capRunCost), runMs: positive(s.capRunMinutes) * 60_000, dayCost: positive(s.capDayCost) };
 }
 // The cap this run has reached, or null. cost and ms are the run's own (ms
 // without time spent waiting on the user or offline); today is what earlier
 // runs spent today.
-export function capReached({ cost = 0, ms = 0, today = 0 } = {}, limits = {}) {
+export function capReached({ cost = 0, credits = 0, ms = 0, today = 0 } = {}, limits = {}) {
+  if (limits.runCredits && credits >= limits.runCredits) return { kind: 'credits', limit: limits.runCredits, value: credits };
   if (limits.runCost && cost >= limits.runCost) return { kind: 'cost', limit: limits.runCost, value: cost };
   if (limits.dayCost && today + cost >= limits.dayCost) return { kind: 'day', limit: limits.dayCost, value: today + cost };
   if (limits.runMs && ms >= limits.runMs) return { kind: 'time', limit: limits.runMs, value: ms };
@@ -29,6 +32,7 @@ export function capReached({ cost = 0, ms = 0, today = 0 } = {}, limits = {}) {
 // Continue: the cap that was hit goes up by its own size for the rest of this
 // run (from where the run is now); the day cap is off for the rest of it.
 export function liftCap(limits, hit, base = limits) {
+  if (hit?.kind === 'credits') return { ...limits, runCredits: hit.value + (base.runCredits || hit.limit) };
   if (hit?.kind === 'cost') return { ...limits, runCost: hit.value + (base.runCost || hit.limit) };
   if (hit?.kind === 'time') return { ...limits, runMs: hit.value + (base.runMs || hit.limit) };
   if (hit?.kind === 'day') return { ...limits, dayCost: 0 };
@@ -38,6 +42,7 @@ const usd = (c) => `$${c < 1 ? c.toFixed(c < 0.1 ? 3 : 2) : c.toFixed(2)}`;
 const mins = (ms) => { const m = Math.round(ms / 60_000); return `${m} minute${m === 1 ? '' : 's'}`; };
 // What the pause card says.
 export function capText(hit) {
+  if (hit?.kind === 'credits') return { title: 'Credit limit reached', detail: `This task has used ${creditsText(hit.value)}, over its limit of ${fmtCredits(hit.limit)}.` };
   if (hit?.kind === 'cost') return { title: 'Spending cap reached', detail: `This run has cost ${usd(hit.value)}, over its ${usd(hit.limit)} cap.` };
   if (hit?.kind === 'day') return { title: 'Daily spending cap reached', detail: `Runs have cost ${usd(hit.value)} today, over the ${usd(hit.limit)} daily cap.` };
   if (hit?.kind === 'time') return { title: 'Time cap reached', detail: `This run has worked for ${mins(hit.value)}, over its ${mins(hit.limit)} cap.` };

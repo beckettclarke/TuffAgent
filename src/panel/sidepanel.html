@@ -165,6 +165,7 @@
           </button>
         </div>
       </div>
+      <button type="button" id="planLeft" class="plan-left" title="Open Account" hidden></button>
       <div id="totals" class="totals" hidden>
         <span class="tt-time"><i class="ic" aria-hidden="true"><svg><use href="#i-timer"/></svg></i><b id="totTime">0s</b></span>
         <span id="totTokWrap" tabindex="0"><b id="totTok">0</b> tok<div class="tip" role="tooltip" id="totPerfTip"></div></span>
@@ -173,13 +174,15 @@
       </div>
     </footer>
 
+    <form id="plan" class="plan-screen" role="dialog" aria-modal="true" aria-labelledby="planTitle" novalidate hidden></form>
+
     <section id="onboard" class="onboard" role="dialog" aria-modal="true" aria-label="Set up TuffAgent" hidden>
       <form class="ob-card" id="obForm" novalidate>
         <div class="eyebrow ob-top"><svg class="mark"><use href="#i-mark"/></svg><span>TuffAgent</span><i></i><span class="ob-dots" id="obDots" role="group" aria-label="Setup steps"></span></div>
 
         <div class="ob-screen" data-step="0">
           <div class="ob-phase" data-phase="pick">
-            <h1>Connect a model.</h1>
+            <h1>Use your own key.</h1>
             <p class="sub">Choose where your models come from. Keys stay on this device.</p>
             <div class="ob-provs" id="obProvs"></div>
           </div>
@@ -318,6 +321,12 @@
       <div id="pickList" class="pick-list"></div>
     </section>
 
+    <section id="account" class="sheet" role="dialog" aria-modal="true" aria-label="Account" aria-hidden="true">
+      <div class="grab"></div>
+      <div class="sheet-title bar"><span class="set-title"><button type="button" class="icon-btn set-back" title="Back" aria-label="Back" hidden><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button><span class="ac-title">Account</span></span><button type="button" class="icon-btn" id="accountClose" title="Close" aria-label="Close account"><i class="ic" aria-hidden="true"><svg><use href="#i-x"/></svg></i></button></div>
+      <div class="set-body"></div>
+    </section>
+
     <section id="providers" class="sheet" role="dialog" aria-modal="true" aria-label="Providers" aria-hidden="true">
       <div class="grab"></div>
       <div class="sheet-title">Providers</div>
@@ -434,6 +443,9 @@
       </div>
       <div class="set-body">
         <nav class="set-home" id="setHome" aria-label="Settings pages">
+          <div class="set-card">
+            <button type="button" class="set-nav set-model" id="setNavPlan" data-open="account"><span class="set-tile"><span class="prov-wrap"><svg class="prov-ic own" aria-hidden="true"><use href="#i-mark"/></svg></span></span><span class="set-two"><b><span id="setNavPlanName">TuffAgent plan</span></b><small id="setNavPlanSub"></small><span class="nav-meter" id="setNavPlanBar" aria-hidden="true" hidden></span></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
+          </div>
           <p class="set-cap">Models</p>
           <div class="set-card">
             <button type="button" class="set-nav set-model" data-open="picker"><span class="set-tile" id="setNavModelIcon"></span><span class="set-two"><b><span id="setNavModel"></span><em id="setNavEffort"></em></b><small>Primary</small></span><i class="ic" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></i></button>
@@ -571,10 +583,13 @@
         <section class="set-sec" data-cat="spend" aria-labelledby="setH-spend">
           <h3 class="set-head" id="setH-spend"><i class="ic" aria-hidden="true"><svg><use href="#i-dollar-sign"/></svg></i>Spending</h3>
           <div class="set-card">
-            <div class="set-item plain" data-words="spending cap cost budget dollars limit">
+            <div class="set-item plain" id="capCredits" data-words="spending cap credits budget limit plan" hidden>
+              <label class="set-line"><span class="set-two"><b>Credits per run</b><small>On your plan, expert included</small></span><span class="set-num"><input type="number" class="num" id="setCapCredits" min="0" max="1000" step="5" placeholder="No limit" inputmode="decimal" aria-label="Credits per run"></span></label>
+            </div>
+            <div class="set-item plain cap-money" data-words="spending cap cost budget dollars limit">
               <label class="set-line"><span class="set-two"><b>Money per run</b><small>US$, expert included</small></span><span class="set-num">$<input type="number" class="num" id="setCapRun" min="0" max="100" step="0.05" placeholder="No limit" inputmode="decimal" aria-label="Money per run in US dollars"></span></label>
             </div>
-            <div class="set-item plain" data-words="spending cap cost budget dollars limit">
+            <div class="set-item plain cap-money" data-words="spending cap cost budget dollars limit">
               <label class="set-line"><span class="set-two"><b>Money per day</b><small>US$, across today’s runs</small></span><span class="set-num">$<input type="number" class="num" id="setCapDay" min="0" max="1000" step="0.5" placeholder="No limit" inputmode="decimal" aria-label="Money per day in US dollars"></span></label>
             </div>
             <div class="set-item plain" data-words="time cap limit">
