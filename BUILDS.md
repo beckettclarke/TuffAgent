@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0co (2026-12-30)
+
+Unit tests passed. The new labels were not looked at in a browser. No benchmark was run.
+
+### Changed
+- A step that opens or reads a search results page says "Searched Google" (or the engine it used) with a magnifying glass, instead of "Read google.com" or "Went to google.com". Reading several pages at once still says "Read 3 pages".
+
 ## 1.39.0cn (2026-12-30)
 
 Unit tests passed. Checked the companion sheet in real Chrome with a stand-in for the companion, in every state (never on, waiting, connected, off, no agents, many agents, update, not installed, needs permission, too old), at 400 px in dark, the main ones in light, and at 320, 373 and 760 px. Connected and never on were also checked in Tuff in dark mode. The Chrome fixtures passed all but the known `headingWait` check. `check-companion.mjs` wasn't run: it needs Go, which isn't on this Mac. Not tried in Firefox. No benchmark was run.
