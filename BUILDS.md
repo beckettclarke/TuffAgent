@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0ci (2026-12-30)
+
+Unit tests passed. Both setups passed 65 checks in Chrome at 400 and 320 px, against a stand-in server. In Tuff the plan, email and key screens were opened and looked right. The Chrome fixtures weren't run: nothing they cover changed. Not tried in Firefox. No benchmark was run.
+
+### Changed
+- Setup looks like TuffAgent's emails, for a plan and for an own key: the logo on the black waves (`wave.webp`, 18 KB), centred text, choices as rows over hairlines, and one solid button. The waves are turned over in light mode.
+- The code screen says to check the spam folder.
+- Back is an arrow at the top left on every setup screen, and the own-key step dots are at the bottom.
+
 ## 1.39.0ch (2026-12-30)
 
 Unit tests passed. Chrome fixtures passed all but the known `headingWait` check. A fresh Chrome profile showed the new default in dark and light with no request to Unsplash, and None stayed chosen after a reload. Not tried in Tuff or Firefox. No benchmark was run.
