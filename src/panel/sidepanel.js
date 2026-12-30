@@ -4733,7 +4733,7 @@ function paintSuggestions(url = paintSuggestions.url) {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const lb = document.querySelector('.lightbox');
-    document.querySelector('.hist-menu')?.remove();
+    closePop();
     if (lb) lb.remove();
     else if (document.querySelector('.sheet.show')) closeSheets();
     // A draft in the composer goes first: Esc while typing a steer message
@@ -5535,7 +5535,7 @@ async function loadHistText(all) {
 const histRows = () => histList.querySelectorAll('.hist, .pick-sec');
 const histKey = (e) => e.dataset.id || e.textContent;
 async function renderHistory({ how = '', touched = '' } = {}) {
-  document.querySelector('.hist-menu')?.remove();
+  closePop();
   const { chats: all = [] } = await chrome.storage.local.get('chats');
   const terms = histQ.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (terms.length) await loadHistText(all);
@@ -5546,14 +5546,14 @@ async function renderHistory({ how = '', touched = '' } = {}) {
   // The keyboard was on a star: it stays there in the new list.
   const onStar = document.activeElement?.matches?.('.hact.star:focus-visible') && document.activeElement.closest('.hist')?.dataset.id;
   histList.innerHTML = '';
-  $('#exportAll').disabled = !all.length;
   if (!all.length) { histList.appendChild(el('div', 'pick-empty', 'No chats yet.')); return; }
   if (!chats.length) { histList.appendChild(el('div', 'pick-empty', `No chats match “${esc(histQ.value.trim())}”`)); return; }
   let lastSec = '';
   chats.forEach((c, i) => {
     const sec = chatSection(c);
     if (sec !== lastSec) { histList.appendChild(el('div', 'pick-sec', sec)); lastSec = sec; }
-    const row = el('div', 'hist' + (c.id === chatId ? ' cur' : ''));
+    const cur = c.id === chatId;
+    const row = el('div', 'hist' + (cur ? ' cur' : ''));
     row.dataset.id = c.id;
     if (how === 'enter') row.style.animationDelay = `${Math.min(i, 12) * 18}ms`;
     else row.style.animation = 'none';
@@ -5563,13 +5563,15 @@ async function renderHistory({ how = '', touched = '' } = {}) {
     const model = id ? modelName(id, id.includes('/') ? OPENROUTER : 'direct') : '';
     const steps = `${c.steps || 0} step${c.steps === 1 ? '' : 's'}`;
     const cost = c.cost > 0 || c.credits > 0 ? fmtSpend(c.cost, c.credits) : '', took = c.ms ? fmtDur(c.ms) : '';
+    // The model is named only when it isn't the one in use now; the tooltip always has it.
+    const facts = [took, cost].filter(Boolean).join(' · ') || steps;
     const siteHost = c.site ? hostOfUrl(c.site) : '';
     // What the row has no room for is in its tooltip: the first message, the site, the model's id, the steps and the full date.
     const tip = [c.title, siteHost, id, [steps, took, cost].filter(Boolean).join(' · '), new Date(c.updated).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join('\n');
-    row.innerHTML = `<button class="hmain" title="${esc(tip)}">
+    row.innerHTML = `<button class="hmain" title="${esc(tip)}"${cur ? ' aria-current="true"' : ''}>
         <span class="pav">${providerIcon(id)}</span>
-        <span class="htext"><span class="htitle">${marked(shownTitle(c), terms)}</span>${model ? `<span class="hmodel"><span class="full">${esc(model)}</span><span class="short">${esc(shortModelName(model, id))}</span></span>` : ''}</span>
-        <span class="hside"><span class="hwhen">${esc(chatWhen(c.updated, sec))}</span><span class="hrun">${took || cost ? `${took ? `<span class="htook">${esc(took)}</span>` : ''}${cost ? `<span class="hcost">${esc(cost)}</span>` : ''}` : `<span>${steps}</span>`}</span></span>
+        <span class="htext"><span class="htitle">${marked(shownTitle(c), terms)}</span>
+          <span class="hsub">${model && id !== S.model ? `<span class="hmodel"><span class="full">${esc(model)}</span><span class="short">${esc(shortModelName(model, id))}</span></span><span class="hdot">·</span>` : ''}<span class="hrun">${esc(facts)}</span><span class="hwhen">${cur ? 'Open now' : esc(chatWhen(c.updated, sec))}</span></span></span>
       </button>
       <span class="hacts"><button class="hact star${c.starred ? ' on' : ''}${c.starred && c.id === touched ? ' pop' : ''}" title="${c.starred ? 'Unstar' : 'Star'}" aria-pressed="${!!c.starred}">${fa('star')}</button><button class="hact more" title="More" aria-haspopup="menu" aria-expanded="false">${fa('ellipsis')}</button><button class="hact del" title="Delete">${TRASH}</button></span>`;
     const fav = historyIconNode(c, id);
@@ -5588,21 +5590,27 @@ async function renderHistory({ how = '', touched = '' } = {}) {
   if (before) glide(histRows(), histKey, histList, $('#history'), before);
   if (onStar) [...histList.querySelectorAll('.hist')].find((r) => r.dataset.id === onStar)?.querySelector('.star').focus({ preventScroll: true });
 }
-// The ⋯ menu on a history row: Rename, Export as Markdown, Export log.
-function histMenu(row, c) {
-  document.querySelector('.hist-menu')?.remove();
-  const btn = row.querySelector('.more');
+// A small menu under a ⋯ button in History. Pressing the button again closes it.
+// items: [icon, label, action, { note, disabled }]
+function closePop() { closePop.now?.(); }
+function popMenu(btn, items) {
+  const again = closePop.btn === btn;
+  closePop();
+  if (again) return;
   const menu = el('div', 'mode-menu hist-menu');
   menu.setAttribute('role', 'menu');
-  const item = (ic, label, fn) => {
-    const o = menu.appendChild(el('button', 'mode-opt', `${fa(ic)}<span><b>${esc(label)}</b></span>`));
-    o.type = 'button'; o.setAttribute('role', 'menuitem');
-    o.onclick = (e) => { e.stopPropagation(); close(); fn(); };
+  const close = () => {
+    menu.remove();
+    btn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('click', close);
+    histList.removeEventListener('scroll', close);
+    if (closePop.now === close) closePop.now = closePop.btn = null;
   };
-  const close = () => { menu.remove(); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', close); };
-  item('pen', 'Rename', () => renameRow(row, c));
-  item('file-lines', 'Export as Markdown', () => exportMarkdown(c.id));
-  item('file-export', 'Export log (JSON)', () => exportChats([c.id]));
+  for (const [ic, label, fn, { note = '', disabled = false } = {}] of items) {
+    const o = menu.appendChild(el('button', 'mode-opt', `${fa(ic)}<span><b>${esc(label)}</b>${note ? `<small>${esc(note)}</small>` : ''}</span>`));
+    o.type = 'button'; o.disabled = disabled; o.setAttribute('role', 'menuitem');
+    o.onclick = (e) => { e.stopPropagation(); close(); fn(); };
+  }
   // Fixed to the button, so the list's scroll box doesn't clip it; above when there's no room below.
   document.body.appendChild(menu);
   const r = btn.getBoundingClientRect();
@@ -5611,15 +5619,21 @@ function histMenu(row, c) {
   else menu.style.top = `${r.bottom + 4}px`;
   histList.addEventListener('scroll', close, { once: true });
   btn.setAttribute('aria-expanded', 'true');
+  closePop.now = close; closePop.btn = btn;
   menu.onkeydown = (e) => {
-    const opts = [...menu.querySelectorAll('.mode-opt')];
+    const opts = [...menu.querySelectorAll('.mode-opt:not(:disabled)')];
     const i = opts.indexOf(document.activeElement);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); opts[(i + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length].focus(); }
     else if (e.key === 'Escape') { e.stopPropagation(); close(); btn.focus(); }
   };
-  menu.querySelector('.mode-opt')?.focus();
-  setTimeout(() => document.addEventListener('click', close), 0);
+  menu.querySelector('.mode-opt:not(:disabled)')?.focus();
+  setTimeout(() => { if (closePop.now === close) document.addEventListener('click', close); }, 0);
 }
+const histMenu = (row, c) => popMenu(row.querySelector('.more'), [
+  ['pen', 'Rename', () => renameRow(row, c)],
+  ['file-lines', 'Export as Markdown', () => exportMarkdown(c.id)],
+  ['file-export', 'Export log (JSON)', () => exportChats([c.id])],
+]);
 // Rename in place: Enter or leaving the field saves, Esc cancels, empty goes back to the first message.
 function renameRow(row, c) {
   const curShown = c.name || c.autoName || c.title;
@@ -5936,9 +5950,14 @@ $('#historyBtn').onclick = () => {
   histList.scrollTop = 0;
   setTimeout(() => histQ.focus({ preventScroll: true }), 60);
 };
-$('#exportAll').onclick = async () => {
+$('#histClose').onclick = () => closeSheets();
+$('#histMore').onclick = async (e) => {
+  e.stopPropagation();
   const { chats = [] } = await chrome.storage.local.get('chats');
-  exportChats(chats.map((c) => c.id));
+  popMenu($('#histMore'), [
+    ['file-down', 'Import chats', pickChats, { note: 'From an exported JSON file' }],
+    ['file-export', 'Export all chats', () => exportChats(chats.map((c) => c.id)), { note: 'One JSON file, no API keys', disabled: !chats.length }],
+  ]);
 };
 
 // Settings
@@ -8188,7 +8207,6 @@ function pickChats() {
   }, { maxBytes: IMPORT_LIMITS.fileBytes });
 }
 $('#importChats').onclick = pickChats;
-$('#histImport').onclick = pickChats;
 function downloadText(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = el('a');
