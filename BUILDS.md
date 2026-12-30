@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cp (2026-12-30)
+
+Unit tests passed. Checked in Tuff with a throwaway profile and no Google tab open: after one earlier visit to Google, a background search returned results; in a profile that had never opened Google it still came back empty. Not tried in Chrome or Firefox. No benchmark was run.
+
+### Agent behaviour
+- `get_text` with `urls` sends the user's cookies to results pages of the search engine chosen in Settings, even when no tab of it is open (`credentialsFor`). Signed out, Google answers with an empty page that asks for JavaScript, so the agent had to open a tab. Other pages of that site, and other engines, keep the old rule.
+
+### Fixed
+- A background search that comes back empty or blocked says "Could not search Google", not "Searched Google".
+
 ## 1.39.0co (2026-12-30)
 
 Unit tests passed. The new labels were not looked at in a browser. No benchmark was run.
