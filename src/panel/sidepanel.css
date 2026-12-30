@@ -2361,17 +2361,14 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .set-rows { border-bottom: 1px solid var(--set-line); }
 .set-row {
   position: relative; display: flex; align-items: center; gap: 11px; width: 100%; min-height: 42px;
-  padding: 6px 0; border-top: 1px solid var(--set-line); box-shadow: none; text-align: left;
+  padding: 6px 6px; border-top: 1px solid var(--set-line); box-shadow: none; text-align: left;
+  transition: background-color .15s;
 }
-.set-row::before { content: ""; position: absolute; z-index: -1; inset: 0 -8px; border-radius: 10px; transition: background-color .16s; }
-.set-row:hover { background: none; }
-.set-row:hover::before { background: var(--hover); }
-.set-row:active { background: none; }
-.set-row:active::before { background: var(--set-on); }
-.set-row > .ic:first-child { font-size: 15.5px; color: var(--fg-2); transition: color .16s; }
-.set-row:hover > .ic:first-child { color: var(--brand-amber); }
+.set-row > .ic:first-child { font-size: 15.5px; color: var(--fg-2); transition: color .15s; }
+.set-row:hover > .ic:first-child { color: var(--fg-strong); }
 .set-row > b { flex: none; font-size: 13.5px; font-weight: 530; color: var(--fg-strong); }
-.set-row > .set-n { flex: 1; min-width: 0; text-align: right; font-size: 12.5px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-row > .set-n { flex: 1; min-width: 0; text-align: right; font-size: 12.5px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color .15s; }
+.set-row:hover > .set-n { color: var(--fg-2); }
 .set-row > .set-go { margin-left: -4px; }
 /* Access: one joined control in two halves. Amber appears only when nothing will be asked. */
 .set-accs {
@@ -2417,10 +2414,11 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .set-nav.set-plan, .set-nav.set-model, .set-nav.set-row { box-shadow: none; }
 .set-nav.set-plan { display: block; min-height: 0; padding: 10px 0 4px; }
 .set-nav.set-plan:hover, .set-nav.set-plan:active,
-.set-nav.set-model:hover, .set-nav.set-model:active,
-.set-nav.set-row:hover, .set-nav.set-row:active { background: none; }
+.set-nav.set-model:hover, .set-nav.set-model:active { background: none; }
 .set-nav.set-model { min-height: 0; padding: 6px 2px 4px; gap: 0; }
-.set-nav.set-row { min-height: 42px; padding: 6px 0; gap: 11px; }
+.set-nav.set-row { min-height: 42px; padding: 6px 6px; gap: 11px; }
+.set-nav.set-row:hover { background: var(--hover); }
+.set-nav.set-row:active { background: var(--set-on); }
 /* A page comes in from the right, and Back brings the last one in from the left. */
 #settings .set-body.push > .set-sec.on, #settings .set-body.push > .set-home { animation: set-push .24s cubic-bezier(.2, .8, .2, 1); }
 #settings .set-body.pop > .set-sec.on, #settings .set-body.pop > :is(.set-home, .set-plan, .set-search-wrap) { animation: set-pop .24s cubic-bezier(.2, .8, .2, 1); }
@@ -2626,13 +2624,18 @@ body.running .send.steer .sq { transform: scale(0); opacity: 0; }
 .set-num .num::placeholder { color: var(--fg-3); font-family: var(--font); }
 :is(.set-more, .set-sec) textarea:focus, .set-line select:focus, .mem-acts select:focus, .sched-own select:focus, #loginsPick:focus, .num:focus, .set-num:focus-within { border-color: var(--focus); }
 @media (max-width: 380px) {
-  #settings .set-body { padding: 0 8px 18px; }
+  #settings .set-top { padding-inline: 16px; }
+  #settings .set-body { padding: 0 16px 18px; }
   .set-item { padding: 0 10px; }
-  .set-nav, .set-item.plain > .set-line, .set-item.usage { padding-inline: 10px; }
+  .set-nav:not(.set-plan, .set-model, .set-row), .set-item.plain > .set-line, .set-item.usage { padding-inline: 10px; }
   .set-item.usage > .set-line { padding-inline: 0; }
   .set-line { gap: 6px; }
   .set-line select { padding: 0 6px; }
   .set-line .set-val { padding: 0 8px; }
+}
+@media (max-width: 340px) {
+  #settings .set-top { padding-inline: 14px; }
+  #settings .set-body { padding: 0 14px 18px; }
 }
 
 .switch {
