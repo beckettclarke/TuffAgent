@@ -64,6 +64,14 @@ await test('parseArgs: arrays are not arguments', () => assert.equal(parseArgs('
 // ── Aliases (seen through preLabel, which normalizes like exec) ──
 await test('alias: click_element with element index', () => assert.equal(preLabel('click_element', { element: 5 }), 'Clicking'));
 await test('alias: go_to_url', () => assert.match(preLabel('go_to_url', { url: 'example.com' }), /^Going to example\.com/));
+await test('label: a search names the engine', () => {
+  const url = 'https://www.google.com/search?q=height';
+  assert.equal(preLabel('get_text', { urls: [url] }), 'Searching Google');
+  assert.equal(preLabel('get_text', { url }), 'Searching Google');
+  assert.equal(preLabel('navigate', { url }), 'Searching Google');
+  assert.equal(preLabel('get_text', { urls: ['https://example.com/'] }), 'Reading example.com');
+  assert.equal(preLabel('get_text', { urls: [url, 'https://example.com/'] }), 'Reading 2 pages');
+});
 await test('alias: go_back', () => assert.equal(preLabel('go_back', {}), 'Going back'));
 await test('alias: scroll_down', () => assert.equal(preLabel('scroll_down', {}), 'Scrolling down'));
 await test('label: a fixed wait reads in seconds, ms only under one', () => {

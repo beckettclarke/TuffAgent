@@ -17,6 +17,20 @@ export const SEARCH_ENGINES = Object.freeze({
 export const searchEngine = (id) => (Object.hasOwn(SEARCH_ENGINES, id) ? id : 'google');
 export const searchUrl = (id, q) => SEARCH_ENGINES[searchEngine(id)].url + encodeURIComponent(q);
 
+// The engine whose results page this URL is ("Google"), or null: step labels say
+// "Searched Google" for one. Google also answers on its country sites (google.ca).
+export function searchedOn(url) {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || !u.searchParams.get('q')?.trim()) return null;
+  const host = u.hostname.replace(/^www\./, '');
+  if (/^google\.(?:com?\.)?[a-z]{2,3}$/.test(host)) return u.pathname === '/search' ? 'Google' : null;
+  return Object.values(SEARCH_ENGINES).find((e) => {
+    const r = new URL(e.url);
+    return r.hostname.replace(/^www\./, '') === host && r.pathname === u.pathname;
+  })?.label || null;
+}
+
 export function consultPrompt(c) {
   if (!c) return '';
   return `- Expert (consult tool): ${c.name} is a much stronger model than you, on call. A question whose right answer has to be worked out goes to it FIRST: quiz, exam, trivia and homework questions, multiple choice, math, logic, code, and ${c.vision ? 'reading or counting what a chart, diagram or image shows, or solving visual puzzles, routes, flowcharts and curves' : 'reading a chart or diagram'}. You MUST consult before you try it yourself. The question alone tells you it is one of these: as soon as you have it, the consult is your very next call. Don't work it out, list, count, draft an answer or weigh whether to ask; its answer replaces yours, so thinking before it is wasted. Do not consult for what the page or a tool states (a price, a date, a setting, the largest of listed values), for sums run_js does exactly, for picking among results by what the user asked for, or for plain browser work.

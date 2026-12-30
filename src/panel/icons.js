@@ -6,7 +6,7 @@
 // panel makes no outside request for them. Callers name icons the way they
 // always have (Font Awesome names such as 'trash-can' or 'clock-rotate-left');
 // ALIAS maps those to the Lucide symbol. A Lucide name works directly too.
-import { normalize } from '../tools/tools.js';
+import { normalize, searchOf } from '../tools/tools.js';
 import { outputIcon } from '../formats/outputs.js';
 import { packOf } from '../../sites/index.js';
 import { PROVIDER_SVGS } from './providers.js';
@@ -142,6 +142,7 @@ function forKey(keys) {
 
 export function toolIcon(name, a = {}) {
   [name, a] = normalize(name, a || {});
+  if (searchOf(name, a)) return 'magnifying-glass';
   switch (name) {
     case 'tabs_list': return 'browsers';
     case 'tab_open': return 'arrow-up-right-from-square';

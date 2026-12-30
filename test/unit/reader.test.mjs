@@ -786,6 +786,12 @@ test('readUrls: each redirect hop gets its own Site rule and cookie decision', a
   assert.deepEqual(calls.map((c) => c.url), ['https://open.test/out']);
 });
 
+test('readUrls: reading a results page is labelled as a search', async () => {
+  const { fetchFn } = net({ 'https://www.google.com/search?q=height': reply(page('height - Google Search', words(10))) });
+  const r = await readUrls({ urls: ['https://www.google.com/search?q=height'] }, { fetchFn, extract });
+  assert.equal(r.label, 'Searched Google');
+});
+
 test('readUrls: a redirect whose target cannot be learnt is followed signed out; a loop is capped', async () => {
   const { fetchFn, calls } = net({ 'https://open.test/x': (u, i) => (i.redirect === 'manual' ? moved('', { opaque: true })(u) : reply(page('Landed', words(10)), { url: 'https://else.test/y', redirected: true })(u, i)) });
   const r = await readUrls({ url: 'https://open.test/x' }, { fetchFn, extract, credentials: () => 'include' });

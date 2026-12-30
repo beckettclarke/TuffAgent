@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 const stubChrome = globalThis.chrome;
 const { exec, agent, detachAll, resetCallGuard, CLIPBOARD_TIMEOUT_MS } = await import('../../src/tools/tools.js');
 const { ViewRegistry, coordinateView, staleButUnchanged, sameViewExceptLayout } = await import('../../src/tools/visual.js');
-const { systemPrompt, searchUrl, searchEngine, SEARCH_ENGINES } = await import('../../src/agent/prompt.js');
+const { systemPrompt, searchUrl, searchEngine, searchedOn, SEARCH_ENGINES } = await import('../../src/agent/prompt.js');
 
 const meta = (over = {}) => ({ url: 'https://docs.test/d/1', documentId: 'doc', layout: 'L1', viewport: { w: 800, h: 600, dpr: 1 }, scroll: { x: 0, y: 0 }, ...over });
 const settleWithTimers = async (p, t) => {
@@ -173,6 +173,13 @@ test('E4: the search engine setting changes the prompt and plain-text navigate; 
   for (const id of Object.keys(SEARCH_ENGINES)) assert.ok(searchUrl(id, 'a b&c').endsWith('a%20b%26c'), id);
   assert.equal(searchEngine('bing'), 'bing'); assert.equal(searchEngine('toString'), 'google'); assert.equal(searchEngine(undefined), 'google');
   assert.equal(searchUrl('kagi', 'x'), 'https://kagi.com/search?q=x');
+});
+
+test('searchedOn: results pages name their engine; other pages do not', () => {
+  for (const [id, e] of Object.entries(SEARCH_ENGINES)) assert.equal(searchedOn(searchUrl(id, 'a b')), e.label);
+  assert.equal(searchedOn('https://www.google.ca/search?q=x&hl=en'), 'Google');
+  assert.equal(searchedOn('https://www.google.co.uk/search?q=x'), 'Google');
+  for (const u of ['https://www.google.com/', 'https://www.google.com/search', 'https://www.google.com/maps?q=x', 'https://mail.google.com/search?q=x', 'https://github.com/search?q=x', 'e12', '', undefined]) assert.equal(searchedOn(u), null, String(u));
 });
 
 test('E4: navigate with plain text searches on the chosen engine', async () => {

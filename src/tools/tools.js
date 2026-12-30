@@ -12,7 +12,7 @@ import { planBatch, batchRefs, stepPoints, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS }
 import { createCallGuard, isReadOnlyCall } from '../agent/guard.js';
 import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor, expectBatchStepSchema } from '../agent/expect.js';
 import { PlanStore, PLAN_LIMITS } from '../agent/plan.js';
-import { searchUrl } from '../agent/prompt.js';
+import { searchUrl, searchedOn } from '../agent/prompt.js';
 import { readUrls, wantedUrls, READ, setPdfExtractor, setOfficeExtractor, pageBody } from './reader.js';
 import { youtubeVideoId, fetchYouTubeTranscript, readTranscriptPanel } from './youtube.js';
 import { pdfText, pdfScans } from '../formats/pdftext.js';
@@ -3796,10 +3796,20 @@ export function waitSpan(name, a = {}) {
     : a.url || a.idle || a.text || a.selector ? Math.min(+a.timeout_ms || 5000, WAIT_MAX) : fixedWait(a);
 }
 
+// The search engine a call opens or reads the results of ("Google"), or null.
+export function searchOf(name, a = {}) {
+  [name, a] = normalize(name, a);
+  const url = name === 'navigate' || name === 'tab_open' ? a.url : name === 'get_text' && a.urls?.length === 1 ? a.urls[0] : null;
+  if (!url || /^(back|forward|reload)$/i.test(url) || (name === 'get_text' && !/^https?:/i.test(url))) return null;
+  return searchedOn(toUrl(url));
+}
+
 // Short label while a tool runs.
 export function preLabel(name, a = {}) {
   const q = (s) => `“${clip(String(s ?? ''), 40)}”`;
   [name, a] = normalize(name, a);
+  const engine = searchOf(name, a);
+  if (engine) return `Searching ${engine}`;
   const at = a.target ? ` ${q(a.target)}` : '';
   switch (name) {
     case 'tabs_list': return 'Checking tabs';
@@ -4297,7 +4307,7 @@ async function run(name, a, hooks = {}) {
       if (active) { agent.tabId = tab.id; agent.shown = tab.id; }
       return {
         text: `Opened tab [${tab.id}] ${t.title || ''} — ${t.url || url}${active ? ' (now current)' : ''}` + (active ? await quickSnapshot(tab.id, 10000, hooks.view) : await tabDigest(tab.id, t.url || url)),
-        label: `Opened ${hostOf(t.url || url)}`,
+        label: searchedOn(t.url || url) ? `Searched ${searchedOn(t.url || url)}` : `Opened ${hostOf(t.url || url)}`,
       };
     }
 
@@ -4371,7 +4381,7 @@ async function run(name, a, hooks = {}) {
       noteSite(t.url);
       return {
         text: `Now at ${t.title || ''} — ${t.url}` + (await quickSnapshot(id, 10000, hooks.view)),
-        label: special ? `Went ${word}` : `Went to ${hostOf(t.url)}`,
+        label: special ? `Went ${word}` : searchedOn(t.url) ? `Searched ${searchedOn(t.url)}` : `Went to ${hostOf(t.url)}`,
       };
     }
 
