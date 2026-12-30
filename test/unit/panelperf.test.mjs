@@ -150,6 +150,14 @@ test('expert details number batches and escape context, reasoning and errors', (
   assert.doesNotMatch(html, /<(second|context|thought|error)>/);
 });
 
+test('stopped steps keep the question and any thinking without an error message', () => {
+  const html = stepBodyHtml({ name: 'consult', ok: false, cancelled: true, args: { question: 'Which one?' },
+    reasoning: 'Comparing', result: 'Cancelled: the user stopped the agent.' });
+  assert.match(html, /Which one\?.*Comparing.*You stopped the agent\./s);
+  assert.doesNotMatch(html, /Error|Cancelled:/);
+  assert.match(stepBodyHtml({ ok: false, cancelled: true }), /You stopped the agent\./);
+});
+
 test('encodeBody: byte for byte what JSON.stringify writes', async () => {
   const img = (n, seed = 'Ab9+/xYz') => `data:image/jpeg;base64,${seed.repeat(Math.ceil(n / seed.length)).slice(0, n)}`;
   const text = async (v) => (typeof v === 'string' ? v : await v.text());

@@ -863,7 +863,7 @@ const stepBodies = new WeakMap();
 // Turn.fold: a turn with FOLD_AT steps or more shows only its latest FOLD_KEEP.
 const FOLD_AT = 24, FOLD_KEEP = 8;
 // Steps on show: a checklist step that went well is left to the plan bar.
-const seenStep = (s) => !s.matches('.plan-step:not(.fail)');
+const seenStep = (s) => !s.matches('.plan-step:not(.fail, .cancelled)');
 class Turn {
   constructor(host = thread) {
     this.root = host.appendChild(el('div', 'turn'));
@@ -1147,13 +1147,14 @@ class Turn {
       done(ok, { label, args, result, ms, image }) {
         if (streamRaf) cancelAnimationFrame(streamRaf), streamRaf = 0;
         s.classList.remove('running');
-        s.classList.add(ok ? 'ok' : 'fail');
+        const cancelled = !ok && label === 'Cancelled';
+        s.classList.add(ok ? 'ok' : cancelled ? 'cancelled' : 'fail');
         if (!ok) s.parentElement?.classList.remove('only-plan');
         if (boxed) s.querySelector('.sicon').innerHTML = icon(name, args, model);
         if (label || args) api.label(label || s.querySelector('.slabel').textContent, args);
         const rawLab = plainLabel(label) || '';
         s.querySelector('.slabel').title = [isConsult ? rawLab.replace(/\s·\s≈?\$[\d.]+$/, '') : rawLab, ms != null && fmtMs(ms)].filter(Boolean).join(' · ');
-        s.querySelector('.sstate').innerHTML = ok ? CHEV : XMARK;
+        s.querySelector('.sstate').innerHTML = ok || cancelled ? CHEV : XMARK;
         if (ms >= LONG_MS) s.querySelector('.stime').textContent = fmtMs(ms);
         const body = s.querySelector('.step-body > div');
         streamEl = null;
@@ -1162,7 +1163,7 @@ class Turn {
         const reasoning = streamed.reasoning;
         const fill = () => {
           stepBodies.delete(s);
-          body.innerHTML = stepBodyHtml({ name, ok, args, result, reasoning });
+          body.innerHTML = stepBodyHtml({ name, ok, cancelled, args, result, reasoning });
           if (image) {
             body.appendChild(el('span', 'k', 'View'));
             // Opens full size in the same lightbox as output images.

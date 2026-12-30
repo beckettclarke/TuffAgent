@@ -37,13 +37,14 @@ function stepInput(name, args) {
   </details><div class="expert-prompt"><div class="expert-copy">${prompt}${context}</div>${meta}</div>`;
 }
 
-export function stepBodyHtml({ name, ok, args, result, reasoning } = {}) {
+export function stepBodyHtml({ name, ok, cancelled, args, result, reasoning } = {}) {
   const section = (label, icon, text) => {
     if (!text) return '';
     if (name !== 'consult') return `<span class="k">${label}</span><pre>${esc(text)}</pre>`;
     return `<span class="k expert-heading${label === 'Error' ? ' error' : ''}">${fa(icon)}${label}</span><div class="expert-copy" dir="auto">${esc(text)}</div>`;
   };
+  const body = stepInput(name, args) + section('Thinking', 'brain', reasoning);
+  if (cancelled) return body + `<div class="step-stopped">${fa('circle-slash')}You stopped the agent.</div>`;
   const answer = result?.length > STEP_RESULT_CHARS ? result.slice(0, STEP_RESULT_CHARS) + '\n…' : result;
-  return stepInput(name, args) + section('Thinking', 'brain', reasoning) +
-    (ok ? section(name === 'consult' ? 'Answer' : 'Result', 'comment-pen', answer) : section('Error', 'circle-alert', answer));
+  return body + (ok ? section(name === 'consult' ? 'Answer' : 'Result', 'comment-pen', answer) : section('Error', 'circle-alert', answer));
 }
