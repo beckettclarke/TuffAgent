@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Sign in</title></head>
 <body>
 <!-- Sign-in forms for scripts/check-companion.mjs (part "logins"). ?m= picks one:
-     one (default), steps, new, sent, else, frame (with &in=), off, slow; &echo shows the password once in. -->
+     one (default), steps, new, sent, mailed, else, frame (with &in=), off, slow; &echo shows the password once in. -->
 <main id="app"></main>
 <p><label>Newsletter <input type="email" name="newsletter"></label> <button type="button">Subscribe</button></p>
 <script>
@@ -46,6 +46,11 @@
     app.innerHTML = '<h1>Create your account</h1><form><label>Email <input name="email" type="email"></label><label>Password <input type="password" name="pw"></label><button>Create account</button></form>';
   } else if (m === 'sent') {
     app.innerHTML = '<h1>Check your phone</h1><form><p>We texted a code to ••42.</p><label>Verification code <input name="code"></label><button>Verify</button></form>';
+  } else if (m === 'mailed') {
+    password(true, () => {
+      app.innerHTML = '<h1>Check your email</h1><form><p>We emailed you a code.</p><label>Verification code <input name="code"></label><button>Verify</button></form>';
+      $('form').onsubmit = (e) => { e.preventDefault(); const given = $('[name=code]').value; window.tries.push(given); if (given === '135790') setTimeout(welcome, 300); };
+    });
   } else if (m === 'else') {
     // In German, without a form, in a web component; then a code page that offers a text message.
     app.innerHTML = '<x-login></x-login>';

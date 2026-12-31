@@ -109,7 +109,8 @@ export function pickLogin(logins, site, tries) {
 
 // api: places() → where a form may be (the tab, then its frames); urls(at) → the addresses
 // from the page down to that document; page(at, method, …) ; loading(); sleep(ms);
-// logins { name, find, get, choose } (sidepanel.js), where each login's `from` is what it is kept in; allowed: a Set kept for the run;
+// logins { name, find, get, choose, code } (sidepanel.js), where each login's `from` is what it is kept in, and
+// code({ urls, site, since }, signal), if there, resolves the code the site sent or '' ; allowed: a Set kept for the run;
 // unattended: Full Access, so nobody is there to ask for a code.
 export async function signIn(a, api) {
   const { logins, allowed, unattended } = api, touched = new Set();
@@ -143,6 +144,21 @@ export async function signIn(a, api) {
   };
 
   const askCode = unattended ? 'If it went by email and you can open the user\'s mailbox, read it there and type it in. Otherwise request_help.' : 'ask_user for it, or request_help.';
+  // A code the site sent, from an agent the user trusts. No longer waited for once the form is gone: they typed it themselves.
+  let submitted = 0;
+  const codeSent = async (urls) => {
+    if (!logins.code) return '';
+    const left = new AbortController();
+    let over = false, gone = 0;
+    const code = logins.code({ urls, site, since: submitted }, left.signal).finally(() => { over = true; });
+    while (!over) {
+      await Promise.race([code, api.sleep(1000)]);
+      if (over) break;
+      gone = (await look()) === null ? gone + 1 : 0;
+      if (gone >= 3) left.abort();
+    }
+    return code;
+  };
   let login = null, among = 1, site = '', key = '', sentPassword = false;
   try {
     let form = await look();
@@ -183,14 +199,24 @@ export async function signIn(a, api) {
         form = await look();
         if (!form || form.kind === 'new' || hostOf((await api.urls(form.at)).at(-1)) !== site) throw new Error('The sign-in form went away while the user was asked. Nothing was filled in.');
       }
-      if (form.kind === 'code' && form.sent) {
-        return { text: `The site sent the user a code (by message or email), which ${from(login)} doesn't have. ${askCode}`, label: 'The site sent a code', done: false };
-      }
-      const now = await api.urls(form.at);
-      const got = await logins.get(login.id, now, [...(form.user ? ['username'] : []), ...(form.pass ? ['password'] : []), ...(form.code ? ['code'] : [])]);
+      let now = await api.urls(form.at);
+      const mailed = form.kind === 'code' && form.sent;
+      let got = mailed ? {} : await logins.get(login.id, now, [...(form.user ? ['username'] : []), ...(form.pass ? ['password'] : []), ...(form.code ? ['code'] : [])]);
       remember(got.password);
       if (/^\w{6,10}$/.test(got.code || '')) usedCodes.add(got.code);
-      if (form.kind === 'code' && !got.code) return { text: `The site asks for a one-time code, and the login in ${from(login)} has none. ${askCode}`, label: 'A code is needed', done: false };
+      if (form.kind === 'code' && !got.code) {
+        const code = await codeSent(now);
+        if (!code) {
+          return mailed ? { text: `The site sent the user a code (by message or email), which ${from(login)} doesn't have. ${askCode}`, label: 'The site sent a code', done: false }
+            : { text: `The site asks for a one-time code, and the login in ${from(login)} has none. ${askCode}`, label: 'A code is needed', done: false };
+        }
+        usedCodes.add(code);
+        // That took a while.
+        form = await look();
+        now = form ? await api.urls(form.at) : [];
+        if (form?.kind !== 'code' || hostOf(now.at(-1)) !== site) return { text: 'The form for the code went away while the code was being looked for. See what the page shows now.', label: 'The code form went away', done: false };
+        got = { code };
+      }
       if (form.pass && !got.password) throw new Error(`The login in ${from(login)} has no password. ${HELP}`);
       if (form.kind === 'username' && !got.username) throw new Error(`The login in ${from(login)} has no username. ${HELP}`);
       touched.add(form.at);
@@ -199,6 +225,7 @@ export async function signIn(a, api) {
       if (form.pass) sentPassword = true;
       // The page's own checks turn its button on, or a complete code submits by itself.
       let sent = null;
+      submitted = Date.now();
       for (let i = 0; i < 10; i++) {
         await api.sleep(200);
         sent = await page(form.at, 'signInSubmit');

@@ -263,7 +263,7 @@
   function update(r, said) {
     if (!isLive(r)) return;
     Object.assign(r, said);
-    if (!isLive(r)) { r.ask = null; r.step = r.vault = ''; }
+    if (!isLive(r)) { r.ask = null; r.step = r.vault = ''; r.code = null; }
     keep();
     for (const w of [...waits]) if (w.run === r.id && (worthTelling(r) || moved(r, w.step))) w.go();
   }
@@ -367,6 +367,15 @@
     },
     async answer(agent, p) {
       const r = mine(agent, p.id), answers = (Array.isArray(p.answers) ? p.answers : [p.answers]).map((x) => String(x ?? '').trim().slice(0, 2000));
+      if (r.code && answers.length === 2 && answers[1] === r.code.key) {
+        // A code the site sent (signin.js), from an agent the user trusts. Only for the form that waits for it now,
+        // and into it alone: it isn't kept here or shown to a model.
+        const [word] = answers, said = /^(?:looking|none)$/i.test(word) ? word.toLowerCase() : '';
+        if (!agent.trusted) throw new Refusal('Only an agent the user trusts can give a code.', 'user');
+        if (!said && !/^(?=.*\d)[A-Za-z0-9]{4,10}$/.test(word)) throw new Refusal('That isn’t a code.');
+        await order(r, { op: 'code', key: r.code.key, said, code: said ? '' : word });
+        return shown(r);
+      }
       if (r.status === 'approval') {
         // From an agent the user trusts, never about money, and only for the very question it was shown.
         // The MCP server doesn't show the key, so that a model can't say yes by itself.
@@ -399,7 +408,7 @@
   };
 
   // ── The extension's own pages ──
-  const FIELDS = ['status', 'step', 'steps', 'cost', 'seconds', 'title', 'url', 'plan', 'ask', 'vault', 'answer', 'error', 'files', 'chat'];
+  const FIELDS = ['status', 'step', 'steps', 'cost', 'seconds', 'title', 'url', 'plan', 'ask', 'vault', 'code', 'answer', 'error', 'files', 'chat'];
   async function runPage(port, id) {
     await loaded;
     const r = runs.get(id);

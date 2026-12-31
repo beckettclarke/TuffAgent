@@ -211,6 +211,19 @@ test('companion: trust is the user’s to give, holds for one agent, and never f
   assert.equal((await run.obeys()).ok, false);
   await no;
 
+  // A code for a sign-in that waits for one: from a trusted agent, for that form, and never kept.
+  const waits = (x) => x.page.onMessage.fire({ state: { status: 'running', ask: null, code: { key: 'c1', site: 'a.test', since: 5 } } });
+  waits(run); waits(theirs);
+  assert.equal((await theirs.say('135790', 'c1')).error.code, 'user');
+  for (const bad of ['no', 'letters', '12', '12345678901', '12 34', '1;2345']) assert.match((await run.say(bad, 'c1')).error.message, /isn’t a code/, bad);
+  const looking = run.say('Looking', 'c1');
+  assert.deepEqual((({ op, key, said, code }) => ({ op, key, said, code }))(await run.obeys()), { op: 'code', key: 'c1', said: 'looking', code: '' });
+  assert.deepEqual((await looking).result.code, { key: 'c1', site: 'a.test', since: 5 });
+  const given = run.say('135790', 'c1');
+  assert.equal((await run.obeys()).code, '135790');
+  assert.ok(!JSON.stringify([await given, w.local]).includes('135790'));
+  run.asks(true, 'k2');
+
   settings.onMessage.fire({ op: 'trust', id: mine.id, on: false });
   assert.equal((await run.obeys()).op, 'untrust', 'taken back, a run that is going hears of it');
   assert.equal((await run.say('Approve', 'k2')).error.code, 'user');

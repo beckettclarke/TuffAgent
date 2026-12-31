@@ -425,7 +425,7 @@ try {
     check(back.status === 'done', 'a removed agent has to be allowed afresh', back.text);
   }
   // ── Signing in, for the two parts about it ──
-  const SECRETS = ['Corr3ct!horse&battery', 'wr0ng-Passw0rd', '246810'];
+  const SECRETS = ['Corr3ct!horse&battery', 'wr0ng-Passw0rd', '246810', '135790'];
   const at = (m, host = '127.0.0.1') => files.base.replace('127.0.0.1', host) + `/test/fixtures/signin.html?m=${m}`;
   const tools = () => JSON.parse(mock.state.requests.at(-1).raw).tools.map((t) => t.function.name);
   // One run: sign_in, then an answer made of its result. choose: what the user presses, or null.
@@ -543,7 +543,24 @@ try {
     await trust(true);
     const free = await signIn(at('one'), { account: 'ada' });
     check(!free.asked && /form is gone/.test(free.said), 'one the user trusts signs in by itself on Full Access', free.asked + free.said);
+    // ── A code the site emailed, from the agent the user trusts ──
+    const finder = (answer) => { let over = false; const seen = []; const going = (async () => {
+      while (!over) {
+        const r = JSON.parse((await cli('runs', '--json', '--as', 'Claude Code')).out || '{}').runs?.find((x) => x.code);
+        if (r && !seen.some((c) => c.key === r.code.key)) { seen.push(r.code); await cli('answer', r.id, 'Looking', r.code.key, '--as', 'Claude Code'); await sleep(1500); await cli('answer', r.id, answer, r.code.key, '--as', 'Claude Code'); }
+        await sleep(300);
+      }
+    })(); return async () => { over = true; await going; return seen; }; };
+    const t1 = Date.now(), stop1 = finder('135790'), mailed = await signIn(at('mailed'), { account: 'ada' }), seen1 = await stop1();
+    check(/form is gone/.test(mailed.said) && mailed.left.tries.at(-1) === '135790' && seen1.length === 1 && seen1[0].site.startsWith('127.0.0.1') && seen1[0].since >= t1, 'a code the site emailed is taken from it and entered', JSON.stringify([mailed.left, seen1]) + mailed.said);
+    const stop2 = finder('None'), noCode = await signIn(at('mailed'), { account: 'ada' });
+    await stop2();
+    check(/The site sent the user a code/.test(noCode.said), 'and when it finds none the run goes on without', noCode.said);
+    const t2 = Date.now(), alone1 = await signIn(at('mailed'), { account: 'ada' });
+    check(/The site sent the user a code/.test(alone1.said) && Date.now() - t2 < 40000, 'one that doesn’t look isn’t waited for', alone1.said);
     await trust(false);
+    const stop3 = finder('135790'), untrusted = await signIn(at('mailed'), { account: 'ada' });
+    check(/The site sent the user a code/.test(untrusted.said) && !(await stop3()).length, 'and one that isn’t trusted isn’t told of it', untrusted.said);
 
     // ── Only some vaults ──
     const only = (name) => panel.evaluate(`document.querySelector('#companionBtn').click(); await new Promise((r) => setTimeout(r, 400)); if (!document.querySelector('#loginsVaults label')) { document.querySelector('#loginsTest').click(); await new Promise((r) => setTimeout(r, 1200)); }

@@ -108,6 +108,37 @@ test('sign_in stops where the user hasn’t agreed to go, and at codes it doesn�
   assert.deepEqual(framed.asked[0].where, { site: 'a.test', inside: 'shop.test' });
 });
 
+test('sign_in: a code the site sent can come from an agent, and goes only into the form that waited for it', async () => {
+  forgetSecrets();
+  const mailed = (code, screens = ['password', { kind: 'code', sent: true }], o) => { const w = site(screens, o); w.api.sleep = () => new Promise((r) => setTimeout(r, 1)); w.wanted = []; w.api.logins.code = async (about, signal) => { w.wanted.push(about); return code(w, signal); }; return w; };
+  const before = Date.now(), w = mailed(async () => '7391');
+  const r = await signIn({}, w.api);
+  assert.ok(r.done);
+  assert.deepEqual(w.filled[0], { code: '7391' });
+  assert.deepEqual([w.wanted[0].site, w.wanted[0].urls], ['a.test', ['https://a.test/login']]);
+  assert.ok(w.wanted[0].since >= before && w.wanted[0].since <= Date.now(), 'since the form that made the site send it');
+  assert.ok(!JSON.stringify(r).includes('7391'));
+  assert.equal(scrub('it was 7391'), 'it was •••');
+  const none = mailed(async () => '');
+  assert.match((await signIn({}, none.api)).text, /The site sent the user a code/);
+  // A login without a code of its own: asked for too.
+  const own = mailed(async () => '445566', ['password', 'code'], { values: { username: 'ada', password: PASS } });
+  assert.ok((await signIn({}, own.api)).done);
+  // Already on the code's page: nothing was submitted here, so there is no time to go by.
+  const late = mailed(async () => '445566', [{ kind: 'code', sent: true }]);
+  await signIn({}, late.api);
+  assert.equal(late.wanted[0].since, 0);
+  // The user typed it: no longer waited for, and nothing is filled in elsewhere.
+  const typed = mailed((x, signal) => new Promise((done) => { x.at++; signal.addEventListener('abort', () => done('')); }));
+  assert.match((await signIn({}, typed.api)).text, /sent the user a code/);
+  for (const next of [undefined, { kind: 'password' }, { kind: 'code', urls: ['https://b.test/'] }]) {
+    const moved = mailed(async (x) => { x.at++; return '7391'; }, ['password', { kind: 'code', sent: true }, next].filter(Boolean));
+    assert.match((await signIn({}, moved.api)).text, /went away/);
+    assert.equal(moved.calls.filter((x) => x === 'signInFill').length, 1);
+  }
+  forgetSecrets();
+});
+
 test('sign_in: a named account narrows the choice, and never makes it', () => {
   assert.deepEqual(offered([ADA, BOB], 'Bob'), [BOB]);
   assert.deepEqual(offered([ADA, BOB], 'nobody'), [ADA, BOB]);

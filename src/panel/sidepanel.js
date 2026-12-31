@@ -120,6 +120,8 @@ const freeRun = () => !!bridge?.trusted && confirmMode(S.confirm) === 'off';
 const VAULT_MS = 90e3;
 // After how long one that hasn't answered counts as waiting for the user.
 const VAULT_SLOW_MS = 4000;
+// How long an agent has to say it is looking for a code the site sent, and then to find it.
+const CODE_ASK_MS = 10e3, CODE_MS = 150e3;
 const siteRulesNow = () => cleanSiteRules(S.siteRules);
 // Settings › Browsing › Search engine.
 const searchChoice = () => searchEngine(S.search);
@@ -2373,6 +2375,14 @@ async function run({ resume = false } = {}) {
         log('approval', { action: `Sign in with ${froms}`, site: where.site, ok });
         return ok ? id : null;
       },
+      // A code the site sent, from the agent this run is for, if the user trusts it. Never for a bank or a payment.
+      ...(bridge?.trusted ? { code: async ({ urls, site, since }, gone) => {
+        if (!bridge.trusted || moneyAsks('', ...urls)) return '';
+        const seq0 = holdSeq;
+        const code = await held('Waiting for the code', () => bridge.codeFor({ site, since }, AbortSignal.any([signal, gone])));
+        log('code', { site, from: bridge.by, ok: !!code });
+        return holdSeq === seq0 ? code : '';
+      } } : {}),
     };
   }
   const spentBefore = spentToday(daySpend);
@@ -6914,7 +6924,7 @@ $('#raycastHow').textContent = SYSTEM === 'mac' ? 'In the window that opens, pre
 // tells the agent how it stands, takes its orders, and closes.
 async function runBridged() {
   steadyTimers();
-  let ask = null, give = null, nod = null, vault = '', reply = null, work = null, stopped = false, ended = null;
+  let ask = null, give = null, nod = null, vault = '', code = null, take = null, reply = null, work = null, stopped = false, ended = null;
   const report = () => {
     if (ended) return;
     const step = chatLog.findLast((e) => e.type === 'tool' && e.label && !e.auto);
@@ -6925,6 +6935,8 @@ async function runBridged() {
       cost: spent(), seconds: worked(), plan: plan.items.map((x) => ({ text: x.text, status: x.status })),
       // A password manager that has kept it waiting, so that the agent can tell the user.
       vault,
+      // A form that waits for a code the site sent: { key, site, since }. Never the code.
+      code: hold ? null : code,
     });
   };
   // This chat's runs so far: a run that asked for help goes on in a second one.
@@ -6944,6 +6956,10 @@ async function runBridged() {
       if (hold || !nod || !ask?.answerable || ask.key !== o.key) throw new Error('That isn’t being asked any more, or only the user can answer it in the browser.');
       nod(o.ok === true);
     }
+    else if (o.op === 'code') {
+      if (hold || !take || code?.key !== o.key) throw new Error('No code is being waited for any more.');
+      take(o.said, o.code);
+    }
     else if (o.op === 'answer' && give) give(answersFrom(ask.questions, o.answers));
     else if ((o.op === 'answer' || o.op === 'steer') && reply) reply(o.text || o.answers.filter(Boolean).join('\n'));
     else if (o.op === 'answer') throw new Error('It isn’t asking anything right now.');
@@ -6957,13 +6973,24 @@ async function runBridged() {
   bridge = {
     by: spec.by,
     trusted: spec.trusted === true,
-    distrust() { this.trusted = false; if (ask) ask.answerable = false; nod = null; },
+    distrust() { this.trusted = false; if (ask) ask.answerable = false; nod = null; take?.('none'); },
     answerer: (fn) => { give = fn; },
     nodder: (fn) => { if (bridge.trusted) nod = fn; },
     async waitsFor(name, fn) {
       const slow = setTimeout(() => { vault = name; report(); }, VAULT_SLOW_MS);
       try { return await fn(); } finally { clearTimeout(slow); if (vault) { vault = ''; report(); } }
     },
+    // The code the agent finds for a sign-in, or ''. Not waited on for long unless it says it is looking.
+    codeFor: (about, signal) => new Promise((done) => {
+      const end = (v = '') => { clearTimeout(timer); signal.removeEventListener('abort', stop); code = take = null; report(); done(v); };
+      const stop = () => end();
+      let timer = setTimeout(end, CODE_ASK_MS, '');
+      if (signal.aborted) { end(); return; }
+      signal.addEventListener('abort', stop);
+      code = { key: newId(), ...about };
+      take = (said, value) => { if (said !== 'looking') { end(said ? '' : value); return; } clearTimeout(timer); timer = setTimeout(end, CODE_MS, ''); };
+      report();
+    }),
     async during(kind, about, fn) {
       ask = { kind, key: newId(), ...about, ...(kind === 'approval' ? { answerable: bridge.trusted && about.answerable === true } : {}) };
       report();

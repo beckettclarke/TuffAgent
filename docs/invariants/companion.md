@@ -35,9 +35,10 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - **Trust** is a switch for one agent on the Companion page (`trusted`), off for every new pairing. Only the extension's own page can set it: an agent can't ask for it, when pairing or later. With it:
      - Full Access holds for that agent's runs too (`freeRun`), signing in included. The other two permissions ask as they do for the user.
      - The agent may pass on the user's answer to an approval marked `answerable`: `answer` with Approve or Deny, then the `key` of that very question. The MCP server never shows a key, so a model that uses its tools can't say yes by itself.
+     - The agent may give the code a site sent the user, by text or email, for a sign-in that waits for one (6).
      - **Never about money.** `moneyAsks` (`safety.js`) goes by what the action says and where it is, and counts what can't be told from its name (a script, an MCP server's tool). Those are always asked, and only the browser takes the answer. So are choosing between logins and unlocking a password manager.
      - Taking it back holds at once, for runs that are going too: one that can't be told is stopped.
-   - The catch, which the switch is off by default for: whatever controls a trusted agent can act and sign in as the user.
+   - The catch, which the switch is off by default for: whatever controls a trusted agent can act and sign in as the user, past codes sent by text or email too if it can read those.
    - The calling agent may answer `ask_user` questions and `request_help`. The user can too, and the first answer counts.
    - The calling agent can lower the user's spending and time caps, never raise them. With no time cap set, a run gets `RUN_MINUTES`.
 
@@ -66,7 +67,8 @@ sign_in (tools.js, signin.js) ─ companion.js ─ companionbg.js ─ tuffagent 
    - **Only the vaults the user picked**, if they picked some (`op.vaults`). The background script adds them to each question, no page can; the companion doesn't list the others, and refuses a login from one even if it was offered before. A companion too old to know of vaults isn't asked.
    - The extension's own pages alone can ask. The socket has no method for it.
    - Only 1Password's own library is loaded. macOS and Windows check who signed it. Linux has no such signature, so there it must be a file only root could have put in place. The stand-in used by the checks is taken only by a build made with `-tags standin`.
-   - Left alone: forms that create an account or set a new password, codes the site sent by message, passkeys.
+   - Left alone: forms that create an account or set a new password, passkeys.
+   - **A code the site sent** by text or email isn't in a password manager. `sign_in` stops there, unless an agent the user trusts started the run. Then the run says `code` (`runs --json`): the site, when the form that made it send one was submitted, and a key. No model is shown it. The agent has 10 s to `answer` with Looking and that key, then 150 s to answer with the code, or None. The background script takes nothing but a trusted agent's, for that key, that looks like a code; it goes into that form on that site if it still waits, and is never kept, logged or shown. Never for a bank or a payment (`moneyAsks`). Where the code comes from and whether it fits is that agent's to check. It should give it over a pipe (`tuffagent mcp`, `browser_answer`), as other users can read a command line.
 
 7. **Logins from Bitwarden** (`bitwarden.go`). Everything above holds here too, except how the logins are reached.
    - **Its own switch**, which never turns on by itself. Off, `bw` is never started. Turning it off, or the companion ending, forgets the session key.
