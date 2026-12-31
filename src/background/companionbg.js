@@ -24,7 +24,7 @@
   const HOST = 'ca.beckettclarke.tuffagent', KEY = 'companion', RUNS = 'companionRuns', FILES = 'companionFiles:', FILE_PART = 400000, ALARM = 'companion';
   // Run from a folder, as someone working on TuffAgent does: a store's copy has an update_url.
   const UNPACKED = !chrome.runtime.getManifest().update_url;
-  const WIRE = 1, MAX_RUNS = 3, KEEP = 20, PROMPT_CHARS = 20000, PAIR_MS = 120000, DENIED_MS = 60000, LOGIN_MS = 180000, SERVER_MS = 330000;
+  const WIRE = 1, MAX_RUNS = 3, KEEP = 20, PROMPT_CHARS = 20000, PAIR_MS = 120000, DENIED_MS = 60000, LOGIN_MS = 180000, HOST_MS = 45000, SERVER_MS = 330000;
   const session = chrome.storage?.session || chrome.storage?.local;
   // A connection's numbers start again with the next one: nobody waiting on this one is answered there.
   const leaveWaits = (c) => { for (const w of [...waits]) if (c == null || w.c === c) w.go(true); };
@@ -168,9 +168,11 @@
       if (parts && r.result) r.result.message = parts + r.result.message;
       end(r);
     });
-    port.onDisconnect.addListener(forget);
+    port?.onDisconnect.addListener(forget);
     try { host.postMessage({ op: { ...op, id } }); } catch { end({ error: { code: 'gone', message: 'The companion went away.' } }); }
   }
+  // The same for this script itself.
+  const hostSays = (needs, op, late) => new Promise((done) => askHost(null, needs, op, HOST_MS, late, done));
   const BITWARDEN = ['status', 'unlock', 'lock', 'find', 'get'], RAYCAST = ['status', 'add', 'remove'];
   async function loginsPage(port, m) {
     const done = (r) => { try { port.postMessage(r.error ? { error: r.error } : { result: r.result }); } catch {} };
@@ -205,16 +207,27 @@
   }
 
   // ── Pairing: the user says yes or no in a window of the extension's ──
-  let asking = null; // { id, c, name, done, win }
+  let asking = null; // { id, c, name, reload, logins, done, win }
   const denied = new Map();
   async function pair(c, name, reload) {
     name = String(name ?? '').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 60) || 'Unnamed agent';
+    await consent(c, name, { reload });
+    const t = token(), hash = await hashOf(t);
+    await edit((x) => { x.agents = [...x.agents, { id: token().slice(0, 12), name, hash, at: Date.now(), ...(reload ? { reload: true } : {}) }].slice(-50); });
+    setLink(link);
+    return { token: t };
+  }
+  // Asks the user, in a window of its own: whether to let the agent in or, with `logins`, whether it may
+  // turn on 1Password. Anything but a yes is thrown.
+  async function consent(c, name, { reload = false, logins = false } = {}) {
+    const what = logins ? `1password ${name}` : name;
+    const no = `The user didn’t allow “${name}”${logins ? ' to turn on 1Password' : ''}. Don’t ask again unless they tell you to.`;
     if (asking) throw new Refusal(`The user is being asked about “${asking.name}”. Try again once they have answered.`, 'busy');
-    if (Date.now() - (denied.get(name) || 0) < DENIED_MS) throw new Refusal(`The user didn’t allow “${name}”. Don’t ask again unless they tell you to.`, 'denied');
+    if (Date.now() - (denied.get(what) || 0) < DENIED_MS) throw new Refusal(no, 'denied');
     const id = token().slice(0, 12);
     let timer;
     const ok = await new Promise((done) => {
-      asking = { id, c, name, reload, done, win: null };
+      asking = { id, c, name, reload, logins, done, win: null };
       timer = setTimeout(() => done(false), PAIR_MS);
       const url = chrome.runtime.getURL(`src/panel/pair.html?ask=${id}`);
       chrome.windows.create({ url, type: 'popup', width: 420, height: 300, focused: true })
@@ -225,12 +238,8 @@
     asking = null;
     if (win != null) chrome.windows.remove(win).catch(() => {});
     // null: the one asking left, so there is nobody to give a token to.
-    if (ok !== true) { if (ok === false) denied.set(name, Date.now()); throw new Refusal(`The user didn’t allow “${name}”. Don’t ask again unless they tell you to.`, 'denied'); }
-    denied.delete(name);
-    const t = token(), hash = await hashOf(t);
-    await edit((x) => { x.agents = [...x.agents, { id: token().slice(0, 12), name, hash, at: Date.now(), ...(reload ? { reload: true } : {}) }].slice(-50); });
-    setLink(link);
-    return { token: t };
+    if (ok !== true) { if (ok === false) denied.set(what, Date.now()); throw new Refusal(no, 'denied'); }
+    denied.delete(what);
   }
   chrome.windows?.onRemoved?.addListener((id) => { if (asking && asking.win === id) asking.done(false); });
 
@@ -391,6 +400,34 @@
     },
     async pause(agent, p) { const r = mine(agent, p.id); await order(r, { op: 'pause' }); return tell(r); },
     async resume(agent, p) { const r = mine(agent, p.id); await order(r, { op: 'resume' }); return shown(r); },
+    // Whether TuffAgent uses 1Password, and its switch, for an agent whose user has it in front of them when
+    // the browser isn't (TuffAssistant on their phone). Off is at once; on is the user's to say, here. The agent
+    // hears that it is on and whether it works: no account, vault or login.
+    async logins(agent, p, c) {
+      const isOn = ({ op }) => op.on === true && !!op.account;
+      const now = () => turn.catch(() => {}).then(read);
+      let conf = await now(), problem = '';
+      if (p.onepassword === false && conf.op.on) conf = await edit((x) => { x.op = { ...x.op, on: false }; });
+      else if (p.onepassword === true && !isOn(conf)) {
+        if (!link.onepassword) throw new Refusal('The 1Password app isn’t on this computer.');
+        await consent(c, agent.name, { logins: true });
+        let { account, name } = (await now()).op;
+        if (!account) {
+          const { result, error } = await hostSays('accounts', { method: 'accounts' }, 'Your 1Password account wasn’t found in time.');
+          if (error) throw new Refusal(error.message);
+          const all = result?.accounts || [];
+          if (all.length !== 1) throw new Refusal(`${all.length ? '1Password has more than one account' : 'No 1Password account was found'}. Choose it once with the Companion button at the top of TuffAgent.`, 'account');
+          account = String(all[0].id ?? '');
+          name = String(all[0].name ?? '') || account;
+        }
+        conf = await edit((x) => { x.op = { ...x.op, on: true, account, name }; });
+        // 1Password asks too, and may need a setting of its own. It stays on, as when turned on in the sheet.
+        const { op } = conf;
+        problem = (await hostSays(op.vaults ? 'vaults' : '1password', { method: 'check', account, ...(op.vaults ? { vaults: op.vaults.map((v) => v.id) } : {}) }, '1Password wasn’t unlocked in time.')).error?.message || '';
+      } else return { onepassword: isOn(conf) };
+      setLink(link);
+      return { onepassword: isOn(conf), ...(problem ? { problem: String(problem) } : {}) };
+    },
     // Starts the extension again, for an agent that changes its source and tries the change. Only
     // where the user allowed it when pairing, and never under a run: anyone's.
     async reload(agent) {
@@ -473,7 +510,7 @@
     if (port.name.startsWith('companion-pair:')) {
       const id = port.name.slice('companion-pair:'.length);
       if (asking?.id !== id) { port.postMessage({ gone: true }); return; }
-      port.postMessage({ name: asking.name, reload: asking.reload });
+      port.postMessage({ name: asking.name, reload: asking.reload, logins: asking.logins });
       port.onMessage.addListener((m) => { if (asking?.id === id) asking.done(m.ok === true); });
       return;
     }

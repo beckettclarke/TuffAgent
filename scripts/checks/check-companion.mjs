@@ -680,6 +680,26 @@ try {
     await panel.evaluate(`const p = chrome.runtime.connect({ name: 'companion' }); p.postMessage({ op: '1password', on: false }); await new Promise((r) => setTimeout(r, 500)); p.disconnect(); return true;`);
     await signIn(at('one'));
     check(!tools().includes('sign_in'), 'off again, sign_in isn’t offered');
+    // ── The switch, for an agent: TuffAssistant, whose user may be on their phone ──
+    const how = await pairAs(null, () => cli('logins', '--as', 'Phone'));
+    check(how.code === 0 && how.out.trim() === '1Password is off.' && !how.err.includes('Ada'), 'an agent can hear that 1Password is off', how.out + how.err);
+    const turnOn = async (press) => {
+      const said = cli('logins', 'on', '--json', '--as', 'Phone'), w = await page('pair.html', 'the window that asks');
+      await waitFor(() => w.evaluate('return !document.querySelector("#ok").disabled;'), { what: 'Allow to be ready' });
+      const text = await w.evaluate('return document.body.innerText;'), fits = await w.evaluate('return document.documentElement.scrollHeight <= innerHeight;');
+      await shot(w, 'logins-on');
+      await w.evaluate(`setTimeout(() => document.querySelector(${JSON.stringify(press)}).click(), 50); return true;`);
+      return { text, fits, ...await said };
+    };
+    const yes = await turnOn('#ok');
+    check(/Let “Phone” turn on 1Password\?/.test(yes.text) && !/remove it later/.test(yes.text) && yes.fits, 'turning it on asks the user, in words of its own', yes.text);
+    check(yes.code === 0 && JSON.stringify(JSON.parse(yes.out)) === '{"onepassword":true}' && (await stored()).op.on, 'allowed, it is on, and the agent hears no more than that', yes.out + yes.err);
+    await signIn(at('one'), { account: 'ada' });
+    check(tools().includes('sign_in'), 'and sign_in is offered again');
+    const put = await cli('logins', 'off', '--as', 'Phone');
+    check(put.out.trim() === '1Password is off.' && !(await stored()).op.on && (await stored()).op.account === 'TESTACCOUNT', 'off is at once, and the account is kept', put.out + put.err);
+    const no = await turnOn('#no');
+    check(no.code !== 0 && /didn’t allow/.test(no.err) && !(await stored()).op.on, 'Don’t allow leaves it off', no.out + no.err);
   }
   if (part === 'local') {
     // ── An older companion ──

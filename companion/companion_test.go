@@ -234,6 +234,31 @@ func TestACallCalledOffGetsNoAnswerAndItsRunStops(t *testing.T) {
 	}
 }
 
+func TestTheSwitchForOnePassword(t *testing.T) {
+	asked := make(chan object, 1)
+	fakeBrowser(t, func(method string, params object, gone <-chan struct{}) object {
+		if method != "logins" {
+			t.Error(method)
+		}
+		asked <- params
+		return object{"onepassword": params["onepassword"] == true}
+	})
+	for _, c := range []struct {
+		words []string
+		want  any
+	}{{nil, nil}, {[]string{"on"}, true}, {[]string{"off"}, false}} {
+		if _, err := command("logins", arguments{words: c.words, options: map[string][]string{"as": {"x"}, "json": {""}}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := (<-asked)["onepassword"]; got != c.want {
+			t.Error(c.words, got)
+		}
+	}
+	if _, err := command("logins", arguments{words: []string{"maybe"}, options: map[string][]string{"as": {"x"}}}); err == nil {
+		t.Error("a word it doesn’t know")
+	}
+}
+
 func TestProgressIsToldOnlyWhenAskedForAndOnlyInNumbers(t *testing.T) {
 	steps := 0.0
 	fakeBrowser(t, func(method string, params object, gone <-chan struct{}) object {

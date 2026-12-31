@@ -102,12 +102,16 @@ const help = `tuffagent ` + version + `: lets other agents use TuffAgent in your
   tuffagent steer ID "message"
   tuffagent answer ID "answer" ["answer" …]
   tuffagent pause | resume | stop ID   stop all stops every one
+  tuffagent logins [on | off]          Whether TuffAgent uses 1Password; on asks you in the browser
 
 Every one of the last group takes --browser NAME, --as NAME (whose pairing to use) and --json.
 run and wait exit with 0 when it finished, 1 when it didn’t, and 2 when it needs something.
 With --stay they wait on instead, for you to answer it in the browser. The task can also be in
 the variable TUFFAGENT_TASK.
 `
+
+// The time the user has to answer (PAIR_MS), finding the account and trying it (HOST_MS), all in companionbg.js.
+const loginsTimeout = 220 * time.Second
 
 func say(s string)  { fmt.Println(s) }
 func note(s string) { fmt.Fprintln(os.Stderr, s) }
@@ -472,6 +476,39 @@ In Raycast, open Settings › Script Commands › Add Script Directory and choos
 			show(run, true)
 		} else {
 			note(runStatus(run))
+		}
+	case "logins":
+		if err := a.only("browser", "as", "json"); err != nil {
+			return 0, err
+		}
+		params, limit := object{}, usualTimeout
+		if len(a.words) > 0 {
+			switch a.words[0] {
+			case "on":
+				// The user answers a window of TuffAgent's, and then 1Password's own.
+				params["onepassword"], limit = true, loginsTimeout
+				note("Allow it in the window that opened in the browser, if there is one.")
+			case "off":
+				params["onepassword"] = false
+			default:
+				return 0, fail("Say logins, logins on or logins off. See tuffagent help.")
+			}
+		}
+		reply, err := by.call(context.Background(), "logins", params, limit)
+		if err != nil {
+			return 0, err
+		}
+		if json {
+			say(pretty(reply))
+			break
+		}
+		if on, _ := reply["onepassword"].(bool); on {
+			say("1Password is on.")
+		} else {
+			say("1Password is off.")
+		}
+		if s := text(reply, "problem"); s != "" {
+			note(s)
 		}
 	default:
 		return 0, fail("There is no command %s. See tuffagent help.", name)

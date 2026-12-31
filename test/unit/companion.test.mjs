@@ -373,9 +373,10 @@ test('companion: logins are asked for by the extension’s own pages only, and o
   // A web page's content script has the extension's id too.
   const spy = w.page('companion-logins', 'https://evil.test/');
   assert.ok(spy.closed);
-  // An agent has no method for it, allowed or not.
+  // An agent has no method for it, allowed or not. Whether 1Password is on is all it can hear.
   const { token } = (await w.allow()).result;
-  for (const m of ['find', 'get', 'check', 'op', 'logins', '1password']) assert.ok((await w.ask(m, { urls: ['https://a.test'] }, { token })).error, m);
+  assert.deepEqual((await w.ask('logins', { urls: ['https://a.test'], method: 'find' }, { token })).result, { onepassword: true });
+  for (const m of ['find', 'get', 'check', 'op', '1password']) assert.ok((await w.ask(m, { urls: ['https://a.test'] }, { token })).error, m);
   assert.equal(w.hosts[0].sent.filter((x) => x.op).length, 1);
   // The connection is dead but nobody has said so yet.
   const say = w.hosts[0].postMessage;
@@ -391,6 +392,61 @@ test('companion: logins are asked for by the extension’s own pages only, and o
   await tick();
   w.hosts[0].onDisconnect.fire({});
   assert.ok(q.sent[0].error);
+});
+
+test('companion: an agent can turn 1Password off, on only with the user’s yes, and hears nothing else of it', async () => {
+  const start = async (op, can = ['1password', 'accounts', 'vaults'], onepassword = true) => {
+    const w = browser({ companion: { ...on, op } });
+    await tick();
+    w.hosts[0].onMessage.fire({ hello: { version: '0.5.0', wire: 1, can, onepassword } });
+    const { token } = (await w.allow()).result;
+    const asked = () => w.hosts[0].sent.filter((m) => m.op).map((m) => m.op);
+    const said = async (r) => { await tick(); w.hosts[0].onMessage.fire({ op: { id: asked().at(-1).id, ...r } }); };
+    // What the window says, and the user's answer in it.
+    const answer = async (ok) => { await tick(); const p = w.page(`companion-pair:${new URL(w.windows.at(-1).url).searchParams.get('ask')}`, 'chrome-extension://me/pair.html'); p.onMessage.fire({ ok }); return p.sent[0]; };
+    return { w, token, asked, said, answer, op: () => w.local.companion.op, logins: (params, more = {}) => w.ask('logins', params, { token, ...more }) };
+  };
+  const vaults = [{ id: 'V', name: 'Private' }], ada = { account: 'A', name: 'Ada', vaults };
+  const a = await start({ on: true, ...ada });
+  assert.equal((await a.w.ask('logins', { onepassword: false })).error.code, 'unpaired');
+  assert.deepEqual((await a.logins({})).result, { onepassword: true });
+  assert.deepEqual((await a.logins({ onepassword: true })).result, { onepassword: true });
+  assert.deepEqual((await a.logins({ onepassword: false })).result, { onepassword: false });
+  assert.deepEqual(a.op(), { on: false, ...ada }, 'the account and vaults are kept for next time');
+  assert.equal(a.w.windows.length, 1, 'only the pairing asked');
+  // On: the user's to say, whatever else the agent sends.
+  const yes = a.logins({ onepassword: true, account: 'Mallory', vaults: [] });
+  assert.deepEqual(await a.answer(true), { name: 'Claude Code', reload: false, logins: true });
+  await a.said({ result: { vaults: 1, names: [{ id: 'V', name: 'Private' }] } });
+  assert.deepEqual((await yes).result, { onepassword: true });
+  assert.deepEqual(a.op(), { on: true, ...ada });
+  assert.deepEqual(a.asked().map(({ id, ...o }) => o), [{ method: 'check', account: 'A', vaults: ['V'] }]);
+  // A no, which isn't asked again at once.
+  await a.logins({ onepassword: false });
+  const no = a.logins({ onepassword: true });
+  await a.answer(false);
+  assert.equal((await no).error.code, 'denied');
+  assert.equal((await a.logins({ onepassword: true })).error.code, 'denied');
+  assert.equal(a.w.windows.length, 3);
+  assert.equal(a.op().on, false);
+  // It stays on when 1Password needs something first, and says what.
+  const b = await start({ on: false, account: 'A', name: 'Ada' }), wants = b.logins({ onepassword: true });
+  await b.answer(true);
+  await b.said({ error: { code: 'off', message: '1Password isn’t taking connections.' } });
+  assert.deepEqual((await wants).result, { onepassword: true, problem: '1Password isn’t taking connections.' });
+  // No account yet: the only one there is, or the user's to choose.
+  for (const accounts of [[{ id: 'A', name: 'Ada' }], [{ id: 'A', name: 'Ada' }, { id: 'B', name: 'Bob' }], []]) {
+    const c = await start({ on: false, account: '', name: '' }), first = c.logins({ onepassword: true });
+    await c.answer(true);
+    assert.equal(c.asked().length, 0, 'not before the yes');
+    await c.said({ result: { accounts } });
+    if (accounts.length === 1) { await c.said({ result: { vaults: 1, names: [] } }); assert.deepEqual((await first).result, { onepassword: true }); assert.deepEqual(c.op(), { on: true, account: 'A', name: 'Ada' }); }
+    else { const { error } = await first; assert.equal(error.code, 'account'); assert.doesNotMatch(error.message, /Ada|Bob/); assert.equal(c.op().on, false); }
+  }
+  // Without the app there is nothing to ask about.
+  const d = await start({ on: false, account: 'A' }, ['1password'], false);
+  assert.match((await d.logins({ onepassword: true })).error.message, /isn’t on this computer/);
+  assert.equal(d.w.windows.length, 1);
 });
 
 test('companion: a question about logins ends with its answer, a stop or a lost connection', async () => {

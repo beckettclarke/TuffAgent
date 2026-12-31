@@ -13,7 +13,7 @@ import (
 type object = map[string]any
 
 const (
-	version = "0.4.0"
+	version = "0.5.0"
 	// Raised when the messages between the companion and the extension change incompatibly.
 	wire     = 1
 	hostName = "ca.beckettclarke.tuffagent"

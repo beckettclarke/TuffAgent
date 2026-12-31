@@ -60,6 +60,8 @@ If the 1Password app is on your computer when you install the companion, TuffAge
 
 When a task needs you signed in, TuffAgent asks which login to use, fills it in, submits it and enters the one-time code if the login has one. The model that runs the task never sees the password or code, and neither does an agent that started the task. You are asked for each site, once per task. With **Permission** on Full Access, your own tasks don't ask: TuffAgent picks the login and signs in. If a site has several, the model is given their usernames and titles to choose from. Tasks from other agents always ask, unless you [trust](#trusting-an-agent) the agent. 1Password still has to be unlocked.
 
+An agent you allowed can turn this off, and ask to turn it on: a window in your browser asks you first. That is `tuffagent logins on`, for an app that shows the switch when you aren't at this computer. The agent hears only whether it is on, never which account or logins you have.
+
 TuffAgent can be kept to some of your vaults: after **Test**, open **Uses every vault** and untick the others. **Use another account** switches between accounts.
 
 A login is used only on the websites saved in it, and it follows each website's autofill setting in 1Password. It doesn't create accounts, change passwords or use passkeys, and it can't read codes sent by text or email.
