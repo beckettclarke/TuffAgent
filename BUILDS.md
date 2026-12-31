@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0da (2026-12-31)
+
+So TuffAssistant can be set up once instead of a window at a time. Other agents' runs and the user's own are unchanged, so no benchmark was run. Unit tests, the companion's Go tests, all eight parts of `check-companion.mjs` and `check-companion-install.mjs` passed in Chrome on macOS. Not tried in Firefox or Tuff, or with the real 1Password app, so staying connected past ten minutes is only tested against the stand-in.
+
+### Added
+- One window for everything an agent needs (`tuffagent setup ask`): letting it in, 1Password, and working without asking, which starts off. `tuffagent setup` says how far it is and opens nothing; `setup check` tries 1Password.
+- **Work without asking** for one agent, also on the Companion page: Full Access for its tasks alone, whatever Permission is on. Paying still asks. It comes with trust and goes with it.
+- **Stay connected** for 1Password: the companion (0.6.0) checks in after seven idle minutes, so the user's yes lasts until 1Password locks. It never asks for a new yes by itself.
+
 ## 1.39.0cz (2026-12-31)
 
 For TuffAssistant's Access page, so 1Password can be switched there. Nothing a run does changes, so no benchmark was run. Unit tests, the companion's Go tests, all eight parts of `check-companion.mjs` and `check-companion-install.mjs` passed in Chrome on macOS. Not tried in Firefox or Tuff, or with the real 1Password app.
