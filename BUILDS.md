@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cw (2026-12-30)
+
+Unit tests passed. `check-companion.mjs` passed in all eight parts, with new checks for codes. Not tried on a real site, in Tuff, or in Firefox. The companion program is unchanged. No benchmark was run.
+
+### Agent behaviour
+- `sign_in`, only in a run started by an agent the user trusts: at a code the site sent, or one the login doesn't have, it waits up to 10 s for that agent to say it is looking (`CODE_ASK_MS`), then up to 150 s for the code (`CODE_MS`). Without one it goes on as before. Never on a bank or payment site. Nothing changes for the user's own tasks or other agents'.
+
+### Added
+- A trusted agent can give the code a site sent by text or email. `runs --json` shows it the site, the time and a key (`code`), and no model sees the code.
+
 ## 1.39.0cv (2026-12-30)
 
 Unit tests passed. `check-companion.mjs` passed in all eight parts, with a new one for trust. The Chrome fixtures passed all but the known `headingWait` check. Not tried in Tuff with the real 1Password, or in Firefox. The companion program is unchanged. No benchmark was run.

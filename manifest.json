@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "TuffAgent",
-  "version": "1.39.0.100",
-  "version_name": "1.39.0cv",
+  "version": "1.39.0.101",
+  "version_name": "1.39.0cw",
   "homepage_url": "https://github.com/beckettclarke/TuffAgent",
   "description": "A fast browser agent in your sidebar. It reads pages, clicks, types and works your tabs with the AI model you choose.",
   "minimum_chrome_version": "121",
