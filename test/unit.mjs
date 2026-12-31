@@ -245,6 +245,11 @@ await test('drag paths: complete plural validation happens before input', async 
     [{ x: 1, y: 2, to_x: 3, to_y: 4 }, { ref: 'e1', to_ref: 'e2' }, { ref: 'e3', to_x: 5, to_y: 6 }]);
   for (const paths of [[], Array.from({ length: 21 }, () => ({ x: 1, y: 2, to_x: 3, to_y: 4 })), [{ x: 1, y: 2, to_x: 3 }], [{ ref: 'e1', x: 1, y: 2, to_x: 3, to_y: 4 }]]) assert.throws(() => validateDragPathsArgs({ paths }), /INVALID_ARGUMENT/);
   assert.throws(() => validateDragPathsArgs({ paths: [{ x: 1, y: 2, to_x: 3, to_y: 4 }], x: 1 }), /INVALID_ARGUMENT/);
+  // The bends of one stroke.
+  const bent = (via) => validateDragPathsArgs({ paths: [{ x: 1, y: 2, to_x: 3, to_y: 4, via }] }).paths[0].via;
+  assert.deepEqual(bent([[5, 6], { x: 7, y: 8 }]), [{ x: 5, y: 6 }, { x: 7, y: 8 }]);
+  assert.equal(bent([]), undefined);
+  for (const via of [[[5]], [[5, 'a']], 'x', Array.from({ length: 61 }, () => [1, 1])]) assert.throws(() => bent(via), /INVALID_ARGUMENT: paths\[0\]\.via/);
   const old = globalThis.chrome;
   globalThis.chrome = new Proxy({}, { get: () => { throw new Error('browser API touched'); } });
   try {
@@ -351,6 +356,18 @@ await test('tools: drag_paths aims each stroke afresh, says what it drew, and al
     assert.deepEqual(aimed.map((p) => p.x), [10, 30]);
     assert.equal(events.some((e) => e.method === 'Input.setInterceptDrags'), false);
     assert.equal(events.filter((e) => e.type === 'mouseReleased').length, 2);
+
+    // One stroke with bends: one press, through every corner in order, one release.
+    events.length = 0;
+    const bent = await exec('drag_paths', { paths: [{ x: 10, y: 20, via: [[200, 300], [400, 20], [12, 22]], to_x: 600, to_y: 300 }], view: 'none' });
+    assert.match(bent.text, /Dragged p3 through 3 points/);
+    const mouse = events.filter((e) => /^mouse/.test(e.type || ''));
+    assert.deepEqual(mouse.filter((e) => e.type !== 'mouseMoved').map((e) => [e.type, e.x, e.y]), [['mousePressed', 10, 20], ['mouseReleased', 600, 300]]);
+    const at = [[200, 300], [400, 20], [12, 22], [600, 300]].map(([x, y]) => mouse.findIndex((e) => e.type === 'mouseMoved' && e.x === x && e.y === y));
+    assert.ok(at.every((i, k) => i > (k ? at[k - 1] : 0)), JSON.stringify(at));
+    // Every move is on the path, also the first small one.
+    const off = (e) => { const c = [[10, 20], [200, 300], [400, 20], [12, 22], [600, 300]]; return Math.min(...c.slice(1).map(([bx, by], i) => { const [ax, ay] = c[i], dx = bx - ax, dy = by - ay, u = Math.max(0, Math.min(1, ((e.x - ax) * dx + (e.y - ay) * dy) / (dx * dx + dy * dy))); return Math.hypot(e.x - ax - u * dx, e.y - ay - u * dy); })); };
+    assert.ok(mouse.every((e) => off(e) < 0.01));
 
     // Mid-stroke failure must still dispatch mouseReleased in finally.
     failMove = true;

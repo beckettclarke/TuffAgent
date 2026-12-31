@@ -1747,19 +1747,28 @@ async function cdpDrag(tabId, p, modifiers = 0, hold = 0) {
     await sleep(holdMs);
     // A small first move: pointer sortables (dnd-kit, react-beautiful-dnd) only
     // start dragging past an activation distance, and need a beat to pick up.
-    const len = Math.hypot(p.x2 - p.x1, p.y2 - p.y1);
+    // legs: the corners of the stroke (via) and then its end; one straight line without any.
+    const legs = [...(p.via || []), { x: p.x2, y: p.y2 }], to = legs[0];
+    const len = Math.hypot(to.x - p.x1, to.y - p.y1);
     if (len > 6) {
-      curX = p.x1 + (p.x2 - p.x1) / len * 6; curY = p.y1 + (p.y2 - p.y1) / len * 6;
+      curX = p.x1 + (to.x - p.x1) / len * 6; curY = p.y1 + (to.y - p.y1) / len * 6;
       await dispatchMove(curX, curY, { button: 'left', buttons: 1, clickCount: 1, modifiers });
       await sleep(p.surface ? 18 : 35);
     }
-    const steps = len === 0 ? 0 : p.surface ? Math.max(6, Math.min(18, Math.round(len / 35))) : Math.max(8, Math.min(26, Math.round(len / 28)));
-    const stepMs = p.surface ? 8 : 12;
-    const at = (i) => [p.x1 + (p.x2 - p.x1) * i / steps, p.y1 + (p.y2 - p.y1) * i / steps];
+    const stepMs = p.surface ? 8 : 12, track = [];
+    let from = { x: p.x1, y: p.y1 }, lead = 0;
+    for (const leg of legs) {
+      const d = Math.hypot(leg.x - from.x, leg.y - from.y);
+      const n = d === 0 ? 0 : p.surface ? Math.max(p.via ? 2 : 6, Math.min(18, Math.round(d / 35))) : Math.max(8, Math.min(26, Math.round(d / 28)));
+      for (let k = 1; k <= n; k++) track.push([from.x + (leg.x - from.x) * k / n, from.y + (leg.y - from.y) * k / n]);
+      lead ||= track.length;
+      from = leg;
+    }
+    const steps = track.length, at = (i) => track[i - 1];
     let i = 1;
     for (; i <= steps && !data; i++) {
       const [x, y] = at(i);
-      if (len > 6 && Math.hypot(x - p.x1, y - p.y1) <= 6) continue;
+      if (len > 6 && i < lead && Math.hypot(x - p.x1, y - p.y1) <= 6) continue;
       curX = x; curY = y;
       await dispatchMove(x, y, { button: 'left', buttons: 1, clickCount: 1, modifiers });
       await sleep(stepMs);
@@ -3429,7 +3438,7 @@ async function dragPathBurst(id, a, burst, t0, hooks = {}) {
   const tab = await chrome.tabs.get(id);
   if (packsForUrl(tab.url).some((p) => p.id === 'gdocs' || p.id === 'gslides' || p.id === 'canva')) throw visualError('UNSUPPORTED_BURST', 'Semantic document/design editors require their dedicated tools; no input was sent.');
   if (agent.trusted) await ready(id);
-  const usesCoords = burst.paths.some((p) => p.x != null || p.to_x != null);
+  const usesCoords = burst.paths.some((p) => p.x != null || p.to_x != null || p.via);
   // Refs may all belong to one embedded frame; measured points are the page's own.
   const at = FR.placeList(id, burst.paths.flatMap((p) => [p.ref, p.to_ref]).filter((r) => r != null), a, 'ends');
   if (typeof at === 'object' && usesCoords) throw visualError('INVALID_ARGUMENT', 'Paths in an embedded frame need a ref at both ends. No input was sent.');
@@ -3440,6 +3449,7 @@ async function dragPathBurst(id, a, burst, t0, hooks = {}) {
     else { const from = mapPoint(p, v, burst.space, m); out.x = from.x; out.y = from.y; }
     if (p.to_ref != null) out.to_ref = p.to_ref;
     else { const to = mapPoint({ x: p.to_x, y: p.to_y }, v, burst.space, m); out.to_x = to.x; out.to_y = to.y; }
+    if (p.via) out.via = p.via.map((q) => mapPoint(q, v, burst.space, m, ['via x', 'via y']));
     return out;
   });
   try {
@@ -3453,6 +3463,7 @@ async function dragPathBurst(id, a, burst, t0, hooks = {}) {
     for (const p of burst.paths) {
       if (p.ref == null) checkPts.push(() => mapPoint(p, e.view, burst.space, meta));
       if (p.to_ref == null) checkPts.push(() => mapPoint({ x: p.to_x, y: p.to_y }, e.view, burst.space, meta));
+      for (const q of p.via || []) checkPts.push(() => mapPoint(q, e.view, burst.space, meta));
     }
     const kept = checkPts.length ? await keepStaleView(id, e, meta, checkPts) : null;
     if (!kept) return refuseWithView(id, e);
@@ -3483,11 +3494,11 @@ async function dragPathBurst(id, a, burst, t0, hooks = {}) {
         // Aimed again for each drag: the one before may have drawn its ends anew.
         const p = await cs(at, 'dragPoints', paths[i]);
         if (!p?.surface) throw new Error(p ? 'The start is no longer on the drawing surface.' : 'Page is navigating.');
-        const top = await FR.dragToTop(at, p);
+        const top = { ...await FR.dragToTop(at, p), ...(paths[i].via ? { via: paths[i].via } : {}) };
         sent = true;
         await cdpDrag(id, top, mouseMods(a.modifiers), a.hold);
         // Waits for a line the page adds a beat after the mouse-up.
-        texts.push(`Dragged ${p.desc}${p.drawing ? (await after(cs(at, 'drawn'))) || '' : ''}`);
+        texts.push(`Dragged ${p.desc}${paths[i].via ? ` through ${paths[i].via.length} point${paths[i].via.length === 1 ? '' : 's'}` : ''}${p.drawing ? (await after(cs(at, 'drawn'))) || '' : ''}`);
       } catch (e) {
         throw new Error(`Drag burst stopped after ${i} of ${paths.length} completed; path ${i + 1} ${sent ? 'may have received input and was not retried' : 'received no input'}. ${e.message}${texts.length ? `\nDone before it (not undone):\n${texts.join('\n')}` : ''}`);
       }
@@ -3502,7 +3513,7 @@ async function dragPathBurst(id, a, burst, t0, hooks = {}) {
   const bv = basisView({ view, options: burst, kept: keptNote });
   let text = await afterAction(id, t0, `Executed ${checked.length} independent surface drag path${checked.length === 1 ? '' : 's'} in one burst.\n${texts.join('\n')}`, state) + inputBasis({ view, options: burst, kept: keptNote });
   // A frame's points are its own, not the page's.
-  const regions = at === id ? checked.flatMap((p) => [{ x: p.x1, y: p.y1 }, { x: p.x2, y: p.y2 }]) : null;
+  const regions = at === id ? checked.flatMap((p, i) => [{ x: p.x1, y: p.y1 }, ...(paths[i].via || []), { x: p.x2, y: p.y2 }]) : null;
   const out = await finishView(state.tabId || id, { ...a, view: burst.view }, { spatial: true, surface: true, surfaceCrop: at === id, baseline, regions, settleMs });
   const pixel = out.pixel?.changed ?? null;
   text += `\n${allJoined(texts, paths.length) || `Whole-burst pixel_changed=${pixel}; this is diagnostic and not proof of individual connections.`}`;
@@ -3686,8 +3697,8 @@ export const TOOLS = [
     hold: { type: 'integer', description: 'ms to hold before moving (long-press UIs)' },
     modifiers: { type: 'string' }, tab_id: tabId,
   }),
-  fn('drag_paths', 'Make 1–20 independent drags on one canvas or SVG drawing in one call, e.g. every connector of a flowchart. All ends are checked before the first is sent, and the result says what each drag drew. A path runs from ref or x,y to to_ref or to_x,to_y.', {
-    paths: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, to_x: { type: 'number' }, to_y: { type: 'number' }, ref: { type: 'string' }, to_ref: { type: 'string' } } } },
+  fn('drag_paths', 'Make 1–20 independent drags on one canvas or SVG drawing in one call, e.g. every connector of a flowchart. All ends are checked before the first is sent, and the result says what each drag drew. A path runs from ref or x,y to to_ref or to_x,to_y, through via [[x,y],…] in one stroke (to trace or draw a line with bends).', {
+    paths: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, to_x: { type: 'number' }, to_y: { type: 'number' }, ref: { type: 'string' }, to_ref: { type: 'string' }, via: { type: 'array', items: { type: 'array', items: { type: 'number' } } } } } },
     ...spatialView, settle_ms: { type: 'integer', minimum: 0, maximum: 400 }, hold: { type: 'integer' }, modifiers: { type: 'string' }, tab_id: tabId,
   }, ['paths']),
   fn('reorder', 'Put a visible sortable list in order in one call. order: a ref for every item (the item or its drag handle), first to last. Stops if a drag fails, and returns the order the list ends in.', {

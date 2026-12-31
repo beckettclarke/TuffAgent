@@ -149,5 +149,20 @@ window.runForensicsChecks = async () => {
     } finally { spin.cancel(); pane.remove(); }
   });
 
+  await check('stroke: via is drawn as one stroke through every bend, in order', async () => {
+    const c = document.createElement('canvas');
+    c.width = 500; c.height = 300; c.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#fff';
+    document.body.append(c);
+    const seen = [], log = (e) => seen.push([e.type, Math.round(e.clientX), Math.round(e.clientY)]);
+    for (const t of ['pointerdown', 'pointermove', 'pointerup']) c.addEventListener(t, log);
+    try {
+      const paths = [{ x: 50, y: 60, via: [{ x: 200, y: 220 }, { x: 350, y: 60 }], to_x: 460, to_y: 230 }];
+      await T.dragBurst({ paths });
+      const kinds = seen.filter((e) => e[0] !== 'pointermove').map(String);
+      const at = [[200, 220], [350, 60], [460, 230]].map(([x, y]) => seen.findIndex((e) => e[0] === 'pointermove' && Math.abs(e[1] - x) < 2 && Math.abs(e[2] - y) < 2));
+      return (kinds.length === 2 && at[0] > 0 && at[1] > at[0] && at[2] > at[1]) || { pass: false, detail: JSON.stringify({ kinds, at, seen }) };
+    } finally { c.remove(); }
+  });
+
   return out.sort((a, b) => a.pass - b.pass);
 };

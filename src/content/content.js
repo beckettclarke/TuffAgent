@@ -3520,10 +3520,14 @@
       else if (!src.draggable) data.setData('text/plain', String(src.ownerDocument.getSelection()));
       if (!dragEv(src, 'dragstart', from.lx, from.ly)) dt = null;
     }
-    const steps = 12;
+    // One straight line, or a stroke through the corners in via.
+    const track = [], corners = [from, ...(t.via || []), to];
+    for (let c = 1; c < corners.length; c++) {
+      const p = corners[c - 1], q = corners[c], n = t.via ? Math.max(2, Math.min(12, Math.round(Math.hypot(q.x - p.x, q.y - p.y) / 25))) : 12;
+      for (let k = 1; k <= n; k++) track.push([p.x + (q.x - p.x) * k / n, p.y + (q.y - p.y) * k / n]);
+    }
     let stepAt = performance.now();
-    for (let i = 1; i <= steps; i++) {
-      const x = from.x + (to.x - from.x) * i / steps, y = from.y + (to.y - from.y) * i / steps;
+    for (const [x, y] of track) {
       const h = hitDeep(x, y);
       // Each hop lasts as long as the last step did, so the cursor arrives as the mouse moves on.
       const now = performance.now();

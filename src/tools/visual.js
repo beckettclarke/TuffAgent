@@ -111,6 +111,17 @@ export function validateRepeatArgs(a = {}) {
   return +a.repeat;
 }
 
+// The bends of one stroke (via), between its two ends: [[x, y], …] or [{x, y}, …].
+export const VIA_MAX = 60;
+function viaPoints(via, at) {
+  if (!Array.isArray(via) || via.length > VIA_MAX) throw visualError('INVALID_ARGUMENT', `${at}.via must be a list of up to ${VIA_MAX} points [x, y], in order.`);
+  return via.map((q, k) => {
+    const [x, y] = Array.isArray(q) ? q : [q?.x, q?.y];
+    if (![x, y].every((v) => typeof v === 'number' && Number.isFinite(v))) throw visualError('INVALID_ARGUMENT', `${at}.via[${k}] needs finite numeric x and y values.`);
+    return { x, y };
+  });
+}
+
 export function validateDragPathsArgs(a = {}) {
   const common = validateViewArgs(a);
   if (a.paths == null) return { ...common, paths: null };
@@ -134,6 +145,7 @@ export function validateDragPathsArgs(a = {}) {
     const out = {};
     if (hasRef) out.ref = String(p.ref).trim(); else { out.x = p.x; out.y = p.y; }
     if (hasToRef) out.to_ref = String(p.to_ref).trim(); else { out.to_x = p.to_x; out.to_y = p.to_y; }
+    if (p.via != null) { const via = viaPoints(p.via, `paths[${i}]`); if (via.length) out.via = via; }
     return out;
   });
   return { ...common, paths };
