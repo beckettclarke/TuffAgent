@@ -120,12 +120,33 @@ window.runForensicsChecks = async () => {
   await check('surface: the capture rectangle is the surface as it sits in the viewport', async () => {
     $('#smallChart').scrollIntoView({ block: 'center' });
     try {
-      const s = T.surfaceAppeared();
+      const s = await T.surfaceAppeared();
       const big = [...document.querySelectorAll('canvas, svg')].map((e) => e.getBoundingClientRect()).filter((r) => r.bottom > 0 && r.top < innerHeight).sort((a, b) => b.width * b.height - a.width * a.height)[0];
       const near = (a, b) => Math.abs(a - b) <= 1.5;
       return s && s.rect && near(s.rect.w, Math.min(big.right, innerWidth) - Math.max(big.left, 0)) && near(s.rect.x, Math.max(big.left, 0)) && s.viewport.w === innerWidth && s.viewport.h === innerHeight
         ? true : { pass: false, detail: JSON.stringify({ s, big: big && { x: big.left, y: big.top, w: big.width, h: big.height } }) };
     } finally { scrollTo(0, 0); }
+  });
+
+  await check('surface: a drawing that is still sliding in is measured where it comes to rest', async () => {
+    const pane = document.createElement('div');
+    pane.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#fff';
+    pane.innerHTML = '<canvas width="600" height="330"></canvas><i style="position:absolute;width:9px;height:9px"></i>';
+    document.body.append(pane);
+    const spin = pane.querySelector('i').animate([{ rotate: '0deg' }, { rotate: '360deg' }], { duration: 500, iterations: Infinity });
+    const zoom = pane.animate([{ transform: 'translateY(40px) scale(.9)' }, { transform: 'none' }], { duration: 340 });
+    try {
+      const s = await T.surfaceAppeared();
+      const b = pane.querySelector('canvas').getBoundingClientRect();
+      if (zoom.playState !== 'finished' || Math.abs(s.rect.w - b.width) > 0.1 || Math.abs(s.rect.y - b.y) > 0.1) return { pass: false, detail: JSON.stringify([zoom.playState, s, b]) };
+      // Neither an endless effect nor one with long to go is waited for.
+      const slow = pane.animate([{ opacity: 0.9 }, { opacity: 1 }], { duration: 9000 }), pan = pane.animate([{ opacity: 0.9 }, { opacity: 1 }], { duration: 400, iterations: Infinity });
+      const t0 = performance.now();
+      await T.surfaceAppeared();
+      const took = performance.now() - t0;
+      slow.cancel(); pan.cancel();
+      return took < 250 || { pass: false, detail: `took ${Math.round(took)} ms` };
+    } finally { spin.cancel(); pane.remove(); }
   });
 
   return out.sort((a, b) => a.pass - b.pass);

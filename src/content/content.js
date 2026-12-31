@@ -5663,8 +5663,23 @@
   // The largest visible canvas or SVG of at least 300×200 in view, for the
   // panel to capture once when one appears after an action (a visual task
   // opened). key: what makes it "the same surface" (page, headings, size).
-  function surfaceAppeared() {
-    if (/(^|\.)canva\.com$|^docs\.google\.com$/.test(location.hostname)) return null;
+  const SURFACE_SETTLE_MS = 800;
+  // A page that slides or zooms its new content in is caught mid-move otherwise: the
+  // points measured on that capture sit a few pixels off, and the view is out of date
+  // once the move ends (7 refusals in one 40-task run). Only moves about to end are
+  // waited for: not a spinner, a scroll-driven effect or a slow pan.
+  async function stoodStill(el) {
+    const moving = document.getAnimations().filter((a) => {
+      const t = a.effect?.target;
+      if (a.playState !== 'running' || !t || !within(t, el)) return false;
+      const left = (a.effect.getComputedTiming().endTime - (a.currentTime || 0)) / Math.abs(a.playbackRate || 1);
+      return Number.isFinite(left) && left > 0 && left <= SURFACE_SETTLE_MS;
+    });
+    if (!moving.length) return false;
+    await Promise.race([Promise.allSettled(moving.map((a) => a.finished)), new Promise((r) => setTimeout(r, SURFACE_SETTLE_MS + 50))]);
+    return true;
+  }
+  function largestSurface() {
     let best = null;
     for (const el of document.querySelectorAll('canvas, svg')) {
       if (el.ownerSVGElement || !visible(el)) continue;
@@ -5672,6 +5687,12 @@
       if (!r || r.w < 300 || r.h < 200) continue;
       if (!best || r.w * r.h > best.r.w * best.r.h) best = { el, r };
     }
+    return best;
+  }
+  async function surfaceAppeared() {
+    if (/(^|\.)canva\.com$|^docs\.google\.com$/.test(location.hostname)) return null;
+    let best = largestSurface();
+    if (best && await stoodStill(best.el)) best = largestSurface();
     if (!best) return null;
     const { el, r } = best;
     // Interactive DOM controls positioned over the surface (e.g. map pin buttons
