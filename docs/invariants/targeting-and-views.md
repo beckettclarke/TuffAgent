@@ -4,7 +4,7 @@ Rules that must hold across `visual.js`, `tools.js`, `content.js`, and `expect.j
 
 1. **Fail closed on stale, unknown, or ambiguous views.**
    - Every image-space coordinate (`space:"image"` or `view_id` supplied) resolves against the tab's `ViewRegistry` (bounded to 8 entries per tab) and validates tab, URL, document id, layout fingerprint, viewport size, DPR, and scroll position via `sameView()`.
-   - A mismatch throws `NO_VIEW`, `STALE_VIEW`, or `AMBIGUOUS_VIEW` *before* dispatching any input and attaches a fresh full view for explicit re-measurement.
+   - A mismatch throws `NO_VIEW`, `STALE_VIEW`, or `AMBIGUOUS_VIEW` *before* dispatching any input and attaches a fresh view for explicit re-measurement: of the same crop when the refused view was one that can be found again (`sameCrop`), else the whole viewport.
    - Off-screen coordinates fail with `OFF_SCREEN` before dispatch.
    - Multi-region captures (`regions: [...]`, 1–6 boxes) crop from a single captured frame and revalidate viewport geometry around the capture; any viewport or scroll drift fails with `STALE_VIEW`.
 

@@ -3160,6 +3160,19 @@ async function finishView(id, a, { spatial = false, surface = false, surfaceCrop
   };
 }
 
+// The area a refused crop showed, to capture again: the drawing surface where it is now
+// when that was the crop (about the same size), else the same area if the page did not
+// scroll. Handed the whole viewport instead, a model that had aimed within 3 px on the
+// crop measured the same plug again at a coarser scale and missed it by 8.
+async function sameCrop(id, e) {
+  const v = e.view;
+  if (!v?.origin) return null;
+  const w = v.width * v.scale.x, h = v.height * v.scale.y, near = (a, b) => Math.abs(a - b) <= 0.1 * b;
+  const s = await cs(id, 'surfaceAppeared').catch(() => null);
+  if (s?.rect && near(w, s.rect.w) && near(h, s.rect.h)) return s.rect;
+  return e.layoutOnly ? { x: v.origin.x, y: v.origin.y, w, h } : null;
+}
+
 async function refuseWithView(id, e) {
   if (!['NO_VIEW', 'STALE_VIEW', 'AMBIGUOUS_VIEW'].includes(e.code)) throw e;
   const tab = await chrome.tabs.get(id).catch(() => null);
@@ -3167,7 +3180,8 @@ async function refuseWithView(id, e) {
     e.message += '\nOn Google Docs, do not coordinate-click document text or table cells on the paginated canvas — use gdocs_select, gdocs_write, gdocs_format, or gdocs_table instead.';
   }
   try {
-    const shot = await captureView(id, { detail: 'normal', labels: true, deltas: false });
+    const crop = await sameCrop(id, e);
+    const shot = await captureView(id, crop ? { detail: 'normal', labels: false, crop } : { detail: 'normal', labels: true, deltas: false });
     e.message += `\nFresh view ${shot.view_id} follows. Re-measure explicitly against this new view_id; no input was sent.`;
     e.image = shot.image; e.imageText = shot.imageText; e.metrics = shot.metrics;
   } catch {}

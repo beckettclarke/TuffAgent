@@ -789,6 +789,53 @@ test('cropped captureView retains a whole-viewport pixel baseline for the very n
   }
 });
 
+test('a refused point on an out-of-date crop comes back with a fresh crop of the same surface, not the whole page', async () => {
+  const oldChrome = globalThis.chrome;
+  const stub = makeBitmapCanvasStub({ pixelFill: () => 80 });
+  const vp = { w: 1400, h: 1000, dpr: 1 };
+  let layout = 'l1', rect = { x: 300, y: 250, w: 600, h: 400 }, scroll = { x: 0, y: 0 };
+  const sent = [];
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 55, windowId: 1, active: true, title: 'Patch', url: 'https://patch.test/' }), captureVisibleTab: async () => 'data:image/jpeg;base64,AA==' },
+    scripting: { executeScript: async ({ args }) => {
+      const [method] = args || [];
+      const meta = { url: 'https://patch.test/', documentId: 'd1', layout, scroll };
+      if (method === 'capturePrep') return [{ result: { v: { vp, ...meta, legend: '' } } }];
+      if (method === 'viewMeta') return [{ result: { v: { viewport: vp, ...meta } } }];
+      if (method === 'surfaceAppeared') return [{ result: { v: { key: 'k', desc: '[e1] canvas', rect, viewport: vp } } }];
+      if (method === 'drag' || method === 'click') sent.push(method);
+      return [{ result: { v: true } }];
+    } },
+  };
+  agent.tabId = 55; agent.trusted = false; agent.overlay = false;
+  const refused = async (view_id) => {
+    resetCallGuard();
+    try { await exec('drag', { start_x: 100, start_y: 100, to_x: 220, to_y: 170, space: 'image', view_id }); } catch (e) { return e; }
+    assert.fail('the out-of-date view was used');
+  };
+  try {
+    // Captured while the pane was still growing to its full size.
+    const early = await captureView(55, { detail: 'normal', labels: false, crop: { x: 304, y: 253, w: 591, h: 394 } });
+    layout = 'l2';
+    const e = await refused(early.view_id);
+    assert.match(e.message, /STALE_VIEW/);
+    assert.match(e.imageText, /Crop origin \(300, 250\), 600×400 CSS pixels/);
+    // A zoomed part of it, with only the layout moved: that part again.
+    const part = await captureView(55, { detail: 'normal', labels: false, crop: { x: 400, y: 300, w: 200, h: 100 } });
+    layout = 'l3';
+    assert.match((await refused(part.view_id)).imageText, /Crop origin \(400, 300\), 200×100 CSS pixels/);
+    // The page scrolled: that part is somewhere else, so the whole view.
+    const gone = await captureView(55, { detail: 'normal', labels: false, crop: { x: 400, y: 300, w: 200, h: 100 } });
+    scroll = { x: 0, y: 300 };
+    assert.doesNotMatch((await refused(gone.view_id)).imageText, /Crop origin/);
+    assert.deepEqual(sent, []);
+  } finally {
+    stub.restore();
+    globalThis.chrome = oldChrome;
+    agent.tabId = null;
+  }
+});
+
 test('post-action Fresh view stays cropped to a small drawing surface and keeps pixel_changed accurate', async () => {
   const oldChrome = globalThis.chrome;
   let pixelVal = 80;
