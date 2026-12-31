@@ -375,6 +375,26 @@ test('drag on a surface with no drawing to compare (a canvas) asks the page noth
   } finally { await s.restore(); }
 });
 
+test('batch: stops when a step opens a dialog in the page and the next step aims outside it', async () => {
+  const dialog = { key: 'e30', desc: '[e30] dialog "Submit this order?" with [e31] button "Cancel", [e32] button "Confirm"' };
+  let open = null;
+  const s = stubPage({ refsGone: [], click: ({ ref }) => { if (ref === 'e1') open = dialog; return { text: `Clicked [${ref}] button "B"`, surface: false, settleMs: 1 }; },
+    dialogGate: (next = {}) => open && { ...open, outside: next.ref != null && next.ref !== 'e32' }, selection: '' });
+  agent.trusted = false;
+  const clicks = (...refs) => ({ actions: refs.map((ref) => ({ action: 'click', ref })) });
+  try {
+    const r = await exec('batch', clicks('e1', 'e2', 'e3'));
+    assert.match(r.text, /^Ran 1 of 3 actions/);
+    assert.match(r.text, /Stopped after step 1 of 3: a dialog is open that was not there before, and step 2 aims outside it: \[e30\] dialog "Submit this order\?" with \[e31\] button "Cancel", \[e32\] button "Confirm"\. Answer it first\. Steps 2–3 did not run/);
+    // A step that answers it goes ahead.
+    open = null; resetCallGuard();
+    assert.match((await exec('batch', clicks('e1', 'e32'))).text, /^Ran 2 of 2 actions/);
+    // One that was open before the batch began is not news.
+    open = dialog; resetCallGuard();
+    assert.match((await exec('batch', clicks('e4', 'e2'))).text, /^Ran 2 of 2 actions/);
+  } finally { await s.restore(); }
+});
+
 const CLICKED = 'Clicked [e14] button "Save"\n\nPage context after major update:\n[e18] h2 "Check the chart"\n[e19] canvas "Rows" (422×222)';
 // The page tags elements (and lists them) only when asked to.
 const prep = ({ labels } = {}) => ({ url: 'https://app.test/editor', documentId: 'd', layout: 'l', scroll: { x: 0, y: 0 }, vp: { w: 1300, h: 800, dpr: 1 }, legend: labels ? '[e21] button "Continue"' : '' });

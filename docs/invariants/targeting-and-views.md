@@ -33,6 +33,7 @@ Rules that must hold across `visual.js`, `tools.js`, `content.js`, and `expect.j
    - After an SPA route change, refs read on the old route never resolve to a look-alike on the new one.
    - Reading, labels and targeting walk the tree as drawn: open shadow roots, slots (unslotted children are not shown), closed roots only through the extension API (otherwise reported as opaque), `display:contents` boxes, and `::before/::after` words.
    - Snapshots on large pages keep the lines nearest the viewport and say how many lines were left out ("… N lines not shown" adds up exactly). The change report's whole-page walk is time-budgeted; when it runs out, controls inside the mutated subtrees are still listed.
+   - A batch stops after a step that opened a dialog over the page (`dialogGate`: a modal, or a dialog with a see-through layer behind it) when the next step names something outside it. One that was open before the batch began does not stop it.
 
 8. **Panning (`PanLog`, `visual.js`).**
    - A map's edge is recorded only when a drag that began on the surface itself moved nothing in the whole view, never from the area round its two ends alone.

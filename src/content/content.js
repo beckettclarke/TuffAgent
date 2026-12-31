@@ -2537,6 +2537,42 @@
     return { top, blocks, frame, ...(frame ? { close: null, decline: null, others: [] } : dismissOf(top)),
       escape: top.matches('dialog') ? top.matches(':modal') : top.matches(DIALOG_SEL) };
   }
+  // A dialog in front of the page or of the part it belongs to: a modal one, or one with
+  // a see-through layer over what is behind it (around it, or just before it), which is
+  // all many pages have. A calendar or a popover has no such layer.
+  function dialogOver() {
+    const modal = openModal();
+    if (modal) return modal;
+    const veil = (e) => {
+      if (!e || !visible(e)) return false;
+      const s = styleOf(e), a = alphaOf(s.backgroundColor);
+      return /^(?:absolute|fixed)$/.test(s.position) && ((a > 0.03 && a < 1) || (!!s.backdropFilter && s.backdropFilter !== 'none'));
+    };
+    for (const d of deepAll('[role=dialog], dialog[open]')) {
+      if (!visible(d) || !viewRect(d)) continue;
+      for (let p = d, k = 0; p && k < 4 && p !== document.body; p = upOf(p), k++) if ((k && veil(p)) || veil(p.previousElementSibling)) return d;
+    }
+    return null;
+  }
+  // For a batch: the dialog in front now (null for none), what it offers, and whether the
+  // next step's target is somewhere else. A step that names nothing (a key) is not elsewhere.
+  function dialogGate(next = {}) {
+    const d = dialogOver();
+    if (!d) return null;
+    const controls = [];
+    for (const el of elements(d)) {
+      const role = roleOf(el);
+      if (el !== d && isInteractive(el, role) && role !== 'heading' && visible(el)) controls.push(el);
+      if (controls.length >= 60) break;
+    }
+    const ref = next.ref != null ? String(next.ref).trim().replace(/^\[|\]$/g, '') : '';
+    let outside = false;
+    if (ref && isRef(ref)) { const el = byRef(ref); outside = !!el && !within(d, el); }
+    else if (next.target || ref) { const want = labelKey(next.target || ref); outside = !controls.some((c) => labelKey(nameOf(c, roleOf(c)) || clean(c.textContent)).includes(want)); }
+    else if (next.selector) { let el = null; try { el = document.querySelector(next.selector); } catch {} outside = !!el && !within(d, el); }
+    const buttons = controls.slice(0, 6).map(describe);
+    return { key: refOf(d, roleOf(d) || tag(d), nameOf(d, roleOf(d))), outside, desc: `${describe(d)}${buttons.length ? ` with ${buttons.join(', ')}` : ''}` };
+  }
   // How to clear it, with refs, so the next call can do it without a read.
   function wayOut(c, force = false) {
     const esc = c.escape ? ' (or key Escape)' : '';
@@ -7116,7 +7152,7 @@
     screenBudget: (ms) => { SCREEN_MS = ms; },
     // Tests: how long an unread change watch lasts.
     watchLife: (ms) => { WATCH_LIFE_MS = ms; },
-    quiet: (q, c) => settle(q, c).then(() => true),
+    quiet: (q, c) => settle(q, c).then(() => true), dialogGate,
     capturePrep, captureDone,
     frames, frameInfo, frameBox, activeFrame, labelProbe, pointerAt, framePrefix: () => PREFIX,
     // The run is over: nothing is left watching the page.

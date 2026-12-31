@@ -665,6 +665,21 @@ window.runWidgetChecks = async () => {
     ul.after(tb);
     try { return /button "(?:Remove|Pick)" \(row/.test(await snap()) ? fail('(c) noted needlessly') : true; } finally { ul.remove(); tb.remove(); }
   });
+  await check('A dialog in front of a veil is found, with what aims outside it; a popover is not', async () => {
+    const box = document.createElement('div');
+    box.style.cssText = 'position:relative;height:200px';
+    box.innerHTML = '<button>Finish task</button><div style="position:absolute;inset:0;background:#0006"><div role="dialog" aria-label="Submit this order?" style="background:#fff"><button>Cancel</button><button>Confirm</button></div></div>';
+    document.querySelector('section').prepend(box);
+    const dlg = box.querySelector('[role=dialog]');
+    try {
+      const done = ref(await snap(), 'button', 'Finish task');
+      const out = T.dialogGate({ ref: done }), inside = T.dialogGate({ target: 'Confirm' }), none = T.dialogGate({});
+      if (!out?.outside || !/dialog "Submit this order\?"/.test(out.desc) || !/"Cancel".*"Confirm"/.test(out.desc)) return fail(JSON.stringify(out));
+      if (inside.outside || none.outside || inside.key !== out.key) return fail(JSON.stringify([inside, none]));
+      dlg.parentElement.style.background = 'none';
+      return T.dialogGate({ ref: done }) === null || fail('a popover without a veil was taken for a dialog over the page');
+    } finally { box.remove(); }
+  });
   await check('Press and hold', async () => {
     const r = await act('click', { target: 'Hold to confirm', hold: 800 });
     return judge(r, W.disc.hold === 1, { hold: W.disc.hold });

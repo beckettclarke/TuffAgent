@@ -650,7 +650,7 @@ function stripBatchMajor(text) {
 }
 
 // Internal page calls that never show the "Working" overlay pill.
-const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'entersStep', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'reorderPlan', 'reorderStatus', 'refsGone', 'changedContext', 'menuHas', 'elementRect', 'fullPageSize', 'expectText', 'resolveDownloadLink', 'findFileInput', 'dropWatch', 'dropSeen', 'dropRelease', 'verifyFileInput', 'tableRead', 'tableSlice', 'tableRestore',
+const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'entersStep', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'reorderPlan', 'reorderStatus', 'refsGone', 'dialogGate', 'changedContext', 'menuHas', 'elementRect', 'fullPageSize', 'expectText', 'resolveDownloadLink', 'findFileInput', 'dropWatch', 'dropSeen', 'dropRelease', 'verifyFileInput', 'tableRead', 'tableSlice', 'tableRestore',
   'cursorTo', 'quiet', 'changes', 'capturePrep', 'paintSettle', 'begin', 'viewport', 'frames', 'frameInfo', 'frameBox', 'activeFrame', 'labelProbe', 'pointerAt', 'arrived', 'drawn', 'hrefs', 'uncover', 'consentNext', 'caretMark', 'caretCheck']);
 // Page calls whose result can list a cross-origin frame: a snapshot, or an
 // action's report of what came on screen. frames.js writes the frame's contents in.
@@ -4714,6 +4714,10 @@ async function run(name, a, hooks = {}) {
       const measured = await measureCoords(id, a, plan);
       const lines = [], labels = [];
       let last = null, idle = 0;
+      // A dialog in the page that one of the steps opens ("Submit this order?"). The rest of
+      // the plan never saw it: a run went on to press Done with the order still unconfirmed.
+      const gate = (next) => cs(id, 'dialogGate', next).catch(() => null);
+      const dialogBefore = plan.length > 1 ? (await gate({}))?.key : null;
       batchSawMajor = false;
       for (let k = 0; k < plan.length; k++) {
         const [name, step] = plan[k];
@@ -4746,8 +4750,11 @@ async function run(name, a, hooks = {}) {
         // A DOM drag that moved an item out of its container or reordered its list
         // shifts sibling coordinates, so any later coordinate-start drag would grab the wrong item.
         const domShifted = name === 'drag' && /\(moved (?:to a new container|from position \d+ to \d+)/.test(r.text || '') && plan[k + 1][0] === 'drag' && plan[k + 1][1].x != null;
+        const next = plan[k + 1][1];
+        const asks = ['ref', 'target', 'selector'].some((x) => next[x] != null) && !refPrefix(next.ref) && !dialogs.has(id) ? await gate({ ref: next.ref, target: next.target, selector: next.selector }) : null;
         // The rest of the plan was written for the page as it was.
         const why = BATCH_BREAK.test(r.text || '') ? 'the page navigated or opened a tab' : dialogSince(id, stepAt) ? 'a dialog opened'
+          : asks?.outside && asks.key !== dialogBefore ? `a dialog is open that was not there before, and step ${k + 2} aims outside it: ${asks.desc}. Answer it first`
           : domShifted ? 'the drag moved a DOM item and shifted the layout; drag remaining items by ref (to_ref works on tray or column headings too)'
             : k < lastMeasured && !await measured.holds() ? 'the page scrolled or changed size, so the measured points no longer fit'
               // What follows the drags (usually Submit) was meant for what they should have done.
