@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cz (2026-12-31)
+
+For TuffAssistant's Access page, so 1Password can be switched there. Nothing a run does changes, so no benchmark was run. Unit tests, the companion's Go tests, all eight parts of `check-companion.mjs` and `check-companion-install.mjs` passed in Chrome on macOS. Not tried in Firefox or Tuff, or with the real 1Password app.
+
+### Added
+- The companion (0.5.0) has `tuffagent logins [on | off]`: a paired agent can hear whether 1Password is on, turn it off at once, and ask to turn it on. On asks the user each time, in the pairing window with words of its own. The agent never hears the account, a vault or a login.
+
 ## 1.39.0cy (2026-12-31)
 
 From a 40-task Browser Gauntlet run on 1.39.0cw (34 of 40, 11:00) that got dearer with every turn. Unit tests passed. The Chrome fixtures passed all but the known `headingWait` check. A scripted replay on four of the gauntlet's own pages passed: Drawing desk was graded completely right, and Stockroom's confirm step, which the same script misses on 1.39.0cx, was answered. The out-of-date Patchbay view did not come up in that replay on either build, so that fix is checked by fixtures only. No model run was made, so the score and speed are not measured. Not tried in Firefox.
