@@ -7,6 +7,7 @@
 //   node branding/src/render.mjs            everything
 //   node branding/src/render.mjs panels     just the panel shots
 //   node branding/src/render.mjs compose    just the composed images
+//   node branding/src/render.mjs readme     just the README artwork (.github/assets)
 // Set CHROME=/path/to/chrome to use a browser other than Playwright's.
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir, copyFile } from 'node:fs/promises';
@@ -223,6 +224,44 @@ async function compose([file, query, w, h, scale]) {
 if (what === 'all' || what === 'compose') {
   const only = process.argv[3];
   for (const c of COMPOSE) if (!only || c[0].includes(only)) await compose(c);
+}
+
+// ── README artwork ──
+// WebP at 2x in .github/assets, built around the website's panel images.
+// [name, compose.html query, width, height]
+const README = [
+  ['hero', 'readme=hero', 1280, 740], ['models', 'readme=models', 1280, 380], ['apps', 'readme=apps', 1280, 380],
+  ['expert', 'readme=expert', 630, 520], ['themes', 'readme=themes', 630, 520],
+  ['add-chrome', 'button=chrome', 196, 56], ['add-edge', 'button=edge', 176, 56], ['add-firefox', 'button=firefox', 192, 56],
+];
+if (what === 'all' || what === 'readme') {
+  const dir = join(root, '.github', 'assets');
+  await mkdir(dir, { recursive: true });
+  const only = process.argv[3];
+  for (const theme of THEMES) {
+    const ctx = await browser.newContext({ deviceScaleFactor: 2, colorScheme: theme });
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => console.warn(`  [readme/${theme}] ${e.message}`));
+    for (const [name, query, w, h] of README) {
+      if (only && !name.startsWith(only)) continue;
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(`${origin}/branding/src/compose.html?${query}&theme=${theme}&w=${w}&h=${h}`, { waitUntil: 'networkidle' });
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(250);
+      const png = (await page.screenshot({ omitBackground: true })).toString('base64');
+      const data = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const c = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight });
+        c.getContext('2d').drawImage(img, 0, 0);
+        return c.toDataURL('image/webp', 0.92).split(',')[1];
+      }, png);
+      await writeFile(join(dir, `${name}-${theme}.webp`), Buffer.from(data, 'base64'));
+      console.log('readme  ', `${name}-${theme}`);
+    }
+    await ctx.close();
+  }
 }
 
 // ── Copies the website uses ──

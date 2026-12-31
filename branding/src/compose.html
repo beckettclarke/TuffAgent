@@ -7,6 +7,8 @@
        ?shot=1..5&theme=dark|light     store screenshot, 1280×800
        ?scene=1..5&theme=…             the browser window alone (website)
        ?tile=small|marquee|og|github   promo tiles and social cards
+       ?readme=hero|models|apps|expert|themes   README artwork
+       ?button=chrome|edge|firefox    README store buttons
        ?icon=store|mark|mark-inverse|touch|wordmark
      The pages inside the window are real sites, captured by `render.mjs capture`
      into captures/. The side panel is the real sidepanel.html (panel/). -->
@@ -34,7 +36,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body { width: var(--w); height: var(--h); overflow: hidden; background: var(--bg); color: var(--fg); font-family: var(--font); -webkit-font-smoothing: antialiased; position: relative; }
-body.clear { background: transparent; }
+body.clear, html:has(body.clear) { background: transparent !important; }
 
 /* The logo's amber glow, faint, behind the content */
 .glow { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(60% 70% at var(--gx, 78%) var(--gy, 70%), var(--glow), transparent 70%); }
@@ -179,6 +181,31 @@ h1 { margin: 0; font-weight: 700; letter-spacing: -.045em; line-height: 1.02; fo
   box-shadow: 0 12px 26px -6px #10121b24, 0 1px 3px #10121b0f;
 }
 
+/* README artwork: the social card's look, as rounded cards on GitHub's page. */
+.social.card { border-radius: 28px; overflow: hidden; background: #030304; }
+.social.card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1px solid #ffffff1f; pointer-events: none; }
+.social.card h2 { margin: 0; position: absolute; width: 100%; font: 780 var(--size, 84px)/1.22 Satoshi, "Schibsted Grotesk", sans-serif; letter-spacing: -.047em; }
+.social.card h2 span { white-space: nowrap; }
+.social .badge.in { position: relative; display: inline-grid; width: .98em; height: .98em; vertical-align: -.2em; top: -.2em; margin: 0 -.02em; transform: rotate(var(--angle)); }
+.social.wash { background: radial-gradient(ellipse 80% 95% at 50% 118%, #3b3c43, #1c1d22 45%, #0d0d10 72%, #030304); }
+.social .strands { position: absolute; left: 0; top: 0; }
+.social .photo { position: absolute; inset: 0; background: url(/site/assets/img/themes/ocean.webp) center / cover; }
+.social .photo::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#030304 6%, #030304c4 34%, #03030400 72%); }
+.social .shot { position: absolute; left: 50%; top: 170px; width: 372px; transform: translateX(-50%); border-radius: 20px; box-shadow: var(--panel-shadow); }
+[data-theme=light] .social.card { background: #fafafa; }
+[data-theme=light] .social.card::after { border-color: #00000017; }
+[data-theme=light] .social.wash { background: radial-gradient(ellipse 80% 95% at 50% 118%, #c9cbd3, #e4e5ea 48%, #fafafa 78%); }
+[data-theme=light] .social .photo::after { background: linear-gradient(#fafafa 6%, #fafafacc 34%, #fafafa00 72%); }
+.button {
+  position: absolute; inset: 1px; display: flex; align-items: center; justify-content: center; gap: 11px;
+  border-radius: 14px; font: 600 19px/1 "Schibsted Grotesk", sans-serif; letter-spacing: -.01em;
+  color: #fafafa; background: #131315; box-shadow: 0 0 0 1px #ffffff2e;
+}
+.button img { width: 25px; height: 25px; }
+.button.main { color: #101010; background: #fafafa; }
+[data-theme=light] .button { color: #111216; background: #fff; box-shadow: 0 0 0 1px #00000026; }
+[data-theme=light] .button.main { color: #fafafa; background: #111216; }
+
 /* Icons */
 .icon { position: absolute; inset: 0; display: grid; place-items: center; }
 </style>
@@ -261,6 +288,7 @@ const CAPTIONS = {
 };
 
 // ── Build ──
+const readme = q.get('readme'), button = q.get('button');
 const shot = q.get('shot'), scene = q.get('scene'), tile = q.get('tile'), icon = q.get('icon');
 if (shot) {
   const sc = SCENES[shot], [h, p] = CAPTIONS[shot];
@@ -294,6 +322,48 @@ if (shot) {
       <img src="/site/assets/icons/${file}" alt="" class="${ink}">
     </div>`).join('')}
   </div>`;
+} else if (readme) {
+  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="/site/assets/site.css">');
+  document.body.classList.add('clear');
+  const icon = (file, ink) => `<img src="/site/assets/icons/${file}" alt="" class="${ink ? 'ink' : ''}">`;
+  const at = (file, x, y, angle, ink, size = 100) => `<div class="badge" style="left:${x}px;top:${y}px;width:${size}px;height:${size}px;--angle:${angle}deg">${icon(file, ink)}</div>`;
+  const inline = (file, angle, ink) => `<span class="badge in" style="--angle:${angle}deg">${icon(file, ink)}</span>`;
+  const mid = W / 2;
+  // Lines spread from two tiles and gather in the middle, as on the homepage.
+  const strands = (x1, x2, y) => {
+    const c = (x1 + x2) / 2, lines = [];
+    for (let i = -5; i <= 5; i++) {
+      const half = (from) => `M${from} ${y + i * 9} C${from + (c - from) * .35} ${y + i * 19}, ${from + (c - from) * .55} ${y + i * 5}, ${c} ${y + i * 5}`;
+      lines.push(...[[x1, 'l'], [x2, 'r']].map(([from, id]) => `<path d="${half(from)}" stroke="url(#${id})" opacity="${.75 - Math.abs(i) * .09}"/>`));
+    }
+    const ink = theme === 'dark' ? '#fff' : '#44464f';
+    const tint = (id, from, color) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${from}" x2="${c}" y1="0" y2="0"><stop stop-color="${color}"/><stop offset="1" stop-color="${ink}"/></linearGradient>`;
+    return `<svg class="strands" width="${W}" height="${H}" fill="none" stroke-width="1.6"><defs>${tint('l', x1, '#4d6bfe')}${tint('r', x2, '#d97757')}</defs>${lines.join('')}</svg>`;
+  };
+  const VIEWS = {
+    hero: () => `<div class="fan" style="height:${H - 359}px">
+        <img class="left" src="/site/assets/img/panel-picker-${theme}.webp" alt="">
+        <img class="right" src="/site/assets/img/panel-history-${theme}.webp" alt="">
+        <img src="/site/assets/img/panel-tabs-${theme}.webp" alt="">
+      </div>
+      <div class="name"><span class="mark"></span>TuffAgent</div>
+      <p>Give your browser a task.</p>
+      ${at('claude.svg', mid - 463, 127, -14)}${at('google-gemini-icon.svg', mid + 466, 135, 12)}
+      ${at('openai.svg', mid - 385, 275, 8, true)}${at('deepseek.svg', mid + 379, 277, -8)}`,
+    models: () => `<h2 style="top:76px;--size:92px"><span>Use ${inline('claude.svg', -8)} Claude,</span> <span>${inline('openai.svg', 8, true)} GPT,</span><br>
+      <span>${inline('google-gemini-icon.svg', -7)} Gemini</span> or 300+ more.</h2>`,
+    apps: () => `<h2 style="top:62px">Works where you work.</h2>` + [['docs.png', -10], ['sheets.png', 7], ['slides.png', -6], ['google-gmail.svg', 5], ['github-icon.svg', -8, true], ['canva.png', 7], ['notion-icon.svg', -6]]
+      .map(([file, angle, ink], i) => at(file, mid + (i - 3) * 148, 268, angle, ink, 112)).join(''),
+    expert: () => `<h2 style="top:52px;--size:58px">Bring in a<br>second opinion.</h2>${strands(150, W - 150, 356)}
+      ${at('deepseek.svg', 150, 356, 0, false, 164)}${at('claude.svg', W - 150, 356, 0, false, 164)}`,
+    themes: () => `<div class="photo"></div><h2 style="top:52px;--size:58px">Make it yours.</h2><img class="shot" src="/site/assets/img/themes/ocean-${theme}.webp" alt="">`,
+  };
+  document.body.innerHTML += `<div class="social card ${['models', 'apps', 'expert'].includes(readme) ? 'wash' : ''}">${VIEWS[readme]()}</div>`;
+} else if (button) {
+  document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="/site/assets/site.css">');
+  document.body.classList.add('clear');
+  const name = { chrome: 'Chrome', edge: 'Edge', firefox: 'Firefox' }[button];
+  document.body.innerHTML += `<div class="button ${button === 'chrome' ? 'main' : ''}"><img src="/site/assets/icons/${button}.svg" alt="">Add to ${name}</div>`;
 } else if (tile === 'marquee') {
   const L = { pad: 88, h1: 70, sub: 21, subW: 540, p1: [820, 64, 330], p2: [1040, 150, 330] };
   document.body.innerHTML += glow(82, 78) + `<div class="tile">

@@ -33,6 +33,7 @@ AMO takes the icon from the zip. Use the same `screenshot-*-1280x800.png` files;
 | Wordmark | `logo/wordmark-light.png` (ink, for light backgrounds), `logo/wordmark-dark.png` (paper, for dark backgrounds) |
 | Favicon | `logo/favicon.svg` (switches to the inverse mark in dark mode), `logo/favicon-32.png`, `logo/apple-touch-icon-180.png` |
 | Panel screenshots | `panel/<scene>-{dark,light}.png` (380×562) and `panel/<scene>-tall-{dark,light}.png` (400×760), all at 2x |
+| README artwork | `../.github/assets/*-{dark,light}.webp`, from `node branding/src/render.mjs readme` |
 | Browser window shots | `scenes/scene-{1..5}-{dark,light}.png`, transparent background, 2x |
 
 The screenshot captions:
@@ -59,7 +60,7 @@ Then, from the repository root:
 node branding/src/render.mjs
 ```
 
-That renders the panel shots, then everything composed around them, then copies WebP versions into `site/assets/img/`. Pass `panels`, `compose` or `site` to run one stage, optionally followed by a filter (`node branding/src/render.mjs compose screenshot-2`). Set `CHROME=/path/to/chrome` to use an installed Chrome instead of Playwright's.
+That renders the panel shots, then everything composed around them, then copies WebP versions into `site/assets/img/`. Pass `panels`, `compose`, `readme` or `site` to run one stage, optionally followed by a filter (`node branding/src/render.mjs compose screenshot-2`). Set `CHROME=/path/to/chrome` to use an installed Chrome instead of Playwright's.
 
 To use fresh pages, capture them first. This isn't part of the default run, because the live pages change and the chats have to match them:
 
