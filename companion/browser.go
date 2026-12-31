@@ -137,6 +137,8 @@ type agent struct {
 	// Told when the user has something to do in the browser before the call can go on.
 	onPairing func(browser)
 	pairing   sync.Mutex
+	// Pairing asks for everything at once.
+	setup bool
 }
 
 func newAgent(name, wanted string) *agent {
@@ -208,7 +210,7 @@ func (a *agent) pair(ctx context.Context, b browser, old string) (string, error)
 	if a.onPairing != nil {
 		a.onPairing(b)
 	}
-	reply, err := a.ask(ctx, b, "pair", object{}, "", 150*time.Second)
+	reply, err := a.ask(ctx, b, "pair", object{"setup": a.setup}, "", 150*time.Second)
 	if err != nil {
 		return "", err
 	}

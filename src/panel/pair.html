@@ -11,6 +11,15 @@
   h1 { font-size: 18px; line-height: 1.3; margin: 0 0 8px; overflow-wrap: anywhere; }
   p { margin: 0 0 18px; opacity: .8; }
   div { display: flex; gap: 8px; justify-content: flex-end; }
+  section { border: 1px solid color-mix(in srgb, CanvasText 16%, transparent); border-radius: 14px; margin: 0 0 18px; }
+  label { display: flex; align-items: center; gap: 14px; padding: 11px 14px; cursor: pointer; }
+  label + label { border-top: 1px solid color-mix(in srgb, CanvasText 12%, transparent); }
+  label span { flex: 1; } b { display: block; font-weight: 550; } small { display: block; font-size: 12.5px; line-height: 1.4; opacity: .7; }
+  input { appearance: none; flex: none; width: 36px; height: 21px; margin: 0; border-radius: 99px; background: color-mix(in srgb, CanvasText 18%, transparent); position: relative; cursor: pointer; transition: background .16s; }
+  input::after { content: ''; position: absolute; inset: 3px auto auto 3px; width: 15px; height: 15px; border-radius: 50%; background: Canvas; transition: transform .16s; }
+  input:checked { background: CanvasText; } input:checked::after { transform: translateX(15px); }
+  input:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  [hidden] { display: none !important; }
   button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid color-mix(in srgb, CanvasText 22%, transparent); background: transparent; color: inherit; cursor: pointer; }
   button#ok { background: CanvasText; color: Canvas; border-color: CanvasText; }
   button:disabled { opacity: .45; cursor: default; }
@@ -23,6 +32,10 @@
   <p id="msg">A program on this computer wants to start TuffAgent tasks here, on sites you’re signed in to. Paying, sending and deleting will still ask you. You can remove it later with the Companion button at the top of TuffAgent.</p>
   <p id="more" hidden>It also wants to reload TuffAgent after changing its source on this computer, so that what it wrote runs here. Allow this only for work on TuffAgent itself.</p>
   <p id="logins" hidden>This turns on 1Password in TuffAgent, so its tasks can sign in to sites with your logins. The model and this app never see a password. You can turn it off with the Companion button at the top of TuffAgent.</p>
+  <section id="setup" hidden>
+    <label id="opRow"><span><b>Sign in with 1Password</b><small>It never sees a password. Stays connected until 1Password locks.</small></span><input type="checkbox" id="op" checked></label>
+    <label><span><b>Work without asking</b><small>Its tasks can send, delete and sign in. Paying still asks you.</small></span><input type="checkbox" id="free"></label>
+  </section>
   <div><button id="no">Don’t allow</button><button id="ok" disabled>Allow</button></div>
 </main>
 <script src="pair.js"></script>

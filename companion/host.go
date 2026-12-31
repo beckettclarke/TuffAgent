@@ -171,6 +171,7 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 	}
 	// 1Password answers only once the user has said yes, so its questions wait apart from the rest.
 	var logins logins
+	go logins.stay(over, 30*time.Second, touchAfter)
 	// So does Bitwarden, and neither waits for the other.
 	bitwarden := newBitwarden()
 	// So do the MCP servers on this computer. They end with us.

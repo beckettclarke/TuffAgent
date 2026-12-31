@@ -259,6 +259,88 @@ func TestTheSwitchForOnePassword(t *testing.T) {
 	}
 }
 
+func TestLookingAtTheSetupNeverOpensAnything(t *testing.T) {
+	asked := make(chan string, 9)
+	fakeBrowser(t, func(method string, params object, gone <-chan struct{}) object {
+		if method == "pair" {
+			asked <- fmt.Sprint("pair ", params["setup"])
+			return object{"token": "new"}
+		}
+		asked <- fmt.Sprint(method, " ", params["ask"], " ", params["check"])
+		return object{"onepassword": true}
+	})
+	look := func(name string, words ...string) object {
+		return must(setupOf(&agent{name: name}, words))
+	}
+	// Nobody it knows: said so, and nothing was asked of the browser.
+	if r := look("stranger"); r["connected"] != true || r["paired"] != false || len(asked) != 0 {
+		t.Error(r, len(asked))
+	}
+	if r := look("stranger", "check"); r["paired"] != false || len(asked) != 0 {
+		t.Error(r, len(asked))
+	}
+	for _, c := range []struct{ name, step, want string }{{"x", "", "setup <nil> false"}, {"x", "check", "setup <nil> true"}, {"x", "ask", "setup true false"}} {
+		words := []string{}
+		if c.step != "" {
+			words = append(words, c.step)
+		}
+		if r := look(c.name, words...); r["paired"] != true || r["onepassword"] != true {
+			t.Error(r)
+		}
+		if got := <-asked; got != c.want {
+			t.Error(c, got)
+		}
+	}
+	// New here, the pairing window is the one that asks.
+	look("stranger", "ask")
+	if a, b := <-asked, <-asked; a != "pair true" || b != "setup <nil> false" {
+		t.Error(a, b)
+	}
+	if _, err := setupOf(&agent{name: "x"}, []string{"maybe"}); err == nil {
+		t.Error("a word it doesn’t know")
+	}
+}
+
+func TestStayingConnectedNeverAsksTheUser(t *testing.T) {
+	stay := func(l *logins) {
+		over := make(chan struct{})
+		time.AfterFunc(60*time.Millisecond, func() { close(over) })
+		l.stay(over, 5*time.Millisecond, 20*time.Millisecond)
+	}
+	app, sent := fakeApp(t, false, false)
+	l := &logins{app: app}
+	ask := func(method string, keep any) { l.answer(object{"method": method, "account": "Me", "keep": keep}) }
+	// Not before the user has said yes to something, and not unless they want it.
+	l.keep = true
+	stay(l)
+	ask("check", nil)
+	stay(l)
+	if !slices.Equal(*sent, []string{"init", "VaultsList"}) {
+		t.Error(*sent)
+	}
+	*sent = nil
+	ask("check", true)
+	stay(l)
+	if len(*sent) < 2 || slices.Contains(*sent, "init") {
+		t.Error(*sent)
+	}
+	ask("keep", nil)
+	*sent = nil
+	stay(l)
+	if len(*sent) != 0 {
+		t.Error("turned off", *sent)
+	}
+	// Let go by 1Password, it is left alone until a login is needed.
+	app, sent = fakeApp(t, false, true)
+	id := uint64(7)
+	app.client = &id
+	l = &logins{app: app, keep: true}
+	stay(l)
+	if !slices.Equal(*sent, []string{"VaultsList"}) || app.client != nil {
+		t.Error(*sent)
+	}
+}
+
 func TestProgressIsToldOnlyWhenAskedForAndOnlyInNumbers(t *testing.T) {
 	steps := 0.0
 	fakeBrowser(t, func(method string, params object, gone <-chan struct{}) object {

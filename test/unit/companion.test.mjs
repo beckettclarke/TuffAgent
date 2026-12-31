@@ -449,6 +449,71 @@ test('companion: an agent can turn 1Password off, on only with the user’s yes,
   assert.equal(d.w.windows.length, 1);
 });
 
+test('companion: one window asks for everything an agent needs, and only what the user picked in it holds', async () => {
+  const start = async (op = { on: false, account: '', name: '' }, onepassword = true) => {
+    const w = browser({ companion: { ...on, op } });
+    await tick();
+    w.hosts[0].onMessage.fire({ hello: { version: '0.6.0', wire: 1, can: ['1password', 'accounts', 'vaults'], onepassword } });
+    const asked = () => w.hosts[0].sent.filter((m) => m.op).map((m) => m.op);
+    const said = async (r) => { await tick(); w.hosts[0].onMessage.fire({ op: { id: asked().at(-1).id, ...r } }); };
+    const answer = async (m) => { await tick(); const p = w.page(`companion-pair:${new URL(w.windows.at(-1).url).searchParams.get('ask')}`, 'chrome-extension://me/pair.html'); p.onMessage.fire(m); return p.sent[0]; };
+    return { w, asked, said, answer, agent: () => w.local.companion.agents[0], op: () => w.local.companion.op };
+  };
+  const a = await start(), pairing = a.w.ask('pair', { setup: true, free: true, logins: true });
+  assert.deepEqual((await a.answer({ ok: true, logins: true, free: true })).setup, { app: true, free: false }, 'working without asking starts off, whatever was sent');
+  await a.said({ result: { accounts: [{ id: 'A', name: 'Ada' }] } });
+  const { token } = (await pairing).result, setup = (params = {}) => a.w.ask('setup', params, { token });
+  assert.deepEqual([a.agent().trusted, a.agent().free], [true, true]);
+  assert.deepEqual(a.op(), { on: true, account: 'A', name: 'Ada', keep: true });
+  // Looking opens nothing and asks 1Password nothing.
+  assert.deepEqual((await setup()).result, { app: true, onepassword: true, trusted: true, free: true });
+  assert.deepEqual([a.w.windows.length, a.asked().length], [1, 1]);
+  assert.equal((await a.w.ask('setup', {})).error.code, 'unpaired');
+  // Trying it says what is missing.
+  const missing = setup({ check: true });
+  await a.said({ error: { code: 'off', message: 'Turn it on.' } });
+  assert.deepEqual((({ works, code, problem }) => ({ works, code, problem }))((await missing).result), { works: false, code: 'off', problem: 'Turn it on.' });
+  const { id, ...sent } = a.asked().at(-1);
+  assert.deepEqual(sent, { method: 'check', account: 'A', keep: true });
+  const fine = setup({ check: true });
+  await a.said({ result: { vaults: 1, names: [] } });
+  assert.equal((await fine).result.works, true);
+  // A run is told; taken back in Settings, it hears of it and trust stays.
+  const { result: r } = await a.w.ask('run', { prompt: 'Tidy up' }, { token }), page = a.w.page(`companion-run:${r.id}`), settings = a.w.page('companion');
+  await tick();
+  assert.deepEqual([page.sent[0].spec.trusted, page.sent[0].spec.free], [true, true]);
+  settings.onMessage.fire({ op: 'free', id: a.agent().id, on: false });
+  await tick();
+  assert.equal(page.sent.at(-1).op, 'untrust');
+  assert.deepEqual([a.agent().trusted, a.agent().free], [true, undefined]);
+  // Asked again later, it is the user's yes again; both off is both off, and the companion lets go.
+  const again = setup({ ask: true });
+  await a.answer({ ok: true, logins: false, free: false });
+  assert.deepEqual((await again).result, { app: true, onepassword: false, trusted: true, free: false });
+  assert.deepEqual(a.asked().at(-1), { id: '', method: 'keep' });
+  const no = setup({ ask: true });
+  await a.answer({ ok: false, logins: true, free: true });
+  assert.equal((await no).error.code, 'denied');
+  assert.ok(!a.agent().free && !a.op().on);
+  // Without trust there is no working without asking.
+  settings.onMessage.fire({ op: 'free', id: a.agent().id, on: true });
+  await tick();
+  settings.onMessage.fire({ op: 'trust', id: a.agent().id, on: false });
+  await tick();
+  assert.ok(!('trusted' in a.agent()) && !('free' in a.agent()));
+
+  // An ordinary pairing gives neither, whatever its window were to say.
+  const b = await start(), plain = b.w.ask('pair', {});
+  assert.ok(!('setup' in await b.answer({ ok: true, logins: true, free: true })));
+  await plain;
+  assert.ok(!b.agent().trusted && !b.agent().free && !b.op().on);
+  // No 1Password app: its switch isn't there, and nothing is turned on.
+  const c = await start(undefined, false), bare = c.w.ask('pair', { setup: true });
+  assert.equal((await c.answer({ ok: true, logins: true, free: false })).setup.app, false);
+  await bare;
+  assert.ok(!c.op().on && !c.agent().trusted);
+});
+
 test('companion: a question about logins ends with its answer, a stop or a lost connection', async () => {
   const p = pipe('x');
   const got = askLogins('find', { urls: [] }, null, () => p);

@@ -103,6 +103,7 @@ const help = `tuffagent ` + version + `: lets other agents use TuffAgent in your
   tuffagent answer ID "answer" ["answer" …]
   tuffagent pause | resume | stop ID   stop all stops every one
   tuffagent logins [on | off]          Whether TuffAgent uses 1Password; on asks you in the browser
+  tuffagent setup [ask | check]        How far the setup is; ask opens it in the browser, check tries 1Password
 
 Every one of the last group takes --browser NAME, --as NAME (whose pairing to use) and --json.
 run and wait exit with 0 when it finished, 1 when it didn’t, and 2 when it needs something.
@@ -111,7 +112,64 @@ the variable TUFFAGENT_TASK.
 `
 
 // The time the user has to answer (PAIR_MS), finding the account and trying it (HOST_MS), all in companionbg.js.
-const loginsTimeout = 220 * time.Second
+const loginsTimeout = 240 * time.Second
+
+// How far the setup is. Only "ask" opens the pairing window: a look must never bring one up.
+func setupOf(by *agent, words []string) (object, error) {
+	step := ""
+	if len(words) > 0 {
+		step = words[0]
+	}
+	if step != "" && step != "ask" && step != "check" {
+		return nil, fail("Say setup, setup ask or setup check. See tuffagent help.")
+	}
+	b, err := pickBrowser(by.wanted)
+	if err != nil {
+		return object{"connected": false}, nil
+	}
+	by.setup = true
+	token := getToken(by.name, b.instance)
+	fresh := token == ""
+	if fresh && step == "ask" {
+		if token, err = by.pair(context.Background(), b, ""); err != nil {
+			return nil, err
+		}
+	}
+	reply := object{"connected": true, "browser": b.name, "paired": token != ""}
+	if token == "" {
+		return reply, nil
+	}
+	limit, params := usualTimeout, object{"check": step == "check"}
+	if step == "check" {
+		limit = loginsTimeout
+	}
+	if step == "ask" && !fresh {
+		params["ask"], limit = true, loginsTimeout
+	}
+	now, err := by.ask(context.Background(), b, "setup", params, token, limit)
+	if codeOf(err) == "unpaired" {
+		if step != "ask" {
+			reply["paired"] = false
+			return reply, nil
+		}
+		if token, err = by.pair(context.Background(), b, token); err != nil {
+			return nil, err
+		}
+		now, err = by.ask(context.Background(), b, "setup", object{}, token, usualTimeout)
+	}
+	if err != nil {
+		// An extension from before this doesn't know the question.
+		if strings.Contains(err.Error(), "doesn’t know") {
+			reply["old"] = true
+			return reply, nil
+		}
+		return nil, err
+	}
+	for k, v := range now {
+		reply[k] = v
+	}
+	return reply, nil
+}
 
 func say(s string)  { fmt.Println(s) }
 func note(s string) { fmt.Fprintln(os.Stderr, s) }
@@ -477,6 +535,15 @@ In Raycast, open Settings › Script Commands › Add Script Directory and choos
 		} else {
 			note(runStatus(run))
 		}
+	case "setup":
+		if err := a.only("browser", "as", "json"); err != nil {
+			return 0, err
+		}
+		reply, err := setupOf(by, a.words)
+		if err != nil {
+			return 0, err
+		}
+		say(pretty(reply))
 	case "logins":
 		if err := a.only("browser", "as", "json"); err != nil {
 			return 0, err

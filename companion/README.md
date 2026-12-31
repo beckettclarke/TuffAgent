@@ -50,6 +50,8 @@ For an agent of your own, open it on the Companion page and turn on **Trust it**
 
 It is off for every agent until you turn it on. Whatever controls an agent you trust can act and sign in as you, so keep it for one you would give your own browser to.
 
+**Work without asking**, below it, does the same for that one agent whatever your Permission is, so your own tasks can go on asking. Paying still asks. An app that needs all of this can ask for it once, in one window with a switch for 1Password and one for working without asking: `tuffagent setup ask`. `tuffagent setup` says how far it is without opening anything, and `tuffagent setup check` tries 1Password.
+
 ## 1Password
 
 If the 1Password app is on your computer when you install the companion, TuffAgent finds your account and turns this on. You can also turn it on or off yourself on the Companion page.
@@ -62,7 +64,7 @@ When a task needs you signed in, TuffAgent asks which login to use, fills it in,
 
 An agent you allowed can turn this off, and ask to turn it on: a window in your browser asks you first. That is `tuffagent logins on`, for an app that shows the switch when you aren't at this computer. The agent hears only whether it is on, never which account or logins you have.
 
-TuffAgent can be kept to some of your vaults: after **Test**, open **Uses every vault** and untick the others. **Use another account** switches between accounts.
+TuffAgent can be kept to some of your vaults: after **Test**, open **Uses every vault** and untick the others. 1Password lets go after ten minutes without use and asks you again. With **Stay connected** on, the companion checks in with it every few minutes, so your yes lasts until 1Password locks or your browser closes. The catch: TuffAgent can use your logins for all of that time. **Use another account** switches between accounts.
 
 A login is used only on the websites saved in it, and it follows each website's autofill setting in 1Password. It doesn't create accounts, change passwords or use passkeys, and it can't read codes sent by text or email.
 

@@ -317,6 +317,40 @@ try {
     const after = await cc.use('browser_wait', { run_id: r.id });
     check(await trusted() === false && after.status === 'approval' && !(await asked(r.id)).answerable, 'switched off, a run that is going asks again', after.text);
     await cc.use('browser_control', { run_id: r.id, action: 'stop' });
+
+    // ── The one window with everything an agent needs: TuffAssistant's ──
+    await permission('risky');
+    const setup = async (...words) => JSON.parse((await cli('setup', ...words, '--as', 'Phone')).out);
+    const look = await setup();
+    check(look.connected && look.paired === false && !(await list()).some((t) => t.url.includes('pair.html')), 'looking at how far the setup is opens nothing', JSON.stringify(look));
+    const allow = async (free) => {
+      const said = setup('ask'), w = await page('pair.html', 'the setup window');
+      await waitFor(() => w.evaluate('return !document.querySelector("#ok").disabled;'), { what: 'Allow to be ready' });
+      const was = await w.evaluate('const q = (x) => document.querySelector(x); return { text: document.body.innerText, op: q("#op").checked, free: q("#free").checked, fits: document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth };');
+      if (was.free !== free) await w.evaluate('document.querySelector("#free").click(); await new Promise((r) => setTimeout(r, 250)); return true;');
+      await shot(w, `setup-${free ? 'on' : 'off'}`);
+      await w.evaluate('setTimeout(() => document.querySelector("#ok").click(), 50); return true;');
+      return { was, now: await said };
+    };
+    const first = await allow(true);
+    check(/Work without asking/.test(first.was.text) && first.was.fits && first.was.free === false, 'its window has both switches, fits, and working without asking starts off', JSON.stringify(first.was));
+    check(first.now.paired && first.now.trusted && first.now.free && !('token' in first.now), 'what the user picked is what it has', JSON.stringify(first.now));
+    const phone = async (task) => { const id = (await cli('run', task, '--url', shop, '--no-wait', '--as', 'Phone')).out.match(/[\w-]{6,}/)?.[0]; return waitFor(async () => { const x = JSON.parse((await cli('runs', '--json', '--as', 'Phone')).out).runs.find((y) => y.id === id || !id); return /done|approval|failed|stopped/.test(x?.status) && x; }, { what: `“${task}” to end or ask` }); };
+    steps = [press('Delete the mugs'), reads, tells];
+    let mine = await phone('Delete them');
+    check(mine.status === 'done' && /no mugs/.test(JSON.stringify(mine) + (await cli('wait', mine.id, '--as', 'Phone')).out), 'its tasks delete without asking, though Permission is Ask before risky', JSON.stringify(mine));
+    steps = [press('Pay now'), reads, tells];
+    mine = await phone('Pay');
+    check(mine.status === 'approval' && mine.ask?.answerable === false, 'paying still asks, and only the user can say yes', JSON.stringify(mine));
+    await cli('stop', mine.id, '--as', 'Phone');
+    steps = [press('Delete the mugs'), reads, tells];
+    r = await cc.use('browser_run', { task: 'Delete them', url: shop });
+    check(r.status === 'approval', 'another agent still asks', r.text);
+    await cc.use('browser_control', { run_id: r.id, action: 'stop' });
+    await panel.evaluate(`const row = [...document.querySelectorAll('#companionList .set-item')].find((x) => /Phone/.test(x.innerText)); row.querySelector('.set-name').click(); await new Promise((r) => setTimeout(r, 500)); return true;`);
+    await shot(panel, 'free');
+    const second = await allow(false);
+    check(second.was.free === true && second.now.trusted && !second.now.free, 'asked again, it shows what is on, and turning it off holds', JSON.stringify(second));
   }
 
   if (part === 'control') {

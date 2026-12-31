@@ -29,6 +29,8 @@ type onePassword struct {
 	account string
 	send    func([]byte) ([]byte, error)
 	client  *uint64
+	// When it was last asked something: it lets go after ten minutes without.
+	used    time.Time
 	list    []login
 	listed  time.Time
 	offered map[string]bool
@@ -421,7 +423,19 @@ func (o *onePassword) invoke(name string, parameters object) ([]byte, error) {
 	return reply, err
 }
 
+// Keeps the user's yes from running out. Never asks for a new one: once 1Password has let go, it stays so until a login is needed.
+func (o *onePassword) touch() {
+	call, err := encode(object{"invocation": object{"clientId": *o.client, "parameters": object{"name": "VaultsList", "parameters": object{"params": nil}}}})
+	if err == nil {
+		_, err = o.ask("invoke", call)
+	}
+	if err != nil {
+		o.client = nil
+	}
+}
+
 func (o *onePassword) ask(kind string, payload []byte) ([]byte, error) {
+	o.used = time.Now()
 	request, err := encode(object{"kind": kind, "account_name": o.account, "payload": payload})
 	if err != nil {
 		return nil, err
@@ -525,6 +539,30 @@ type logins struct {
 	turn    sync.Mutex
 	library *opLibrary
 	app     *onePassword
+	// The user wants 1Password to stay connected.
+	keep bool
+}
+
+// How long it may go unused, of the ten minutes 1Password gives.
+const touchAfter = 7 * time.Minute
+
+func (l *logins) stay(over <-chan struct{}, every, after time.Duration) {
+	ticks := time.NewTicker(every)
+	defer ticks.Stop()
+	for {
+		select {
+		case <-over:
+			return
+		case <-ticks.C:
+			// Busy, it is being used.
+			if l.turn.TryLock() {
+				if l.keep && l.app != nil && l.app.client != nil && time.Since(l.app.used) >= after {
+					l.app.touch()
+				}
+				l.turn.Unlock()
+			}
+		}
+	}
 }
 
 func (l *logins) answer(m object) object {
@@ -551,6 +589,10 @@ func (l *logins) do(m object) (object, error) {
 	if text(m, "method") == "accounts" {
 		all, err := onePasswordAccounts()
 		return object{"accounts": all}, err
+	}
+	l.keep = m["keep"] == true
+	if text(m, "method") == "keep" {
+		return object{}, nil
 	}
 	account := strings.TrimSpace(text(m, "account"))
 	if account == "" {

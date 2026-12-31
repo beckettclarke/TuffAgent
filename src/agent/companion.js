@@ -4,7 +4,7 @@
 import { capLimits } from './runlife.js';
 
 // The companion that comes with this version of TuffAgent; the same as `version` in companion/support.go.
-export const COMPANION_VERSION = '0.5.0';
+export const COMPANION_VERSION = '0.6.0';
 
 // The banner for the companion on the empty chat, as `companionAd` in local storage: how often the
 // panel was opened, once it was set up, and `done` when the user has answered it. It shows from the

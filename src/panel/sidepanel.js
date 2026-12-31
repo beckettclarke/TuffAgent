@@ -115,7 +115,8 @@ let lastEnding = '';
 const confirmChoice = () => (BRIDGED && confirmMode(S.confirm) === 'off' ? 'risky' : confirmMode(S.confirm));
 // Unless the user trusts that agent: then Full Access holds for its runs too, except about money
 // (moneyAsks). The run's own mode stays 'risky', so that everything is still looked at.
-const freeRun = () => !!bridge?.trusted && confirmMode(S.confirm) === 'off';
+// The user can also say so for that one agent alone (free), whatever Permission is on.
+const freeRun = () => !!bridge?.trusted && (bridge.free || confirmMode(S.confirm) === 'off');
 // How long a password manager may keep a Full Access run waiting.
 const VAULT_MS = 90e3;
 // After how long one that hasn't answered counts as waiting for the user.
@@ -6664,6 +6665,7 @@ function paintCompanion(s) {
   // 1Password
   $('#setLogins').checked = s.op.on;
   $('#loginsMore').hidden = !s.op.on;
+  $('#loginsKeep').checked = s.op.keep === true;
   if (document.activeElement !== $('#loginsAccount') && (!was || was.op.name !== s.op.name || !$('#loginsAccount').value)) $('#loginsAccount').value = s.op.name || s.op.account;
   paintLoginsTest();
   paintVaults();
@@ -6689,6 +6691,14 @@ function paintCompanion(s) {
     box.onchange = () => tellCompanion({ op: 'trust', id: a.id, on: box.checked });
     return line;
   };
+  const freer = (a) => {
+    const line = el('label', 'set-line', '<span class="set-two"><b>Work without asking</b><small>For its tasks only, whatever Permission is on. Paying still asks you here.</small></span><input type="checkbox" class="switch">');
+    const box = line.querySelector('input');
+    box.checked = a.free;
+    box.setAttribute('aria-label', `Let ${agentLabel(a.name)} work without asking`);
+    box.onchange = () => tellCompanion({ op: 'free', id: a.id, on: box.checked });
+    return line;
+  };
   const remover = (a, text) => {
     const line = el('div', 'comp-paired', '<span></span><button type="button" class="btn ghost sm">Remove</button>');
     line.firstChild.textContent = text;
@@ -6702,8 +6712,8 @@ function paintCompanion(s) {
     const row = el('div', 'set-item', `<div class="set-line"><button type="button" class="set-name" aria-expanded="false">${agentIcon(a.name, 'set-app')}<span class="set-two"><b></b><small></small></span>${fa('chevron-right')}</button></div><div class="set-more" hidden></div>`);
     row.dataset.id = a.id;
     row.querySelector('b').textContent = agentLabel(a.name);
-    row.querySelector('small').textContent = a.trusted ? 'Trusted' : since(a);
-    row.querySelector('.set-more').append(truster(a), remover(a, 'If you remove it, it has to ask you again.'));
+    row.querySelector('small').textContent = a.free ? 'Works without asking' : a.trusted ? 'Trusted' : since(a);
+    row.querySelector('.set-more').append(truster(a), freer(a), remover(a, 'If you remove it, it has to ask you again.'));
     if (wasOpen.has(a.id)) openItem(row);
     return row;
   }));
@@ -6783,6 +6793,7 @@ function saveLogins(on, { id = '', name = '' } = {}, vaults) {
   $('#loginsState').textContent = '';
   tellCompanion({ op: '1password', on, account: id, name, ...(vaults !== undefined ? { vaults } : {}) });
 }
+$('#loginsKeep').onchange = (e) => { const { on, account = '', name = '' } = companionNow?.op || {}; tellCompanion({ op: '1password', on, account, name, keep: e.target.checked }); };
 // Which vaults it may use. Known once 1Password has answered; until then, the ones picked before.
 let vaultsKnown = null; // { account, names: [{ id, name }] }
 function paintVaults() {
@@ -7004,7 +7015,8 @@ async function runBridged() {
   bridge = {
     by: spec.by,
     trusted: spec.trusted === true,
-    distrust() { this.trusted = false; if (ask) ask.answerable = false; nod = null; take?.('none'); },
+    free: spec.trusted === true && spec.free === true,
+    distrust() { this.trusted = this.free = false; if (ask) ask.answerable = false; nod = null; take?.('none'); },
     answerer: (fn) => { give = fn; },
     nodder: (fn) => { if (bridge.trusted) nod = fn; },
     async waitsFor(name, fn) {
