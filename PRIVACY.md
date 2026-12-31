@@ -46,7 +46,7 @@ This part applies only if you sign in for a plan.
 
 - your email address, and when you signed up and last used your account;
 - your plan, its status and dates, and the ID of your customer record at Square, your card's brand and last four digits, and a list of your payments;
-- for each request to the model: the time, which of the two models it used, how many credits it took, and an ID for looking up its cost. These are deleted after 90 days;
+- for each request to the model: the time, which of the plan’s models it used, how many credits it took, and an ID for looking up its cost. These are deleted after 90 days;
 - sign-in codes and tokens, only in a scrambled (hashed) form. A code stops working after a few minutes.
 
 We use this to run your account, count credits and stop abuse. Cloudflare also handles your IP address to deliver requests, as any web host does.

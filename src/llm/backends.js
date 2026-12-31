@@ -126,11 +126,22 @@ export const BACKENDS = {
 };
 // The ones a person connects with a key of their own.
 export const BACKEND_IDS = Object.keys(BACKENDS).filter((id) => !BACKENDS[id].managed);
-// The plan's two models. The server decides what runs behind each name.
-export const PLAN_MODELS = [
+// The plan's models, for a server that hasn't sent its list yet. The first runs tasks and the second is the expert.
+const BUILT_IN = [
   { id: 'fast', name: 'TuffAgent Fast', note: 'Quick and light on credits. For most tasks', ctx: 900000, vision: true, reasoning: true, efforts: ['none', 'low', 'high', 'max'], maxOut: 64000 },
   { id: 'smart', name: 'TuffAgent Smart', note: 'For hard problems. Uses credits much faster', ctx: 260000, vision: true, reasoning: true, efforts: ['low', 'medium', 'high', 'xhigh', 'max'], mandatory: true, maxOut: 32000 },
 ];
+// The plan's models now. The server lists them with the account, and decides what runs behind each name.
+export let PLAN_MODELS = BUILT_IN;
+export function setPlanModels(list) {
+  const next = (Array.isArray(list) ? list : []).filter((m) => /^[a-z0-9][a-z0-9-]{0,29}$/.test(m?.id) && m.name && +m.ctx > 0 && +m.maxOut > 0).map((m) => {
+    // null: the server doesn't know which levels it takes.
+    const efforts = Array.isArray(m.efforts) ? m.efforts.map(String) : ['low', 'medium', 'high'];
+    return { id: m.id, name: String(m.name), note: String(m.note || ''), ctx: +m.ctx, vision: true, reasoning: !!efforts.length, efforts, mandatory: !!efforts.length && !efforts.includes('none'), maxOut: +m.maxOut };
+  });
+  const now = BUILT_IN.every((b) => next.some((m) => m.id === b.id)) ? next : BUILT_IN;
+  if (JSON.stringify(now) !== JSON.stringify(PLAN_MODELS)) PLAN_MODELS = now;
+}
 // The session of the signed-in account. Kept out of the settings, which are backed up, synced and exported.
 let planKey = '';
 export const setPlanKey = (key) => { planKey = String(key || ''); };

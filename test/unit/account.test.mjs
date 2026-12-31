@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import '../helpers/stub-chrome.mjs';
 import { creditsText, fmtCredits, fmtLeft } from '../../src/llm/credits.js';
-import { BACKEND_IDS, PLAN, PLAN_MODELS, backendOf, setPlanKey, usageCost, sessionKey } from '../../src/llm/backends.js';
+import { BACKEND_IDS, PLAN, PLAN_MODELS, backendOf, setPlanKey, setPlanModels, usageCost, sessionKey } from '../../src/llm/backends.js';
 import { complete } from '../../src/llm/llm.js';
 import { ACCOUNT_KEY, changeTerms, createAccount, monthOf, planProblem } from '../../src/panel/account.js';
 import { costTip, fmtSpend } from '../../src/panel/usage.js';
@@ -53,6 +53,24 @@ test('plan: its own backend, never listed as a provider, with the session as its
   assert.equal(be.base, 'https://useast.cloud.gettuff.app/v1/agent');
   assert.equal(sessionKey(PLAN, 'c1'), 'tuff-c1');
   setPlanKey('');
+});
+
+test('plan: its models come with the account, and a bad list leaves the built-in ones', async () => {
+  const [fast, smart] = PLAN_MODELS, sent = (m) => ({ id: m.id, name: m.name, note: m.note, ctx: m.ctx, maxOut: m.maxOut, efforts: m.efforts });
+  const max = { id: 'max', name: 'TuffAgent Max', note: 'Careful', ctx: 190000, maxOut: 32000, efforts: ['none', 'high'] };
+  const s = store();
+  s.d[ACCOUNT_KEY] = { token: 'ta_1', me: { ...ME, models: [sent(fast), sent(smart), max] } };
+  const a = createAccount({ store: s });
+  await a.load();
+  assert.deepEqual(PLAN_MODELS, [{ ...fast, mandatory: false }, smart, { ...max, vision: true, reasoning: true, mandatory: false }]);
+  const now = PLAN_MODELS;
+  a.seen(structuredClone(s.d[ACCOUNT_KEY]));
+  assert.equal(PLAN_MODELS, now, 'the same list is not a change');
+  for (const bad of [undefined, 'x', [], [max], [sent(fast), { ...sent(smart), id: '<img>' }]]) { setPlanModels(bad); assert.deepEqual(PLAN_MODELS, [fast, smart]); }
+  setPlanModels([sent(fast), sent(smart), { ...max, efforts: [] }]);
+  assert.equal(PLAN_MODELS[2].reasoning, false);
+  await a.forget();
+  assert.deepEqual(PLAN_MODELS, [fast, smart]);
 });
 
 test('plan: a refusal keeps its code and when credits come back, and is not retried', async () => {

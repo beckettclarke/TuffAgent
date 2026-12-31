@@ -2,7 +2,7 @@
 // The server counts everything; this keeps the last answer so the panel can show it at once.
 // The session is kept under its own storage key, apart from the settings: those are
 // backed up, synced and exported, and it must never be.
-import { BACKENDS, PLAN, setPlanKey } from '../llm/backends.js';
+import { BACKENDS, PLAN, setPlanKey, setPlanModels } from '../llm/backends.js';
 
 export const ACCOUNT_KEY = 'account';
 const BASE = BACKENDS[PLAN].base;
@@ -12,7 +12,7 @@ export const dayOf = (at) => (at ? new Date(at * 1000).toLocaleDateString([], { 
 
 /**
  * What a refusal from the server means to the person: { title, hint, actions, retry }. Actions, by name:
- * signin, plans, upgrade, card, account.
+ * signin, plans, upgrade, card, account, models.
  */
 export function planProblem(code, message = '', { me = null, resetsAt = 0 } = {}) {
   const on = dayOf(resetsAt || me?.period_ends);
@@ -27,6 +27,7 @@ export function planProblem(code, message = '', { me = null, resetsAt = 0 } = {}
     case 'credits_held': return p('Waiting on other tasks', 'They are using the credits you have left. Try again when one finishes.');
     case 'plan_renewing': return p('Your plan is renewing', 'Your new credits are on their way. Try again in a minute.');
     case 'paused': return p('Down for maintenance', 'Your credits are safe. Try again soon.');
+    case 'no_model': return p('Model no longer available', 'Your plan’s models have changed. Try again, or pick another one.', ['models']);
     case 'blocked': return p('Account suspended', message, [], false);
     case 'rate_limited': return p('Too many requests', 'Wait a minute, then try again.');
     default: return p('Something went wrong', message);
@@ -39,6 +40,7 @@ export function createAccount({ onChange = () => {}, store = chrome.storage.loca
     token = typeof rec?.token === 'string' ? rec.token : '';
     me = token ? rec.me || null : null;
     setPlanKey(token);
+    setPlanModels(me?.models);
   };
   const keep = (rec) => {
     set(rec);

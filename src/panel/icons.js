@@ -9,6 +9,7 @@
 import { normalize, searchOf } from '../tools/tools.js';
 import { outputIcon } from '../formats/outputs.js';
 import { packOf } from '../../sites/index.js';
+import { PLAN, PLAN_MODELS } from '../llm/backends.js';
 import { PROVIDER_SVGS } from './providers.js';
 import { SYMBOLS } from './iconset.js';
 
@@ -106,9 +107,8 @@ export const ONEPASSWORD = '<span class="prov-wrap onepass"><svg class="prov-ic"
 export const BITWARDEN = '<span class="prov-wrap onepass"><svg class="prov-ic" aria-hidden="true" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="#0B73F7"/><path fill="#fff" d="M12 4.1H6a.8.8 0 0 0-.8.8V12c0 3.9 3.8 6.8 6.8 8.3z"/><path fill="#8DBBFF" d="M12 4.1h6a.8.8 0 0 1 .8.8V12c0 3.9-3.8 6.8-6.8 8.3z"/></svg></span>';
 
 // The plan's models have TuffAgent's own mark.
-const OWN = new Set(['tuffagent', 'fast', 'smart']);
 export function providerIcon(id = '') {
-  if (OWN.has(id)) return '<span class="prov-wrap"><svg class="prov-ic own" aria-hidden="true" viewBox="0 0 175 158"><use href="#i-mark"/></svg></span>';
+  if (id === PLAN || PLAN_MODELS.some((m) => m.id === id)) return '<span class="prov-wrap"><svg class="prov-ic own" aria-hidden="true" viewBox="0 0 175 158"><use href="#i-mark"/></svg></span>';
   const k = providerKey(id);
   if (k && PROVIDER_SVGS[k]) {
     return `<span class="prov-wrap" data-provider="${k}">${uniqueSvgIds(PROVIDER_SVGS[k])}</span>`;

@@ -18,12 +18,14 @@ if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 
 const PLANS = [{ id: 'starter', name: 'Starter', price: 5, credits: 200 }, { id: 'plus', name: 'Plus', price: 10, credits: 450 }, { id: 'pro', name: 'Pro', price: 20, credits: 1000 }];
 const ENDS = Math.floor(Date.now() / 1000) + 30 * 86400;
-const srv = { down: false, used: 0, plan: '', ends: false, next: null, paid: false, empty: false, asked: [], chats: [] };
+const MODELS = [{ id: 'fast', name: 'TuffAgent Fast', note: 'For most tasks', ctx: 900000, maxOut: 64000, efforts: ['none', 'low', 'high', 'max'] }, { id: 'smart', name: 'TuffAgent Smart', note: 'For hard problems', ctx: 260000, maxOut: 32000, efforts: ['low', 'high'] }];
+const MAX = { id: 'max', name: 'TuffAgent Max', note: 'The most careful', ctx: 190000, maxOut: 32000, efforts: null };
+const srv = { models: MODELS, down: false, used: 0, plan: '', ends: false, next: null, paid: false, empty: false, asked: [], chats: [] };
 const total = () => PLANS.find((p) => p.id === srv.plan)?.credits || 0;
 function me() {
   const p = PLANS.find((x) => x.id === srv.plan), left = Math.round((total() - srv.used) * 1e4) / 1e4;
   return { email: 'sam@example.com', status: p ? 'active' : 'none', had_plan: !!p, payment_failed: false, plan: p ? { id: p.id, name: p.name, price: p.price } : null,
-    credits: p ? { total: p.credits, used: srv.used, held: 0, left } : null, period_ends: p ? ENDS : null, ends: srv.ends, next_plan: srv.next };
+    credits: p ? { total: p.credits, used: srv.used, held: 0, left } : null, period_ends: p ? ENDS : null, ends: srv.ends, next_plan: srv.next, models: srv.models };
 }
 const sse = (rows) => rows.map((r) => `data: ${JSON.stringify(r)}\n\n`).join('') + 'data: [DONE]\n\n';
 async function serve(route) {
@@ -160,6 +162,24 @@ try {
   await page.click('#modelBtn');
   ok('two models, and no keys in sight', await page.locator('#pickList .pick').count() === 2 && await page.locator('#pickBackends').isHidden());
   await fits('models');
+  srv.models = [...MODELS, MAX];
+  await page.keyboard.press('Escape'); await page.evaluate(() => document.querySelector('#scrim').click());
+  await page.waitForTimeout(450);
+  await page.click('#modelBtn');
+  await page.waitForFunction(() => document.querySelectorAll('#pickList .pick').length === 3);
+  ok('a model the server adds shows up', /TuffAgent Max\s+The most careful/.test(await text('#pickList')));
+  await fits('models-3');
+  await page.click('#pickList .pick.max');
+  await waitFor(async () => (await S()).settings.model === 'max', { what: 'the new model to be chosen' });
+  await page.reload();
+  await page.waitForFunction(() => /Max/.test(document.querySelector('#modelName').textContent));
+  ok('it is still chosen after reopening', (await S()).settings.model === 'max');
+  srv.models = MODELS;
+  await page.reload();
+  await waitFor(async () => (await S()).settings.model === 'fast', { what: 'the main model to move off one that is gone' });
+  ok('one the server takes away gives way to the first', /Fast/.test(await text('#modelName')) && (await S()).settings.consult.model === 'smart');
+  await page.waitForTimeout(450);
+  await page.click('#modelBtn');
   await page.keyboard.press('Escape'); await page.evaluate(() => document.querySelector('#scrim').click());
   await page.waitForTimeout(450);
   await page.click('#settingsBtn');

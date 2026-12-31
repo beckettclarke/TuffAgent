@@ -500,7 +500,7 @@ const log = (type, data) => chatLog.push({ t: Date.now(), type, ...data });
 // ── TuffAgent's plan ──
 // The account (account.js) and its screens (planscreen.js). A key of the user's own is the other
 // way to run it, and the two never stand in for each other: each is paid for separately.
-const account = createAccount({ onChange: () => paintAccount() });
+const account = createAccount({ onChange: () => { fitPlanModels(); paintAccount(); } });
 const planScreen = createPlanScreen({
   box: $('#plan'), account, shade: () => shadeUnderOnboard(), done: () => { paintAccount(); input.focus(); },
   active: usePlan, fresh: () => !ownKeys().length && S.backend !== PLAN,
@@ -533,6 +533,23 @@ function usePlan() {
     save();
   }
   paintModel();
+}
+// The server can add, rename or take away the plan's models. Whatever used one that is gone moves to
+// the one a new plan starts with in its place.
+let planSeen = PLAN_MODELS;
+function fitPlanModels() {
+  if (!account.signedIn) return;
+  const gone = (backend, id) => backend === PLAN && !PLAN_MODELS.some((m) => m.id === id);
+  const main = gone(S.backend, S.model), expert = gone(S.consult.backend, S.consult.model), spare = S.fallback ? parseRef(S.fallback) : null;
+  const noSpare = !!spare && gone(spare.backend, spare.model);
+  if (main) S.model = PLAN_MODELS[0].id;
+  if (expert) S.consult = { ...S.consult, model: PLAN_MODELS[1].id };
+  if (noSpare) S.fallback = '';
+  if (main || expert || noSpare) save();
+  if (planSeen === PLAN_MODELS && !main && !expert && !noSpare) return;
+  planSeen = PLAN_MODELS;
+  paintModel();
+  if ($('#picker').classList.contains('show') && pick.backend === PLAN) renderPicker();
 }
 function paintAccount() {
   paintLeft();
@@ -1523,12 +1540,13 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // What TuffAgent's own server refused a call over (account.js), with the button that sorts it out.
 function planHelp(code, text, resetsAt) {
   const p = planProblem(code, text, { me: account.me, resetsAt });
+  if (code === 'no_model') account.refresh(); // brings the new list, which moves this off the old model
   const run = {
     signin: ['Sign in', () => planScreen.open('email')], plans: ['Choose a plan', () => planScreen.open()],
-    upgrade: ['Upgrade', () => accountSheet.open('change')], card: ['Update card', () => accountSheet.portal()], account: ['Open Account', () => accountSheet.open()],
+    upgrade: ['Upgrade', () => accountSheet.open('change')], card: ['Update card', () => accountSheet.portal()], account: ['Open Account', () => accountSheet.open()], models: ['Change model', () => openPicker()],
   };
   const actions = p.actions.map((a) => ({ label: run[a][0], keep: true, run: run[a][1] }));
-  if (p.actions.length && ownKeys().length) actions.push({ label: 'Use my own key', keep: true, run: () => openPicker() });
+  if (p.actions.length && code !== 'no_model' && ownKeys().length) actions.push({ label: 'Use my own key', keep: true, run: () => openPicker() });
   return { ...p, actions, raw: false };
 }
 function errorHelp(status, text) {
@@ -5264,7 +5282,7 @@ function renderPicker() {
     pickList.appendChild(el('div', 'set-rows')).appendChild(none);
   }
   pickQ.closest('.search').hidden = bid === PLAN;
-  // The plan's two models come first, as they are the whole choice. A long list goes under its search.
+  // The plan's models come first, as they are the whole choice. A long list goes under its search.
   const effort = $('#pickEffortBox'), alone = bid === PLAN && $('#pickBackends').hidden;
   $('#picker').classList.toggle('short', alone);
   if (alone) pickList.after(effort); else pickQ.closest('.search').before(effort);
@@ -5492,7 +5510,8 @@ function openPicker(role = 'main') {
   paintEffort();
   renderPicker();
   pickList.scrollTop = 0;
-  if (pick.backend !== OPENROUTER && pick.backend !== PLAN) loadBackendModels(pick.backend);
+  if (pick.backend === PLAN) account.refresh(); // for models added since
+  else if (pick.backend !== OPENROUTER) loadBackendModels(pick.backend);
   setTimeout(() => { if (!pickQ.closest('.search').hidden) pickQ.focus({ preventScroll: true }); }, 60);
 }
 $('#modelBtn').onclick = () => openPicker('main');
@@ -9454,7 +9473,6 @@ function obFinish() {
   S.consult = { ...DEFAULTS.consult, ...(settings?.consult || {}) };
   S.profile = { ...EMPTY_PROFILE, ...(settings?.profile || {}) };
   if (!BACKENDS[S.backend]) S.backend = OPENROUTER;
-  if (S.backend === PLAN && !PLAN_MODELS.some((m) => m.id === S.model)) S.model = PLAN_MODELS[0].id;
   S.fallback = fallbackRef(S.fallback, S.backend, settings?.v);
   // Another browser may have changed settings while this panel was closed (painted just below).
   syncSent = { ...settingsSent };
@@ -9480,6 +9498,7 @@ function obFinish() {
   if (!MODES[S.mode]) S.mode = 'full';
   agent.follow = S.mode === 'monitor';
   await account.load();
+  fitPlanModels();
   if (BRIDGED) { await runBridged(); return; }
   if (TASK) { await runTask(); return; }
   if (S.mode === 'tab' && activeTabId != null) await setLockedTab(activeTabId);
