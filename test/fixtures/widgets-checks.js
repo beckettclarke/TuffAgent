@@ -640,6 +640,31 @@ window.runWidgetChecks = async () => {
     const r = await act('click', { target: 'Item' });
     return judge(r, W.disc.cell.value === '77' && !W.disc.cell.editing, W.disc.cell);
   });
+  // Inbox rows: a star button, then the message, then a menu, all three named alike in every row.
+  const inbox = (html = (n) => `<li><button aria-label="Star">☆</button><button><b>North Air</b> <span>${n}</span></button><button aria-label="More actions">⋯</button></li>`) => {
+    const ul = document.createElement('ul');
+    ul.innerHTML = ['Itinerary NA 1', 'Itinerary NA 2', 'Gate change NA 3'].map(html).join('');
+    document.querySelector('section').prepend(ul);
+    return ul;
+  };
+  await check('Rows of same-named buttons: one before its row\'s text says which row it is, and a click says it for all', async () => {
+    const ul = inbox();
+    try {
+      const s = await snap(), stars = s.split('\n').filter((l) => /button "Star"/.test(l));
+      if (!/\(row: North Air Itinerary NA 2\)/.test(stars[1] || '') || !/NA 3/.test(stars[2] || '')) return fail(`(c) ${stars.join(' / ')}`);
+      if (/More actions".*row:/.test(s)) return fail('(c) a control after its row\'s text needs no note');
+      const refs = [...s.matchAll(/\[(e\d+)\] button "More actions"/g)].map((m) => m[1]);
+      const a = await act('click', { ref: refs[2] });
+      return tells(a, /^Clicked \[e\d+\] button "More actions" \(row: North Air Gate change NA 3\)/, 'the click does not say which row it was in');
+    } finally { ul.remove(); }
+  });
+  await check('Rows whose text comes first, and table rows, get no note', async () => {
+    const ul = inbox((n) => `<li><span>${n}</span><button>Remove</button></li>`);
+    const tb = document.createElement('table');
+    tb.innerHTML = ['Ann', 'Ben', 'Cat'].map((n) => `<tr><td><button>Pick</button></td><td>${n}</td></tr>`).join('');
+    ul.after(tb);
+    try { return /button "(?:Remove|Pick)" \(row/.test(await snap()) ? fail('(c) noted needlessly') : true; } finally { ul.remove(); tb.remove(); }
+  });
   await check('Press and hold', async () => {
     const r = await act('click', { target: 'Hold to confirm', hold: 800 });
     return judge(r, W.disc.hold === 1, { hold: W.disc.hold });

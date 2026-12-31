@@ -29,6 +29,7 @@ Rules that must hold across `visual.js`, `tools.js`, `content.js`, and `expect.j
 
 7. **Refs mean a control in a row on a route, never whatever node now sits there (`content.js`).**
    - A ref to one of several same-named controls remembers its row text (`rowBox`/`chunksOf`) and the route (`routeKey()`: path, plus a routing fragment). Resolving it finds that row again (`sameRow`) wherever it moved; a recycled node showing another record is reissued a new ref, and the old ref fails closed with a stale message naming what it was (and, when known, the ref the node now has).
+   - A same-named control that comes before the text of its row says in a snapshot which row it is (`leads`, three or more of a name, never in a table row), and a click on any same-named control says the row it was in.
    - After an SPA route change, refs read on the old route never resolve to a look-alike on the new one.
    - Reading, labels and targeting walk the tree as drawn: open shadow roots, slots (unslotted children are not shown), closed roots only through the extension API (otherwise reported as opaque), `display:contents` boxes, and `::before/::after` words.
    - Snapshots on large pages keep the lines nearest the viewport and say how many lines were left out ("… N lines not shown" adds up exactly). The change report's whole-page walk is time-budgeted; when it runs out, controls inside the mutated subtrees are still listed.

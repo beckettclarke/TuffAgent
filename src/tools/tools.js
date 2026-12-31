@@ -4687,7 +4687,7 @@ async function run(name, a, hooks = {}) {
       const bv = basisView(prepared);
       return { text: text + (hooks._measured ? '' : inputBasis(prepared)) + out.text + expNote + await selectionNote(finalId), image: out.image, imageText: out.imageText,
         metrics: { ...out.metrics, input_view_id: bv?.view_id ?? null, input_scale: bv?.scale || null },
-        label: firstLine(text).replace(/ \((warning|\d+ matches|no exact match|closed an open).*$/, '') };
+        label: firstLine(text).replace(/ \((row: |warning|\d+ matches|no exact match|closed an open).*$/, '') };
     }
 
     case 'batch': {

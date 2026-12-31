@@ -128,6 +128,19 @@
     }
     return box || upOf(el) || el;
   }
+  // el comes before any text of its row. (A table row is listed whole, above its controls.)
+  function leads(el, box) {
+    if (el.closest('tr, [role=row]')) return false;
+    const w = box.ownerDocument.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(), k = 0; n && k < 60; n = w.nextNode(), k++) {
+      if (clean(n.data) && !el.contains(n)) return !!(el.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }
+    return false;
+  }
+  // Without its icons ("⋯"): words and numbers only.
+  const rowNote = (ctx, max) => { const t = ctx.split('\n').filter((c) => /[\p{L}\p{N}]/u.test(c)).join(' '); return t ? ` (row: ${clip(t, max)})` : ''; };
+  // The row a same-named control was read in, for the result of an action on it.
+  const rowOf = (el) => { const e = refs.get(ids.get(el)); return e?.many && e.ctx ? rowNote(e.ctx, 80) : ''; };
   // Still the same row: it starts the same and at least half of it reads the same
   // (a count, a price or a status changed in place), or two thirds of it does
   // whatever it starts with ("2 min ago" became "3 min ago"). Another record
@@ -1400,6 +1413,10 @@
           c.rid = id;
         }
         noteRef(c.rid, c.r, box, ctx);
+        // "Star, message, Star, message": listed one under the other, the star of a message
+        // reads as well as the one after it as the one before. A control that comes before
+        // the text of its row says which row it is.
+        if (c.it && g.length > 2 && ctx && leads(c.el, box)) c.it.s = c.it.s.replace(/( ·off)?$/, `${rowNote(ctx, 60)}$1`);
       }
     }
 
@@ -2942,7 +2959,7 @@
       const block = c?.blocks && !popup ? blockedText(el, c, 'clicked') : '';
       lastNote = note;
       const own = inDoc(r, p.x, p.y);
-      return { el, x: p.x, y: p.y, lx: own.x, ly: own.y, covered: !!cover, popup: popup ? describe(popup) : '', block,
+      return { el, x: p.x, y: p.y, lx: own.x, ly: own.y, covered: !!cover, row: rowOf(el), popup: popup ? describe(popup) : '', block,
         way: popup && c && (c.close || c.decline) ? ` ${wayOut(c)}` : '', desc: describe(el) + note + cover, coordinate: false };
     }
     if (t.x == null || t.y == null) throw new Error('needs ref, target (visible label), selector, or x/y');
@@ -3177,7 +3194,7 @@
     }
     if (n >= 2) mouse(target, 'dblclick', a.lx, a.ly, { detail: 2, ...mods });
     const text = (right ? `Right-clicked ${a.desc}${handled ? '' : ' — the page did not handle it: there is no menu of its own here (the browser\'s own menu is out of reach)'}`
-      : `${hold ? `Pressed and held (${hold} ms)` : 'Clicked'} ${a.desc}${a.covered ? ' — sent the click to the element itself' : ''}${selectHint(el)}`);
+      : `${hold ? `Pressed and held (${hold} ms)` : 'Clicked'} ${a.desc}${a.row || ''}${a.covered ? ' — sent the click to the element itself' : ''}${selectHint(el)}`);
     if (t.defer) return text;
     if (a.coordinate && opaqueSurface(el)) {
       const settleMs = await paintSettle(t.settle_ms, true);
@@ -3232,7 +3249,7 @@
     const menuTrigger = !!(r?.startsWith('menuitem') || a.el.hasAttribute('aria-haspopup') || a.el.getAttribute('aria-expanded') === 'false' || /[›▸►▶▾▼]\s*$/.test(nameOf(a.el, r)));
     // arm: the panel is about to press here for real, and wants to know where it lands.
     if (t.arm && !t.hover && !a.covered && !a.popup && !a.coordinate) arm(a.el);
-    return { x: a.x, y: a.y, desc: a.desc + selectHint(a.el), covered: a.covered, popup: a.popup, block: t.force ? '' : a.block || '', way: a.way || '',
+    return { x: a.x, y: a.y, desc: a.desc + (a.row || '') + selectHint(a.el), covered: a.covered, popup: a.popup, block: t.force ? '' : a.block || '', way: a.way || '',
       coordinate: !!a.coordinate, surface: !!opaqueSurface(a.el), menuTrigger,
       ...(t.hover ? { title: titleTip(a.el) } : {}) };
   }
