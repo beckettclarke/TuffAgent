@@ -525,6 +525,16 @@ export function trimBlock(price, context = 0) {
 // (a Hard run at results 72 and 80: 27% and 18% of the prompt read from cache).
 const MID_GAP = [60, 20, 10, 3], MID_STEP = [20, 20, 10, 4];
 const MID_CAP = [1200, 900, 600, 300];
+// Steps this many results behind the brief cut-off are left out altogether, call and
+// result, counted from it in whole DROP_STEPs so that this too moves only in a request
+// that rewrites the history anyway. Short stubs and the calls that made them still
+// add up: by step 380 of a 40-task run they were 170,000 of its 270,000 characters,
+// sent again with every request. Replayed on that run, leaving them out ends it at
+// about 60,000 tokens a request instead of 116,000, for 14% to 26% less by host.
+const DROP_GAP = [20, 20, 10, 5], DROP_STEP = [40, 20, 10, 4];
+// Calls whose result still matters later: the plan, the user's own answers, the files made.
+const NEVER_DROP = new Set(['checklist', 'ask_user', 'request_help', 'output_file']);
+const DROPPED = '[The oldest steps of this chat are left out here to keep the request short. They were carried out; look at the page again for anything you still need from them.]';
 // Screenshots: 1–2 kept at squeeze 0. Every image in history is reprocessed on
 // each call by some providers even on a cache hit: about 160 ms of first-token
 // wait apiece in 1,505 logged calls, 83% of which carried at least one. A canvas
@@ -571,7 +581,29 @@ export function trimCutoffs(toolCount, imgCount, squeeze = 0, minImgFrom = 0, bl
   const briefFrom = Math.floor(Math.max(0, fullFrom - MID_GAP[s]) / MID_STEP[s]) * MID_STEP[s];
   const baseImg = s >= 2 ? imgCount : Math.max(0, Math.floor((imgCount - KEEP_IMG[s]) / IMG_STEP[s]) * IMG_STEP[s]);
   const imgFrom = Math.min(imgCount, Math.max(baseImg, minImgFrom | 0));
-  return { fullFrom, briefFrom, midCap: MID_CAP[s], imgFrom };
+  const dropFrom = Math.floor(Math.max(0, briefFrom - DROP_GAP[s]) / DROP_STEP[s]) * DROP_STEP[s];
+  return { fullFrom, briefFrom, dropFrom, midCap: MID_CAP[s], imgFrom };
+}
+// The messages a request leaves out: every reply that only made calls, with its results
+// and screenshots, before the result `dropFrom`. What the user wrote or attached stays,
+// and so do the agent's own words, context files and structured document reads.
+function droppedSteps(messages, toolOrd, dropFrom) {
+  const out = new Set();
+  if (!dropFrom) return out;
+  const end = [...toolOrd].find(([, n]) => n === dropFrom)?.[0] ?? 0;
+  for (let i = 0; i < end; i++) {
+    const m = messages[i];
+    if (m.role !== 'assistant' || !m.tool_calls?.length) continue;
+    // A reply and all its results go together or not at all: providers refuse one without the other.
+    let j = i + 1;
+    while (j < messages.length && (messages[j].role === 'tool' || (messages[j].role === 'user' && messages[j]._img && !messages[j]._userImg))) j++;
+    if (j > end) break;
+    const own = messages.slice(i + 1, j);
+    if (m.tool_calls.some((t) => NEVER_DROP.has(t.function?.name)) || own.some((r) => r._ctx || r._keepCap > 0)) continue;
+    if (typeof m.content === 'string' ? m.content.trim() : m.content) continue;
+    for (let k = i; k < j; k++) out.add(k);
+  }
+  return out;
 }
 
 // ── The history a request carries ──
@@ -607,7 +639,9 @@ export function buildHistory(messages, { squeeze = 0, imgFloor = 0, block = FULL
     }
     if (m._img) imgOrd.set(i, imgOrd.size);
   });
-  const { fullFrom, briefFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, Math.max(imgFloor, staleImages(messages)), block);
+  const { fullFrom, briefFrom, dropFrom, midCap, imgFrom } = trimCutoffs(toolOrd.size, imgOrd.size, squeeze, Math.max(imgFloor, staleImages(messages)), block);
+  const gone = droppedSteps(messages, toolOrd, dropFrom);
+  const note = gone.size ? Math.min(...gone) : -1; // where the line standing in for them goes
   // Old reasoning is most of the context on long runs (and invites the model to
   // re-argue settled steps). Drop plain reasoning text before the same cut-off as
   // tool results so the cache breaks at the same moment; signed or encrypted
@@ -647,7 +681,9 @@ export function buildHistory(messages, { squeeze = 0, imgFloor = 0, block = FULL
     if (m._img && imgOrd.get(i) < imgFrom && !(m._userImg && i > lastUser)) { c.content = m._userImg ? '[earlier image from the user omitted]' : '[earlier screenshot omitted]'; cut++; }
     return c;
   });
-  const shape = out.map(shapeOf);
+  if (note >= 0) out[note] = { role: 'user', content: DROPPED };
+  const left = (i) => gone.has(i) && i !== note;
+  const shape = out.map((c, i) => (left(i) ? '' : shapeOf(c)));
   // Where this request stops being the last one with more on the end: the first
   // message it sends differently (a cut-off moved), or -1.
   let first = -1;
@@ -664,7 +700,7 @@ export function buildHistory(messages, { squeeze = 0, imgFloor = 0, block = FULL
   let anchor = -1;
   if (first >= 0) {
     anchor = first - 1;
-    while (anchor > 0 && out[anchor]?.role === 'assistant') anchor--;
+    while (anchor > 0 && (left(anchor) || out[anchor]?.role === 'assistant')) anchor--;
   } else if (last && last.len === messages.length) anchor = last.anchor ?? -1; // the same request again (a resend)
   if (anchor <= 0 || anchor === lastUser || anchor >= out.length - 1 || out[anchor].role === 'assistant') anchor = -1;
   if (marks) {
@@ -680,7 +716,8 @@ export function buildHistory(messages, { squeeze = 0, imgFloor = 0, block = FULL
     if (tail && anchor > 0) mark(anchor);
     if (tail && out.length - 1 !== lastUser) mark(out.length - 1);
   }
-  return { out, state: { shape, len: messages.length, anchor }, first, anchor, cut };
+  // Only now, so that every position above is the message's own.
+  return { out: gone.size ? out.filter((_, i) => !left(i)) : out, state: { shape, len: messages.length, anchor }, first, anchor, cut };
 }
 
 // The panel's context meter, from a round's log entry (the prompt it sent, as the

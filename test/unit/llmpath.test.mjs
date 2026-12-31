@@ -126,6 +126,55 @@ test('history: old results are cut, old screenshots left out, plain reasoning dr
   assert.ok(out.every((c) => Object.keys(c).every((k) => k[0] !== '_')));
   assert.equal(marksIn(out).length, 0);
 });
+test('history: the oldest steps of a long run are left out whole, in a request that rewrites the history anyway', () => {
+  for (const block of [20, LONG_STEP]) for (let s = 0; s <= MAX_SQUEEZE; s++) for (let n = 1; n <= 500; n++) {
+    const a = trimCutoffs(n - 1, 0, s, 0, block), b = trimCutoffs(n, 0, s, 0, block);
+    assert.ok(b.dropFrom >= a.dropFrom && b.dropFrom <= b.briefFrom, `squeeze ${s}, ${n}`);
+    if (b.dropFrom !== a.dropFrom) assert.notEqual(b.fullFrom, a.fullFrom, `squeeze ${s}, ${n} results: moved alone`);
+  }
+  assert.deepEqual([131, 132, 171, 172].map((n) => trimCutoffs(n, 0).dropFrom), [0, 40, 40, 80]);
+  const messages = chat(180, { shotEvery: 4 });
+  const before = JSON.stringify(messages);
+  const { out, state } = buildHistory(messages, { marks: true });
+  assert.equal(JSON.stringify(messages), before);
+  const text = (c) => (Array.isArray(c.content) ? c.content[0].text : c.content);
+  assert.equal(text(out[0]), 'Do the task');
+  assert.match(text(out[1]), /^\[The oldest steps/);
+  assert.equal(out.filter((c) => /^\[The oldest steps/.test(text(c))).length, 1);
+  assert.equal(out[2].tool_calls[0].id, 'c80');
+  assert.equal(state.shape.length, messages.length, 'positions stay the stored messages\' own');
+  // Built again, the same bytes; and between two cuts every request only adds to the last.
+  assert.equal(JSON.stringify(buildHistory(messages, { marks: true, last: state }).out.map(unmarked)), JSON.stringify(out.map(unmarked)));
+  const reqs = requests(messages);
+  reqs.forEach((r, k) => {
+    if (!k || r.first >= 0) return;
+    reqs[k - 1].out.forEach((c, i) => assert.equal(JSON.stringify(r.out[i]), JSON.stringify(c), `round ${k}, message ${i}`));
+  });
+});
+test('history: leaving steps out never splits a call from its results, and keeps what still matters', () => {
+  const messages = [];
+  chat(180).forEach((m) => messages.push(m));
+  const call = (k) => messages.find((m) => m.tool_calls?.[0].id === `c${k}`);
+  const res = (k) => messages.find((m) => m.tool_call_id === `c${k}`);
+  call(3).tool_calls[0].function.name = 'ask_user';
+  call(5).content = 'The total is $53.20.';
+  res(7)._keepCap = 8000;
+  res(9)._ctx = 'AGENTS.md';
+  // One reply with two calls straddling the cut-off (result 80), and a message the user sent mid-run.
+  call(79).tool_calls.push(...call(80).tool_calls);
+  messages.splice(messages.indexOf(call(80)), 1);
+  messages.splice(messages.indexOf(call(20)), 0, { role: 'user', content: 'Skip the last one', _steer: true });
+  const { out } = buildHistory(messages);
+  const waiting = new Set();
+  for (const c of out) {
+    if (c.role === 'tool') assert.ok(waiting.delete(c.tool_call_id), `${c.tool_call_id} has no call`);
+    else { assert.equal(waiting.size, 0); for (const t of c.tool_calls || []) waiting.add(t.id); }
+  }
+  assert.equal(waiting.size, 0);
+  const calls = out.flatMap((c) => (c.tool_calls || []).map((t) => t.id));
+  assert.deepEqual(calls.slice(0, 7), ['c3', 'c5', 'c7', 'c9', 'c79', 'c80', 'c81']);
+  assert.ok(out.some((c) => c.content === 'Skip the last one'));
+});
 test('history: signed reasoning is kept past the cut-off, a context file stays whole for its run', () => {
   const messages = chat(40);
   messages[1].reasoning_details = [{ type: 'reasoning.text', text: 't', signature: 'sig', format: 'anthropic-claude-v1', index: 0 }, { type: 'reasoning.text', text: 'plain', index: 1 }];
