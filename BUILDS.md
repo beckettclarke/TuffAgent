@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cu (2026-12-30)
+
+Unit tests passed. `check-plan.mjs` passed at 320, 364 and 400 px (70 checks each), with a model added, chosen and taken away on its stand-in server. The Chrome fixtures passed all but the known `headingWait` check. Not tried against the real server, in Tuff or in Firefox. No benchmark was run.
+
+Also has "Let the user trust an agent" (aaa3016), committed without a letter of its own.
+
+### Changed
+- The plan's models come from the server with the account (`setPlanModels` in `src/llm/backends.js`), so they can be added, renamed or removed in TuffCloud without a release. Fast and Smart are still built in for when it hasn't sent a list. It is asked again when the panel or the model picker opens, and after a task.
+- If a model in use is taken away, the main model goes back to Fast and the expert to Smart. A run that asks for one says so and offers **Change model**.
+
 ## 1.39.0ct (2026-12-30)
 
 Unit tests passed (`node test/unit.mjs`, including new back-edit order and 130 WPM pacing regression tests in `humantype.test.mjs`). Chrome fixture `humantype.html` passed (4/4). Diagnosed from a live Google Docs run (`1.39.0cs`) where a back-edit left the cursor mid-paragraph, Docs smart-delete ate trailing spaces on `replace`, and CDP IPC latency + high pauses stretched 166 words to 183 s. No benchmark was run.
