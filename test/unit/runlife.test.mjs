@@ -137,6 +137,7 @@ test('diagnostics: version, model, error and the last log entries; never keys or
     { t: 3000, type: 'tool', name: 'click', ok: false, ms: 12, result: 'Error: no element e9\nstack…' },
     { t: 4000, type: 'retry', attempt: 1, message: `401 key ${key} rejected` },
     { t: 5000, type: 'error', message: 'Connection to OpenRouter failed: Load failed', status: 0 },
+    { t: 6000, type: 'model', from: 'x/y', to: 'tuffagent::fast' },
   ];
   const d = diagnostics({ version: '1.26.0', browser: 'UA', backend: 'openrouter', model: 'x/y', settings: { reasoning: 'auto' },
     error: `boom with ${key}`, status: 500, log, secrets: [key] });
@@ -145,6 +146,7 @@ test('diagnostics: version, model, error and the last log entries; never keys or
   assert.match(d, /Error: \[500\] boom/);
   assert.match(d, /click FAILED 12ms Error: no element e9/);
   assert.match(d, /llm x\/y P finish=tool_calls 900ms/);
+  assert.match(d, /model from=x\/y to=tuffagent::fast/, 'another model picked mid-run');
   assert.ok(!d.includes(key), 'no key');
   assert.ok(!d.includes('sk-or-v1'), 'no key prefix either');
   assert.ok(!d.includes('hunter2'), 'no typed text');

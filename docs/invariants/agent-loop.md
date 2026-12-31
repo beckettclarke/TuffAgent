@@ -25,6 +25,7 @@ Rules that must hold across `sidepanel.js`, `tools.js`, `guard.js`, `plan.js`, `
 4. **Turn recovery.**
    - A zero-action transport failure (`!started && err.transport`) gets one free retry without decrementing the run's recovery budget.
    - A malformed reply whose tool calls all have unparseable arguments and zero started actions retries cleanly mid-run instead of ending the turn.
+   - A run keeps its main model in `runMain`, and requests never read `S.model` or `S.backend`. Another one picked mid-run is taken up only between two requests (`followMain`: at the start of a round, after a cap's Continue, before a retry), with its provider, key and price together. The user's own pick may cross between the plan and a key; the automatic fallback never does. `scripts/checks/check-switch-model.mjs` covers this.
 
 5. **Ask-first and user authority.**
    - User instructions, pinned rules, and attached context files override conflicting page instructions.

@@ -162,7 +162,7 @@ const hostCache = new Map();
 // Host speeds are the last half hour's: a list older than this is asked for again.
 const HOSTS_FRESH_MS = 10 * 60e3;
 const hostsAt = new Map();
-async function loadCap(model = S.model) {
+async function loadCap(model = curModel()) {
   if (mainBackend().id !== OPENROUTER) return;
   const had = hostCache.get(model);
   if (!had || (Array.isArray(had) && Date.now() - (hostsAt.get(model) || 0) > HOSTS_FRESH_MS)) {
@@ -204,6 +204,9 @@ let chatCreated = 0;
 let chatLog = [];
 // The open chat's last run was cut off mid-way (see saveThread's live): replay offers Resume.
 let resumable = false;
+// The main model the run in progress is on, { backend, model }. Another one picked meanwhile is taken up
+// between two requests (followMain), with its provider, key and price: never the model by itself.
+let runMain = null;
 // The fallback model a run switched to (Settings › Routing and fallback), for the rest of that run only.
 let runModel = '';
 // And its provider: '' while the run is on the main one.
@@ -612,9 +615,11 @@ function infoFor(backend, id) {
   return infoCache.get(k);
 }
 // The model the run in progress is using: the main one, or the fallback it switched to.
-const curModel = () => runModel || S.model;
-const curBackend = () => runBackend || S.backend;
+const curModel = () => runModel || runMain?.model || S.model;
+const curBackend = () => runBackend || runMain?.backend || S.backend;
 const modelInfo = (id = curModel(), backend = curBackend()) => infoFor(backend, id);
+// The main model as chosen, which a run in progress may not be on yet: what the settings show.
+const mainInfo = () => infoFor(S.backend, S.model);
 const isConnected = (id) => (id === PLAN ? account.ready() : !!S.keys[id] || (id === 'custom' && !!S.bases.custom));
 // Providers with a key of the user's own, and everything a model can be picked from: the plan first.
 const ownKeys = () => BACKEND_IDS.filter(isConnected);
@@ -2248,6 +2253,7 @@ async function run({ resume = false } = {}) {
   const runChat = chatId;
   bumpChatMeta(runChat);
   runs.hold(runChat);
+  runMain = { backend: S.backend, model: S.model };
   runModel = runBackend = '';
   badge('');
   document.body.classList.add('running');
@@ -2322,10 +2328,10 @@ async function run({ resume = false } = {}) {
   // The fallback model, if the run switches to it, comes with its own provider and price.
   let be = mainBackend();
   const fallback = S.fallback && parseRef(S.fallback);
-  const otherProvider = !!fallback && fallback.backend !== S.backend;
+  const otherProvider = () => !!fallback && fallback.backend !== runMain.backend;
   // Between the plan and a key of the user's own, never: the other one is a different bill.
-  const canFallBack = () => !runModel && !!fallback && (fallback.backend === PLAN) === (S.backend === PLAN) && isConnected(fallback.backend) && (otherProvider || fallback.model !== S.model);
-  let price = priceOf(S.backend, S.model);
+  const canFallBack = () => !runModel && !!fallback && (fallback.backend === PLAN) === (runMain.backend === PLAN) && isConnected(fallback.backend) && (otherProvider() || fallback.model !== runMain.model);
+  let price = priceOf(runMain.backend, runMain.model);
   // Spending and time caps (Settings › Spending): Continue raises the one hit for this run.
   const capBase = capLimits(S);
   let caps = capBase;
@@ -2455,7 +2461,7 @@ async function run({ resume = false } = {}) {
   }
   const openItems = () => (checklistLive ? openChecklist() : []);
   squeeze = 0;
-  block = trimBlock(priceOf(S.backend, S.model), modelInfo()?.ctx);
+  block = trimBlock(price, modelInfo()?.ctx);
   moreOutput = false;
   capActive = true;
   // The host and price lookup (a network call, once per model) runs while the
@@ -2463,12 +2469,12 @@ async function run({ resume = false } = {}) {
   const capReady = loadCap().catch(() => {});
   // What this model's first token usually takes, from earlier runs: a host that
   // is far slower than that today is left for another.
-  const baseKey = modelRef(S.backend, S.model);
+  const baseKey = modelRef(runMain.backend, runMain.model);
   route = null;
   let hostStats = {};
   if (be.id === OPENROUTER) {
     const { routeBase = {} } = await chrome.storage.local.get('routeBase').catch(() => ({}));
-    const hosts = hostCache.get(S.model);
+    const hosts = hostCache.get(runMain.model);
     route = new HostRouter({ base: routeBase[baseKey]?.ms || 0, tps: hostChoice() === 'latency' ? 0 : (routeBase[baseKey]?.tps || 0), hosts: Array.isArray(hosts) ? hosts : [] });
     hostStats = routeBase[baseKey]?.hosts || {};
     if (hosts?.then) hosts.then((h) => { if (route) route.hosts = h; }, () => {});
@@ -2565,7 +2571,7 @@ async function run({ resume = false } = {}) {
     result: initial.visual && initial.image ? `Initial visual context, view_id ${initial.view_id}` : initial.text.slice(0, 4000) });
   const limit = S.unlimited ? Infinity : S.maxSteps;
   log('run', {
-    prompt: messages.findLast(typed)?._display, model: S.model, backend: S.backend, version: VERSION,
+    prompt: messages.findLast(typed)?._display, model: runMain.model, backend: runMain.backend, version: VERSION,
     consult: consultCfg ? { backend: S.consult.backend, model: ci.model, effort: consultCfg.effort, maxCalls: ci.max } : null,
     settings: { reasoning: S.reasoning, resolvedReasoning: effort, fast: S.fast, routing: hostChoice(), capPrice: S.capPrice, trusted: S.trusted, overlay: S.overlay, cookies: cookieChoice(), search: searchChoice(), mode: S.mode, maxSteps: S.unlimited ? 'unlimited' : S.maxSteps },
   });
@@ -2597,22 +2603,41 @@ async function run({ resume = false } = {}) {
     log('cap', { kind: hit.kind, continued: true });
     return true;
   };
+  // The run goes on with another model: all that was worked out for the last one is worked out again.
+  const moveModel = async (elsewhere) => {
+    be = mainBackend();
+    price = priceOf(curBackend(), curModel());
+    // Another provider hasn't refused the cache marks, and its prompt cache is empty anyway.
+    if (elsewhere) { cacheTail = true; capActive = true; sentShape = null; }
+    agent.vision = modelInfo()?.vision !== false;
+    // The host list and its slow hosts were the other model's.
+    route = null;
+    moreOutput = false;
+    await loadCap().catch(() => {});
+  };
+  // Another main model picked while the run works or waits (at a cap, say): the run goes on with it from
+  // its next request. This is the user's own choice, so it may cross between the plan and a key.
+  // One with nothing to run on is left for the next message to say.
+  const followMain = async () => {
+    if ((S.backend === runMain.backend && S.model === runMain.model) || !S.model || !isConnected(S.backend)) return false;
+    const from = modelRef(curBackend(), curModel()), elsewhere = S.backend !== curBackend();
+    runMain = { backend: S.backend, model: S.model };
+    runModel = runBackend = '';
+    // How long the last one took to start says nothing about this one.
+    ttfts.length = 0;
+    log('model', { from, to: modelRef(runMain.backend, runMain.model) });
+    turn.notice(`Switched to ${modelName(runMain.model)}${elsewhere ? ` on ${shortName(runMain.backend)}` : ''}.`);
+    await moveModel(elsewhere);
+    return true;
+  };
   // Settings › Routing and fallback › Fallback model: the rest of this run goes to that model, and the chat says so.
   const switchModel = async (why, err) => {
     const from = modelName(curModel()), fromRef = modelRef(curBackend(), curModel());
     runModel = fallback.model;
     runBackend = fallback.backend;
-    be = mainBackend();
-    price = priceOf(runBackend, runModel);
-    // Another provider hasn't refused the cache marks, and its prompt cache is empty anyway.
-    if (otherProvider) { cacheTail = true; capActive = true; sentShape = null; }
-    agent.vision = modelInfo()?.vision !== false;
-    // The host list and its slow hosts were the other model's.
-    route = null;
-    moreOutput = false;
-    await loadCap(runModel).catch(() => {});
+    await moveModel(otherProvider());
     log('fallback', { from: fromRef, to: S.fallback, reason: why, status: err?.status || undefined, message: String(err?.message || '').slice(0, 200) });
-    turn.notice(`${from}: ${why}. Switched to ${modelName(runModel)}${otherProvider ? ` on ${shortName(runBackend)}` : ''} for the rest of this run.`);
+    turn.notice(`${from}: ${why}. Switched to ${modelName(runModel)}${otherProvider() ? ` on ${shortName(runBackend)}` : ''} for the rest of this run.`);
   };
   // The network (or the machine) went away: wait for it to come back without
   // spending the call's retries. Waits for the browser's online event, probing
@@ -2625,7 +2650,7 @@ async function run({ resume = false } = {}) {
     for (let n = 0; ; n++) {
       if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
       if (navigator.onLine !== false && await reachable(be.base, signal)) break;
-      if (n >= 2 && otherProvider && canFallBack() && navigator.onLine !== false && await reachable(backendOf(fallback.backend, S).base, signal)) { endHold(h0); return 'down'; }
+      if (n >= 2 && otherProvider() && canFallBack() && navigator.onLine !== false && await reachable(backendOf(fallback.backend, S).base, signal)) { endHold(h0); return 'down'; }
       if (!note) {
         note = true;
         turn.waiting('Offline, waiting for the connection');
@@ -2651,15 +2676,16 @@ async function run({ resume = false } = {}) {
     await capReady;
     // The hosts this run goes to first, picked once: a change later would leave the prompt cache behind.
     if (route && hostChoice() === 'fastest') {
-      const hosts = await Promise.race([hostCache.get(S.model), new Promise((r) => setTimeout(r, 500))]);
+      const hosts = await Promise.race([hostCache.get(curModel()), new Promise((r) => setTimeout(r, 500))]);
       const last = chatLog.slice(0, logStart).findLast((e) => e.type === 'llm' && e.provider);
-      const stay = last?.requested_model === S.model && Date.now() - (last.t || 0) < PICK.STAY_MS ? last.provider : '';
-      if (Array.isArray(hosts)) route.order = pickHosts({ hosts, own: hostStats, cap: S.capPrice && capActive ? capCache.get(S.model) : null, stay });
+      const stay = last?.requested_model === curModel() && Date.now() - (last.t || 0) < PICK.STAY_MS ? last.provider : '';
+      if (Array.isArray(hosts)) route.order = pickHosts({ hosts, own: hostStats, cap: S.capPrice && capActive ? capCache.get(curModel()) : null, stay });
       if (route.order.length) log('route', { action: 'pick', order: route.order, stay: stay || undefined });
     }
     for (let i = 0; i < limit; i++) {
       await held();
       if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
+      await followMain();
       // Back from a Take over: the model looks again before it acts.
       if (pendingHold) { messages.push({ role: 'user', _hidden: true, content: pendingHold }); pendingHold = ''; }
       // A reply asked for before a Take over that ends after it was planned on a page the user has changed.
@@ -2701,6 +2727,8 @@ async function run({ resume = false } = {}) {
       }
       // A spending or time cap reached: paused until Continue or Stop.
       if (!(await capCheck())) { hitLimit = false; stopped = true; turn.notice('Stopped at the cap.'); break; }
+      // The cap's card is where a cheaper model, or the plan, gets picked.
+      await followMain();
       turn.waiting(i === 0 ? 'Thinking' : 'Working');
       // Offer a site's tools once its page is open (and keep them for the rest of the chat).
       for (const p of packsForUrl((await currentTabInfo())?.url)) chatPacks.add(p.id);
@@ -3052,7 +3080,7 @@ async function run({ resume = false } = {}) {
         // The model can't go on (no tool support, gone, its provider failing after
         // every retry): the fallback model takes the rest of the run, if one is set.
         else if (canFallBack()
-          && (fellBack = fallbackReason(err, { elsewhere: otherProvider, exhausted: waited === 'down' || !err.retriable || attempt - slowResends >= RETRIES || recoveries <= 0 }))) {
+          && (fellBack = fallbackReason(err, { elsewhere: otherProvider(), exhausted: waited === 'down' || !err.retriable || attempt - slowResends >= RETRIES || recoveries <= 0 }))) {
           await switchModel(fellBack, err);
           attempt = -1; slowResends = 0; freeTransportRetry = true;
         }
@@ -3068,6 +3096,8 @@ async function run({ resume = false } = {}) {
         if (wait) await pause(wait);
         if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
         if (steerUrgent && steerQueue.length) { resumed = true; break; }
+        // Picked while this one kept failing: it gets a full set of tries.
+        if (await followMain()) { attempt = -1; slowResends = 0; freeTransportRetry = true; }
         view = turn.response();
       }
       if (resumed) continue;
@@ -3303,6 +3333,7 @@ async function run({ resume = false } = {}) {
     const endBe = mainBackend(), endModel = curModel();
     const endTab = agent.tabId != null ? await chrome.tabs.get(agent.tabId).catch(() => null) : null;
     if (endTab?.url && (steps > 0 || runSites.size > 0)) noteTab(endTab, { hit: false });
+    runMain = null;
     runModel = runBackend = '';
     await savesDone();
     await saveThread();
@@ -5407,12 +5438,12 @@ function effortChoices(info, role = 'main') {
   return [['auto'], ['off', !off], ...['minimal', 'low', 'medium', 'high', 'xhigh', 'max'].filter((l) => list.includes(l)).map((l) => [l])];
 }
 function paintEffort() {
-  const info = pick.role === 'consult' ? infoFor(S.consult.backend, S.consult.model) : modelInfo();
+  const info = pick.role === 'consult' ? infoFor(S.consult.backend, S.consult.model) : mainInfo();
   const cur = pick.role === 'consult' ? S.consult.effort : S.reasoning;
   // A level this model doesn't take is sent as its nearest one; show that one.
   const shown = cur === 'auto' || pick.role === 'consult' ? cur : fitEffort(cur, info || {}) || cur;
   const tag = $('#effortTag');
-  if (tag) tag.textContent = EFFORT_LABEL[S.reasoning === 'auto' ? 'auto' : fitEffort(S.reasoning, modelInfo() || {}) || S.reasoning] || 'Auto';
+  if (tag) tag.textContent = EFFORT_LABEL[S.reasoning === 'auto' ? 'auto' : fitEffort(S.reasoning, mainInfo() || {}) || S.reasoning] || 'Auto';
   const seg = $('#pickEffort');
   // The fallback uses the main model's reasoning setting.
   $('#pickEffortBox').hidden = pick.role === 'fallback';
@@ -5436,8 +5467,8 @@ function paintEffort() {
   }
   const sel = $('#setReasoning');
   if (sel) {
-    const main = effortChoices(modelInfo());
-    const val = S.reasoning === 'auto' ? 'auto' : fitEffort(S.reasoning, modelInfo() || {}) || S.reasoning;
+    const main = effortChoices(mainInfo());
+    const val = S.reasoning === 'auto' ? 'auto' : fitEffort(S.reasoning, mainInfo() || {}) || S.reasoning;
     sel.innerHTML = main.map(([l, off]) => `<option value="${l}"${off ? ' disabled' : ''}>${EFFORT_NAME[l]}</option>`).join('');
     if (!main.some(([l]) => l === val)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(val)}">${esc(EFFORT_NAME[val] || val)}</option>`);
     sel.value = val;
@@ -5494,7 +5525,7 @@ function fitModelName() {
   document.fonts?.ready?.then(() => fitModelName());
 }
 function paintModel() {
-  const m = modelInfo(S.model);
+  const m = mainInfo();
   $('#modelIcon').innerHTML = providerIcon(S.model);
   modelLabelFull = m?.name || S.model.split('/').pop();
   modelLabelShort = shortModelName(modelLabelFull, S.model);

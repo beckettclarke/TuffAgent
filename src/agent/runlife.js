@@ -153,7 +153,7 @@ function logLine(e) {
   } else if (e.type === 'llm') {
     parts.push(e.model || e.requested_model || '', e.provider || '', `finish=${e.finish ?? ''}`, `${e.ms ?? '?'}ms`, `ttft=${e.ttft ?? '?'}ms`);
     if (e.toolCalls?.length) parts.push(`calls=${e.toolCalls.join(',')}`);
-  } else if (e.type === 'retry' || e.type === 'error' || e.type === 'fallback' || e.type === 'offline' || e.type === 'cap') {
+  } else if (e.type === 'retry' || e.type === 'error' || e.type === 'fallback' || e.type === 'model' || e.type === 'offline' || e.type === 'cap') {
     for (const k of ['attempt', 'status', 'kind', 'from', 'to', 'ms', 'wait']) if (e[k] != null) parts.push(`${k}=${e[k]}`);
     if (e.message) parts.push(clip(e.message, 200));
   } else if (e.type === 'end') {
