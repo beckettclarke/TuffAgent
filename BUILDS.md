@@ -2,6 +2,18 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cx (2026-12-31)
+
+Unit tests passed. The new `check-switch-model.mjs` passed (it failed before the fix, with the reported error), as did `check-plan.mjs`, `check-ask.mjs` and `check-warmup.mjs`. The Chrome fixtures passed all but the known `headingWait` check. `check-takeover.mjs` fails three trusted-click checks and `check-two-panels.mjs` stops on an old path to `shared.js`, both the same without this change. `check-companion.mjs` was not run (no Go here). Not tried against the real providers or in Firefox. No benchmark was run.
+
+### Agent behaviour
+- A main model picked while a run works or waits at a cap is taken up between two requests, with its provider, key and price (`followMain`). The host router and the first-token times of the last model are dropped. Nothing changes for a run whose model isn't changed.
+
+### Fixed
+- Picking a model on another provider mid-run sent its name to the provider the run started on, and the run ended with "fast is not a valid model ID". It now goes on with the new model, and the chat says so.
+- Picking another model on the same provider mid-run kept the last one's price and hosts.
+- Copied diagnostics show when the model was changed.
+
 ## 1.39.0cw (2026-12-30)
 
 Unit tests passed. `check-companion.mjs` passed in all eight parts, with new checks for codes. Not tried on a real site, in Tuff, or in Firefox. The companion program is unchanged. No benchmark was run.
