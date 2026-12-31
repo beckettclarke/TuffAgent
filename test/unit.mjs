@@ -1501,6 +1501,9 @@ await test('system prompt: stays within its size budget', async () => {
   const consult = { name: 'Claude Sonnet 5.5', vision: true, max: 50 };
   const size = systemPrompt({ mac: true, vision: true, consult, packs: biggest, confirm: true, files: true, date: 'Wed Sep 30 2026' }).length;
   assert.ok(size <= PROMPT_BUDGET, `system prompt is ${size} characters, over the ${PROMPT_BUDGET} budget`);
+  // A run put the hotel in the itinerary and called it booked; another switched off the machine next to the one it aimed at.
+  assert.match(systemPrompt({}), /Booked, bought or sent means the page says so: a cart, itinerary or draft is not that yet/);
+  assert.match(systemPrompt({ vision: true }), /read the fresh view's counts and labels, since a click may have hit the neighbour/);
   // The user beats the site always; the context-file rule only while files are attached.
   // A question about the run is answered, not acted on.
   assert.match(systemPrompt({}), /question about this chat or what you did[^\n]*with no tool calls/);
