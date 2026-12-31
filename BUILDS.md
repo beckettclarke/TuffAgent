@@ -2,6 +2,21 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cy (2026-12-31)
+
+From a 40-task Browser Gauntlet run on 1.39.0cw (34 of 40, 11:00) that got dearer with every turn. Unit tests passed. The Chrome fixtures passed all but the known `headingWait` check. A scripted replay on four of the gauntlet's own pages passed: Drawing desk was graded completely right, and Stockroom's confirm step, which the same script misses on 1.39.0cx, was answered. The out-of-date Patchbay view did not come up in that replay on either build, so that fix is checked by fixtures only. No model run was made, so the score and speed are not measured. Not tried in Firefox.
+
+### Agent behaviour
+- The oldest steps of a long run are left out of each request, call and result together (`DROP_GAP` 20, `DROP_STEP` 40, tighter when the window runs out), from about 130 results on. One line stands in for them. The user's messages, the agent's own words, checklists, answers from the user, output files, context files and structured document reads stay. Replayed on the logged run (tokens estimated): the last request goes from about 116,000 to 60,000 tokens and input cost falls 14% to 26% by host, with as many cache rewrites as before.
+- A canvas that slides or zooms in is captured once it has come to rest (`SURFACE_SETTLE_MS` 800 at most; nothing is waited for when nothing moves).
+- A refused out-of-date crop is answered with a fresh crop of the same canvas (`sameCrop`), not the whole page.
+- Three or more controls with one name: one that comes before its row's text says the row in page reads ("Star" in an inbox), and a click on any repeated control says which row it was in.
+- A batch stops when a step opens a dialog over the page and the next step aims outside it (`dialogGate`).
+- System prompt: a cart, itinerary or draft is not a booking; read the fresh view's counts and labels after canvas input. Five other lines were shortened to make room.
+
+### Added
+- `drag_paths` takes `via`, up to 60 bends (`VIA_MAX`), to draw or trace one stroke.
+
 ## 1.39.0cx (2026-12-31)
 
 Unit tests passed. The new `check-switch-model.mjs` passed (it failed before the fix, with the reported error), as did `check-plan.mjs`, `check-ask.mjs` and `check-warmup.mjs`. The Chrome fixtures passed all but the known `headingWait` check. `check-takeover.mjs` fails three trusted-click checks and `check-two-panels.mjs` stops on an old path to `shared.js`, both the same without this change. `check-companion.mjs` was not run (no Go here). Not tried against the real providers or in Firefox. No benchmark was run.
