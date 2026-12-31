@@ -133,7 +133,9 @@ async function askUser(at, action, denied) {
   const tab = at == null ? null : typeof at === 'string' ? { url: at } : typeof at === 'object' ? at : await chrome.tabs.get(at).catch(() => null);
   // Full Access: nobody is asked, whatever it is. What would have been asked is only noted.
   if (askMode() === 'off') { agent.unasked?.({ action, site: hostOf(tab?.url || '') }); return; }
-  const ok = await agent.approve({ action, site: hostOf(tab?.url || '') });
+  // A frame's own address, and the page's around it.
+  const around = tab?.tabId != null ? (await chrome.tabs.get(tab.tabId).catch(() => null))?.url : '';
+  const ok = await agent.approve({ action, site: hostOf(tab?.url || '') }, [tab?.url, around]);
   if (!ok) throw new Error(`${denied} Don't do it another way: move on, or ask the user what they want instead.`);
 }
 // Sites where 'all' mode approved canvas clicks this run (asked once per site).
@@ -6154,7 +6156,7 @@ async function signInStep(a, t0) {
   let r;
   try {
     r = await signIn(a, {
-      logins: agent.logins, allowed: loginOk, sleep, page: cs, unattended: askMode() === 'off',
+      logins: agent.logins, allowed: loginOk, sleep, page: cs, unattended: askMode() === 'off' || !!agent.signsAlone?.(),
       loading: async () => (await chrome.tabs.get(id)).status === 'loading',
       // Frames the user's site rules leave alone have no place here.
       places: async () => { await FR.scan(id); return [id, ...FR.live(id).filter((f) => !FR.ruleOf(f))]; },

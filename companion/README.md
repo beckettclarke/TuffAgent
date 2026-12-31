@@ -44,6 +44,12 @@ Each task runs in a background tab with TuffAgent's own model and is saved in Hi
 
 It can't approve anything for you. Paying, sending, deleting and typing passwords wait for you in the browser, even with **Permission** on Full Access. It can lower your spending and time limits, not raise them, and it sees only the tasks it started: a picture shows the task's own page, not your other tabs, and never while you have the page or it is signing in.
 
+### Trusting an agent
+
+For an agent of your own, open it on the Companion page and turn on **Trust it**. Its tasks then follow your **Permission** setting as your own do: on Full Access they send, delete and sign in without asking. On the other settings the agent can pass on your answer, with `tuffagent answer RUN Approve KEY` (or `Deny`), where the key is `ask.key` in `tuffagent runs --json`. Anything about money still asks, and only you can answer that, in the browser.
+
+It is off for every agent until you turn it on. Whatever controls an agent you trust can act and sign in as you, so keep it for one you would give your own browser to.
+
 ## 1Password
 
 If the 1Password app is on your computer when you install the companion, TuffAgent finds your account and turns this on. You can also turn it on or off yourself on the Companion page.
@@ -52,7 +58,7 @@ If the 1Password app is on your computer when you install the companion, TuffAge
 2. In the 1Password app, turn on **Settings › Developer › Integrate with 1Password SDKs**. 1Password lets no other program do this for you. TuffAgent goes on by itself once it is on.
 3. 1Password asks whether to let `tuffagent` in.
 
-When a task needs you signed in, TuffAgent asks which login to use, fills it in, submits it and enters the one-time code if the login has one. The model that runs the task never sees the password or code, and neither does an agent that started the task. You are asked for each site, once per task. With **Permission** on Full Access, your own tasks don't ask: TuffAgent picks the login and signs in. If a site has several, the model is given their usernames and titles to choose from. Tasks from other agents always ask. 1Password still has to be unlocked.
+When a task needs you signed in, TuffAgent asks which login to use, fills it in, submits it and enters the one-time code if the login has one. The model that runs the task never sees the password or code, and neither does an agent that started the task. You are asked for each site, once per task. With **Permission** on Full Access, your own tasks don't ask: TuffAgent picks the login and signs in. If a site has several, the model is given their usernames and titles to choose from. Tasks from other agents always ask, unless you [trust](#trusting-an-agent) the agent. 1Password still has to be unlocked.
 
 TuffAgent can be kept to some of your vaults: after **Test**, open **Uses every vault** and untick the others. **Use another account** switches between accounts.
 

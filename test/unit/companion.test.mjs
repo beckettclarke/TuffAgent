@@ -174,6 +174,49 @@ test('companion: waiting answers once for each thing to know, and an approval ca
   assert.equal((await w.ask('wait', { id: r.id }, { token })).result.status, 'done', 'over is over');
 });
 
+test('companion: trust is the user’s to give, holds for one agent, and never for what only the user can answer', async () => {
+  const w = browser({ companion: on });
+  await tick();
+  const { token } = (await w.allow('Claude Code', true, { trusted: true })).result, other = (await w.allow('Other')).result.token;
+  assert.ok(w.local.companion.agents.every((a) => !a.trusted), 'asking for it when pairing does nothing');
+  assert.ok((await w.ask('trust', { on: true }, { token })).error, 'an agent has no way to ask');
+  const settings = w.page('companion'), [mine] = w.local.companion.agents;
+  const start = async (t) => {
+    const { result: r } = await w.ask('run', { prompt: 'Tidy up', trusted: true }, { token: t }), page = w.page(`companion-run:${r.id}`);
+    await tick();
+    const asks = (answerable, key = 'k1') => page.onMessage.fire({ state: { status: 'approval', ask: { kind: 'approval', key, text: 'Click “Delete”', answerable } } });
+    const obeys = async () => { await tick(); const o = page.sent.at(-1); page.onMessage.fire({ n: o.n }); return o; };
+    return { id: r.id, page, asks, obeys, say: (...answers) => w.ask('answer', { id: r.id, answers }, { token: t }) };
+  };
+  const before = await start(token);
+  assert.equal(before.page.sent[0].spec.trusted, false);
+  before.asks(true);
+  assert.equal((await before.say('Approve', 'k1')).error.code, 'user', 'not trusted, whatever its page says');
+  before.page.onMessage.fire({ state: { status: 'done' } });
+
+  settings.onMessage.fire({ op: 'trust', id: mine.id, on: true });
+  await tick();
+  assert.deepEqual(settings.sent.at(-1).status.agents.map((a) => a.trusted), [true, false]);
+  const run = await start(token), theirs = await start(other);
+  assert.deepEqual([run.page.sent[0].spec.trusted, theirs.page.sent[0].spec.trusted], [true, false]);
+  run.asks(false);
+  assert.equal((await run.say('Approve', 'k1')).error.code, 'user', 'about money: the user’s alone');
+  run.asks(true, 'k2');
+  for (const bad of [['Approve'], ['Approve', 'k1'], ['Yes', 'k2'], ['Approve', 'k2', 'more']]) assert.equal((await run.say(...bad)).error.code, 'user', bad.join());
+  assert.equal(run.page.sent.length, 1, 'nothing was passed to the page');
+  const said = run.say('approve', 'k2'), o = await run.obeys();
+  assert.deepEqual([o.op, o.key, o.ok], ['approve', 'k2', true]);
+  assert.ok((await said).result);
+  const no = run.say('Deny', 'k2');
+  assert.equal((await run.obeys()).ok, false);
+  await no;
+
+  settings.onMessage.fire({ op: 'trust', id: mine.id, on: false });
+  assert.equal((await run.obeys()).op, 'untrust', 'taken back, a run that is going hears of it');
+  assert.equal((await run.say('Approve', 'k2')).error.code, 'user');
+  assert.ok(!('trusted' in w.local.companion.agents[0]));
+});
+
 test('companion: a wait can end at the next step, for an agent that shows progress', async () => {
   const w = browser({ companion: { ...on } });
   await tick();

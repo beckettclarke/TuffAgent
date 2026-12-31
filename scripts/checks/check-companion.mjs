@@ -6,12 +6,12 @@
 // native hosts in the registry: there the entries of an installed companion are replaced, then
 // removed, so install yours again afterwards.
 //
-//   node scripts/check-companion.mjs [--chrome /path] [--skip-build] [--shots /dir] [--part pairing|asking|control|survive|logins|local|bitwarden]
+//   node scripts/check-companion.mjs [--chrome /path] [--skip-build] [--shots /dir] [--part pairing|asking|trust|control|survive|logins|local|bitwarden]
 //
 // 1Password is played by scripts/fake-1password.c and Bitwarden's tool by scripts/fake-bw.mjs: the
 // real ones are never touched. Raycast isn't either: its commands are run as it would run them.
 //
-// Seven parts, each with a browser and folders of its own, at the same time (one after another on
+// Eight parts, each with a browser and folders of its own, at the same time (one after another on
 // Windows, for the one registry they share); --part runs one.
 //
 // The browser gets a copy of the extension that already has `nativeMessaging`: nobody is
@@ -42,7 +42,7 @@ if (!process.argv.includes('--skip-build')) {
   execFileSync(process.env.CC || (WIN ? 'gcc' : 'cc'), ['-shared', ...(WIN ? [] : ['-fPIC']), '-o', vault, path.join(ROOT, 'scripts/checks/fake-1password.c')], loud);
 }
 
-const PARTS = ['pairing', 'asking', 'control', 'survive', 'logins', 'local', 'bitwarden'];
+const PARTS = ['pairing', 'asking', 'trust', 'control', 'survive', 'logins', 'local', 'bitwarden'];
 const part = opt('part');
 if (!part) {
   const run = (name) => new Promise((done) => {
@@ -255,6 +255,68 @@ try {
       const end = await cc.use('browser_wait', { run_id: pay.id });
       check(end.status === 'done' && new RegExp(yes ? '\\nPaid\\.' : 'Not paid\\.').test(end.text), yes ? 'approved, it pays' : 'denied, it doesn’t', end.text);
     }
+  }
+
+  if (part === 'trust') {
+    // ── The user's switch for one agent ──
+    const permission = (confirm) => panel.evaluate(`const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, confirm: '${confirm}' } }); return true;`);
+    const trusted = async () => (await status()).agents.find((a) => a.name === 'Claude Code').trusted;
+    const flip = () => panel.evaluate(`document.querySelector('#companionList .set-item [aria-label^="Trust"]').click(); await new Promise((r) => setTimeout(r, 600)); return true;`);
+    const press = (name) => (ctx) => ({ calls: [{ name: 'click', args: { ref: ctx.ref(name, 'button') } }] });
+    const reads = () => ({ calls: [{ name: 'read_page', args: {} }] });
+    const tells = (ctx) => ({ content: `${/Paid 1 time/.test(ctx.text) ? 'Paid' : 'Not paid'}, ${/Mugs:\s*0/.test(ctx.text) ? 'no mugs' : 'mugs'}.` });
+    const asked = async (id) => JSON.parse((await cli('runs', '--json', '--as', 'Claude Code')).out).runs.find((r) => r.id === id).ask;
+    const say = (id, ...words) => cli('answer', id, ...words, '--as', 'Claude Code');
+    await panel.evaluate('document.querySelector("#companionBtn").click(); return true;');
+    await waitFor(() => panel.evaluate('return !!document.querySelector("#companionList .set-item");'), { what: 'the agent’s row' });
+    await panel.evaluate('document.querySelector("#companionList .set-name").click(); return true;');
+    check(await trusted() === false && await panel.evaluate('return !document.querySelector("#companionList [aria-label^=Trust]").checked;'), 'an agent isn’t trusted unless the user says so');
+    steps = [press('Delete the mugs'), reads, tells];
+    let r = await cc.use('browser_run', { task: 'Delete them', url: shop });
+    let ask = await asked(r.id);
+    const no = await say(r.id, 'Approve', ask.key);
+    check(r.status === 'approval' && ask.answerable === false && no.code !== 0 && /Only the user/.test(no.err), 'untrusted, it asks even on Full Access, and the agent can’t pass on a yes', r.text + no.err);
+    await cc.use('browser_control', { run_id: r.id, action: 'stop' });
+
+    await flip();
+    await sleep(400);
+    await shot(panel, 'trust');
+    check(await trusted() === true && await panel.evaluate('return document.querySelector("#companionList small").textContent === "Trusted" && document.querySelector("#companionList [aria-label^=Trust]").checked;'), 'its switch turns that on');
+    steps = [press('Delete the mugs'), reads, tells];
+    r = await cc.use('browser_run', { task: 'Delete them', url: shop });
+    check(r.status === 'done' && /Not paid, no mugs/.test(r.text), 'trusted on Full Access, it deletes without asking', r.text);
+    steps = [press('Pay now'), reads, tells];
+    r = await cc.use('browser_run', { task: 'Pay', url: shop });
+    ask = await asked(r.id);
+    const pay = await say(r.id, 'Approve', ask.key);
+    check(r.status === 'approval' && ask.answerable === false && pay.code !== 0 && /Only the user/.test(pay.err), 'but paying is still asked, and only the user can say yes', r.text + pay.err);
+    const run = await page(`run=${r.id}`, 'the run’s page');
+    await run.evaluate(`setTimeout(() => [...document.querySelectorAll('.ap-acts button')].find((x) => x.textContent === 'Deny').click(), 50); return true;`);
+    check(/Not paid, mugs/.test((await cc.use('browser_wait', { run_id: r.id })).text), 'denied, it isn’t paid');
+
+    // ── The user's own Permission holds, and their answer can be passed on ──
+    await permission('risky');
+    for (const yes of [true, false]) {
+      steps = [press('Delete the mugs'), reads, tells];
+      r = await cc.use('browser_run', { task: 'Delete them', url: shop });
+      ask = await asked(r.id);
+      check(r.status === 'approval' && ask.answerable === true && !r.text.includes(ask.key), 'on Ask before risky it asks, and a model isn’t shown the key', r.text);
+      const guess = await cc.use('browser_answer', { run_id: r.id, answers: ['Approve'] }), old = await say(r.id, 'Approve', 'old');
+      check(guess.bad && old.code !== 0 && (await asked(r.id))?.key === ask.key, 'without the key, or with another, nothing happens', guess.text + old.err);
+      const said = await say(r.id, yes ? 'Approve' : 'Deny', ask.key);
+      const end = await cc.use('browser_wait', { run_id: r.id });
+      check(said.code === 0 && end.status === 'done' && (yes ? /no mugs/ : /, mugs/).test(end.text), yes ? 'the user’s yes is passed on' : 'and so is a no', said.err + end.text);
+    }
+
+    // ── Taken back during a run ──
+    await permission('off');
+    steps = [slow, press('Delete the mugs'), reads, tells];
+    r = await cc.use('browser_run', { task: 'Delete them', url: shop, seconds: 1 });
+    for (let i = 0; i < 20 && r.status === 'starting'; i++) r = await cc.use('browser_wait', { run_id: r.id, seconds: 1 });
+    await flip();
+    const after = await cc.use('browser_wait', { run_id: r.id });
+    check(await trusted() === false && after.status === 'approval' && !(await asked(r.id)).answerable, 'switched off, a run that is going asks again', after.text);
+    await cc.use('browser_control', { run_id: r.id, action: 'stop' });
   }
 
   if (part === 'control') {
@@ -475,6 +537,13 @@ try {
     await panel.evaluate(`const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, confirm: 'off' }, schedules: [] }); return true;`);
     const still = await signIn(at('one'), { account: 'ada', choose: 'Deny' });
     check(/Sign in with 1Password/.test(still.asked), 'and a run another agent started still asks', still.said);
+
+    // ── Unless the user trusts it ──
+    const trust = (on) => panel.evaluate(`const { companion } = await chrome.storage.local.get('companion'); const p = chrome.runtime.connect({ name: 'companion' }); p.postMessage({ op: 'trust', id: companion.agents[0].id, on: ${on} }); await new Promise((r) => setTimeout(r, 500)); p.disconnect(); return true;`);
+    await trust(true);
+    const free = await signIn(at('one'), { account: 'ada' });
+    check(!free.asked && /form is gone/.test(free.said), 'one the user trusts signs in by itself on Full Access', free.asked + free.said);
+    await trust(false);
 
     // ── Only some vaults ──
     const only = (name) => panel.evaluate(`document.querySelector('#companionBtn').click(); await new Promise((r) => setTimeout(r, 400)); if (!document.querySelector('#loginsVaults label')) { document.querySelector('#loginsTest').click(); await new Promise((r) => setTimeout(r, 1200)); }

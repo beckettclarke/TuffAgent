@@ -432,3 +432,14 @@ test('approval card: the action is the question; "asked once" goes in the small 
   assert.deepEqual(S.approvalQuestion('Press Enter in [e2] textbox "Card" (Enter submits “Pay”)'), { question: 'Press Enter in “Card” (Enter submits “Pay”)?', note: '' });
   assert.deepEqual(S.approvalQuestion('Go to the checkout page https://shop.test/pay'), { question: 'Go to the checkout page https://shop.test/pay', note: '' });
 });
+
+test('money: asked even of an agent the user trusts, and so is what its name can’t tell', () => {
+  for (const a of ['Click [e3] button "Pay now"', 'Click [e3] button "Place order"', 'Click [e3] button "Send $50"', 'Press Enter in [e2] textbox "Amount" (Enter submits “Transfer”)', 'Type into the card field [e1] textbox "Number"', 'Run JavaScript that submits a form', 'Use “Create charge” on the MCP server Shop (asked once per tool this run)', 'Accept the confirm dialog “Buy it?”']) assert.equal(S.moneyAsks(a, 'https://a.test/'), true, a);
+  for (const a of ['Click [e3] button "Send"', 'Click [e3] button "Delete"', 'Press Enter in [e2] textbox "Message" (Enter sends)', 'Type into the password field [e1] textbox "Password"', 'Upload the file /tmp/a.pdf', 'Click [e3] button "Post reply"']) assert.equal(S.moneyAsks(a, 'https://a.test/', undefined), false, a);
+  // Where it is counts too, the page around a frame included.
+  for (const u of ['https://www.paypal.com/x', 'https://www1.royalbank.com/', 'https://easyweb.td.com/', 'https://shop.test/checkout', 'not an address']) {
+    assert.equal(S.moneyAsks('Click [e3] button "Send"', u), true, u);
+    assert.equal(S.moneyAsks('Click [e3] button "Send"', 'https://a.test/', u), true, u);
+  }
+  for (const u of ['https://mail.google.com/', 'https://app.schoology.com/', 'https://std.example/']) assert.equal(S.moneyAsks('Click [e3] button "Send"', u), false, u);
+});

@@ -65,10 +65,10 @@ export function tighten(settings, limits = {}) {
   return { capRunCost: least(own.runCost, limits.cost), capRunMinutes: least(own.runMs / 60e3, limits.minutes) || RUN_MINUTES };
 }
 
-// Added to the task: who gave it, and who answers what.
-export function runNote(spec) {
+// Added to the task: who gave it, and who answers what. free: the user trusts it and has Full Access on.
+export function runNote(spec, free = false) {
   const by = String(spec.by || 'another agent').replace(/[<>]/g, '');
-  return `\n\n<context>This task was given by “${by}”, an agent working for the user, and runs in a background tab. That agent answers ask_user and request_help; the user approves payments, sending and deleting. Neither sees the page, so put everything asked for in your final answer.</context>`;
+  return `\n\n<context>This task was given by “${by}”, an agent working for the user, and runs in a background tab. That agent answers ask_user and request_help; the user approves payments${free ? '' : ', sending and deleting'}. Neither sees the page, so put everything asked for in your final answer.</context>`;
 }
 
 // An agent's answers, one text per question, as the question card gives them.

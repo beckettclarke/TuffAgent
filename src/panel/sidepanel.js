@@ -29,7 +29,7 @@ import { callKind, closingStretch, verifyRound, verifyStart } from '../agent/con
 import { BatchHint } from '../agent/batch.js';
 import { validateFile, activeFiles, filesBlock, fileSummary, normalizeFile, fileListed, filesOfChats, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from '../agent/context.js';
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from '../formats/outputs.js';
-import { confirmMode, plainAction, approvalQuestion, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from '../agent/safety.js';
+import { confirmMode, moneyAsks, plainAction, approvalQuestion, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from '../agent/safety.js';
 import { validateNote, memoryFor, hostOfUrl, buildMemorySuggestionMessages, parseMemorySuggestions, MEMORY_RUN_BUDGET, MEMORY_MAX_ENTRIES, MEMORY_MAX_CHARS } from '../agent/memory.js';
 import { cleanSiteUrl, persistableFavIcon, noteRunSite, listRunSites, compactRunSteps, buildRunMetaMessages, parseRunMeta } from '../agent/runmeta.js';
 import { reasoningEffort, escalateReasoning, ProbeCount, effortAfter, fitEffort, summarizeRun, initialTurnMessages, admitImages, imageInView, buildHistory, contextUse, deltaFloor, trimBlock, MAX_SQUEEZE, isContinuation } from '../tools/visual.js';
@@ -113,8 +113,13 @@ let lastEnding = '';
 // Full Access is the user's yes to their own tasks, scheduled ones too. A run another agent started
 // always asks before paying, sending and deleting (docs/invariants/companion.md).
 const confirmChoice = () => (BRIDGED && confirmMode(S.confirm) === 'off' ? 'risky' : confirmMode(S.confirm));
+// Unless the user trusts that agent: then Full Access holds for its runs too, except about money
+// (moneyAsks). The run's own mode stays 'risky', so that everything is still looked at.
+const freeRun = () => !!bridge?.trusted && confirmMode(S.confirm) === 'off';
 // How long a password manager may keep a Full Access run waiting.
 const VAULT_MS = 90e3;
+// After how long one that hasn't answered counts as waiting for the user.
+const VAULT_SLOW_MS = 4000;
 const siteRulesNow = () => cleanSiteRules(S.siteRules);
 // Settings › Browsing › Search engine.
 const searchChoice = () => searchEngine(S.search);
@@ -1367,7 +1372,8 @@ class Turn {
   // run is stopped. The chat keeps a record of what was decided.
   // question: said large in place of the title, when the strip above already
   // says why it is asking (the title is still read out).
-  ask({ icon = 'hand', title, detail = '', question = '', sub = '', buttons }, signal) {
+  // remote: handed a function that presses a button in the user's place (runBridged).
+  ask({ icon = 'hand', title, detail = '', question = '', sub = '', buttons }, signal, remote) {
     return new Promise((resolve) => {
       const card = dockCard({ icon, title, cls: question ? 'dk-question' : '' });
       card.setAttribute('role', 'alertdialog');
@@ -1380,7 +1386,10 @@ class Turn {
       head.id = 'ask-' + newId(); body.id = head.id + 'd';
       card.setAttribute('aria-labelledby', head.id);
       card.setAttribute('aria-describedby', body.id);
+      let over = false;
       const done = (id, label) => {
+        if (over) return;
+        over = true;
         signal?.removeEventListener('abort', onAbort);
         if (badgeOn === 'wait') badge('');
         dockClose(card);
@@ -1396,6 +1405,7 @@ class Turn {
         btn.onclick = () => done(b.id, b.done || b.label);
         acts.appendChild(btn);
       }
+      remote?.((ok) => { const b = buttons.find((x) => x.id === (ok ? 'ok' : 'deny')); done(b.id, b.done || b.label); });
       dockOpen(card);
       follow(true);
       attention(card, `${title}. ${detail}`);
@@ -2244,12 +2254,14 @@ async function run({ resume = false } = {}) {
   agent.chatId = () => chatId;
   agent.userText = () => messages.filter((m) => m.role === 'user' && typeof m._display === 'string').map((m) => m._display).join('\n');
   agent.unasked = (req) => log('approval', { action: req.action, site: req.site, ok: true, auto: true });
-  agent.approve = async (req) => {
+  agent.approve = async (req, urls = []) => {
     if (TASK && !BRIDGED) { log('approval', { action: req.action, site: req.site, ok: false, auto: true }); return false; }
+    const money = moneyAsks(req.action, ...urls);
+    if (freeRun() && !money) { log('approval', { action: req.action, site: req.site, ok: true, auto: true }); return true; }
     watch.hold();
     activity.set('wait', 'Waiting for your approval', fa('hand'));
     const h0 = startHold(), seq0 = holdSeq;
-    const ok0 = await asking('approval', { text: `${plainAction(req.action)}${req.site ? ` on ${req.site}` : ''}` }, () => askApproval(turn, req, signal));
+    const ok0 = await asking('approval', { text: `${plainAction(req.action)}${req.site ? ` on ${req.site}` : ''}`, answerable: !money }, () => askApproval(turn, req, signal, money ? null : bridge?.nodder));
     endHold(h0);
     // Asked before the user took over: the page it was about may be another now.
     const ok = ok0 && holdSeq === seq0;
@@ -2300,6 +2312,7 @@ async function run({ resume = false } = {}) {
   const { daySpend, companion } = await chrome.storage.local.get(['daySpend', 'companion']).catch(() => ({}));
   // Logins from 1Password and Bitwarden (signin.js), for a run the user is there to agree to, or has with Full Access.
   const full = () => confirmMode(agent.confirm) === 'off';
+  agent.signsAlone = freeRun;
   const managers = companion?.on ? managersIn(companion) : [];
   setSignIcon(managers);
   if (managers.length && (!TASK || BRIDGED || full())) {
@@ -2321,7 +2334,7 @@ async function run({ resume = false } = {}) {
       const h0 = startHold();
       try { return await fn(); } finally { endHold(h0); activity.set('act', 'Signing in', mark); }
     };
-    const ask = (m, method, params) => held(`Waiting for ${m.name}`, () => vault(m, method, params), m.icon);
+    const ask = (m, method, params) => held(`Waiting for ${m.name}`, () => (bridge ? bridge.waitsFor(m.name, () => vault(m, method, params)) : vault(m, method, params)), m.icon);
     const unlock = async (m) => !full() && held('Waiting for you to unlock Bitwarden', () => asking('approval', { text: `Unlock ${m.name}` }, () => askUnlock(turn, m, signal)), m.icon);
     agent.logins = {
       name: managers.map((m) => m.name).join(' or '),
@@ -2330,13 +2343,13 @@ async function run({ resume = false } = {}) {
       get: (id, urls, want) => { const { manager, login } = whose(managers, id); return ask(manager, 'get', { login, urls, want }); },
       choose: async (logins, where) => {
         const froms = [...new Set(logins.map((l) => l.from))].join(' or ');
-        if (full()) {
+        if (full() || freeRun()) {
           const id = pickLogin(logins, where.site, tries);
           log('approval', { action: `Sign in with ${froms}`, site: where.site, ok: !!id, auto: true });
           return id;
         }
         const seq0 = holdSeq;
-        const id = await held('Waiting for your approval', () => asking('approval', { text: `Sign in with ${froms} on ${where.site}` }, () => askLogin(turn, logins, where, signal)));
+        const id = await held('Waiting for your approval', () => asking('approval', { text: `Sign in with ${froms} on ${where.site}`, answerable: logins.length === 1 }, () => askLogin(turn, logins, where, signal)));
         // Asked before the user took over: the page it was about may be another now.
         const ok = !!id && holdSeq === seq0;
         log('approval', { action: `Sign in with ${froms}`, site: where.site, ok });
@@ -3848,14 +3861,14 @@ function updateSend() {
 // ── Approve / Deny for an irreversible action (Settings › Access) ──
 // Focus stays in the composer if the user is typing there (a Space or Enter meant
 // for a steer message must not approve a payment); otherwise it goes to Deny.
-async function askApproval(turn, { action, site }, signal) {
+async function askApproval(turn, { action, site }, signal, remote) {
   // A run another agent started says so: its prompt isn't something the user typed.
   const { question, note } = approvalQuestion(action);
   const sub = [site && `on ${site}`, bridge && `asked by ${bridge.by}`, note].filter(Boolean).join(' · ');
   const id = await turn.ask({
     icon: 'hand', title: 'Approve this action?', detail: plainAction(action), question, sub,
     buttons: [{ id: 'deny', label: 'Deny', done: 'Denied' }, { id: 'ok', label: 'Approve', done: 'Approved', primary: true }],
-  }, signal);
+  }, signal, remote);
   return id === 'ok';
 }
 
@@ -3872,7 +3885,7 @@ async function askLogin(turn, logins, { site, inside }, signal) {
   const id = await turn.ask({
     icon: mark, title: `Sign in with ${only}?`, detail: l.username ? `${l.username} (${l.title})` : l.title, sub: [on, bridge && `asked by ${bridge.by}`].filter(Boolean).join(' · '),
     buttons: [{ id: 'deny', label: 'Deny', done: 'Denied' }, { id: 'ok', label: 'Sign in', done: 'Approved', primary: true }],
-  }, signal);
+  }, signal, bridge?.nodder);
   return id === 'ok' ? l.id : null;
 }
 
@@ -6608,6 +6621,14 @@ function paintCompanion(s) {
   const paired = $('#raycastPaired'), wasOpen = new Set([...document.querySelectorAll('#companionList .set-item.open')].map((x) => x.dataset.id));
   const own = $('#raycastRow').hidden ? [] : s.agents.filter((a) => appOf(a.name) === 'raycast'), rest = s.agents.filter((a) => !own.includes(a)).sort((a, b) => b.at - a.at);
   const since = (a) => `Allowed ${new Date(a.at).toLocaleDateString([], { dateStyle: 'medium' })}`;
+  const truster = (a) => {
+    const line = el('label', 'set-line', '<span class="set-two"><b>Trust it</b><small>Its tasks follow your Permission setting, signing in included. Paying still asks you here.</small></span><input type="checkbox" class="switch">');
+    const box = line.querySelector('input');
+    box.checked = a.trusted;
+    box.setAttribute('aria-label', `Trust ${agentLabel(a.name)}`);
+    box.onchange = () => tellCompanion({ op: 'trust', id: a.id, on: box.checked });
+    return line;
+  };
   const remover = (a, text) => {
     const line = el('div', 'comp-paired', '<span></span><button type="button" class="btn ghost sm">Remove</button>');
     line.firstChild.textContent = text;
@@ -6621,8 +6642,8 @@ function paintCompanion(s) {
     const row = el('div', 'set-item', `<div class="set-line"><button type="button" class="set-name" aria-expanded="false">${agentIcon(a.name, 'set-app')}<span class="set-two"><b></b><small></small></span>${fa('chevron-right')}</button></div><div class="set-more" hidden></div>`);
     row.dataset.id = a.id;
     row.querySelector('b').textContent = agentLabel(a.name);
-    row.querySelector('small').textContent = since(a);
-    row.querySelector('.set-more').append(remover(a, 'If you remove it, it has to ask you again.'));
+    row.querySelector('small').textContent = a.trusted ? 'Trusted' : since(a);
+    row.querySelector('.set-more').append(truster(a), remover(a, 'If you remove it, it has to ask you again.'));
     if (wasOpen.has(a.id)) openItem(row);
     return row;
   }));
@@ -6874,7 +6895,7 @@ $('#raycastHow').textContent = SYSTEM === 'mac' ? 'In the window that opens, pre
 // tells the agent how it stands, takes its orders, and closes.
 async function runBridged() {
   steadyTimers();
-  let ask = null, give = null, reply = null, work = null, stopped = false, ended = null;
+  let ask = null, give = null, nod = null, vault = '', reply = null, work = null, stopped = false, ended = null;
   const report = () => {
     if (ended) return;
     const step = chatLog.findLast((e) => e.type === 'tool' && e.label && !e.auto);
@@ -6883,6 +6904,8 @@ async function runBridged() {
       ask: hold ? { kind: 'paused', key: `hold${holdSeq}`, text: '' } : ask,
       step: step ? plainLabel(step.label) : '', steps: chatLog.filter((e) => e.type === 'tool' && !e.auto).length,
       cost: spent(), seconds: worked(), plan: plan.items.map((x) => ({ text: x.text, status: x.status })),
+      // A password manager that has kept it waiting, so that the agent can tell the user.
+      vault,
     });
   };
   // This chat's runs so far: a run that asked for help goes on in a second one.
@@ -6896,6 +6919,12 @@ async function runBridged() {
     if (o.op === 'stop') { stopped = true; reply?.(null); stop(); }
     else if (o.op === 'pause') { if (!hold && !takeOver('agent')) throw new Error('There is nothing to pause right now.'); }
     else if (o.op === 'resume') { if (!hold) throw new Error('It isn’t paused.'); letGo(); }
+    else if (o.op === 'untrust') bridge.distrust();
+    else if (o.op === 'approve') {
+      // Checked here again: another question may have come up since.
+      if (hold || !nod || !ask?.answerable || ask.key !== o.key) throw new Error('That isn’t being asked any more, or only the user can answer it in the browser.');
+      nod(o.ok === true);
+    }
     else if (o.op === 'answer' && give) give(answersFrom(ask.questions, o.answers));
     else if ((o.op === 'answer' || o.op === 'steer') && reply) reply(o.text || o.answers.filter(Boolean).join('\n'));
     else if (o.op === 'answer') throw new Error('It isn’t asking anything right now.');
@@ -6908,9 +6937,16 @@ async function runBridged() {
   const me = await chrome.tabs.getCurrent().catch(() => null);
   bridge = {
     by: spec.by,
+    trusted: spec.trusted === true,
+    distrust() { this.trusted = false; if (ask) ask.answerable = false; nod = null; },
     answerer: (fn) => { give = fn; },
+    nodder: (fn) => { if (bridge.trusted) nod = fn; },
+    async waitsFor(name, fn) {
+      const slow = setTimeout(() => { vault = name; report(); }, VAULT_SLOW_MS);
+      try { return await fn(); } finally { clearTimeout(slow); if (vault) { vault = ''; report(); } }
+    },
     async during(kind, about, fn) {
-      ask = { kind, key: newId(), ...about };
+      ask = { kind, key: newId(), ...about, ...(kind === 'approval' ? { answerable: bridge.trusted && about.answerable === true } : {}) };
       report();
       // An approval is the user's: this tab comes forward for it, and goes back after.
       const [was] = kind === 'approval' && me ? await chrome.tabs.query({ active: true, windowId: me.windowId }).catch(() => []) : [];
@@ -6920,7 +6956,7 @@ async function runBridged() {
       }
       try { return await fn(); }
       finally {
-        ask = give = null;
+        ask = give = nod = null;
         report();
         if (was && was.id !== me.id && (await chrome.tabs.get(me.id).catch(() => null))?.active) await chrome.tabs.update(was.id, { active: true }).catch(() => {});
       }
@@ -6941,7 +6977,7 @@ async function runBridged() {
     for (let i = 0; i < 60 && !stopped && (await chrome.tabs.get(work.id)).status !== 'complete'; i++) await new Promise((r) => setTimeout(r, 250));
     await setLockedTab(work.id);
     chatMeta = metaOf({ name: `${spec.prompt.replace(/\s+/g, ' ').slice(0, 70)} (${spec.by})` });
-    taskNote = runNote(spec);
+    taskNote = runNote(spec, freeRun());
     for (let text = spec.prompt; !stopped;) {
       if (text != null) await send(text);
       taskNote = '';

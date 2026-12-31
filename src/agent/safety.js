@@ -108,6 +108,18 @@ export function checkoutUrl(url) {
     || /\/(?:checkout|payments?|pay|billing|purchase|place-?order|order\/(?:review|confirm))(?:[/?#.]|$)/i.test(u.pathname);
 }
 
+// A run from an agent the user trusts, with Permission on Full Access (docs/invariants/companion.md):
+// what still asks. Anything about money, by what it says or where it is, and what its name can't
+// tell: a script, or an MCP server's tool. The same ones are the user's to answer in the browser only.
+const MONEY = /\b(?:pay|pays|payments?|purchase|buy|orders?|check ?out|transfer|withdraw|deposit|donate|donation|subscribe|subscription|billing|bid|refund|invest|trade|tip)\b|[$€£¥]\s?\d|\d\s?(?:usd|cad|eur|gbp)\b|^Type into the card field|^Run JavaScript|^Use “.*” on the MCP server/i;
+const MONEY_SITES = /bank|banque|creditunion|(?:^|\.)(?:paypal|venmo|wise|stripe|interac|cash|revolut|monzo|coinbase|binance|kraken|robinhood|wealthsimple|questrade|td|cibc|bmo|rbc|tangerine|desjardins|simplii|chase|wellsfargo|capitalone|americanexpress|citi)\./i;
+export function moneyAsks(action, ...urls) {
+  return MONEY.test(plainAction(action)) || MONEY.test(String(action ?? '')) || urls.some((u) => {
+    if (!u) return false;
+    try { return MONEY_SITES.test(new URL(String(u)).hostname) || checkoutUrl(u); } catch { return true; }
+  });
+}
+
 // Secret fields (content.js secretKind): typing into one asks. In 'off' nobody is asked
 // (tools.js askUser): true then means a value the user didn't give, which goes in the log.
 export const SECRET_NAMES = { card: 'card', code: 'one-time code', password: 'password' };

@@ -8,8 +8,9 @@
 // And it runs MCP servers that are programs on this computer (mcp.js), which the user adds twice:
 // to the companion, with the command, and in Settings, by name.
 //
-// storage.local "companion": { on, instance, agents: [{ id, name, hash, at }], op: { on, account, name, vaults? }, bw: { on } }
-// (account is what 1Password is given: an account's ID, or the name the user typed; name is shown.
+// storage.local "companion": { on, instance, agents: [{ id, name, hash, at, reload?, trusted? }], op: { on, account, name, vaults? }, bw: { on } }
+// (trusted: the user lets it work under their own Permission, and pass on their approvals. Only its
+// switch on the Companion page sets it. account is what 1Password is given: an account's ID, or the name the user typed; name is shown.
 // op.vaults: [{ id, name }], the only vaults to use; absent for all. bw is Bitwarden, whose own tool
 // knows the account. Its master password only passes through here, on its way to the companion).
 // storage.session "companionRuns": what is known of the runs, for a restarted worker.
@@ -44,7 +45,7 @@
   const panels = new Set(); // Settings pages showing how it stands
   async function status() {
     const c = await read();
-    return { ...link, on: c.on, op: c.op, bw: c.bw, agents: c.agents.map(({ id, name, at }) => ({ id, name, at })) };
+    return { ...link, on: c.on, op: c.op, bw: c.bw, agents: c.agents.map(({ id, name, at, trusted }) => ({ id, name, at, trusted: trusted === true })) };
   }
   async function setLink(next) {
     link = next;
@@ -262,7 +263,7 @@
   function update(r, said) {
     if (!isLive(r)) return;
     Object.assign(r, said);
-    if (!isLive(r)) { r.ask = null; r.step = ''; }
+    if (!isLive(r)) { r.ask = null; r.step = r.vault = ''; }
     keep();
     for (const w of [...waits]) if (w.run === r.id && (worthTelling(r) || moved(r, w.step))) w.go();
   }
@@ -366,7 +367,15 @@
     },
     async answer(agent, p) {
       const r = mine(agent, p.id), answers = (Array.isArray(p.answers) ? p.answers : [p.answers]).map((x) => String(x ?? '').trim().slice(0, 2000));
-      if (r.status === 'approval') throw new Refusal('Only the user can approve that, in the browser.', 'user');
+      if (r.status === 'approval') {
+        // From an agent the user trusts, never about money, and only for the very question it was shown.
+        // The MCP server doesn't show the key, so that a model can't say yes by itself.
+        const [word, key] = answers, ok = /^approve$/i.test(word);
+        if (!agent.trusted || !r.ask?.answerable) throw new Refusal('Only the user can approve that, in the browser.', 'user');
+        if (answers.length !== 2 || !(ok || /^deny$/i.test(word)) || !key || key !== r.ask.key) throw new Refusal('Only the user can approve that. To pass on their word, give Approve or Deny and then the key of what is asked now.', 'user');
+        await order(r, { op: 'approve', key, ok });
+        return shown(r);
+      }
       if (!answers.some(Boolean)) throw new Refusal('answers is empty.');
       await order(r, { op: 'answer', answers });
       return shown(r);
@@ -390,18 +399,19 @@
   };
 
   // ── The extension's own pages ──
-  const FIELDS = ['status', 'step', 'steps', 'cost', 'seconds', 'title', 'url', 'plan', 'ask', 'answer', 'error', 'files', 'chat'];
+  const FIELDS = ['status', 'step', 'steps', 'cost', 'seconds', 'title', 'url', 'plan', 'ask', 'vault', 'answer', 'error', 'files', 'chat'];
   async function runPage(port, id) {
     await loaded;
     const r = runs.get(id);
     if (!r || !isLive(r)) { port.postMessage({ op: 'gone' }); return; }
     pages.set(id, port);
-    port.postMessage({ spec: { id, by: r.by, prompt: r.prompt, url: r.startUrl, limits: r.limits, keepTab: r.keepTab } });
+    const trusted = turn.catch(() => {}).then(read).then((c) => c.agents.some((a) => a.id === r.agent && a.trusted === true), () => false);
     port.onMessage.addListener((m) => {
       if (m.state) update(r, Object.fromEntries(FIELDS.filter((k) => k in m.state).map((k) => [k, m.state[k]])));
       const o = m.n && orders.get(m.n);
       if (o) { orders.delete(m.n); if (m.error) o.no(new Refusal(String(m.error))); else o.ok(m.value); }
     });
+    trusted.then((t) => { try { port.postMessage({ spec: { id, by: r.by, prompt: r.prompt, url: r.startUrl, limits: r.limits, keepTab: r.keepTab, trusted: t } }); } catch {} });
     port.onDisconnect.addListener(() => {
       if (pages.get(id) !== port) return;
       pages.delete(id);
@@ -430,6 +440,10 @@
     } else if (m.op === 'forget') {
       await edit((c) => { c.agents = c.agents.filter((a) => a.id !== m.id); });
       for (const r of runs.values()) if (r.agent === m.id) end(r).catch(() => {});
+    } else if (m.op === 'trust') {
+      await edit((c) => { for (const a of c.agents) if (a.id === m.id) { if (m.on === true) a.trusted = true; else delete a.trusted; } });
+      // Taken back, it holds for what is going on now too: a run that can't be told is stopped.
+      if (m.on !== true) for (const r of runs.values()) if (r.agent === m.id && isLive(r)) order(r, { op: 'untrust' }).catch(() => end(r)).catch(() => {});
     } else if (m.op === 'again') {
       // An older companion is connected and is being replaced: started again, it is the new one.
       // Not in the middle of anything.
