@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0cv (2026-12-30)
+
+Unit tests passed. `check-companion.mjs` passed in all eight parts, with a new one for trust. The Chrome fixtures passed all but the known `headingWait` check. Not tried in Tuff with the real 1Password, or in Firefox. The companion program is unchanged. No benchmark was run.
+
+### Agent behaviour
+- Tasks from an agent the user trusts, with Permission on Full Access: actions that would ask are approved by themselves, and `sign_in` picks a login as in the user's own tasks. The run's mode stays `risky`, so every action is still looked at, and `moneyAsks` (`safety.js`) still asks about paying, scripts and MCP tools. `runNote` then says the user approves payments only. Nothing changes for the user's own tasks or other agents'.
+
+### Added
+- **Companion › Agents › Trust it**: a switch for each agent, off by default, that only the user can set. A trusted agent can pass on the user's Approve or Deny for one question, by its key, never about money. Turning it off holds at once.
+- An agent is told when a password manager has kept its task waiting for 4 s (`vault` in `runs --json`), so that it can tell the user to unlock it.
+
 ## 1.39.0cu (2026-12-30)
 
 Unit tests passed. `check-plan.mjs` passed at 320, 364 and 400 px (70 checks each), with a model added, chosen and taken away on its stand-in server. The Chrome fixtures passed all but the known `headingWait` check. Not tried against the real server, in Tuff or in Firefox. No benchmark was run.
