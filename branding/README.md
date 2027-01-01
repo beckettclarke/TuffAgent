@@ -36,13 +36,15 @@ AMO takes the icon from the zip. Use the same `screenshot-*-1280x800.png` files;
 | README artwork | `../.github/assets/*-{dark,light}.webp`, from `node branding/src/render.mjs readme` |
 | Browser window shots | `scenes/scene-{1..5}-{dark,light}.png`, transparent background, 2x |
 
-The screenshot captions:
+The screenshot headings:
 
-1. Describe a task, and TuffAgent does it in your browser.
-2. See every step it took, how long it took and what it cost.
-3. Your tabs, bookmarks, history and downloads are tools too.
-4. Use Claude, GPT, Gemini or any of 300+ models.
-5. No account, no servers, no analytics.
+1. Give your browser a task. (A run on Wikipedia, with the agent's frame, pill and cursor on the page.)
+2. Works where you work. (A finished Google Docs task, with the apps that have their own tools.)
+3. Pick a model. 300+ models with your own key.
+4. Asks before it pays, sends or deletes. (The approval card.)
+5. Make it yours. (Forest, Midnight and Plum with the Fern, Ocean and Curves backgrounds.)
+
+The headings are the website's, in its fonts and colours. Keep model and company names out of them: the Chrome Web Store has rejected the listing for keyword spam before.
 
 The logo is `favicon.png` at the repository root (the extension's `icons/` are made from it). The SVG marks in `logo/` redraw it with the T from `logo/logo.svg`, the same glyph the panel uses.
 
@@ -66,7 +68,7 @@ To use fresh pages, capture them first. This isn't part of the default run, beca
 
 ```bash
 node branding/src/render.mjs capture        # every site, plus data.json
-node branding/src/render.mjs capture wiki   # one site (hn, wiki, github, openrouter, privacy)
+node branding/src/render.mjs capture wiki   # one site (hn, wiki, wiki-live, github, openrouter, privacy)
 ```
 
 Hacker News stories and comment counts, and the model list, are read from `captures/data.json` automatically. The city figures in the Wikipedia comparison are written into `scenes.js`; check them against the infoboxes if you recapture.

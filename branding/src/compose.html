@@ -181,6 +181,23 @@ h1 { margin: 0; font-weight: 700; letter-spacing: -.045em; line-height: 1.02; fo
   box-shadow: 0 12px 26px -6px #10121b24, 0 1px 3px #10121b0f;
 }
 
+/* Store images: the social card's look at each slot's size. */
+.store h2 { margin: 0; position: absolute; font: 800 var(--size, 84px)/1.02 Satoshi, "Schibsted Grotesk", sans-serif; letter-spacing: -.05em; }
+.store h2.mid { width: 100%; text-align: center; }
+.store .say { position: absolute; top: auto; width: auto; text-align: left; font-size: 30px; line-height: 1.35; }
+.store .wash { position: absolute; inset: 0; background: var(--horizon); }
+/* Softer where the heading sits beside the panel and nothing covers the middle. */
+.store .wash.side-on { background: radial-gradient(ellipse 80% 80% at 50% 112%, #3b3c43, #1c1d22 48%, #0d0d10 74%, #030304); }
+[data-theme=light] .store .wash.side-on { background: radial-gradient(ellipse 80% 80% at 50% 112%, #c9cbd3, #e4e5ea 50%, #fafafa 80%); }
+.store .pic { position: absolute; border-radius: var(--r, 24px); box-shadow: var(--panel-shadow); }
+.store .win { left: 48px; top: 184px; width: 1184px; height: 640px; border-radius: 16px; box-shadow: var(--panel-shadow); text-align: left; font-family: "Schibsted Grotesk", sans-serif; }
+.store .win .page img { width: 760px; height: 539px; }
+.store .win .side { width: 424px; }
+.store .win .side img { width: 424px; }
+.store .photo::after { background: linear-gradient(#030304e6, #030304b0 32%, #03030466 70%); }
+[data-theme=light] .store .photo::after { background: linear-gradient(#fafafaf2, #fafafacc 30%, #fafafa33 75%); }
+.store .edge::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 72%, var(--fade)); }
+
 /* README artwork: the social card's look, as rounded cards on GitHub's page. */
 .social.card { border-radius: 28px; overflow: hidden; background: #030304; }
 .social.card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1px solid #ffffff1f; pointer-events: none; }
@@ -279,30 +296,43 @@ const SCENES = {
   },
 };
 
-const CAPTIONS = {
-  1: ['Describe a task, and TuffAgent does it in your browser.', 'It reads the page and clicks and types the way you would. A frame shows which tab it’s working in, and Esc stops it.'],
-  2: ['See every step it took, how long it took and what it cost.', 'Answers come back in the sidebar. Each chat keeps a full log that you can reopen or export.'],
-  3: ['Your tabs, bookmarks, history and downloads are tools too.', 'Ask it to sort your tabs into groups, find a page you read last week, or check that a file finished downloading.'],
-  4: ['Use Claude, GPT, Gemini or any of 300+ models.', 'Connect OpenRouter, or bring a key from Claude, OpenAI and other providers. Switch models from the composer whenever you like.'],
-  5: ['No account, no servers, no analytics.', 'Your keys, settings and chats stay in this browser. Page content goes only to the model you picked, and only while a task is running.'],
-};
-
 // ── Build ──
 const readme = q.get('readme'), button = q.get('button');
 const shot = q.get('shot'), scene = q.get('scene'), tile = q.get('tile'), icon = q.get('icon');
+const fonts = () => document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="/site/assets/site.css">');
+// A logo on a dark tile, centred on x, y. ink: a black logo, turned white on the dark theme.
+const badge = (file, x, y, angle = 0, size = 100, ink = false) => `<div class="badge" style="left:${x}px;top:${y}px;width:${size}px;height:${size}px;--angle:${angle}deg"><img src="/site/assets/icons/${file}" alt="" class="${ink ? 'ink' : ''}"></div>`;
+const pic = (name, x, y, w, style = '') => `<img class="pic" src="${panelSrc(name)}" alt="" style="left:${x}px;top:${y}px;width:${w}px;${style}">`;
 if (shot) {
-  const sc = SCENES[shot], [h, p] = CAPTIONS[shot];
-  document.body.innerHTML += glow(80, 75) + `<div class="cap"><div><h2>${h}</h2><p>${p}</p></div>${brand()}</div>`
-    + win(sc).replace('class="win"', 'class="win flat-bottom" style="left:64px;top:160px"');
+  fonts();
+  const VIEWS = {
+    1: () => `<div class="wash"></div><h2 class="mid" style="top:58px;--size:82px">Give your browser a task.</h2>` + win({
+      tabs: tab('wiki', 'Lisbon - Wikipedia', true) + tab('wiki', 'Porto - Wikipedia') + tab('wiki', 'Seville - Wikipedia') + tab('hn', 'Hacker News'),
+      url: '<b>en.wikipedia.org</b>/wiki/Lisbon', page: capture('wiki-live'), panel: 'cities',
+    }),
+    2: () => `<div class="wash"></div><h2 class="mid" style="top:58px;--size:82px">Works where you work.</h2>
+      ${pic('docs-tall', 395, 196, 490)}
+      ${badge('docs.png', 232, 300, -10, 138)}${badge('sheets.png', 118, 490, 7, 138)}${badge('slides.png', 262, 660, -6, 138)}
+      ${badge('google-gmail.svg', 1048, 300, 9, 138)}${badge('github-icon.svg', 1162, 490, -7, 138, true)}${badge('notion-icon.svg', 1018, 660, 6, 138)}`,
+    3: () => `<div class="wash side-on"></div><h2 style="left:72px;top:176px;--size:104px;text-align:left">Pick<br>a model.</h2>
+      <p class="say" style="left:76px;top:412px">300+ models with your own key.</p>
+      ${[['claude.svg'], ['openai.svg', 1], ['google-gemini-icon.svg'], ['deepseek.svg']].map(([f, ink], i) => badge(f, 134 + i * 134, 574, [-7, 6, -5, 8][i], 112, ink)).join('')}
+      ${pic('picker-tall', 690, 72, 510)}`,
+    4: () => `<div class="wash side-on"></div>${pic('approve', 72, 40, 514)}
+      <h2 style="left:668px;top:272px;--size:84px;text-align:left">Asks before<br>it pays, sends<br>or deletes.</h2>`,
+    5: () => `<div class="photo"></div><h2 class="mid" style="top:58px;--size:82px">Make it yours.</h2>
+      ${pic('forest', 130, 268, 400, 'transform:rotate(-8deg)')}${pic('plum', 750, 268, 400, 'transform:rotate(8deg)')}${pic('midnight', 410, 200, 460)}`,
+  };
+  document.body.innerHTML += `<div class="social store">${VIEWS[shot]()}</div>`;
 } else if (scene) {
   document.body.classList.add('clear', 'scene');
   document.body.innerHTML += win(SCENES[scene]);
 } else if (tile === 'small') {
-  document.body.innerHTML += glow(85, 80) + `<div class="tile">
-    <div style="position:absolute;left:28px;top:28px">${brand('--ms:24px;--ws:14px;--gap:9px')}</div>
-    <h1 style="position:absolute;left:28px;top:84px;font-size:30px">A browser agent<br>in your sidebar.</h1>
-    <div style="position:absolute;left:28px;bottom:28px;font:500 12px var(--font);color:var(--fg-2)">Chrome · Firefox · Any model</div>
-    <div class="panel-shot" style="left:284px;top:32px;width:220px;border-radius:10px"><img src="${panelSrc('live')}" alt=""></div>
+  fonts();
+  document.body.innerHTML += `<div class="social store"><div class="wash"></div>
+    <div class="name" style="top:44px;font-size:62px;gap:13px"><span class="mark"></span>TuffAgent</div>
+    <p style="top:114px;font-size:24px">Give your browser a task.</p>
+    ${pic('tabs-tall', 70, 178, 300, '--r:14px')}
   </div>`;
 } else if (tile === 'og' || tile === 'github') {
   document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="/site/assets/site.css">');
@@ -365,16 +395,14 @@ if (shot) {
   const name = { chrome: 'Chrome', edge: 'Edge', firefox: 'Firefox' }[button];
   document.body.innerHTML += `<div class="button ${button === 'chrome' ? 'main' : ''}"><img src="/site/assets/icons/${button}.svg" alt="">Add to ${name}</div>`;
 } else if (tile === 'marquee') {
-  const L = { pad: 88, h1: 70, sub: 21, subW: 540, p1: [820, 64, 330], p2: [1040, 150, 330] };
-  document.body.innerHTML += glow(82, 78) + `<div class="tile">
-    <div style="position:absolute;left:${L.pad}px;top:0;bottom:0;width:${L.subW + 70}px;display:flex;flex-direction:column;justify-content:center">
-      ${brand('--ms:34px;--ws:20px;--gap:12px')}
-      <h1 style="font-size:${L.h1}px;margin-top:${L.h1 * .45}px">A browser agent in your sidebar.</h1>
-      <p style="width:${L.subW}px;margin:${L.sub * 1.1}px 0 0;font-size:${L.sub}px;line-height:1.45;color:var(--fg-2)">Reads pages, clicks, types and works your tabs in Chrome and Firefox. Bring any model: OpenRouter, Claude, OpenAI and more.</p>
-      <div class="chips" style="margin-top:${L.sub * 1.6}px"><span class="chip">Chrome</span><span class="chip">Firefox</span><span class="chip"><b>300+</b> models</span></div>
-    </div>
-    <div class="panel-shot" style="left:${L.p1[0]}px;top:${L.p1[1]}px;width:${L.p1[2]}px"><img src="${panelSrc('shop-tall')}" alt=""></div>
-    <div class="panel-shot" style="left:${L.p2[0]}px;top:${L.p2[1]}px;width:${L.p2[2]}px"><img src="${panelSrc('live-tall')}" alt=""></div>
+  fonts();
+  document.body.innerHTML += `<div class="social store"><div class="wash"></div>
+    ${pic('picker-tall', 205, 336, 440, 'transform:rotate(-9deg);opacity:.85')}${pic('history-tall', 755, 336, 440, 'transform:rotate(9deg);opacity:.85')}
+    ${pic('tabs-tall', 440, 278, 520)}
+    <div class="name" style="top:58px"><span class="mark"></span>TuffAgent</div>
+    <p style="top:186px;font-size:38px">Give your browser a task.</p>
+    ${badge('claude.svg', 196, 128, -14, 106)}${badge('openai.svg', 322, 252, 8, 92, true)}
+    ${badge('google-gemini-icon.svg', 1204, 134, 12, 106)}${badge('deepseek.svg', 1078, 252, -8, 92)}
   </div>`;
 } else if (icon) {
   document.body.classList.add('clear');

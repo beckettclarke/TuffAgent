@@ -64,6 +64,31 @@
       answer: 'From each article’s infobox:\n\n| | Lisbon | Porto | Seville |\n|---|---|---|---|\n| City population | 658,236 | 273,476 | 700,002 |\n| Metro population | 3,352,939 | 1,861,727 | 1,547,640 |\n| City area | 100.05 km² | 41.42 km² | 142.00 km² |\n| Elevation | 2 m | 104 m | 7 m |\n\n**Seville** has the most people inside city limits, but **Lisbon**’s metro area is the largest by far. Lisbon is also the most densely built, at about 6,580 people per km². City figures are 2025 for Lisbon and Porto, 2026 for Seville.',
       meta: { steps: 7, ms: 19800, tokens: 46900, cost: 0.058 },
     },
+    // A comparison of two open tabs, caught while it reads the second (store screenshot 1).
+    cities: {
+      title: 'Compare Lisbon and Seville: population, area and elevation, in a table.',
+      model: SONNET,
+      rounds: [
+        [['tabs_list', {}, 'Listed 4 tabs', 3]],
+        [['tab_switch', { tab: 3 }, 'Switched to “Seville - Wikipedia”', 36]],
+        [['read_page', {}, 'Read en.wikipedia.org', 151]],
+        [['tab_switch', { tab: 1 }, 'Switched to “Lisbon - Wikipedia”', 41]],
+      ],
+      meta: { steps: 4, ms: 7200, tokens: 21300, cost: 0.026 },
+    },
+    // A reply that waits for the user's yes before it is sent (store screenshot 4).
+    reply: {
+      title: 'Find the last email from Sam and send a reply confirming Friday’s meeting.',
+      model: SONNET,
+      rounds: [
+        [['type', { text: 'from:sam' }, 'Typed “from:sam”', 212]],
+        [['click', { target: 'Friday’s meeting' }, 'Clicked “Friday’s meeting”', 390]],
+        [['read_page', {}, 'Read mail.google.com', 164]],
+        [['click', { target: 'Reply' }, 'Clicked “Reply”', 301]],
+        [['type', { text: 'Hi Sam, Friday works for me.' }, 'Typed “Hi Sam, Friday works for me.”', 268]],
+      ],
+      meta: { steps: 5, ms: 12100, tokens: 24800, cost: 0.029 },
+    },
     tabs: {
       title: 'Group my tabs by topic.',
       model: GPT,
@@ -117,10 +142,10 @@
     ['Open my three most recent GitHub notifications and tell me which need a reply.', 'x-ai/grok-4.7', 12 * D, 8],
   ];
 
-  function base({ now, theme, model = SONNET, key = 'sk-or-v1-3f9a2c7e4b1d8a6f', current, history }) {
+  function base({ now, theme, model = SONNET, key = 'sk-or-v1-3f9a2c7e4b1d8a6f', current, history, look }) {
     const s = {
       settings: { apiKey: key, model, theme, reasoning: 'auto', fast: true, overlay: true, trusted: true, maxSteps: 100, unlimited: false,
-        instructions: '', loader: 'line', recent: [SONNET, 'anthropic/claude-opus-5.5', GPT], v: 3 },
+        instructions: '', loader: 'line', recent: [SONNET, 'anthropic/claude-opus-5.5', GPT], v: 3, ...look },
       // v: 3 is the cache format the panel expects; anything else makes it refetch.
       modelCache: { at: now, v: 3, list: MODELS },
       chats: [],
@@ -157,7 +182,70 @@
     for (const el of document.querySelectorAll('*')) if (el.scrollTop > 0) el.scrollTop = 0;
   };
 
+  // Puts a step in progress under the last reply, with the activity row and the run's totals so far.
+  async function running({ name, args, label, time, tokens, cost }) {
+    const { fa, toolIcon } = await import('/src/panel/icons.js');
+    const { activity } = await import('/src/panel/activity.js');
+    const ico = fa(toolIcon(name, args));
+    const turn = $('#thread .turn:last-of-type') || $('.turn:last-of-type');
+    const steps = turn.lastElementChild?.matches('.steps') ? turn.lastElementChild : turn.appendChild(Object.assign(document.createElement('div'), { className: 'steps' }));
+    const s = steps.appendChild(document.createElement('div'));
+    s.className = 'step running';
+    s.style.animation = 'none';
+    s.innerHTML = `<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${ico}</span><span class="slabel">${label}</span><span class="stime"></span><span class="sstate"><i class="ring"></i></span></button><div class="step-body"><div></div></div>`;
+    document.body.classList.add('running');
+    activity.set('act', label, ico);
+    await wait(450);
+    $('#totals').hidden = false;
+    $('#totTime').textContent = time;
+    $('#totTok').textContent = tokens;
+    $('#totCost').textContent = cost;
+    $('#sendBtn').disabled = false;
+    // Reduced motion leaves the phase timer at 0.0s; give it a believable reading.
+    $('#actTime').textContent = '0.4s';
+    blur();
+  }
+
+  // A run that hasn't finished: the steps so far, without the finished run's summary.
+  const midRun = (now, theme, current) => {
+    const s = base({ now, theme, current });
+    s['chat:demo'].log = [];
+    return s;
+  };
+  const MAIL_TAB = { title: 'Friday’s meeting - Gmail', url: 'https://mail.google.com/mail/u/0/#inbox', favIconUrl: 'https://ssl.gstatic.com/ui/v1/icons/mail/rfr/gmail.ico' };
+  // A theme with a background, on the new chat screen. render.mjs serves the site's copies of the pictures.
+  const themed = (tone, photo, lo, hi) => ({
+    tab: WIKI_TAB,
+    storage: (now, theme) => base({ now, theme, look: { v: 5, tone, wall: { url: `https://images.unsplash.com/${photo}`, lo, hi } } }),
+    after: blur,
+  });
+
   globalThis.__TUFF_SCENES = {
+    cities: {
+      tab: WIKI_TAB,
+      storage: (now, theme) => midRun(now, theme, 'cities'),
+      async after() { await running({ name: 'read_page', args: {}, label: 'Reading page', time: '7s', tokens: '21.3k', cost: '$0.026' }); },
+    },
+    // The approval card as askApproval() and Turn.ask() in sidepanel.js draw it.
+    approve: {
+      tab: MAIL_TAB,
+      storage: (now, theme) => midRun(now, theme, 'reply'),
+      async after() {
+        const { fa } = await import('/src/panel/icons.js');
+        await running({ name: 'click', args: { target: 'Send' }, label: 'Clicking “Send”', time: '12s', tokens: '24.8k', cost: '$0.029' });
+        const slot = $('#dockCard');
+        slot.innerHTML = `<div class="dock-card dk-question" role="alertdialog"><div class="dk-head">${fa('hand')}<b>Approve this action?</b></div>
+          <div class="dk-body"><span>Click “Send”?</span><small>on mail.google.com</small></div>
+          <div class="ap-acts"><button type="button" class="btn sm ghost">Deny</button><button type="button" class="btn sm ap-ok">Approve</button></div></div>`;
+        slot.hidden = false;
+        $('#composer').classList.add('asking');
+        blur();
+      },
+    },
+    // lo and hi are what greyRange() in looks.js measures on each picture, so they are dimmed as in the panel.
+    forest: themed('forest', 'photo-1531156992292-d36397ee9184', 19, 125),
+    midnight: themed('midnight', 'photo-1620245605605-8ab2cdd2ba91', 55, 218),
+    plum: themed('plum', 'photo-1663517768994-a65e6ab3a40a', 0, 17),
     // The agent mid-task on Hacker News: two steps done, a click running,
     // matching the frame, pill and cursor in captures/hn-live.png.
     live: {
@@ -171,28 +259,7 @@
         return s;
       },
       async after() {
-        const { fa, toolIcon } = await import('/src/panel/icons.js');
-        const { activity } = await import('/src/panel/activity.js');
-        const label = `Clicking “${HN[0]?.commentsText}”`;
-        const ico = fa(toolIcon('click', { target: 'x' }));
-        const turn = $('#thread .turn:last-of-type') || $('.turn:last-of-type');
-        const steps = turn.appendChild(document.createElement('div'));
-        steps.className = 'steps';
-        const s = steps.appendChild(document.createElement('div'));
-        s.className = 'step running';
-        s.style.animation = 'none';
-        s.innerHTML = `<button type="button" class="step-head" aria-expanded="false"><span class="sicon">${ico}</span><span class="slabel">${label}</span><span class="stime"></span><span class="sstate"><i class="ring"></i></span></button><div class="step-body"><div></div></div>`;
-        document.body.classList.add('running');
-        activity.set('act', label, ico);
-        await wait(450);
-        $('#totals').hidden = false;
-        $('#totTime').textContent = '9s';
-        $('#totTok').textContent = '18.7k';
-        $('#totCost').textContent = '$0.024';
-        $('#sendBtn').disabled = false;
-        // Reduced motion leaves the phase timer at 0.0s; give it a believable reading.
-        $('#actTime').textContent = '0.4s';
-        blur();
+        await running({ name: 'click', args: { target: 'x' }, label: `Clicking “${HN[0]?.commentsText}”`, time: '9s', tokens: '18.7k', cost: '$0.024' });
       },
     },
     shop: { tab: HN_TAB, storage: (now, theme) => base({ now, theme, current: 'shop' }), after: top },

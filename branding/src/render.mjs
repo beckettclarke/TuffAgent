@@ -40,6 +40,11 @@ const SCRIPTS = (await readFile(join(here, 'scenes.js'), 'utf8')) + '\n' + (awai
 const THEMES = ['dark', 'light'];
 const what = process.argv[2] || 'all';
 const caps = join(here, 'captures');
+// Runs fn over the items a few at a time: most of a render is waiting for the page to settle.
+const pool = (items, fn, n = 4) => {
+  const left = [...items];
+  return Promise.all(Array.from({ length: n }, async () => { while (left.length) await fn(left.shift()); }));
+};
 
 // ── Real web pages ──
 // Screenshots of live sites, at the size of the page area in compose.html's
@@ -63,8 +68,8 @@ const SITES = {
 // Models the picker lists first, by OpenRouter id; the rest of OpenRouter's list follows.
 const PICK = ['anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'openai/gpt-6.3-astra', 'google/gemini-4-neon', 'x-ai/grok-4.7', 'moonshotai/kimi-k3.1-pro', 'qwen/qwen4-max', 'deepseek/deepseek-v4.1-flash'];
 
-async function load(url, theme) {
-  const ctx = await browser.newContext({ viewport: { width: PAGE_W, height: PAGE_H }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: 'reduce', userAgent: UA, locale: 'en-US' });
+async function load(url, theme, [width, height] = [PAGE_W, PAGE_H]) {
+  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: 'reduce', userAgent: UA, locale: 'en-US' });
   const page = await ctx.newPage();
   await page.goto(url, { waitUntil: 'load', timeout: 45000 });
   await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
@@ -120,6 +125,23 @@ async function capture(only) {
     console.log('capture ', name);
   }
 
+  // Wikipedia at a desktop width with the agent reading it, for the first store screenshot
+  // (the page area of .store .win in compose.html, which shows it at 80%).
+  if (!only || only === 'wiki-live') {
+    const [url, css] = SITES.wiki;
+    for (const theme of THEMES) {
+      const { ctx, page } = await load(url(theme), theme, [950, 673]);
+      await page.addStyleTag({ content: css });
+      await overlay(page, 'Reading page', '.infobox img, .infobox-image img');
+      await page.screenshot({ path: join(caps, `wiki-live-${theme}.png`) });
+      await ctx.close();
+    }
+    console.log('capture  wiki-live');
+  }
+
+  // The pages in this image don't come with data, so it can be captured without touching the rest.
+  if (only === 'wiki-live') return;
+
   // OpenRouter's model list, as the panel would load it (llm.js listModels).
   const { data: list } = await (await fetch('https://openrouter.ai/api/v1/models')).json();
   const opt = (v) => (v != null && v !== '' && Number.isFinite(+v) ? +v : undefined);
@@ -150,11 +172,17 @@ const PANELS = {
   'tabs-tall': ['tabs', 400, 760], 'docs-tall': ['docs', 400, 760], 'picker-tall': ['picker', 400, 760],
   'settings-tall': ['settings', 400, 760], 'history-tall': ['history', 400, 760], 'empty-tall': ['empty', 400, 760],
   'onboard-tall': ['onboard', 400, 760],
+  // The store images.
+  cities: ['cities', 400, 507], approve: ['approve', 400, 560],
+  forest: ['forest', 400, 700], midnight: ['midnight', 400, 700], plum: ['plum', 400, 700],
 };
+// The site's copies of the backgrounds, so a render asks Unsplash for nothing.
+const PHOTOS = { '1531156992292': 'fern', '1620245605605': 'ocean' };
 
 async function panel(name, [scene, w, h], theme) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: 'reduce' });
   await ctx.addInitScript(INIT);
+  await ctx.route('https://images.unsplash.com/**', (r) => r.fulfill({ path: join(site, 'themes', `${PHOTOS[r.request().url().match(/photo-(\d+)/)?.[1]]}.webp`), headers: { 'access-control-allow-origin': '*' } }));
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.warn(`  [${name}/${theme}] ${e.message}`));
   await page.goto(`${origin}/src/panel/sidepanel.html?scene=${scene}&theme=${theme}`, { waitUntil: 'networkidle' });
@@ -173,11 +201,8 @@ const INIT = `globalThis.__TUFF_VERSION = ${JSON.stringify(VERSION)};\nglobalThi
 if (what === 'all' || what === 'panels') {
   await mkdir(join(out, 'panel'), { recursive: true });
   const only = process.argv[3];
-  for (const [name, spec] of Object.entries(PANELS)) {
-    if (only && !name.startsWith(only)) continue;
-    for (const theme of THEMES) await panel(name, spec, theme);
-    console.log('panel   ', name);
-  }
+  const jobs = Object.entries(PANELS).filter(([name]) => !only || name.startsWith(only)).flatMap(([name, spec]) => THEMES.map((theme) => [name, spec, theme]));
+  await pool(jobs, async ([name, spec, theme]) => { await panel(name, spec, theme); console.log('panel   ', name, theme); });
 }
 
 // ── Composed images (store screenshots, promo tiles, social cards, icons) ──
@@ -223,7 +248,7 @@ async function compose([file, query, w, h, scale]) {
 
 if (what === 'all' || what === 'compose') {
   const only = process.argv[3];
-  for (const c of COMPOSE) if (!only || c[0].includes(only)) await compose(c);
+  await pool(COMPOSE.filter((c) => !only || c[0].includes(only)), compose);
 }
 
 // ── README artwork ──
