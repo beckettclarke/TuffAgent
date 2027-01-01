@@ -2,6 +2,17 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0db (2026-12-31)
+
+So a checkout can be approved and paid from TuffAssistant on a phone. Unit tests, the companion's Go tests and all nine parts of `check-companion.mjs` passed in Chrome on macOS, the new `checkout` part among them. The Chrome fixtures passed all but the known `headingWait` check. Not tried in Tuff or Firefox, at a real shop, or with real cards in the 1Password app. No benchmark was run.
+
+### Agent behaviour
+- `fill_saved`, offered only while 1Password is on or an agent's app may approve payments: fills in the user's card and address at a checkout. The user picks them once per site and run. The card's number and code are dots on the page and never reach the model; the address is ordinary text. It submits nothing. Nothing changes for runs without either.
+
+### Added
+- **Approve payments in its app**, a switch for one agent on the Companion page and in the setup window, off by default: the user's yes to a payment can come from that app. It is still asked every time, and never answered by trust or Work without asking.
+- The companion (0.7.0) has `tuffagent look ID --out PATH`, a picture of a run's page to show beside the question, and reads credit cards and identities from 1Password.
+
 ## 1.39.0da (2026-12-31)
 
 So TuffAssistant can be set up once instead of a window at a time. Other agents' runs and the user's own are unchanged, so no benchmark was run. Unit tests, the companion's Go tests, all eight parts of `check-companion.mjs` and `check-companion-install.mjs` passed in Chrome on macOS. Not tried in Firefox or Tuff, or with the real 1Password app, so staying connected past ten minutes is only tested against the stand-in.
