@@ -66,7 +66,7 @@ header.wrap {
 #menu, .actions { gap: clamp(22px, 2.8vw, 42px); }
 #menu a, .actions a { padding-block: 10px; }
 #menu a:hover, .actions a:hover, footer a:hover { color: #fff; }
-#toggle { display: none; }
+#toggle, #menu .account { display: none; }
 
 header [aria-current=page] { color: var(--ink); }
 h1, h2 { line-height: 1.05; letter-spacing: -.04em; text-wrap: balance; }
@@ -131,6 +131,8 @@ footer div { display: flex; flex-direction: column; gap: 12px; align-items: star
 @media (max-width: 800px) {
   header.wrap { gap: 14px; min-height: 70px; flex-wrap: wrap; }
   .actions { margin-left: auto; gap: 18px; }
+  .actions .account { display: none; }
+  #menu .account { display: block; }
   #toggle { display: grid; order: 2; width: 40px; height: 44px; place-items: center; margin-right: -9px; }
   #toggle .icon { width: 22px; height: 22px; }
   #menu {
