@@ -63,16 +63,33 @@
   <div class="wrap">
     <div class="logos"><span class="model-logo"><img src="assets/icons/claude.svg" alt=""></span><span class="model-logo"><img class="inverted" src="assets/icons/openai.svg" alt=""></span><span class="model-logo"><img src="assets/icons/google-gemini-icon.svg" alt=""></span></div>
     <h1>Models</h1>
-    <p class="lede">A TuffAgent plan comes with two: Fast for everyday tasks, and Smart for hard parts. Or bring your own key: connect directly to a provider like Anthropic, OpenAI or Google, or use one OpenRouter key for 300+ models. The extension is then free, and your provider bills you for usage.</p>
+    <p class="lede">Get a plan with the models included, or use your own API key to pick from 300+.</p>
 
   </div>
 </section>
 
-<section class="sec">
+<section class="sec" id="plan">
+  <div class="wrap">
+    <div class="split">
+      <div>
+        <h2>On a plan</h2>
+        <p>There’s no key to set up. Start with Fast, which can ask Smart for help with a hard part. You can switch at any time.</p>
+        <p>Tasks use your monthly credits. Longer tasks use more, and so does Smart. Press your plan at the top of Settings to see what’s left and what you used each day.</p>
+        <a class="link" href="index.html#pricing">See plans <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <div class="ta-stage plan-models">
+        <img src="assets/img/panel-plan-models-dark.webp" srcset="assets/img/panel-plan-models-dark-480.webp 480w, assets/img/panel-plan-models-dark.webp 800w" sizes="(max-width: 480px) 91vw, 440px" width="800" height="694" alt="The model picker on a plan, with TuffAgent Fast and TuffAgent Smart." decoding="async">
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="own-key">
   <div class="wrap">
     <div class="split showcase">
       <div>
-        <h2>Choosing a model</h2>
+        <h2>With your own key</h2>
+        <p>Connect directly to a provider like Anthropic, OpenAI or Google, or use one OpenRouter key for 300+ models. Your provider charges you for what you use.</p>
         <p>Open the model picker in the composer to compare input and output prices per million tokens. Switch models at any point in a chat.</p>
         <ul>
           <li><strong>Tool use comes first.</strong> Models that follow tool instructions well finish tasks in fewer rounds, which can make a pricier model cost less per task.</li>
@@ -111,7 +128,7 @@
         <h2>What a task costs</h2>
         <p>Cost depends on the model’s price and how many rounds the task takes. Each round sends the conversation so far, including page snapshots, so long tasks on large pages use more tokens.</p>
         <p>TuffAgent keeps that down by trimming old tool output, dropping old screenshots and keeping prompts friendly to the provider’s cache. With your own key, the line under the composer shows the running total for the chat, and each finished run lists its own tokens and cost.</p>
-        <p>On a plan, the same things decide how many credits a task takes. With your own key the extension is free and there’s nothing to subscribe to.</p>
+        <p>On a plan, the same things decide how many credits a task takes.</p>
       </div>
       <div class="ta-stage full">
         <img src="assets/img/panel-shop-dark.webp?v=2" srcset="assets/img/panel-shop-dark-480.webp?v=2 480w, assets/img/panel-shop-dark.webp?v=2 800w" sizes="(max-width: 450px) 87vw, 390px" width="800" height="1520" alt="A completed Hacker News task with elapsed time, token count and cost below the composer." decoding="async">

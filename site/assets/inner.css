@@ -76,7 +76,8 @@ main :is(p, li, td) a:hover, .link:hover { text-decoration: underline; text-deco
 }
 .ta-stage.compact { max-height: 400px; }
 .ta-stage.picker { max-height: 640px; }
-.ta-stage.onboard { max-height: none; mask-image: none; }
+.ta-stage:is(.onboard, .plan-models) { max-height: none; mask-image: none; }
+.plan-models img { width: min(100%, 440px); border-radius: 22px; }
 .onboard img { width: min(100%, 410px); border: none; aspect-ratio: .74; object-fit: cover; }
 .full img { width: min(96%, 328px); }
 .logos { font-size: clamp(48px, 5vw, 72px); line-height: 1; margin-bottom: 26px; }
