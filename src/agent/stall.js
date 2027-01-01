@@ -15,13 +15,13 @@ export const STALL = {
 import { editsBookmarks } from './safety.js';
 
 // Tools that act on a page (as opposed to reading it, waiting, or bookkeeping).
-const READS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'surface_inspect', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'checklist', 'wait', 'consult', 'read_context', 'output_file', 'request_help', 'ask_user']);
+const READS = new Set(['read_page', 'get_text', 'find', 'screenshot', 'surface_inspect', 'tabs_list', 'history_search', 'bookmarks', 'downloads', 'checklist', 'wait', 'consult', 'read_context', 'output_file', 'request_help', 'ask_user', 'ask_secret']);
 const isAction = (name, args) => (!READS.has(name) || editsBookmarks(name, args))
   && !/_(read|list|find|get|inspect|selection)$/.test(name)
   && !(name === 'table' && args?.action === 'read')
   && !(name === 'clipboard' && args?.action === 'read');
 // Waits, expert calls, realistic typing and questions to the user run long on purpose.
-const LONG_OK = new Set(['wait', 'consult', 'ask_user', 'sign_in', 'fill_saved', 'human_type']);
+const LONG_OK = new Set(['wait', 'consult', 'ask_user', 'ask_secret', 'sign_in', 'fill_saved', 'human_type']);
 const isUndo = (name, args) => name === 'key' && /(?:^|\s)(?:Meta|Control)\+z\b/i.test(String(args?.keys || ''));
 const SELECTION_KEY_TOK = /^(?:(?:Meta|Control|Alt)\+)*Shift\+(?:Arrow(?:Left|Right|Up|Down)|Home|End|PageUp|PageDown)(?:\*\d+)?$/i;
 export function isSelectionKeys(name, args) {

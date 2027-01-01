@@ -951,7 +951,7 @@
     const aria = (a) => el.getAttribute(a);
     if (t === 'input' || t === 'textarea') {
       if (el.type === 'checkbox' || el.type === 'radio') s += el.indeterminate ? ' mixed' : el.checked ? ' checked' : '';
-      else if (el.type === 'password' || holdsCard(el)) s += el.value ? ' value=•••' : '';
+      else if (el.type === 'password' || holdsCard(el) || globalThis.TuffSecrets?.isSealed(el)) s += el.value ? ' value=•••' : '';
       else {
         if (el.value) s += ` value="${clip(clean(el.value), 60)}"`;
         else if (el.placeholder && el.placeholder !== name) s += ` placeholder="${clip(el.placeholder, 40)}"`;
@@ -3748,6 +3748,13 @@
     return { secret: secretKind(el), what: describe(el), enter: enterTarget(el) };
   }
 
+  // Before a secret that could be any word goes in: its field shows ••• until it is emptied (secrets.js).
+  function sealField(t = {}) {
+    const { el } = pickField(t);
+    if (tag(el) === 'input' || tag(el) === 'textarea') globalThis.TuffSecrets?.seal(el);
+    return true;
+  }
+
   // ── Signing in with a saved login (signin.js, docs/invariants/companion.md) ──
   // What signInForm last found, what was put in (to see whether it is still there), and a
   // timer that takes a password out if whoever put it in is gone.
@@ -4459,6 +4466,8 @@
       const r = focusTarget(el);
       return { kind: 'crop', rect: { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.w.toFixed(2), h: +r.h.toFixed(2) }, source: describe(el) };
     }
+    // A password field's value goes only to the panel, which keeps it from the model (secrets.js).
+    if (tag(el) === 'input' && el.value && !holdsCard(el) && (el.type === 'password' || globalThis.TuffSecrets?.isSealed(el))) return { kind: 'text', text: el.value, source: describe(el), secret: nameOf(el, roleOf(el)) || 'password' };
     const txt = holdsCard(el) ? '' : (tag(el) === 'input' || tag(el) === 'textarea') ? el.value : (el.innerText || el.textContent || '');
     const cleaned = String(txt).trim();
     if (!cleaned) throw new Error(`${describe(el)} has no text to copy.`);
@@ -7247,7 +7256,7 @@
     fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, dropWatch, dropSeen, dropRelease, dropFiles, tableRead, tableWrite, tableSlice, tableRestore,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock, backgroundHint,
-    signInForm, signInFill, signInSubmit, signInClear, checkoutForm, checkoutFill,
+    sealField, signInForm, signInFill, signInSubmit, signInClear, checkoutForm, checkoutFill,
     comboInfo, optionFind, comboValue, comboDone, comboMiss, lateChanges,
     dragDone: (desc, diff, drew) => { const c = dragCheck(drew); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },
     text, waitFor, arrived, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext, changeReport, headingWait, entersStep, surfaceAppeared,

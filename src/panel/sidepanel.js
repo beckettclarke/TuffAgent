@@ -1910,9 +1910,9 @@ function askCard(turn, questions, signal, remote) {
   });
 }
 // What the chat keeps of the questions: each with what the user chose.
-function askRecord(questions, answers, label, { silent = false } = {}) {
+function askRecord(questions, answers, label, { silent = false, secret = false } = {}) {
   const n = questions.length;
-  const rec = recordCard({ icon: 'circle-question', title: n > 1 ? `${n} questions` : 'Question', state: label, ok: Array.isArray(answers), cls: 'ask-rec', silent });
+  const rec = recordCard({ icon: secret ? 'key' : 'circle-question', title: secret ? (n > 1 ? `${n} secrets` : 'Secret') : n > 1 ? `${n} questions` : 'Question', state: label, ok: Array.isArray(answers), cls: 'ask-rec', silent });
   const sum = el('ul', 'aq-sum');
   questions.forEach((q, i) => {
     const li = el('li', '', '<span class="aq-sq"></span><span class="aq-sa"></span>');
@@ -1927,9 +1927,67 @@ function askRecord(questions, answers, label, { silent = false } = {}) {
   return rec;
 }
 // A reopened chat: the questions as they were answered.
-function askReplay(turn, { questions = [], answers = null } = {}) {
+function askReplay(turn, { questions = [], answers = null, secret = false } = {}) {
   if (!Array.isArray(questions) || !questions.length) return;
-  turn.root.appendChild(askRecord(questions, answers, Array.isArray(answers) ? 'Answered' : 'Skipped', { silent: true }));
+  turn.root.appendChild(askRecord(questions, answers, Array.isArray(answers) ? (secret ? 'Given' : 'Answered') : 'Skipped', { silent: true, secret }));
+}
+
+// ask_secret: each secret in a box of its own, hidden as it is typed. They go from here to tools.js, which
+// gives the model a placeholder (secrets.js). Resolves one value per secret, or null when skipped or stopped.
+function secretCard(turn, { reason, secrets, site, open }, signal) {
+  return new Promise((resolve) => {
+    const card = dockCard({ icon: 'key', title: site ? `For ${site}` : 'Secret', cls: 'dk-secret', canStop: true });
+    card.setAttribute('role', 'group');
+    card.setAttribute('aria-label', `The agent asks for ${secrets.join(', ')}`);
+    const body = el('div', 'dk-body', '<span></span>'), form = el('form', 'sec-form');
+    form.autocomplete = 'off';
+    body.querySelector('span').textContent = reason;
+    const boxes = secrets.map((label) => {
+      const row = el('div', 'sec-row', `<label></label><div class="sec-box"><textarea rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-bwignore></textarea><button type="button" class="reveal" aria-pressed="false"></button></div>`);
+      const box = row.querySelector('textarea'), eye = row.querySelector('.reveal');
+      box.id = `sec-${newId()}`;
+      row.querySelector('label').htmlFor = box.id;
+      row.querySelector('label').textContent = label;
+      const show = (on) => { box.classList.toggle('shown', on); eye.setAttribute('aria-pressed', String(on)); eye.title = on ? 'Hide' : 'Show'; eye.setAttribute('aria-label', `${eye.title} ${label}`); eye.innerHTML = fa(on ? 'eye-slash' : 'eye'); };
+      eye.onclick = () => { show(!box.classList.contains('shown')); box.focus(); };
+      show(false);
+      form.appendChild(row);
+      return box;
+    });
+    form.appendChild(el('small', 'sec-note', open ? 'Hidden from the model. This page isn’t encrypted.' : 'Hidden from the model.'));
+    form.appendChild(el('div', 'ap-acts', '<button type="button" class="btn ghost sm sec-skip">Skip</button><span class="aq-gap"></span><button type="submit" class="btn sm ap-ok" disabled>Use<kbd class="aq-key" aria-hidden="true">⏎</kbd></button>'));
+    card.append(body, form);
+    const go = form.querySelector('[type=submit]');
+    const finish = (values, label) => {
+      signal?.removeEventListener('abort', onAbort);
+      if (badgeOn === 'wait') badge('');
+      const given = values?.map((v) => (v ? 'Hidden' : ''));
+      boxes.forEach((b) => { b.value = ''; });
+      dockClose(card);
+      turn.root.appendChild(askRecord(secrets.map((question) => ({ question })), given?.map((other) => ({ picked: [], other })) || null, label, { secret: true }));
+      follow();
+      resolve(values);
+    };
+    const onAbort = () => finish(null, 'Stopped');
+    signal?.addEventListener('abort', onAbort, { once: true });
+    form.oninput = () => {
+      go.disabled = !boxes.some((b) => b.value.trim());
+      for (const b of boxes) { b.style.height = 'auto'; b.style.height = `${Math.min(b.scrollHeight + 2, 96)}px`; }
+    };
+    // Enter goes on to the next empty box, then uses them. A key of several lines is pasted, not typed.
+    form.onkeydown = (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.target.tagName !== 'TEXTAREA') return;
+      e.preventDefault();
+      const next = boxes.slice(boxes.indexOf(e.target) + 1).find((b) => !b.value.trim());
+      if (next) next.focus(); else if (!go.disabled) form.requestSubmit();
+    };
+    form.onsubmit = (e) => { e.preventDefault(); if (!go.disabled) finish(boxes.map((b) => b.value.trim()), 'Given'); };
+    form.querySelector('.sec-skip').onclick = () => finish(null, 'Skipped');
+    dockOpen(card);
+    follow(true);
+    attention(card, `The agent asks for ${secrets.join(', ')}. ${reason}`, { focus: false });
+    boxes[0].focus();
+  });
 }
 
 // Take over: the run is paused while the user works on the page. The same
@@ -2053,7 +2111,7 @@ function requestBody(effort = S.reasoning) {
   const body = {
     model: applyRoutingSuffix(be.id, curModel(), S.routing),
     messages: buildMessages(),
-    tools: toolsFor(info?.vision !== false, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: agent.logins?.name || false, saved: agent.saved?.name || false, humanType: !!runHumanType }),
+    tools: toolsFor(info?.vision !== false, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: agent.logins?.name || false, saved: agent.saved?.name || false, secrets: !!agent.askSecret, humanType: !!runHumanType }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
     max_tokens: outputCap(info, moreOutput),
@@ -2312,6 +2370,18 @@ async function run({ resume = false } = {}) {
     log('ask', { questions: questions.length, answered: Array.isArray(answers), ms: Math.round(performance.now() - h0) });
     activity.set('act', answers ? 'Answered' : 'Skipped');
     return answers;
+  };
+  // ask_secret: only ever the user, in this panel. Also with Full Access, where the one other way is request_help,
+  // which ends the run to wait for them. Nobody is there for a scheduled task.
+  agent.askSecret = TASK && !BRIDGED ? null : async (req) => {
+    watch.hold();
+    activity.set('wait', 'Waiting for you', fa('key'));
+    const h0 = startHold();
+    const values = await asking('approval', { text: `Give ${req.secrets.join(', ')}${req.site ? ` for ${req.site}` : ''}` }, () => secretCard(turn, req, signal));
+    endHold(h0);
+    log('ask', { secrets: req.secrets.length, answered: !!values, ms: Math.round(performance.now() - h0) });
+    activity.set('act', values ? 'Got it' : 'Skipped');
+    return values;
   };
   const t0 = performance.now(), logStart = chatLog.length;
   // Time spent waiting on the user (approval, a cap's pause) or offline: not the run's working time.

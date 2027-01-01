@@ -545,7 +545,7 @@ const MID_CAP = [1200, 900, 600, 300];
 // about 60,000 tokens a request instead of 116,000, for 14% to 26% less by host.
 const DROP_GAP = [20, 20, 10, 5], DROP_STEP = [40, 20, 10, 4];
 // Calls whose result still matters later: the plan, the user's own answers, the files made.
-const NEVER_DROP = new Set(['checklist', 'ask_user', 'request_help', 'output_file']);
+const NEVER_DROP = new Set(['checklist', 'ask_user', 'ask_secret', 'request_help', 'output_file']);
 const DROPPED = '[The oldest steps of this chat are left out here to keep the request short. They were carried out; look at the page again for anything you still need from them.]';
 // Screenshots: 1–2 kept at squeeze 0. Every image in history is reprocessed on
 // each call by some providers even on a cache hit: about 160 ms of first-token

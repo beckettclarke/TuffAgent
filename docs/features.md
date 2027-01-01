@@ -52,6 +52,7 @@
 | **MCP servers** | tools from remote MCP servers you add (Streamable HTTP, with an OAuth sign-in, a bearer token or headers of your own), as `mcp_<server>__<tool>`; a server's resources and prompts are one tool each |
 | **Planning** | a requirements checklist for long tasks |
 | **Asking you** | `ask_user`: 1–4 questions in one card, each with choices (pick one or several) and an Other box for your own words; the card takes the composer's place at the bottom until you answer, then the run carries on. Skip lets it choose |
+| **Secrets** | keys, tokens and passwords on a page are hidden from the model, which gets a placeholder it can type or paste into a field, where the real value goes in; `ask_secret` asks you for one in a private card, and the model gets a placeholder for that too |
 | **Expert** | `consult`: ask a stronger model one or many questions in a single call, attaching cropped screenshots, the latest view or page text (optional, off by default) |
 
 ## Shortcuts

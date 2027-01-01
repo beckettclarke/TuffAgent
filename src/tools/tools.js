@@ -36,6 +36,7 @@ import { NO_CHANGE, PanLog, SnapshotDeltas, viewPageUrl, ViewRegistry, sameView,
 import { cleanQuestions, answerText } from '../agent/ask.js';
 import { signInTool, signIn, scrub, hide, forgetSecrets } from '../agent/signin.js';
 import { fillTool, fillSaved } from '../agent/checkout.js';
+import * as SECRETS from '../agent/secrets.js';
 import { confirmMode, labelAsks, enterAsks, keyChunks, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from '../agent/safety.js';
 import { HUMAN_TYPE_DEFAULTS, cleanHumanType, planTextOps, planMarkdownOps, estimateOpsMs, normalizeSteps, simulateSteps, pauseScaleOf, STEP_MAX, WPM_MIN, WPM_MAX } from './humantype.js';
 import { isGdocsUrl, gdocsHumanText, gdocsHumanPosition, gdocsHumanMarkEdited } from '../../sites/gdocs.js';
@@ -80,6 +81,9 @@ export const agent = {
   // { name, find, get, choose }: logins from 1Password or Bitwarden, through the optional companion
   // (signin.js; set by the panel per run). null: sign_in isn't offered.
   logins: null,
+  // async ({ reason, secrets, site }) => a value (or '') for each, or null when the user skipped it
+  // (secrets.js; set by the panel per run). null: ask_secret isn't offered.
+  askSecret: null,
   // Settings › Access › Permission: 'off' | 'risky' | 'all' (safety.js).
   confirm: 'risky',
   // Settings › Browsing › Site rules, [{ host, rule: 'blocked' | 'readonly' }].
@@ -143,6 +147,8 @@ async function askUser(at, action, denied) {
 }
 // Sites where 'all' mode approved canvas clicks this run (asked once per site).
 const canvasOk = new Set();
+// Secrets they agreed to put into another site than the one they are from, as "name>site" (putSecrets).
+const secretOk = new Set();
 async function approveCanvas(at) {
   if (askMode() !== 'all') return;
   const tab = typeof at === 'object' ? at : await chrome.tabs.get(at).catch(() => null);
@@ -179,7 +185,7 @@ async function approveCrossSite(name, a) {
   crossOk.add(`${from}>${dest}`);
 }
 // After a call: the page text it brought back, under the site it came from.
-const NO_PAGE_TEXT = new Set(['checklist', 'output_file', 'read_context', 'request_help', 'ask_user', 'tabs_list', 'downloads', 'history_search', 'bookmarks', 'consult', 'tab_close', 'tab_group', 'clipboard']);
+const NO_PAGE_TEXT = new Set(['checklist', 'output_file', 'read_context', 'request_help', 'ask_user', 'ask_secret', 'tabs_list', 'downloads', 'history_search', 'bookmarks', 'consult', 'tab_close', 'tab_group', 'clipboard']);
 async function noteRead(name, a, r) {
   if (NO_PAGE_TEXT.has(name) || typeof r?.text !== 'string' || r.text.length < 40) return;
   if (name === 'get_text' && Array.isArray(a.urls)) { for (const u of a.urls) crossSite.remember(siteOfUrl(toUrl(u)), r.text); return; }
@@ -202,6 +208,47 @@ async function approveRisk(at, a, label) {
   await askUser(at, `Click ${risk.what}`, `The user denied clicking ${risk.what}, so nothing was clicked.`);
 }
 
+// type and paste: the real values of the placeholders in a text (secrets.js), for the document it goes into.
+// One that is from another site asks first, once a run for each site.
+const FILLED = Symbol('filled'), DRAWN = new Set(['gdocs', 'gsheets', 'gslides', 'canva']);
+async function putSecrets(id, at, text, { html = false } = {}) {
+  await SECRETS.ready;
+  const { text: real, used } = SECRETS.fill(text, { html });
+  if (!used.length) return null;
+  const url = (typeof at === 'object' ? at.url : '') || (await chrome.tabs.get(id)).url || '', dest = siteOfUrl(url);
+  const names = used.map((e) => SECRETS.spoken(e.name)).join(' and ');
+  if (!dest) throw new Error(`The ${names} can only go into a web page, and this isn't one. Nothing was typed.`);
+  // Drawn as a picture, text can't be covered in a screenshot.
+  if (packsForUrl(url).some((p) => DRAWN.has(p.id))) throw new Error(`The ${names} would be in plain sight here: this app draws its text, so it can't be hidden. Nothing was typed. Tell the user where it is, so they can put it in themselves.`);
+  for (const e of used) {
+    if (e.from === dest || secretOk.has(`${e.name}>${dest}`)) continue;
+    if (askMode()) await askUser(at, `Put the ${SECRETS.spoken(e.name)}${e.from ? ` from ${e.from}` : ''} into ${dest}`, `The user denied putting the ${SECRETS.spoken(e.name)} into ${dest}, so nothing was typed.`);
+    secretOk.add(`${e.name}>${dest}`);
+  }
+  used.forEach((e) => SECRETS.typedInto(e, dest));
+  return { text: real, seal: used.some((e) => SECRETS.weak(e.value)) };
+}
+// What a call brought back, with the secrets in it replaced by placeholders. New ones are taken from the page
+// itself where there is one: a result can hold just the start of a long key.
+async function hideSecrets(name, a, r, tabBefore) {
+  await SECRETS.ready;
+  const texts = [r.text, r.label, r.imageText, r.message].filter((t) => typeof t === 'string' && t);
+  const own = isMcpTool(name) || ['output_file', 'checklist', 'ask_user', 'ask_secret'].includes(name);
+  if (!own && texts.some((t) => SECRETS.fresh(t).length)) {
+    const urls = name === 'get_text' ? wantedUrls(a) : [], id = resultTab(a, tabBefore);
+    const page = !urls.length && !NO_PAGE.has(name) && name !== 'clipboard';
+    if (page && id != null && !dialogs.has(id)) await veilCards(id, null);
+    const site = page && id != null ? siteOfUrl((await chrome.tabs.get(id).catch(() => null))?.url) : urls.length === 1 ? siteOfUrl(toUrl(urls[0])) : '';
+    for (const t of texts) for (const h of SECRETS.fresh(t)) if (!h.cut) SECRETS.keep(h.value, h.name, site);
+  }
+  const mask = (t) => SECRETS.mask(t, { script: name === 'run_js', find: !own });
+  let changed = false;
+  for (const k of ['text', 'label', 'imageText', 'message']) if (typeof r[k] === 'string' && r[k]) { const m = mask(r[k]); if (m !== r[k]) { r[k] = k === 'label' ? SECRETS.speak(m) : m; changed = true; } }
+  const k = r instanceof Error ? 'message' : 'text';
+  if (r[k]) r[k] += SECRETS.explain(r[k]);
+  return changed;
+}
+
 // type: a password, card number or one-time code asks in 'risky' and 'all' (in
 // 'off', askUser only notes one the user didn't give in the chat); Enter after it
 // (submit:true) asks as key Enter does.
@@ -209,7 +256,8 @@ async function approveField(at, a) {
   const mode = askMode();
   if (!mode) return;
   const s = String(a.text ?? '');
-  const secretCheck = !!s && (mode !== 'off' || !userText().includes(s));
+  // A hidden secret's own question is where it goes (putSecrets).
+  const secretCheck = !!s && !a[FILLED] && (mode !== 'off' || !userText().includes(s));
   const enterCheck = !!a.submit && mode !== 'off';
   if (!secretCheck && !enterCheck) return;
   const r = await cs(at, 'fieldRisk', { ref: a.ref, target: a.target, near: a.near, nth: a.nth }).catch(() => null);
@@ -473,6 +521,8 @@ export function bindRun(signal) {
   mcpOk.clear();
   loginOk.clear();
   savedOk.clear();
+  secretOk.clear();
+  SECRETS.forgetTold();
   forgetSecrets();
   cardCodes.clear();
   runSites.clear();
@@ -725,7 +775,7 @@ async function csCall(at, method, args) {
   if (res?.missing) {
     // Another document sits in the frame now: its refs are stale (FRAME_GONE).
     if (fr?.prefix) throw FR.gone(fr);
-    try { await within(chrome.scripting.executeScript({ target, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/cards.js', 'src/content/content.js'] }), CS_TIMEOUT); }
+    try { await within(chrome.scripting.executeScript({ target, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/cards.js', 'src/content/secrets.js', 'src/content/content.js'] }), CS_TIMEOUT); }
     catch (e) { if (e.late) throw new Error('The page did not respond (frozen or busy).'); const f = friendly(e); if (f) throw f; return null; }
     res = await attempt();
   }
@@ -816,7 +866,7 @@ export async function pillState({ paused = false } = {}, tabIds = [...agent.touc
     const call = () => chrome.scripting.executeScript({ target: { tabId }, func: (l, c) => (window.__tuff ? window.__tuff.overlay(true, l, c) : 'missing'), args: [label, ctl] });
     let r = await within(call(), 3000).catch(() => null);
     if (r?.[0]?.result !== 'missing') return;
-    await within(chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/cards.js', 'src/content/content.js'] }), 3000).catch(() => {});
+    await within(chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/cards.js', 'src/content/secrets.js', 'src/content/content.js'] }), 3000).catch(() => {});
     r = await within(call(), 3000).catch(() => null);
   }));
 }
@@ -2071,12 +2121,20 @@ async function pasteContent(id, a = {}) {
     await clipboardPasteImage(id, agentClipboard.imageDataUrl, at);
     return `Pasted clipboard image (${agentClipboard.imageWidth || '?'}×${agentClipboard.imageHeight || '?'}) through the clipboard` + ((await cs(at, 'settle', 100, 900)) || '');
   }
-  const html = a.html != null ? String(a.html)
+  let html = a.html != null ? String(a.html)
     : a.markdown != null ? mdToHtml(a.markdown)
     : (useClip && agentClipboard.html) ? agentClipboard.html : null;
-  const text = a.text != null ? String(a.text)
+  let text = a.text != null ? String(a.text)
     : html ? htmlToText(html)
     : (useClip && agentClipboard.kind === 'text') ? agentClipboard.text : '';
+  if (html || text) {
+    const put = await putSecrets(id, at, text), rich = put && html ? await putSecrets(id, at, html, { html: true }) : null;
+    if (put) {
+      if (put.seal) await cs(at, 'sealField', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector });
+      text = put.text;
+      html = rich?.text ?? html;
+    }
+  }
   if (!text && !html) throw new Error(useClip ? 'The agent clipboard is empty. Copy or write something first.' : 'paste needs text, markdown, html, or from_clipboard:true');
   if (!a.clipboard) {
     const r = await cs(at, 'paste', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector, html, text });
@@ -2740,13 +2798,32 @@ export function scaledClip({ vp, scroll, flat } = {}, width, zoom) {
 // three digits that could be anything, only out of what a script returns.
 const cardCodes = new Set();
 const noCodes = (s) => { for (const c of cardCodes) s = s.replace(new RegExp(`(?<!\\d)${c}(?!\\d)`, 'g'), '•••'); return s; };
-async function veilCards(tabId, on) {
+async function veilCards(tabId, on, script = false) {
   const target = { tabId, allFrames: true };
+  const veil = (to, known) => within(chrome.scripting.executeScript({ target: to, func: (v, k, p) => ({ ...globalThis.TuffCards?.veil(v), secrets: globalThis.TuffSecrets?.veil(v, k, p) || [], url: location.href }), args: [on, known, script] }), 3000);
+  // Found keys and passwords are kept under a name (secrets.js). Returns whether a field holds one the agent typed.
+  let typed = false;
+  const note = (got) => {
+    for (const { result: r } of got || []) {
+      r?.numbers?.forEach(hide); r?.codes?.forEach((c) => cardCodes.add(c));
+      for (const x of r?.secrets || []) {
+        if (x.field && SECRETS.wasTyped(x.value)) typed = true;
+        if (x.name) SECRETS.keep(x.value, x.name, siteOfUrl(r.url));
+      }
+    }
+  };
   try {
-    if (on !== false) await within(chrome.scripting.executeScript({ target, files: ['src/content/cards.js'] }), 3000);
-    const got = await within(chrome.scripting.executeScript({ target, func: (v) => globalThis.TuffCards?.veil(v), args: [on] }), 3000);
-    for (const { result: r } of got || []) { r?.numbers.forEach(hide); r?.codes.forEach((c) => cardCodes.add(c)); }
+    if (on !== false) await within(chrome.scripting.executeScript({ target, files: ['src/content/cards.js', 'src/content/secrets.js'] }), 3000);
+    await SECRETS.ready;
+    const got = await veil(target, []);
+    note(got);
+    // A known one that doesn't look like one: told only to documents of a site it is from or was put into.
+    if (on !== false) for (const { frameId, result: r } of got || []) {
+      const known = SECRETS.valuesOn(siteOfUrl(r?.url));
+      if (known.length) note(await veil({ tabId, frameIds: [frameId ?? 0] }, known));
+    }
   } catch { /* a page that scripts can't reach has no picture either */ }
+  return typed;
 }
 export async function captureView(tabId, a = {}) {
   const id = tabId ?? await resolveTab(a);
@@ -3061,6 +3138,7 @@ export async function captureView(tabId, a = {}) {
 export async function initialView({ tabId, vision = true } = {}) {
   const id = tabId ?? await resolveTab();
   const r = await openingContext(id, vision);
+  if (r.text) await hideSecrets('read_page', { tab_id: id }, r, id);
   if (!r.visual) await noteRead('initial', { tab_id: id }, r).catch(() => {});
   return r;
 }
@@ -3932,10 +4010,10 @@ export const humanTypeTool = () => fn('human_type', `Type text realistically key
 // Core tools, plus site packs (e.g. Google Docs) only when active.
 // runJs:false (Settings › Browsing › Run JavaScript off) leaves run_js out.
 // ask: what the user typed, for packs that offer some tools only on request (packTools).
-export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false, ask = null, signIn: canSignIn = false, saved = false, humanType = false } = {}) => {
+export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false, ask = null, signIn: canSignIn = false, saved = false, secrets = false, humanType = false } = {}) => {
   const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name) && (runJs || t.function.name !== 'run_js'));
   const core = vision ? enabled : enabled.filter((t) => t.function.name !== 'screenshot');
-  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => packTools(p, ask)), ...(humanType ? [humanTypeTool()] : []), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(canSignIn ? [signInTool(tabId, canSignIn === true ? undefined : canSignIn)] : []), ...(saved ? [fillTool(tabId, saved)] : []), ...(mcp ? mcpDefs : [])];
+  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => packTools(p, ask)), ...(humanType ? [humanTypeTool()] : []), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(canSignIn ? [signInTool(tabId, canSignIn === true ? undefined : canSignIn)] : []), ...(saved ? [fillTool(tabId, saved)] : []), ...(secrets ? [SECRETS.askSecretTool(tabId)] : []), ...(mcp ? mcpDefs : [])];
   if (!singleTab) return all;
   return all.filter((t) => !BROWSER_ONLY_TOOLS.has(t.function.name)).map(stripTabId);
 };
@@ -3997,7 +4075,7 @@ export function preLabel(name, a = {}) {
     case 'click': return `Clicking${at}`;
     case 'click_points': return `Clicking ${a.points?.length || ''} canvas points`;
     case 'batch': return `Running ${Array.isArray(a.actions) ? a.actions.length + ' ' : ''}actions`;
-    case 'type': return `Typing ${q(a.text)}`;
+    case 'type': return `Typing ${q(SECRETS.speak(a.text))}`;
     case 'human_type': {
       if (a._status) return a._status;
       if (a.replace) return `Revising ${q(a.replace)}`;
@@ -4021,6 +4099,7 @@ export function preLabel(name, a = {}) {
     case 'request_help': return 'Waiting for user';
     case 'fill_saved': return a.only === 'card' ? 'Filling in your card' : a.only === 'address' ? 'Filling in your address' : 'Filling in your details';
     case 'sign_in': return `Signing in with ${agent.logins?.name || '1Password'}`;
+    case 'ask_secret': return 'Asking you for a secret';
     case 'ask_user': { const n = Array.isArray(a.questions) ? a.questions.length : 1; return n > 1 ? `Asking you ${n} questions` : 'Asking you a question'; }
     case 'surface_inspect': return `Inspecting ${a.operation || 'surface'}`;
     case 'run_js': return 'Running JavaScript';
@@ -4070,6 +4149,13 @@ const pans = new PanLog();
 const endsPan = (name, a) => ['navigate', 'scroll', 'key', 'menu', 'run_js', 'batch', 'select_option', 'type', 'human_type'].includes(name)
   || (name === 'click' && (a.ref != null || a.target != null || a.selector != null));
 
+// A placeholder (secrets.js) means its value only where type and paste put it. Anywhere else it would go in as written.
+function placesGate(name, a) {
+  if (['type', 'paste', 'batch'].includes(name) || (name === 'clipboard' && !a?.system)) return;
+  if (!(mutates(name, a) || ['navigate', 'tab_open', 'output_file', 'clipboard'].includes(name)) || !SECRETS.holdsPlace(a)) return;
+  throw new Error(`A hidden secret only goes in with type or paste, not ${name}: there it would be the placeholder's own text. Nothing was done.`);
+}
+
 // ── Execution ──
 export async function exec(name, a = {}, hooks = {}) {
   [name, a] = normalize(name, a);
@@ -4085,6 +4171,7 @@ export async function exec(name, a = {}, hooks = {}) {
   const tr = agent.trace && guarded ? (tracing = []) : null;
   try {
     if (guarded) lookedFirst(name, a);
+    placesGate(name, a);
     if (guarded) await approveCrossSite(name, a);
     const work = run(name, a, hooks);
     working.add(work);
@@ -4100,6 +4187,11 @@ export async function exec(name, a = {}, hooks = {}) {
     if (guarded) callGuard.endCall(name, a, e?.code === 'DIALOG_OPEN');
     if (guarded) await screenAfterMiss(e, a, hooks.view, tabBefore);
     if (name === 'run_js' && e instanceof Error) { const said = noCodes(e.message); if (said !== e.message) e = Object.assign(new Error(said), { code: e.code }); }
+    if (e instanceof Error && guarded && e.name !== 'AbortError') {
+      const said = Object.assign(new Error(e.message), { imageText: e.imageText });
+      await hideSecrets(name, a, said, tabBefore).catch(() => { said.message = 'It failed, and its message may hold a secret, so it isn\'t shown.'; });
+      if (said.message !== e.message || said.imageText !== e.imageText) e = Object.assign(new Error(said.message), e, { code: e.code }, e.imageText ? { imageText: said.imageText } : {});
+    }
     if (e instanceof Error && scrub(e.message) !== e.message) e = Object.assign(new Error(scrub(e.message)), e, { code: e.code }, e.imageText ? { imageText: scrub(e.imageText) } : {});
     if (tr && e && typeof e === 'object') e.metrics = { ...(e.metrics || {}), trace: traceText(tr, performance.now() - since) };
     throw clean(e);
@@ -4112,6 +4204,7 @@ export async function exec(name, a = {}, hooks = {}) {
   const said = takeNotes() + downloadsStartedSince(since);
   if (said) r.text = (r.text || '') + said;
   if (guarded) {
+    if (r) await hideSecrets(name, a, r, tabBefore);
     r = await withheldIfBlocked(name, a, r, tabBefore);
     // Page text that addresses AI agents gets one line saying it isn't the user.
     const warn = injectionNote(name, r?.text);
@@ -4124,7 +4217,7 @@ export async function exec(name, a = {}, hooks = {}) {
 
 // An action that ended on a blocked site (a link, a redirect, a new tab) shows
 // nothing of it. Tools that touch no page are left as they are.
-const NO_PAGE = new Set(['checklist', 'output_file', 'read_context', 'request_help', 'ask_user', 'tabs_list', 'downloads', 'history_search', 'bookmarks', 'consult', 'tab_close', 'tab_group']);
+const NO_PAGE = new Set(['checklist', 'output_file', 'read_context', 'request_help', 'ask_user', 'ask_secret', 'tabs_list', 'downloads', 'history_search', 'bookmarks', 'consult', 'tab_close', 'tab_group']);
 // The tab a call's result is about: the one it moved to, the one it named, or the current one.
 const resultTab = (a, tabBefore) => (agent.tabId !== tabBefore ? agent.tabId : a?.tab_id != null ? +a.tab_id : agent.tabId);
 // The Blocked rule a tab's page falls under, or null.
@@ -4762,6 +4855,7 @@ async function run(name, a, hooks = {}) {
         // steps report compact deltas so intermediate pages/lists don't bloat context.
         batchSuppressMajor = !end;
         const stepAt = performance.now();
+        placesGate(name, step);
         const waits = waitSpan(name, step) > 0;
         if (waits) hooks.onWait?.(name, step);
         try { r = await run(name, { ...step, tab_id: a.tab_id, view: !end ? 'compact' : plan.cut ? 'full' : undefined }, { ...hooks, _inBatch: true, _measured: measured?.steps?.has(step) ? measured : null }); }
@@ -5120,8 +5214,11 @@ async function run(name, a, hooks = {}) {
       const exp = await prepareExpect(id, 'type', a, hooks);
       // The named field's document, or the one holding the caret (either may be a cross-origin frame).
       const at = a.ref != null || a.target != null ? await FR.place(id, a) : await FR.focused(id, a);
+      const put = a.text != null ? await putSecrets(id, at, a.text) : null;
+      if (put) a = { ...a, text: put.text, [FILLED]: true };
       // A password, card or code field, or Enter that submits: the user may need to approve first.
       await approveField(at, a);
+      if (put?.seal) await cs(at, 'sealField', { ref: a.ref, target: a.target, near: a.near, nth: a.nth, selector: a.selector });
       let text, step = false, pressed = false;
       // Rich editors (Slate, Lexical, ProseMirror, Draft, Quill) only follow
       // trusted input, so in Chrome they get it even with trusted input off.
@@ -5674,6 +5771,9 @@ async function run(name, a, hooks = {}) {
             }
             txt = await clipboardWithin(navigator.clipboard.readText(), 'Reading the system clipboard', 'Use the agent clipboard (clipboard read without system), or read the text from the page.');
           }
+          // A page's Copy button for a key: nothing around it says what it is. From no site, so using it asks.
+          const one = txt.trim();
+          if (one.length >= 16 && one.length <= 4096 && !/\s|:\/\//.test(one) && globalThis.TuffSecrets.opaque(one)) { await SECRETS.ready; SECRETS.keep(one, 'copied secret'); }
           return { text: `System clipboard text (${txt.length} chars):\n${clip(txt, 8000)}`, label: `Read system clipboard (${txt.length} chars)` };
         }
         if (!agentClipboard.kind) return { text: 'Agent clipboard is empty.', label: 'Clipboard empty' };
@@ -5696,6 +5796,12 @@ async function run(name, a, hooks = {}) {
         if (!res) throw new Error('Page is navigating; nothing was copied.');
         if (res.rect) res.rect = await FR.rectToTop(at, res.rect);
         if (res.kind === 'text') {
+          // Out of a password field: the model gets a placeholder for it.
+          if (res.secret) {
+            await SECRETS.ready;
+            const e = SECRETS.keep(res.text, res.secret, siteOfUrl((typeof at === 'object' ? at.url : '') || (await chrome.tabs.get(id)).url));
+            return { text: `${res.source} holds a secret, which you can use as ${SECRETS.placeOf(e.name)}.`, label: `Picked up the ${SECRETS.spoken(e.name)} (hidden)` };
+          }
           agentClipboard = { kind: 'text', text: res.text, html: null, imageDataUrl: null, imageWidth: 0, imageHeight: 0, source: res.source || 'page', updatedAt: Date.now() };
           return { text: `Copied text (${res.text.length} chars) from ${res.source} into agent clipboard${a.system ? await systemClipboardWrite(res.text) : ''}:\n${clip(res.text, 1000)}`, label: `Copied ${res.text.length} chars` };
         }
@@ -5747,6 +5853,18 @@ async function run(name, a, hooks = {}) {
         label: answers ? `You answered ${n > 1 ? `${n} questions` : 'a question'}` : 'You skipped the question' + (n > 1 ? 's' : ''),
         asked: { questions, answers: answers || null },
       };
+    }
+
+    case 'ask_secret': {
+      const ask = SECRETS.cleanAsk(a);
+      if (!agent.askSecret) throw new Error('There is no one to ask for a secret in this run. Go on without it, or request_help.');
+      const id = await resolveTab(a).catch(() => null), url = id == null ? '' : (await chrome.tabs.get(id).catch(() => null))?.url || '';
+      const site = siteOfUrl(url), values = await agent.askSecret({ ...ask, site: /^https?:/.test(url) ? hostOf(url) : '', open: !SAFE_URL.test(url) && !!site });
+      const given = ask.secrets.map((label, i) => [label, String(values?.[i] ?? '')]).filter(([, v]) => v);
+      const asked = { secret: true, questions: ask.secrets.map((question) => ({ question, options: [] })), answers: given.length ? ask.secrets.map((l) => ({ picked: [], other: given.some(([x]) => x === l) ? 'Hidden' : '' })) : null };
+      if (!given.length) return { text: 'The user gave nothing. Don\'t ask for it in the chat: go on without it, or say what you need it for.', label: 'You skipped it', asked };
+      await SECRETS.ready;
+      return { text: given.map(([label, v]) => `${label}: ${SECRETS.placeOf(SECRETS.keep(v, label, site).name)}`).join('\n'), label: `You gave ${given.length > 1 ? `${given.length} secrets` : 'a secret'}`, asked };
     }
 
     case 'sign_in': {
@@ -5873,7 +5991,7 @@ async function run(name, a, hooks = {}) {
         if (r) throw new Error(`That frame is from ${r.host}. ${r.rule === 'blocked' ? blockedText(r.host) : readOnlyText(r.host, 'run_js')}`);
         frameIds = [f.frameId];
       }
-      await veilCards(id, null);
+      if (await veilCards(id, null, true)) throw new Error('A field on this page holds a secret you typed by its placeholder, and a script could read it, so run_js is off here until that form is gone. Nothing ran. Use find, read_page, click and type.');
       const jsId = `${Date.now().toString(36)}.${++jsSeq}`;
       liveJs.set(jsId, { id: jsId, tabId: id, frameIds });
       // A snippet that waits on the user (a clipboard read opens a browser "Paste"
@@ -6210,6 +6328,9 @@ async function run(name, a, hooks = {}) {
   throw new Error(`Unknown tool ${name}`);
 }
 
+// Encrypted on the way, or never leaving this network.
+const SAFE_URL = /^(?:https:|http:\/\/(?:localhost|127\.|10\.|192\.168\.|\[::1\]|[^/]+\.local\b))/i;
+
 // ── sign_in (signin.js) ──
 let signingIn = false;
 // A tab's documents that may hold a form, and the addresses from the page down to each.
@@ -6394,7 +6515,8 @@ export async function currentTabInfo() {
   try {
     const id = await resolveTab();
     const t = await chrome.tabs.get(id);
-    return t;
+    await SECRETS.ready;
+    return { ...t, title: SECRETS.mask(t.title, { find: false }), url: SECRETS.mask(t.url, { find: false }) };
   } catch { return null; }
 }
 
@@ -6405,7 +6527,7 @@ export async function pickElementOnTab(tabId) {
   }).catch(() => null);
   if (!check) return null;
   if (!check[0]?.result) {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/cards.js', 'src/content/content.js'] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/cards.js', 'src/content/secrets.js', 'src/content/content.js'] });
   }
   const [res] = await chrome.scripting.executeScript({
     target: { tabId }, func: () => window.__tuff?.pickElement?.(),
