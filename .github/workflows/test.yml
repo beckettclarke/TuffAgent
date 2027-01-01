@@ -77,6 +77,8 @@ jobs:
       - name: End to end
         run: node scripts/checks/check-companion.mjs
       - name: The install command
+        # Whatever became of the step before: it tells something else.
+        if: success() || failure()
         run: node scripts/checks/check-companion-install.mjs
       - name: Install 1Password
         if: inputs.onepassword
