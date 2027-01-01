@@ -77,6 +77,8 @@ const DEFAULTS = {
   confirm: 'risky', runJs: true, siteRules: [],
   // A desktop notification when a run ends while the panel isn't in view (C1).
   notify: false,
+  // The chat totals under the message box: 'auto' (shown unless the TuffAgent plan runs the chat), 'show' or 'hide'.
+  totals: 'auto',
   // Remote MCP servers (E5): [{ name, url, token, headers, enabled, oauth, off }]. Per device, never backed up.
   mcp: [],
   trusted: true, mode: 'full', maxSteps: 300, unlimited: true, instructions: '', theme: 'system', tone: 'obsidian', accent: 'mono', textSize: 'm', recent: [], v: 5,
@@ -585,7 +587,7 @@ function paintAccount() {
 function paintLeft() {
   const c = S.backend === PLAN && account.me?.credits, low = !!c && c.left <= c.total * 0.2;
   const b = $('#planLeft');
-  b.hidden = !c || !(low || $('#totals').hidden);
+  b.hidden = !c || !(low || !hasTotals());
   if (b.hidden) return;
   b.classList.toggle('low', low);
   b.textContent = c.left > 0 ? `${fmtLeft(c.left)} credits left` : `Out of credits. ${account.me.ends ? 'Your plan ends' : 'More'} on ${dayOf(account.me.period_ends)}`;
@@ -958,6 +960,9 @@ let live = null;
 let liveTick = 0;
 // The run's working time so far; it stands still while the run waits on the user or the connection.
 const liveMs = () => Math.max(0, (live.holding || performance.now()) - live.t0 - live.held);
+const hasTotals = () => !!live || chatLog.some((e) => e.type === 'end' && e.ms);
+const totalsAuto = () => S.backend !== PLAN;
+const totalsOn = () => (['show', 'hide'].includes(S.totals) ? S.totals === 'show' : totalsAuto());
 function paintTotals() {
   let ms = 0, cost = 0, credits = 0, tokens = 0, est = false, ccalls = 0, ccost = 0, ccredits = 0, ctokens = 0, cest = false, perf, via = {};
   for (const e of chatLog) {
@@ -971,7 +976,7 @@ function paintTotals() {
     perf = mergePerf(perf, live.perf); via = mergeProviders(via, live.providers);
     ccalls += live.consult.calls; ccost += live.consult.cost; ctokens += live.consult.tokens; cest ||= !!live.consult.estimated;
   }
-  $('#totals').hidden = !live && !ms;
+  $('#totals').hidden = !totalsOn() || !hasTotals();
   $('#totTime').textContent = fmtDur(ms);
   $('#totTok').textContent = fmtTok(tokens + ctokens);
   const timing = perfTip(perf);
@@ -5586,6 +5591,9 @@ function paintModel() {
   paintFallback();
   // Attached images warn when the model chosen can't see them.
   paintThumbs();
+  // The plan and the user's own key show different totals, or none.
+  $('#setTotals').checked = totalsOn();
+  paintTotals();
 }
 function openPicker(role = 'main') {
   pick.role = ['consult', 'fallback'].includes(role) ? role : 'main';
@@ -5611,14 +5619,13 @@ async function loadModels(force = false) {
   const { modelCache } = await chrome.storage.local.get('modelCache');
   // v2 added cache-read and cache-write prices, v3 each model's reasoning levels.
   // A saved chat renders before its model's context window is known.
-  if (modelCache?.list?.length) { models = modelCache.list; paintModel(); paintContext(); }
+  if (modelCache?.list?.length) { models = modelCache.list; paintModel(); }
   if (force || !modelCache || modelCache.v !== 3 || Date.now() - modelCache.at > 6 * 3600e3) {
     try {
       models = await listModels();
       modelsError = '';
       chrome.storage.local.set({ modelCache: { at: Date.now(), v: 3, list: models } });
       paintModel();
-      paintContext();
       paintPrices();
     } catch (e) {
       modelsError = e?.message || 'the request failed';
@@ -6317,6 +6324,13 @@ $('#setDensity').onchange = (e) => {
   paintDensity();
   save();
   paintSetNav();
+};
+// Back at what the model in use gets anyway is 'auto' again, so a later change of provider still decides.
+$('#setTotals').onchange = (e) => {
+  const on = e.target.checked;
+  S.totals = on === totalsAuto() ? 'auto' : on ? 'show' : 'hide';
+  paintTotals();
+  save();
 };
 $('#setMemSuggest').onchange = (e) => { S.memSuggest = e.target.checked; save(); };
 // Notifications are an optional permission, asked for when the switch goes on
@@ -8687,7 +8701,7 @@ async function pullSettings({ first = false, paint = true } = {}) {
   if (changed.length) {
     S = next;
     const wrote = writeSettings();
-    if (paint) { paintTheme(); paintDensity(); paintMode(); if (document.querySelector('#settings.show')) paintSettings(); }
+    if (paint) { paintTheme(); paintDensity(); paintMode(); paintTotals(); if (document.querySelector('#settings.show')) paintSettings(); }
     await wrote;
   }
   // After the settings: the other way round, closing in between would make the old ones look new.

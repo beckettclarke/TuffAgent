@@ -133,7 +133,22 @@ try {
   await page.waitForFunction(() => /Hello from the plan/.test(document.querySelector('#thread').textContent) && !document.body.classList.contains('running'), null, { timeout: 20000 });
   ok('a task shows fractions of a credit', await text('#totCost') === '0.2 credits', await text('#totCost'));
   ok('the request names the plan’s model only', srv.chats[0].model === 'fast' && !srv.chats[0].provider);
+  ok('on a plan the chat totals are hidden', await page.locator('#totals').isHidden() && await page.locator('#planLeft').isHidden());
   await fits('task');
+  const totals = async (on) => {
+    await page.click('#settingsBtn');
+    await page.click('#settings .set-cell[data-cat="look"], #settings .set-nav[data-cat="look"]');
+    await page.waitForTimeout(450);
+    await page.locator('#setTotals').setChecked(on);
+    if (on) await fits('totals-setting');
+    await page.evaluate(() => document.querySelector('#scrim').click());
+    await page.waitForTimeout(450);
+  };
+  await totals(true);
+  ok('Settings shows them', await page.locator('#totals').isVisible() && (await S()).settings.totals === 'show');
+  await fits('totals');
+  await totals(false);
+  ok('and hides them again', await page.locator('#totals').isHidden() && (await S()).settings.totals === 'auto');
 
   srv.empty = true; srv.used = 450;
   await page.fill('#input', 'More'); await page.keyboard.press('Enter');
@@ -207,6 +222,8 @@ try {
   await page.waitForTimeout(1200);
   ok('a key: straight to the chat, and the plan’s server isn’t called', await page.locator('#plan').isHidden() && await page.locator('#onboard').isHidden() && !srv.asked.length, srv.asked.join());
   ok('a key: no credits shown', await page.locator('#planLeft').isHidden());
+  ok('a key: the chat totals show', await page.locator('#totals').isVisible());
+  await fits('key');
 
   // Setup with a key of their own, all six screens.
   await ctx.route('https://openrouter.ai/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"data":{}}' }));
