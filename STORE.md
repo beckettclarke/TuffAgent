@@ -36,7 +36,7 @@ Pushing a `v*.*.*` tag also runs the `chrome`, `firefox` and `edge` jobs in `.gi
 
 **Summary** (Chrome: 132 characters max; AMO: 250):
 
-> A fast browser agent in your sidebar. It reads pages, clicks, types and works your tabs, with any model on OpenRouter.
+> A fast browser agent in your sidebar. It reads pages, clicks, types and works your tabs with the AI model you choose.
 
 **Category:** Chrome: Productivity › Tools. Edge: Productivity. AMO: Other (or Tabs).
 
@@ -115,7 +115,7 @@ Paste these into the Chrome developer dashboard's Privacy tab. AMO reviewers rea
 | Host permission `<all_urls>` | The user can ask the agent to work on any site, so it needs to read and act on whichever page is open. It only touches pages while a task is running. |
 | Optional `clipboardRead`, `clipboardWrite` (Firefox) | Fallback for pasting formatted text into editors that ignore paste events, and reading or writing the system clipboard when the user's task needs it. Requested once, at the user's first message. |
 | Optional `notifications` | Off by default. When the user turns on Settings › Appearance › Notify when a run ends, a desktop notification says a run finished, failed or is waiting for an answer, only while the panel isn't in view. Requested when the switch is turned on. |
-| Optional `nativeMessaging` | Off by default. When the user installs the open-source companion program from the panel's Companion page, other agents on the same computer that the user has allowed can start tasks in TuffAgent and read those tasks' results. With a second switch, on by itself only when the user installs the companion on a computer with 1Password, TuffAgent can fill in a login the user keeps in 1Password, after the user agrees (each time, or in advance by choosing Full Access). Another switch does the same for Bitwarden, and another adds commands for starting tasks from Raycast; both are off until the user turns them on. Requested when the user copies the install command or turns the switch on, removed when it is turned off. Nothing else uses it. |
+| Optional `nativeMessaging` | Off by default. When the user installs the open-source companion program from the panel's Companion page, other agents on the same computer that the user has allowed can start tasks in TuffAgent and read those tasks' results. With a second switch, on by itself only when the user installs the companion on a computer with 1Password, TuffAgent can fill in a login the user keeps in 1Password, after the user agrees (each time, or in advance by choosing Full Access). At a checkout it can fill in a card and address the same way, from 1Password or from another app on the computer that the user has allowed to approve payments. The card number and security code go only into the payment form on that page: they are never sent to the AI model, logged or stored, and filling in submits nothing. Another switch does the same for Bitwarden, and another adds commands for starting tasks from Raycast; both are off until the user turns them on. Requested when the user copies the install command or turns the switch on, removed when it is turned off. Nothing else uses it. |
 
 **Remote code:** No. All extension code is in the package. (See the `run_js` note under review risks.)
 
@@ -126,9 +126,10 @@ Data **collected** (sent off the device), all only while a task the user started
 - [x] Website content (page text, screenshots)
 - [x] Web history (only when a task searches history)
 - [x] User activity (the user's requests to the agent)
-- [x] Personally identifiable information (the email address a plan signs in with)
+- [x] Personally identifiable information (the email address a plan signs in with, and the name and address on a checkout page once they are filled in, as part of the page's text)
 - [x] Authentication information (the sign-in code and token for a plan)
-- [ ] Health, financial, personal communications, location: not collected. Cards are entered on a web page, in Square's own fields, not in the extension. Provider keys are stored locally, and each is sent only to its own provider to authenticate the user's own requests.
+- [x] Financial and payment information (only when the user has TuffAgent fill in a card at a checkout. The number and security code go from 1Password, or the app the user allowed, into that page's payment form, and never to us or the model. With Full Access the model may see a saved card's title and last four digits, to choose between cards)
+- [ ] Health, personal communications, location: not collected as such. Like anything on a page, they are in the website content above if the user runs a task there. The card that pays for a plan is entered on a web page, in Square's own fields, not in the extension. Provider keys are stored locally, and each is sent only to its own provider to authenticate the user's own requests.
 
 Certify all three:
 
@@ -144,7 +145,7 @@ These are the things most likely to slow review or draw questions. None needs ch
 
 1. **`debugger` and `<all_urls>`** put the Chrome submission into in-depth review (days to a few weeks). The justifications above are written for it. If it's rejected over `debugger`, the fallback is to move it to `optional_permissions` and request it when the user turns on Real mouse and keyboard.
 2. **`run_js` evaluates model-written JavaScript in the page** (`tools.js`, `new Function` in the page's main world, or `Runtime.evaluate` through the debugger). It runs in the web page, not in the extension, and never with extension privileges, but reviewers on both stores may read it as executing remote code. AMO's linter flags it as `DANGEROUS_EVAL`. If a reviewer objects, the low-effort fix is a settings switch that removes `run_js` from the tool list, defaulting to off for store builds. In the AMO notes to reviewer, explain that the code is generated per task by the user's chosen model to read or act on the current page, and that it's equivalent to the user running it in DevTools.
-3. **AMO `innerHTML` warnings** (`UNSAFE_VAR_ASSIGNMENT`, ~17). The values passed in are escaped (`esc()`) or come from the extension's own markdown renderer, but AMO reviewers check each one by hand. Expect questions, not rejection.
+3. **AMO `innerHTML` warnings** (`UNSAFE_VAR_ASSIGNMENT`, 54). The values passed in are escaped (`esc()`) or come from the extension's own markdown renderer, but AMO reviewers check each one by hand. Expect questions, not rejection.
 4. **Icons are bundled.** The panel's icons are Lucide (ISC License) inline SVG symbols in `iconset.js`; nothing is loaded from outside the package. (Earlier builds loaded a remote Font Awesome Pro stylesheet.)
 5. **Firefox minimum version.** `strict_min_version` is 128, but tab groups need 138, and `data_collection_permissions` is only read from 140. The linter notes both; neither blocks submission. Raising it to `140.0` silences them.
 
@@ -170,4 +171,4 @@ mkdir -p /tmp/tuff-ff && unzip -oq dist/tuffagent-*-firefox.zip -d /tmp/tuff-ff
 npx web-ext lint --source-dir /tmp/tuff-ff
 ```
 
-At v1.6.0 this reports 0 errors; the warnings are the ones listed above.
+At 1.39.0df this reports 0 errors and 86 warnings: the ones listed above, and APIs Firefox doesn't have, which the code checks for before using.
