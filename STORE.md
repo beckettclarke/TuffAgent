@@ -128,7 +128,7 @@ Data **collected** (sent off the device), all only while a task the user started
 - [x] User activity (the user's requests to the agent)
 - [x] Personally identifiable information (the email address a plan signs in with, and the name and address on a checkout page once they are filled in, as part of the page's text)
 - [x] Authentication information (the sign-in code and token for a plan)
-- [x] Financial and payment information (only when the user has TuffAgent fill in a card at a checkout. The number and security code go from 1Password, or the app the user allowed, into that page's payment form, and never to us or the model. With Full Access the model may see a saved card's title and last four digits, to choose between cards)
+- [x] Financial and payment information (only when the user has TuffAgent fill in a card at a checkout. The number and security code go from 1Password, or the app the user allowed, into that page's payment form, and never to us or the model. The model is told the brand and last four digits of the card used. With Full Access it may also see the titles and last four digits of the other saved cards, to choose between them)
 - [ ] Health, personal communications, location: not collected as such. Like anything on a page, they are in the website content above if the user runs a task there. The card that pays for a plan is entered on a web page, in Square's own fields, not in the extension. Provider keys are stored locally, and each is sent only to its own provider to authenticate the user's own requests.
 
 Certify all three:
