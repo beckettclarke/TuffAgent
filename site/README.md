@@ -8,6 +8,7 @@ A static site built with plain HTML, CSS and a few small scripts. The homepage a
 | Features | `features.html` |
 | Site packs | `site-packs.html` |
 | Models and cost | `models.html` |
+| Pricing | `pricing.html` |
 | Get started | `install.html` |
 | FAQ | `faq.html` |
 | Changelog | `changelog.html` |
