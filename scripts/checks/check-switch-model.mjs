@@ -43,7 +43,11 @@ try {
   const br = await chromium.connectOverCDP(`http://127.0.0.1:${b.port}`), ctx = br.contexts()[0], id = extensionId(ROOT);
   await waitFor(async () => ctx.serviceWorkers().some((w) => w.url().includes(id)), { what: 'the extension to load', timeout: 20000 });
   const json = (r, data) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
-  await ctx.route('https://useast.cloud.gettuff.app/**', (r) => (r.request().url().endsWith('/chat/completions') ? chat(r, 'plan') : json(r, ME)));
+  await ctx.route('https://useast.cloud.gettuff.app/**', (r) => {
+    const u = r.request().url();
+    // The plans too: on a slow machine the sign-up screen gets to ask for them before the first case is set up.
+    return u.endsWith('/chat/completions') ? chat(r, 'plan') : json(r, u.endsWith('/plans') ? { plans: [{ id: 'plus', name: 'Plus', price: 10, credits: 450 }] } : ME);
+  });
   await ctx.route('https://openrouter.ai/**', (r) => {
     const u = r.request().url();
     if (u.endsWith('/chat/completions')) return chat(r, 'openrouter');
@@ -53,13 +57,14 @@ try {
   page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => errs.push(e.message));
   await page.setViewportSize({ width: 400, height: 720 });
-  await page.goto(`chrome-extension://${id}/src/panel/sidepanel.html`);
 
   const setup = async (backend, name) => {
+    // Off the panel first: one still saving its last run would write over what is cleared here.
+    await page.goto(`chrome-extension://${id}/manifest.json`);
     await page.evaluate(async ([settings, account]) => { await chrome.storage.local.clear(); await chrome.storage.local.set({ settings, account }); }, [
       { v: 5, backend, model: name, keys: { openrouter: 'sk-or-test' }, consult: { enabled: false }, fallback: '', capRunCost: 0.01, capRunCredits: 2, syncSettings: false, memSuggest: false, reasoning: 'low', confirm: 'off', unlimited: true },
       { token: 'ta_test', me: ME }]);
-    await page.reload();
+    await page.goto(`chrome-extension://${id}/src/panel/sidepanel.html`);
     await page.waitForFunction(() => document.querySelector('#modelName').textContent !== 'Model' && document.querySelector('#plan').hidden && document.querySelector('#onboard').hidden);
     asked = []; down = false;
   };
