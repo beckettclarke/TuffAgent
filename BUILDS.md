@@ -2,6 +2,20 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0di (2027-01-01)
+
+Unit tests, the companion's Go tests, `check-companion-install.mjs` and all nine parts of `check-companion.mjs` passed in Chrome on macOS, with the companion updating itself in the `survive` part. The Chrome fixtures weren't run, as nothing in a page changed. Not tried in Tuff or Firefox. What a run does for its task is unchanged, so no benchmark was run.
+
+### Added
+- The companion (0.9.0) updates itself: it looks on GitHub as the browser starts it and every six hours, checks the download, puts it in place, and the extension changes to it when no run is going. `tuffagent update` does it now; `update off` stops it. The program grew from 4.4 to 7.5 MB, for the https client.
+
+### Changed
+- The companion has GitHub releases of its own (`companion-v…` tags, the Companion workflow), apart from TuffAgent's. The install command always takes the newest, from one fixed address, and has no ID in it for the Chrome Web Store's and Firefox's TuffAgent.
+- A build between releases gives that same command for an update, in place of one that builds from a copy of the source.
+
+### Fixed
+- The install command had nothing to download: the ready-made companion was only to come with the next TuffAgent release. It works from the first `companion-v…` tag on.
+
 ## 1.39.0dh (2027-01-01)
 
 Unit tests and all the Chrome fixtures passed. `check-plan.mjs` passed at 320, 364 and 400 px (81 checks each), and so did `check-two-panels.mjs`, `check-switch-model.mjs` and `check-takeover.mjs`. Not tried in Tuff or Firefox. What a run does is unchanged, so no benchmark was run.
