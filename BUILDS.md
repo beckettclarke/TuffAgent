@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0dh (2027-01-01)
+
+Unit tests and all the Chrome fixtures passed. `check-plan.mjs` passed at 320, 364 and 400 px (81 checks each), and so did `check-two-panels.mjs`, `check-switch-model.mjs` and `check-takeover.mjs`. Not tried in Tuff or Firefox. What a run does is unchanged, so no benchmark was run.
+
+### Added
+- **Settings › Appearance › Chat totals** shows or hides the line under the message box with time, tokens, cost and context (`totals`: `auto`, `show` or `hide`).
+
+### Changed
+- That line is hidden by default on a TuffAgent plan, and still shown with the user's own key. Credits left still show there on a new chat and when they run low.
+
 ## 1.39.0dg (2027-01-01)
 
 Unit tests passed. `check-plan.mjs` passed at 320, 364 and 400 px (71 checks each). `fixture.html` passed all 119 checks, `headingWait` included, and `check-takeover.mjs` and `check-two-panels.mjs` pass again. Not tried in Tuff or Firefox. What a run does is unchanged, so no benchmark was run.
