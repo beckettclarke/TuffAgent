@@ -636,6 +636,23 @@ test('companion: started again to change to a newer one, but not while a run is 
   assert.ok(w.hosts.length === 2 && w.hosts[0].closed);
 });
 
+test('companion: one replaced from outside the browser is started again by itself, once no run is going', async () => {
+  const w = browser({ companion: on });
+  await tick();
+  w.hosts[0].onMessage.fire({ hello: { version: '0.8.1', wire: 1, can: [] } });
+  const { token } = (await w.allow()).result, { result: r } = await w.ask('run', { prompt: 'Look' }, { token });
+  w.hosts[0].onMessage.fire({ beat: 1, replaced: true });
+  await tick();
+  assert.ok(w.hosts.length === 1 && !w.hosts[0].closed);
+  await w.ask('stop', { id: r.id }, { token });
+  w.hosts[0].onMessage.fire({ beat: 1 });
+  await tick();
+  assert.equal(w.hosts.length, 1);
+  w.hosts[0].onMessage.fire({ beat: 1, replaced: true });
+  await tick();
+  assert.ok(w.hosts.length === 2 && w.hosts[0].closed);
+});
+
 test('companion: MCP servers on this computer are asked for by the extension’s own pages only, by name, while it is on', async () => {
   for (const [companion, can] of [[{ ...on, on: false }, ['mcp']], [{ ...on }, ['1password']]]) {
     const w = browser({ companion });

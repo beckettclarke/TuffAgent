@@ -23,7 +23,7 @@ import (
 // (servers.go).
 //
 // To the extension: { hello }, { c, m } (a message from connection c), { c, closed }, { op },
-// { beat }. From it: { c, m }, { op } (a question about logins or for an MCP server, answered with the same id), { beat }.
+// { beat }, with replaced once there is a newer program in this one's place. From it: { c, m }, { op } (a question about logins or for an MCP server, answered with the same id), { beat }.
 
 // Whether the browser started us, going by what each one passes: Chrome and Tuff the
 // extension's address, Firefox our manifest's path and the extension's id.
@@ -178,6 +178,13 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 	var local servers
 	defer local.close("", "", true)
 
+	// Replaced while it runs, this is still the old one until the extension starts it again, which
+	// it does when nothing is going on.
+	began, _ := os.Stat(programPath())
+	replaced := func() bool {
+		now, err := os.Stat(programPath())
+		return began != nil && err == nil && !os.SameFile(began, now)
+	}
 	// Only an extension that answers beats is held to it.
 	unanswered, answers := 0, false
 	ticks := time.NewTicker(beat)
@@ -188,7 +195,11 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 			if answers && unanswered >= missedBeats {
 				return nil
 			}
-			if !tell(object{"beat": 1}) {
+			message := object{"beat": 1}
+			if replaced() {
+				message["replaced"] = true
+			}
+			if !tell(message) {
 				return nil
 			}
 			unanswered++

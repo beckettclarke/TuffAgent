@@ -544,6 +544,36 @@ func TestTheHostPassesMessagesOn(t *testing.T) {
 	}
 }
 
+// Another program put in this one's place is told with each beat, and one taken away isn't.
+func TestTheHostSaysWhenItWasReplaced(t *testing.T) {
+	ownHome(t)
+	put := func(s string) {
+		os.MkdirAll(filepath.Dir(programPath()), 0o700)
+		if err := writeWhole(programPath(), []byte(s), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("old")
+	_, hear, _, _ := startHost(t, 20*time.Millisecond)
+	<-hear
+	if m := <-hear; m["beat"] != 1.0 || m["replaced"] != nil {
+		t.Fatal(m)
+	}
+	until := func(want any) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); {
+			if (<-hear)["replaced"] == want {
+				return
+			}
+		}
+		t.Fatal("never said", want)
+	}
+	put("new")
+	until(true)
+	os.Remove(programPath())
+	until(nil)
+}
+
 // Tuff can drop a connection without closing it: a program nobody answers has to end.
 func TestTheHostEndsWhenItsBeatsAreNoLongerAnswered(t *testing.T) {
 	ownHome(t)

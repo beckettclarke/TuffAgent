@@ -456,6 +456,16 @@ try {
     const wEnd = await cc.use('browser_wait', { run_id: w.id });
     check(wEnd.status === 'done' && /Outlived/.test(wEnd.text), 'a run outlives the background worker', wEnd.text);
 
+    // ── Updated from outside the browser ──
+    steps = [slow, slow, slow, slow, slow, () => ({ content: 'Done.' })];
+    const first = sock(), going = cc.use('browser_run', { task: 'While it is updated', url: shop });
+    await sleep(500);
+    await install();
+    const ended = await going;
+    check(ended.status === 'done' && sock() === first, 'a companion replaced during a run stays until it ends', ended.text);
+    await waitFor(async () => sock() && sock() !== first && (await status()).state === 'connected', { what: 'the new companion to be started', timeout: 25000 });
+    check((await cli('status')).code === 0, 'then the browser changes to the new one by itself');
+
     // ── Taking it all back ──
     steps = [slow, slow, slow, slow, slow, slow];
     const last = await cc.use('browser_run', { task: 'Until you switch it off', url: shop, seconds: 1 });

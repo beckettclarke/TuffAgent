@@ -85,6 +85,12 @@
     });
     chrome.alarms.create(ALARM, { periodInMinutes: 1 });
   }
+  // Started again, a companion whose program was replaced is the new one. Not in the middle of anything.
+  async function startAgain() {
+    const port = host;
+    if (port && !asking && !questions.size && ![...runs.values()].some(isLive)) { host = null; try { port.disconnect(); } catch {} }
+    if (!host) await connect();
+  }
   async function disconnect() {
     chrome.alarms.clear(ALARM);
     const port = host;
@@ -121,6 +127,8 @@
       try { host.postMessage({ beat: 1 }); } catch {}
       // The change is the event that keeps this script awake (its listener is below). In memory only.
       chrome.storage.session?.set({ companionBeat: Date.now() }).catch(() => {});
+      // Updated from outside the browser, as an agent's app may do.
+      if (m.replaced === true) startAgain().catch(() => {});
       return;
     }
     if (m?.op) { questions.get(m.op.id)?.(m.op); return; }
@@ -552,11 +560,8 @@
       await edit((c) => { for (const a of c.agents) if (a.id === m.id) { if (m.on === true) a.trusted = a.pays = true; else delete a.pays; } });
       if (m.on !== true) unfree(m.id);
     } else if (m.op === 'again') {
-      // An older companion is connected and is being replaced: started again, it is the new one.
-      // Not in the middle of anything.
-      const port = host;
-      if (port && !asking && !questions.size && ![...runs.values()].some(isLive)) { host = null; try { port.disconnect(); } catch {} }
-      if (!host) await connect();
+      // An older companion is connected and is being replaced.
+      await startAgain();
     } else if (m.op === 'status') {
       // Installed since, perhaps.
       if (!host) await connect();
