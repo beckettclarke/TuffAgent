@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0dg (2027-01-01)
+
+Unit tests passed. `check-plan.mjs` passed at 320, 364 and 400 px (71 checks each). `fixture.html` passed all 119 checks, `headingWait` included, and `check-takeover.mjs` and `check-two-panels.mjs` pass again. Not tried in Tuff or Firefox. What a run does is unchanged, so no benchmark was run.
+
+### Added
+- **Account › Manage on the web** opens account.gettuff.app.
+
+### Fixed
+- Checks only, nothing in the extension: `headingWait` expected a shorter wait than the code makes, `check-takeover.mjs` aimed at where the pill was before Chrome's debugging bar moved it, `check-two-panels.mjs` had an old path, and `check-switch-model.mjs` cleared storage under a panel still saving. A fixture page that crashes no longer stops the ones after it.
+
 ## 1.39.0df (2026-12-31)
 
 So TuffAssistant can keep the companion up to date without the user. Unit tests, the companion's Go tests and all nine parts of `check-companion.mjs` passed in Chrome on macOS, with a companion replaced during a run in the `pairing` part. The Chrome fixtures weren't run again, as nothing in a page changed. Not tried in Tuff or Firefox. What a run does for its task is unchanged, so no benchmark was run.
