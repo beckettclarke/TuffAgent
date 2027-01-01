@@ -338,11 +338,11 @@ window.runChecks = async () => {
     h.remove();
     return has(s, 'Page context after major update', 'Step two: late heading');
   });
-  await check('headingWait: a quiet page returns at once with nothing', async () => {
-    T.begin(); T.changes();
-    const t0 = performance.now();
-    const s = await T.headingWait();
-    return s === '' && performance.now() - t0 < 700 || { pass: false, detail: JSON.stringify({ s, ms: performance.now() - t0 }) };
+  await check('headingWait: a quiet page returns nothing after the quiet time, short of the cap, and sooner for the structural wait', async () => {
+    const timed = async (opts) => { T.begin(); T.changes(); const t0 = performance.now(); const s = await T.headingWait(opts); return { s, ms: performance.now() - t0 }; };
+    // A cap far off, so a slow machine can't pass for a wait that ran to it.
+    const plain = await timed({ cap: 5000 }), structural = await timed({ cap: 5000, structural: true });
+    return (plain.s === '' && structural.s === '' && plain.ms >= 850 && plain.ms < 2500 && structural.ms >= 250 && structural.ms < 850) || { pass: false, detail: JSON.stringify({ plain, structural }) };
   });
   await check('headingWait: a clock rewriting its text holds the plain wait to its cap, not the structural one', async () => {
     const clock = document.body.appendChild(document.createElement('span'));
