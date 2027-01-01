@@ -53,7 +53,7 @@ We use this to run your account, count credits and stop abuse. Cloudflare also h
 
 **Who else is involved.** Resend sends the sign-in emails, receipts and payment notices, so it receives your address. Square takes payments and keeps your card for renewals: the card fields on our payment page are Square's, so we never receive your full card number. Square also receives your email address. Each has its own privacy policy ([Cloudflare](https://www.cloudflare.com/privacypolicy/), [Resend](https://resend.com/legal/privacy-policy), [Square](https://squareup.com/legal/general/privacy), [OpenRouter](https://openrouter.ai/privacy)).
 
-**Deleting your account.** At the top of Settings, press your plan, then **Delete account**. That cancels the plan and removes your email from our records right away. Records of payments and credits used stay, without your email. Your saved card and customer record are removed from Square, which keeps its own records of past payments.
+**Deleting your account.** At the top of Settings, press your plan, then **Delete account**. You can also do it at [account.gettuff.app](https://account.gettuff.app). That cancels the plan and removes your email from our records right away. Records of payments and credits used stay, without your email. Your saved card and customer record are removed from Square, which keeps its own records of past payments.
 
 ## What is sent, and to whom
 
