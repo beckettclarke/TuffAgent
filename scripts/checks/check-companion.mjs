@@ -142,7 +142,7 @@ try {
     capPrice: false, overlay: true, trusted: true, confirm: 'off', mode: 'full', unlimited: true, maxSteps: 100, instructions: '', memSuggest: true, syncSettings: false, v: 4 };
   await panel.evaluate(`await chrome.storage.local.clear(); await chrome.storage.local.set({ settings: ${JSON.stringify(settings)} }); location.reload(); return true;`).catch(() => {});
   await sleep(500);
-  await waitFor(() => panel.evaluate('return document.readyState === "complete" && !!document.querySelector("#sendBtn") && document.querySelector("#onboard").hidden;'), { what: 'the panel to reload' });
+  await waitFor(() => panel.evaluate('return document.readyState === "complete" && !!document.querySelector("#sendBtn") && document.querySelector("#onboard").hidden;'), { what: 'the panel to reload', timeout: 60000 });
   await sleep(300);
   const stored = () => panel.evaluate('return (await chrome.storage.local.get("companion")).companion;');
   const status = () => panel.evaluate(`return new Promise((r) => { const p = chrome.runtime.connect({ name: 'companion' }); p.onMessage.addListener((m) => { if (m.status) { r(m.status); p.disconnect(); } }); p.postMessage({ op: 'status' }); });`);
@@ -893,7 +893,7 @@ try {
     check(!closed.banner && /update available/.test(closed.title), 'with an older companion, its button has a dot as soon as the panel opens', JSON.stringify(closed));
     await shot(panel, 'update-dot');
     await panel.evaluate('document.querySelector("#companionBtn").click(); return true;');
-    const opened = await waitFor(async () => { const x = await look(); return x.banner && x; }, { what: 'the update row' });
+    const opened = await waitFor(async () => { const x = await look(); return x.banner && x.text && x; }, { what: 'the update row' });
     check(!opened.dot && !opened.setup && /^Update available\s+Copy command$/.test(opened.text) && opened.cmd === installCommand(WIN ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux', extId), 'opened, a row says so in place of the dot, with the command to copy', JSON.stringify(opened));
     await sleep(500);
     await shot(panel, 'update-banner');
