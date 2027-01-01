@@ -126,11 +126,15 @@ try {
     const label = await panel.evaluate(`const m = await import(chrome.runtime.getURL('src/tools/tools.js')); return m.preLabel(${JSON.stringify(name)}, ${JSON.stringify(args)});`);
     await pg.iso(`window.__tuff.overlay(true, ${JSON.stringify(label)}, { key: 'probe' })`);
     await sleep(700);
-    const p = await pg.pill();
+    const p = await pg.pill(), high = await pg.page('return innerHeight;');
     await pg.iso('window.__tuff.overlay(false)');
     await sleep(500);
-    return { ...p[which], label };
+    return { ...p[which], up: high - p[which].y, label };
   };
+
+  // The same spot when it is used. The pill hangs from the bottom edge, which moves up when Chrome
+  // shows its bar about debugging and back down when that goes.
+  const now = async (at) => ({ x: Math.round(at.x), y: Math.round(await pg.page('return innerHeight;') - at.up) });
 
   // ── 0. A lock asked for off the band keeps a lock already on ──
   // A drag asks first where it picks up (off the band) and is let through only by
@@ -166,8 +170,8 @@ try {
     const before = seen.length;
     steps = [
       (ctx) => ({ calls: [{ name: 'click', args: { ref: ctx.ref('Under the pill', 'button') } }] }),
-      () => ({ calls: [{ name: 'click', args: { x: Math.round(stopAt.x), y: Math.round(stopAt.y) } }] }),
-      (ctx) => ({ calls: [{ name: 'drag', args: { ref: ctx.ref('Drag me'), to_x: Math.round(goAt.x), to_y: Math.round(goAt.y) } }] }),
+      async () => ({ calls: [{ name: 'click', args: await now(stopAt) }] }),
+      async (ctx) => { const to = await now(goAt); return { calls: [{ name: 'drag', args: { ref: ctx.ref('Drag me'), to_x: to.x, to_y: to.y } }] }; },
       () => ({ content: 'Clicked and dropped.' }),
     ];
     await send('Click the button under the pill twice and drop onto it');

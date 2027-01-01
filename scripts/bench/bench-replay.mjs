@@ -233,7 +233,7 @@ export function startMockModel(scenario, { think = 0, pace = 0, keep = false, ch
       if (gone && !res.writableEnded) { entry.dropped = true; return; }
       state.round++;
       let reply;
-      try { reply = scenario.reply(scriptContext(body.messages || []), k); }
+      try { reply = await scenario.reply(scriptContext(body.messages || []), k); }
       catch (e) { state.error = state.error || e.message; reply = { content: `Replay script failed: ${e.message}` }; }
       entry.calls = (reply.calls || []).map((c) => c.name);
       res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
