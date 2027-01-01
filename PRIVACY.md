@@ -123,4 +123,4 @@ If this policy changes, the new version will be published here with a new date.
 
 ## Contact
 
-Questions or requests: open an issue at [github.com/beckettclarke/TuffAgent](https://github.com/beckettclarke/TuffAgent/issues) or visit [beckettclarke.ca](https://beckettclarke.ca).
+Questions or requests: email [support@beckettclarke.ca](mailto:support@beckettclarke.ca).
