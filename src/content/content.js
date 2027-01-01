@@ -5893,6 +5893,23 @@
   }
   function captureDone() { fx.capture(false); return true; }
 
+  // Fills a shadow root of ours. WebKit holds an extension's <style> to the page's own
+  // security policy, and a shop that bans inline styles left the pill's logo as wide as
+  // the page; an adopted sheet is exempt. <style> is for a browser that won't adopt one from here.
+  // For the same reason the markup must not use style="…".
+  function fillRoot(root, css, html) {
+    root.innerHTML = html;
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      root.adoptedStyleSheets = [sheet];
+      if (root.adoptedStyleSheets.length) return;
+    } catch { /* below */ }
+    const style = document.createElement('style');
+    style.textContent = css;
+    root.prepend(style);
+  }
+
   // ── Visual feedback: soft edge glow + animated pill + ghost cursor, all pointer-events: none ──
   // The pill's two small buttons are the exception: Stop, and Take over (pause
   // the run so the user can work on the page; then Continue). They answer only a
@@ -5980,7 +5997,7 @@
       @keyframes labelIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
       .dot { width: 5.5px; height: 5.5px; border-radius: 50%; background: #ececef; flex: none; animation: blink 1s steps(2) infinite; }
       @keyframes blink { 0% { opacity: 1; } 100% { opacity: 0; } }
-      .cursor { position: fixed; left: 0; top: 0; width: 22px; height: 22px; pointer-events: none; opacity: 0; will-change: transform, opacity;
+      .cursor { --x: -40px; --y: -40px; position: fixed; left: 0; top: 0; width: 22px; height: 22px; pointer-events: none; opacity: 0; will-change: transform, opacity;
         transform: translate3d(var(--x), var(--y), 0) scale(.84); transform-origin: 4px 3px;
         transition: transform var(--cdur, .36s) var(--cease, cubic-bezier(.22,1,.36,1)), opacity .24s ease;
         filter: drop-shadow(0 3px 6px rgba(0,0,0,.42)); }
@@ -6010,10 +6027,10 @@
       host.style.setProperty('--glow', glow);
       // Closed: the page's scripts can't reach the buttons (the API the walkers use can, and skips HOST_ID).
       root = host.attachShadow({ mode: 'closed' });
-      root.innerHTML = `<style>${css}</style><div class="frame"></div>
-        <div class="pill"><span class="pill-rim" aria-hidden="true"><i class="t1"></i><i class="t2"></i><i class="t3"></i></span><div class="pill-in"><svg class="logo" viewBox="0 0 175 158" fill="none" aria-hidden="true"><path d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z" fill="#ececef"/></svg><span class="brand">TuffAgent</span><i class="sep s1"></i><span class="label" role="status">Working</span><span class="dot"></span><svg class="tick" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path pathLength="1" d="M2.2 6.4 4.9 9 9.8 3.4" stroke="#ececef" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ctl"><button type="button" class="pb go"></button><button type="button" class="pb stop" aria-label="Stop TuffAgent">Stop</button></span></div></div>
-        <div class="cursor" style="--x:-40px;--y:-40px"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.5l15 8.2-6.6 1.6-3.1 6.3z" fill="#0a0a0a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
-        <div class="marks"></div>`;
+      fillRoot(root, css, `<div class="frame"></div>
+        <div class="pill"><span class="pill-rim" aria-hidden="true"><i class="t1"></i><i class="t2"></i><i class="t3"></i></span><div class="pill-in"><svg class="logo" width="15" height="13.5" viewBox="0 0 175 158" fill="none" aria-hidden="true"><path d="M174.69 41.6091C175.073 42.8919 174.113 44.1818 172.774 44.1818H113.122C112.394 44.1818 111.725 44.5766 111.372 45.2128L49.4915 156.938C48.6347 158.485 46.3393 158.24 45.8275 156.548L29.4942 102.522C29.3373 102.003 29.3978 101.443 29.6617 100.969L59.6587 47.1556C60.4018 45.8225 59.438 44.1818 57.9118 44.1818H13.7204C12.8315 44.1818 12.0492 43.5952 11.8003 42.7418L0.0806519 2.56C-0.292681 1.28 0.667318 0 2.00065 0H160.765C161.649 0 162.428 0.580327 162.681 1.42729L174.69 41.6091Z" fill="#ececef"/></svg><span class="brand">TuffAgent</span><i class="sep s1"></i><span class="label" role="status">Working</span><span class="dot"></span><svg class="tick" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path pathLength="1" d="M2.2 6.4 4.9 9 9.8 3.4" stroke="#ececef" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ctl"><button type="button" class="pb go"></button><button type="button" class="pb stop" aria-label="Stop TuffAgent">Stop</button></span></div></div>
+        <div class="cursor"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.5l15 8.2-6.6 1.6-3.1 6.3z" fill="#0a0a0a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+        <div class="marks"></div>`);
       marksEl = root.querySelector('.marks');
       frame = root.querySelector('.frame');
       pill = root.querySelector('.pill');
@@ -7149,11 +7166,11 @@
       host.id = HOST_ID + '-pick';
       host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;';
       const root = host.attachShadow({ mode: 'open' });
-      root.innerHTML = `<style>
+      fillRoot(root, `
         .box{position:fixed;border:2px solid #f59e0b;background:rgba(245,158,11,.12);border-radius:4px;pointer-events:none;transition:all .04s linear;display:none;}
         .tip{position:fixed;padding:3px 7px;border-radius:5px;background:#111318;color:#f8fafc;font:600 11px/1.3 -apple-system,system-ui,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,.35);white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis;pointer-events:none;display:none;}
         .bar{position:fixed;top:10px;left:50%;transform:translateX(-50%);padding:5px 11px;border-radius:999px;background:#111318;color:#f8fafc;font:500 12px/1.3 -apple-system,system-ui,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.35);pointer-events:none;}
-      </style><div class="bar">Click an element to attach it · Esc to cancel</div><div class="box"></div><div class="tip"></div>`;
+      `, `<div class="bar">Click an element to attach it · Esc to cancel</div><div class="box"></div><div class="tip"></div>`);
       const box = root.querySelector('.box');
       const tip = root.querySelector('.tip');
       (document.documentElement || document.body).appendChild(host);

@@ -176,6 +176,20 @@ window.runToolspeedChecks = async () => {
       return (a && b && c) || { pass: false, detail: JSON.stringify({ a, b, c, said }) };
     } finally { T.overlay(false); await sleep(420); }
   });
+  await check('pill: keeps its styles on a page whose security policy bans inline ones', async () => {
+    const f = document.createElement('iframe');
+    f.width = 800; f.height = 400;
+    const src = (n) => new URL(`../../src/content/${n}.js`, location.href).href;
+    f.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="style-src 'none'"><p>Shop</p><script src="${src('keys')}"><\/script><script src="${src('content')}"><\/script>`;
+    try {
+      await new Promise((r) => { f.onload = r; stage.append(f); });
+      const F = f.contentWindow.__tuff;
+      F.overlay(true, 'Working', { key: 'probe' }); await sleep(100);
+      const logo = F.pillRoot().querySelector('.logo').getBoundingClientRect().width;
+      const pos = f.contentWindow.getComputedStyle(F.pillRoot().querySelector('.pill')).position;
+      return (logo === 15 && pos === 'fixed') || { pass: false, detail: JSON.stringify({ logo, pos }) };
+    } finally { f.remove(); clear(); }
+  });
   await check('views: the layout fingerprint ignores the agent\'s own overlay and follows the page', async () => {
     build('<button>One</button> <button id="mv">Two</button>');
     try {
