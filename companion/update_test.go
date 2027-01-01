@@ -129,6 +129,20 @@ func TestAnUpdateIsCheckedAndPutInPlace(t *testing.T) {
 	}
 }
 
+func TestThereIsStillAProgramWhenTheNewOneCantBeMoved(t *testing.T) {
+	ownHome(t)
+	os.MkdirAll(filepath.Dir(programPath()), 0o700)
+	if err := os.WriteFile(programPath(), []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if swapIn(filepath.Join(home(), "gone")) == nil {
+		t.Error("moved nothing into place")
+	}
+	if got := string(must(os.ReadFile(programPath()))); got != "old" {
+		t.Error("in its place is", got)
+	}
+}
+
 func TestAnHttpsDownloadStaysHttps(t *testing.T) {
 	plain := must(http.NewRequest("GET", "http://a.test/x", nil))
 	secure := must(http.NewRequest("GET", "https://a.test/x", nil))

@@ -200,12 +200,8 @@ func update(ctx context.Context, anyWire bool) (now string, done bool, err error
 	if said := versionOf(fresh); said != newest.Version {
 		return now, false, fail("The new companion doesn’t start here, so nothing was changed.")
 	}
-	if os.Rename(fresh, programPath()) != nil {
-		// Windows doesn't let one that is running be replaced, only moved.
-		moveAside()
-		if err := os.Rename(fresh, programPath()); err != nil {
-			return now, false, fail("Couldn’t put the companion at %s: %v", programPath(), err)
-		}
+	if err := swapIn(fresh); err != nil {
+		return now, false, fail("Couldn’t put the companion at %s: %v", programPath(), err)
 	}
 	// The commands Raycast was given are the new version's to write.
 	if raycastAdded() {
@@ -214,6 +210,30 @@ func update(ctx context.Context, anyWire bool) (now string, done bool, err error
 		_ = cmd.Run()
 	}
 	return newest.Version, true, nil
+}
+
+// Moves the new program to the installed one's place. Whatever happens, there is one there after.
+func swapIn(fresh string) error {
+	if os.Rename(fresh, programPath()) == nil {
+		return nil
+	}
+	old, err := os.ReadFile(programPath())
+	if err != nil {
+		return err
+	}
+	// Windows doesn't let one that is running be replaced, only moved. And a virus scanner can hold
+	// on to the new one for a moment.
+	moveAside()
+	for range 20 {
+		if err = os.Rename(fresh, programPath()); err == nil {
+			return nil
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if !exists(programPath()) {
+		err = errors.Join(err, writeWhole(programPath(), old, 0o755))
+	}
+	return err
 }
 
 // update, with how it went kept.
@@ -229,8 +249,8 @@ func updateAndSay(ctx context.Context, anyWire bool) (string, bool, error) {
 	return now, done, err
 }
 
-// Whether the program running is the installed one. One built from source and run from there leaves
-// the installed one alone, and so does one that was already replaced.
+// Whether the program running is the installed one, or was before it was replaced. One built from
+// source and run from there leaves the installed one alone.
 func isInstalled() bool {
 	running, err := os.Executable()
 	if err != nil {

@@ -183,11 +183,12 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 	var local servers
 	defer local.close("", "", true)
 
-	go keepUpdated(over)
-
 	// Replaced while it runs, this is still the old one until the extension starts it again, which
 	// it does when nothing is going on.
 	began, _ := os.Stat(programPath())
+	// Windows only looks up which file it is when that is first asked, which must not be after an update.
+	_ = os.SameFile(began, began)
+	go keepUpdated(over)
 	replaced := func() bool {
 		now, err := os.Stat(programPath())
 		return began != nil && err == nil && !os.SameFile(began, now)
