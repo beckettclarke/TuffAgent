@@ -99,6 +99,7 @@ const help = `tuffagent ` + version + `: lets other agents use TuffAgent in your
   tuffagent wait ID                    Until it finishes or needs something
   tuffagent runs                       The runs started here
   tuffagent file ID NAME [--out PATH]  A file it made, to standard output or PATH
+  tuffagent look ID --out PATH         A picture of the page a working run is on
   tuffagent steer ID "message"
   tuffagent answer ID "answer" ["answer" …]
   tuffagent pause | resume | stop ID   stop all stops every one
@@ -260,6 +261,19 @@ func stopAll(by *agent, json bool) error {
 		say("Nothing was running.")
 	} else {
 		say(fmt.Sprintf("Stopped %d.", len(stopped)))
+	}
+	return nil
+}
+
+// Never over something that is there.
+func writeNew(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_, err = f.Write(data)
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
+		return fail("Couldn’t write %s: %v", path, err)
 	}
 	return nil
 }
@@ -482,14 +496,8 @@ In Raycast, open Settings › Script Commands › Add Script Directory and choos
 			return 0, err
 		}
 		if out := a.get("out"); out != "" {
-			// Never over something that is there.
-			f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-			if err != nil {
-				return 0, fail("Couldn’t write %s: %v", out, err)
-			}
-			_, err = f.Write(data)
-			if err = errors.Join(err, f.Close()); err != nil {
-				return 0, fail("Couldn’t write %s: %v", out, err)
+			if err := writeNew(out, data); err != nil {
+				return 0, err
 			}
 			if json {
 				say(pretty(object{"name": file, "mime": mime, "bytes": len(data), "path": out}))
@@ -503,6 +511,31 @@ In Raycast, open Settings › Script Commands › Add Script Directory and choos
 			break
 		}
 		_, _ = os.Stdout.Write(data)
+	case "look":
+		if err := a.only("browser", "as", "json", "out"); err != nil {
+			return 0, err
+		}
+		id, err := a.word(0, "which run")
+		if err != nil {
+			return 0, err
+		}
+		if a.get("out") == "" {
+			return 0, fail("Say where the picture goes, with --out PATH.")
+		}
+		seen, err := by.call(context.Background(), "look", object{"id": id}, usualTimeout)
+		if err != nil {
+			return 0, err
+		}
+		data, mime := picture(seen)
+		if data == nil {
+			return 0, fail("The browser sent no picture.")
+		}
+		if err := writeNew(a.get("out"), data); err != nil {
+			return 0, err
+		}
+		if json {
+			say(pretty(object{"mime": mime, "bytes": len(data), "path": a.get("out")}))
+		}
 	case "steer", "answer", "pause", "resume", "stop":
 		if err := a.only("browser", "as", "json"); err != nil {
 			return 0, err

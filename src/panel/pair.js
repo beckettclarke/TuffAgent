@@ -13,12 +13,13 @@ port.onMessage.addListener((m) => {
     $('setup').hidden = false;
     $('opRow').hidden = !m.setup.app;
     $('free').checked = m.setup.free === true;
+    $('pays').checked = m.setup.pays === true;
   }
   if (m.reload) $('more').hidden = false;
   // A moment before Allow works: a click or key meant for the window underneath doesn't count.
   setTimeout(() => { $('ok').disabled = false; }, 700);
 });
 port.onDisconnect.addListener(over);
-$('ok').onclick = () => port.postMessage({ ok: true, logins: !$('setup').hidden && !$('opRow').hidden && $('op').checked, free: !$('setup').hidden && $('free').checked });
+$('ok').onclick = () => port.postMessage({ ok: true, logins: !$('setup').hidden && !$('opRow').hidden && $('op').checked, free: !$('setup').hidden && $('free').checked, pays: !$('setup').hidden && $('pays').checked });
 $('no').onclick = () => port.postMessage({ ok: false });
 $('no').focus();

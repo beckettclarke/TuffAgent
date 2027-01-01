@@ -52,6 +52,8 @@ It is off for every agent until you turn it on. Whatever controls an agent you t
 
 **Work without asking**, below it, does the same for that one agent whatever your Permission is, so your own tasks can go on asking. Paying still asks. An app that needs all of this can ask for it once, in one window with a switch for 1Password and one for working without asking: `tuffagent setup ask`. `tuffagent setup` says how far it is without opening anything, and `tuffagent setup check` tries 1Password.
 
+**Approve payments in its app**, below that, is for an app where you press the button yourself, such as TuffAssistant on your phone. It still asks you every time, there instead of here. Don't turn it on for an agent that works by itself: it could say yes for you. `tuffagent look ID --out PATH` saves a picture of the page such an app can show you.
+
 ## 1Password
 
 If the 1Password app is on your computer when you install the companion, TuffAgent finds your account and turns this on. You can also turn it on or off yourself on the Companion page.

@@ -184,7 +184,7 @@ test('companion: trust is the user’s to give, holds for one agent, and never f
   const start = async (t) => {
     const { result: r } = await w.ask('run', { prompt: 'Tidy up', trusted: true }, { token: t }), page = w.page(`companion-run:${r.id}`);
     await tick();
-    const asks = (answerable, key = 'k1') => page.onMessage.fire({ state: { status: 'approval', ask: { kind: 'approval', key, text: 'Click “Delete”', answerable } } });
+    const asks = (answerable, key = 'k1', money = false) => page.onMessage.fire({ state: { status: 'approval', ask: { kind: 'approval', key, text: 'Click “Delete”', answerable, money } } });
     const obeys = async () => { await tick(); const o = page.sent.at(-1); page.onMessage.fire({ n: o.n }); return o; };
     return { id: r.id, page, asks, obeys, say: (...answers) => w.ask('answer', { id: r.id, answers }, { token: t }) };
   };
@@ -210,6 +210,19 @@ test('companion: trust is the user’s to give, holds for one agent, and never f
   const no = run.say('Deny', 'k2');
   assert.equal((await run.obeys()).ok, false);
   await no;
+
+  // Money: with the switch for it alone, and not a moment after it is taken back.
+  run.asks(true, 'k3', true);
+  assert.equal((await run.say('Approve', 'k3')).error.code, 'user', 'trusted isn’t enough to pay, whatever its page says');
+  settings.onMessage.fire({ op: 'pays', id: mine.id, on: true });
+  await tick();
+  assert.deepEqual(settings.sent.at(-1).status.agents.map((a) => a.pays), [true, false]);
+  const pay = run.say('Approve', 'k3');
+  assert.deepEqual([(await run.obeys()).op, !!(await pay).result], ['approve', true]);
+  settings.onMessage.fire({ op: 'pays', id: mine.id, on: false });
+  await tick();
+  assert.equal((await run.obeys()).op, 'untrust', 'a run that is going hears of it');
+  assert.equal((await run.say('Approve', 'k3')).error.code, 'user');
 
   // A code for a sign-in that waits for one: from a trusted agent, for that form, and never kept.
   const waits = (x) => x.page.onMessage.fire({ state: { status: 'running', ask: null, code: { key: 'c1', site: 'a.test', since: 5 } } });
@@ -460,13 +473,13 @@ test('companion: one window asks for everything an agent needs, and only what th
     return { w, asked, said, answer, agent: () => w.local.companion.agents[0], op: () => w.local.companion.op };
   };
   const a = await start(), pairing = a.w.ask('pair', { setup: true, free: true, logins: true });
-  assert.deepEqual((await a.answer({ ok: true, logins: true, free: true })).setup, { app: true, free: false }, 'working without asking starts off, whatever was sent');
+  assert.deepEqual((await a.answer({ ok: true, logins: true, free: true })).setup, { app: true, free: false, pays: false }, 'working without asking starts off, whatever was sent');
   await a.said({ result: { accounts: [{ id: 'A', name: 'Ada' }] } });
   const { token } = (await pairing).result, setup = (params = {}) => a.w.ask('setup', params, { token });
   assert.deepEqual([a.agent().trusted, a.agent().free], [true, true]);
   assert.deepEqual(a.op(), { on: true, account: 'A', name: 'Ada', keep: true });
   // Looking opens nothing and asks 1Password nothing.
-  assert.deepEqual((await setup()).result, { app: true, onepassword: true, trusted: true, free: true });
+  assert.deepEqual((await setup()).result, { app: true, onepassword: true, trusted: true, free: true, pays: false });
   assert.deepEqual([a.w.windows.length, a.asked().length], [1, 1]);
   assert.equal((await a.w.ask('setup', {})).error.code, 'unpaired');
   // Trying it says what is missing.
@@ -489,7 +502,7 @@ test('companion: one window asks for everything an agent needs, and only what th
   // Asked again later, it is the user's yes again; both off is both off, and the companion lets go.
   const again = setup({ ask: true });
   await a.answer({ ok: true, logins: false, free: false });
-  assert.deepEqual((await again).result, { app: true, onepassword: false, trusted: true, free: false });
+  assert.deepEqual((await again).result, { app: true, onepassword: false, trusted: true, free: false, pays: false });
   assert.deepEqual(a.asked().at(-1), { id: '', method: 'keep' });
   const no = setup({ ask: true });
   await a.answer({ ok: false, logins: true, free: true });

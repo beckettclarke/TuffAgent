@@ -323,17 +323,18 @@ try {
     const setup = async (...words) => JSON.parse((await cli('setup', ...words, '--as', 'Phone')).out);
     const look = await setup();
     check(look.connected && look.paired === false && !(await list()).some((t) => t.url.includes('pair.html')), 'looking at how far the setup is opens nothing', JSON.stringify(look));
-    const allow = async (free) => {
+    const allow = async (free, pays = false) => {
       const said = setup('ask'), w = await page('pair.html', 'the setup window');
       await waitFor(() => w.evaluate('return !document.querySelector("#ok").disabled;'), { what: 'Allow to be ready' });
-      const was = await w.evaluate('const q = (x) => document.querySelector(x); return { text: document.body.innerText, op: q("#op").checked, free: q("#free").checked, fits: document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth };');
+      const was = await w.evaluate('const q = (x) => document.querySelector(x); return { text: document.body.innerText, op: q("#op").checked, free: q("#free").checked, pays: q("#pays").checked, fits: document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth };');
       if (was.free !== free) await w.evaluate('document.querySelector("#free").click(); await new Promise((r) => setTimeout(r, 250)); return true;');
+      if (was.pays !== pays) await w.evaluate('document.querySelector("#pays").click(); await new Promise((r) => setTimeout(r, 250)); return true;');
       await shot(w, `setup-${free ? 'on' : 'off'}`);
       await w.evaluate('setTimeout(() => document.querySelector("#ok").click(), 50); return true;');
       return { was, now: await said };
     };
     const first = await allow(true);
-    check(/Work without asking/.test(first.was.text) && first.was.fits && first.was.free === false, 'its window has both switches, fits, and working without asking starts off', JSON.stringify(first.was));
+    check(/Work without asking/.test(first.was.text) && first.was.fits && first.was.free === false && first.was.pays === false, 'its window has every switch, fits, and working without asking and payments start off', JSON.stringify(first.was));
     check(first.now.paired && first.now.trusted && first.now.free && !('token' in first.now), 'what the user picked is what it has', JSON.stringify(first.now));
     const phone = async (task) => { const id = (await cli('run', task, '--url', shop, '--no-wait', '--as', 'Phone')).out.match(/[\w-]{6,}/)?.[0]; return waitFor(async () => { const x = JSON.parse((await cli('runs', '--json', '--as', 'Phone')).out).runs.find((y) => y.id === id || !id); return /done|approval|failed|stopped/.test(x?.status) && x; }, { what: `“${task}” to end or ask` }); };
     steps = [press('Delete the mugs'), reads, tells];
@@ -349,8 +350,20 @@ try {
     await cc.use('browser_control', { run_id: r.id, action: 'stop' });
     await panel.evaluate(`const row = [...document.querySelectorAll('#companionList .set-item')].find((x) => /Phone/.test(x.innerText)); row.querySelector('.set-name').click(); await new Promise((r) => setTimeout(r, 500)); return true;`);
     await shot(panel, 'free');
+    // ── Payments, with the switch for them ──
+    const both = await allow(true, true);
+    check(both.now.pays && both.now.free, 'payments can be approved in its app once the user says so', JSON.stringify(both));
+    for (const yes of [true, false]) {
+      steps = [press('Pay now'), reads, tells];
+      mine = await phone('Pay');
+      const shot1 = path.join(temp, `pay-${yes}.jpg`), seen1 = await cli('look', mine.id, '--out', shot1, '--as', 'Phone');
+      check(mine.ask?.answerable && mine.ask.money && seen1.code === 0 && fs.statSync(shot1).size > 3000, 'it is still asked, and there is a picture of the page to show', JSON.stringify(mine) + seen1.err);
+      if (shots) { fs.mkdirSync(shots, { recursive: true }); fs.copyFileSync(shot1, path.join(shots, 'look.jpg')); }
+      const passed = await cli('answer', mine.id, yes ? 'Approve' : 'Deny', mine.ask.key, '--as', 'Phone'), ended = await cli('wait', mine.id, '--as', 'Phone');
+      check(passed.code === 0 && (yes ? /^Paid/ : /Not paid/).test(ended.out), yes ? 'and the user’s yes, given there, pays once' : 'and their no doesn’t', passed.err + ended.out);
+    }
     const second = await allow(false);
-    check(second.was.free === true && second.now.trusted && !second.now.free, 'asked again, it shows what is on, and turning it off holds', JSON.stringify(second));
+    check(second.was.free === true && second.now.trusted && !second.now.free && !second.now.pays, 'asked again, it shows what is on, and turning it off holds', JSON.stringify(second));
   }
 
   if (part === 'control') {

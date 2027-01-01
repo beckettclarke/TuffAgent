@@ -8,9 +8,10 @@
 // And it runs MCP servers that are programs on this computer (mcp.js), which the user adds twice:
 // to the companion, with the command, and in Settings, by name.
 //
-// storage.local "companion": { on, instance, agents: [{ id, name, hash, at, reload?, trusted?, free? }], op: { on, account, name, vaults?, keep? }, bw: { on } }
+// storage.local "companion": { on, instance, agents: [{ id, name, hash, at, reload?, trusted?, free?, pays? }], op: { on, account, name, vaults?, keep? }, bw: { on } }
 // (trusted: the user lets it work under their own Permission, and pass on their approvals. Only its
 // switch on the Companion page and the setup window set it. free: its tasks don't ask, whatever Permission says; never without
+// trusted. pays: it may pass on the user's yes about money too, with a switch of its own in the same two places; never without
 // trusted. op.keep: the companion keeps 1Password from letting go after ten idle minutes. account is what 1Password is given: an account's ID, or the name the user typed; name is shown.
 // op.vaults: [{ id, name }], the only vaults to use; absent for all. bw is Bitwarden, whose own tool
 // knows the account. Its master password only passes through here, on its way to the companion).
@@ -46,7 +47,7 @@
   const panels = new Set(); // Settings pages showing how it stands
   async function status() {
     const c = await read();
-    return { ...link, on: c.on, op: c.op, bw: c.bw, agents: c.agents.map(({ id, name, at, trusted, free }) => ({ id, name, at, trusted: trusted === true, free: trusted === true && free === true })) };
+    return { ...link, on: c.on, op: c.op, bw: c.bw, agents: c.agents.map(({ id, name, at, trusted, free, pays }) => ({ id, name, at, trusted: trusted === true, free: trusted === true && free === true, pays: trusted === true && pays === true })) };
   }
   async function setLink(next) {
     link = next;
@@ -212,17 +213,18 @@
   const denied = new Map();
   async function pair(c, name, reload, setup) {
     name = String(name ?? '').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 60) || 'Unnamed agent';
-    const said = await consent(c, name, { reload, setup: setup ? { app: link.onepassword === true, free: false } : null });
+    const said = await consent(c, name, { reload, setup: setup ? { app: link.onepassword === true, free: false, pays: false } : null });
     const t = token(), hash = await hashOf(t), id = token().slice(0, 12);
     await edit((x) => { x.agents = [...x.agents, { id, name, hash, at: Date.now(), ...(reload ? { reload: true } : {}) }].slice(-50); });
     if (setup) await choose(id, said);
     setLink(link);
     return { token: t };
   }
-  // What the user picked in the setup window: both switches as they left them.
-  async function choose(id, { logins, free }) {
-    await edit((x) => { for (const a of x.agents) if (a.id === id) { if (free) a.trusted = a.free = true; else delete a.free; } });
-    if (!free) unfree(id);
+  // What the user picked in the setup window: every switch as they left it.
+  async function choose(id, { logins, free, pays }) {
+    let paid = false;
+    await edit((x) => { for (const a of x.agents) if (a.id === id) { paid = a.pays === true; if (free) a.trusted = a.free = true; else delete a.free; if (pays) a.trusted = a.pays = true; else delete a.pays; } });
+    if (!free || (paid && !pays)) unfree(id);
     if (!link.onepassword) return;
     if (logins) { await edit((x) => { x.op = { ...x.op, on: true, keep: true }; }); await findAccount().catch(() => {}); }
     else await loginsOff();
@@ -252,7 +254,7 @@
   const tryLogins = (op, late = HOST_MS) => hostSays(op.vaults ? 'vaults' : '1password', { method: 'check', account: op.account, ...(op.keep ? { keep: true } : {}), ...(op.vaults ? { vaults: op.vaults.map((v) => v.id) } : {}) }, '1Password wasn’t unlocked in time.', late);
   const setupOf = async (agent) => {
     const { op, agents } = await turn.catch(() => {}).then(read), a = agents.find((x) => x.id === agent.id) || {};
-    return { app: link.onepassword === true, onepassword: op.on === true, trusted: a.trusted === true, free: a.trusted === true && a.free === true };
+    return { app: link.onepassword === true, onepassword: op.on === true, trusted: a.trusted === true, free: a.trusted === true && a.free === true, pays: a.trusted === true && a.pays === true };
   };
   // Asks the user, in a window of its own: whether to let the agent in or, with `logins`, whether it may
   // turn on 1Password; with `setup`, everything it needs is asked at once, and what the user picked is returned.
@@ -268,7 +270,7 @@
       asking = { id, c, name, reload, logins, setup, done, win: null };
       timer = setTimeout(() => done(false), PAIR_MS);
       const url = chrome.runtime.getURL(`src/panel/pair.html?ask=${id}`);
-      chrome.windows.create({ url, type: 'popup', width: 420, height: setup ? 410 : 300, focused: true })
+      chrome.windows.create({ url, type: 'popup', width: 420, height: setup ? 480 : 300, focused: true })
         .then((w) => { if (asking?.id === id) asking.win = w?.id ?? null; else if (w?.id != null) chrome.windows.remove(w.id).catch(() => {}); }, () => done(false));
     });
     clearTimeout(timer);
@@ -425,10 +427,10 @@
         return shown(r);
       }
       if (r.status === 'approval') {
-        // From an agent the user trusts, never about money, and only for the very question it was shown.
+        // From an agent the user trusts, about money only with the switch for that, and only for the very question it was shown.
         // The MCP server doesn't show the key, so that a model can't say yes by itself.
         const [word, key] = answers, ok = /^approve$/i.test(word);
-        if (!agent.trusted || !r.ask?.answerable) throw new Refusal('Only the user can approve that, in the browser.', 'user');
+        if (!agent.trusted || !r.ask?.answerable || (r.ask.money && !agent.pays)) throw new Refusal('Only the user can approve that, in the browser.', 'user');
         if (answers.length !== 2 || !(ok || /^deny$/i.test(word)) || !key || key !== r.ask.key) throw new Refusal('Only the user can approve that. To pass on their word, give Approve or Deny and then the key of what is asked now.', 'user');
         await order(r, { op: 'approve', key, ok });
         return shown(r);
@@ -461,7 +463,7 @@
     // Everything an agent's user has to do once, and how far it is. `ask` opens the window with both switches; `check` tries
     // 1Password, which may ask the user itself. With neither it only looks, and nothing opens.
     async setup(agent, p, c) {
-      if (p.ask === true) await choose(agent.id, await consent(c, agent.name, { setup: { app: link.onepassword === true, free: agent.free === true } }));
+      if (p.ask === true) await choose(agent.id, await consent(c, agent.name, { setup: { app: link.onepassword === true, free: agent.free === true, pays: agent.pays === true } }));
       const now = await setupOf(agent);
       if (p.check !== true || !now.onepassword || !now.app) return now;
       try {
@@ -498,7 +500,7 @@
       const o = m.n && orders.get(m.n);
       if (o) { orders.delete(m.n); if (m.error) o.no(new Refusal(String(m.error))); else o.ok(m.value); }
     });
-    trust.then((t) => { try { port.postMessage({ spec: { id, by: r.by, prompt: r.prompt, url: r.startUrl, limits: r.limits, keepTab: r.keepTab, trusted: !!t, free: t?.free === true } }); } catch {} });
+    trust.then((t) => { try { port.postMessage({ spec: { id, by: r.by, prompt: r.prompt, url: r.startUrl, limits: r.limits, keepTab: r.keepTab, trusted: !!t, free: t?.free === true, pays: t?.pays === true } }); } catch {} });
     port.onDisconnect.addListener(() => {
       if (pages.get(id) !== port) return;
       pages.delete(id);
@@ -532,11 +534,14 @@
       await edit((c) => { c.agents = c.agents.filter((a) => a.id !== m.id); });
       for (const r of runs.values()) if (r.agent === m.id) end(r).catch(() => {});
     } else if (m.op === 'trust') {
-      await edit((c) => { for (const a of c.agents) if (a.id === m.id) { if (m.on === true) a.trusted = true; else { delete a.trusted; delete a.free; } } });
+      await edit((c) => { for (const a of c.agents) if (a.id === m.id) { if (m.on === true) a.trusted = true; else { delete a.trusted; delete a.free; delete a.pays; } } });
       // Taken back, it holds for what is going on now too: a run that can't be told is stopped.
       if (m.on !== true) unfree(m.id);
     } else if (m.op === 'free') {
       await edit((c) => { for (const a of c.agents) if (a.id === m.id) { if (m.on === true) a.trusted = a.free = true; else delete a.free; } });
+      if (m.on !== true) unfree(m.id);
+    } else if (m.op === 'pays') {
+      await edit((c) => { for (const a of c.agents) if (a.id === m.id) { if (m.on === true) a.trusted = a.pays = true; else delete a.pays; } });
       if (m.on !== true) unfree(m.id);
     } else if (m.op === 'again') {
       // An older companion is connected and is being replaced: started again, it is the new one.
@@ -559,7 +564,7 @@
       const id = port.name.slice('companion-pair:'.length);
       if (asking?.id !== id) { port.postMessage({ gone: true }); return; }
       port.postMessage({ name: asking.name, reload: asking.reload, logins: asking.logins, ...(asking.setup ? { setup: asking.setup } : {}) });
-      port.onMessage.addListener((m) => { if (asking?.id === id) asking.done(m.ok === true && { logins: m.logins === true, free: m.free === true }); });
+      port.onMessage.addListener((m) => { if (asking?.id === id) asking.done(m.ok === true && { logins: m.logins === true, free: m.free === true, pays: m.pays === true }); });
       return;
     }
     if (port.name === 'companion-logins') { port.onMessage.addListener((m) => { loginsPage(port, m).catch(() => port.disconnect()); }); return; }

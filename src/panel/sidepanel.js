@@ -2288,7 +2288,7 @@ async function run({ resume = false } = {}) {
     watch.hold();
     activity.set('wait', 'Waiting for your approval', fa('hand'));
     const h0 = startHold(), seq0 = holdSeq;
-    const ok0 = await asking('approval', { text: `${plainAction(req.action)}${req.site ? ` on ${req.site}` : ''}`, answerable: !money }, () => askApproval(turn, req, signal, money ? null : bridge?.nodder));
+    const ok0 = await asking('approval', { text: `${plainAction(req.action)}${req.site ? ` on ${req.site}` : ''}`, answerable: !money || !!bridge?.pays, money }, () => askApproval(turn, req, signal, money && !bridge?.pays ? null : bridge?.nodder));
     endHold(h0);
     // Asked before the user took over: the page it was about may be another now.
     const ok = ok0 && holdSeq === seq0;
@@ -6684,7 +6684,7 @@ function paintCompanion(s) {
   const own = $('#raycastRow').hidden ? [] : s.agents.filter((a) => appOf(a.name) === 'raycast'), rest = s.agents.filter((a) => !own.includes(a)).sort((a, b) => b.at - a.at);
   const since = (a) => `Allowed ${new Date(a.at).toLocaleDateString([], { dateStyle: 'medium' })}`;
   const truster = (a) => {
-    const line = el('label', 'set-line', '<span class="set-two"><b>Trust it</b><small>Its tasks follow your Permission setting, signing in included. Paying still asks you here.</small></span><input type="checkbox" class="switch">');
+    const line = el('label', 'set-line', '<span class="set-two"><b>Trust it</b><small>Its tasks follow your Permission setting, signing in included. Paying still asks you.</small></span><input type="checkbox" class="switch">');
     const box = line.querySelector('input');
     box.checked = a.trusted;
     box.setAttribute('aria-label', `Trust ${agentLabel(a.name)}`);
@@ -6692,11 +6692,19 @@ function paintCompanion(s) {
     return line;
   };
   const freer = (a) => {
-    const line = el('label', 'set-line', '<span class="set-two"><b>Work without asking</b><small>For its tasks only, whatever Permission is on. Paying still asks you here.</small></span><input type="checkbox" class="switch">');
+    const line = el('label', 'set-line', '<span class="set-two"><b>Work without asking</b><small>For its tasks only, whatever Permission is on. Paying still asks you.</small></span><input type="checkbox" class="switch">');
     const box = line.querySelector('input');
     box.checked = a.free;
     box.setAttribute('aria-label', `Let ${agentLabel(a.name)} work without asking`);
     box.onchange = () => tellCompanion({ op: 'free', id: a.id, on: box.checked });
+    return line;
+  };
+  const payer = (a) => {
+    const line = el('label', 'set-line', '<span class="set-two"><b>Approve payments in its app</b><small>It asks you every time. Off, you approve them here.</small></span><input type="checkbox" class="switch">');
+    const box = line.querySelector('input');
+    box.checked = a.pays;
+    box.setAttribute('aria-label', `Approve payments in ${agentLabel(a.name)}`);
+    box.onchange = () => tellCompanion({ op: 'pays', id: a.id, on: box.checked });
     return line;
   };
   const remover = (a, text) => {
@@ -6713,7 +6721,7 @@ function paintCompanion(s) {
     row.dataset.id = a.id;
     row.querySelector('b').textContent = agentLabel(a.name);
     row.querySelector('small').textContent = a.free ? 'Works without asking' : a.trusted ? 'Trusted' : since(a);
-    row.querySelector('.set-more').append(truster(a), freer(a), remover(a, 'If you remove it, it has to ask you again.'));
+    row.querySelector('.set-more').append(truster(a), freer(a), payer(a), remover(a, 'If you remove it, it has to ask you again.'));
     if (wasOpen.has(a.id)) openItem(row);
     return row;
   }));
@@ -7016,7 +7024,8 @@ async function runBridged() {
     by: spec.by,
     trusted: spec.trusted === true,
     free: spec.trusted === true && spec.free === true,
-    distrust() { this.trusted = this.free = false; if (ask) ask.answerable = false; nod = null; take?.('none'); },
+    pays: spec.trusted === true && spec.pays === true,
+    distrust() { this.trusted = this.free = this.pays = false; if (ask) ask.answerable = false; nod = null; take?.('none'); },
     answerer: (fn) => { give = fn; },
     nodder: (fn) => { if (bridge.trusted) nod = fn; },
     async waitsFor(name, fn) {
