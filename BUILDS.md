@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0dc (2026-12-31)
+
+So TuffAssistant can show the product itself beside a payment, not the checkout page. Unit tests, the companion's Go tests and all nine parts of `check-companion.mjs` passed in Chrome on macOS, with the product pictures checked in the `checkout` part. The Chrome fixtures passed all but the known `headingWait` check. Not tried in Tuff or Firefox, or at a real shop. What a run does for its task is unchanged, so no benchmark was run.
+
+### Added
+- The companion (0.8.0) has `tuffagent look ID --buying --out PATH`: the picture and name of what a run put in a cart, taken from the product's page when Add to cart is pressed. Several things come side by side, and ones no longer in the order are left out. Only for runs an agent started; nothing is kept after the run.
+
 ## 1.39.0db (2026-12-31)
 
 So a checkout can be approved and paid from TuffAssistant on a phone. Unit tests, the companion's Go tests and all nine parts of `check-companion.mjs` passed in Chrome on macOS, the new `checkout` part among them. The Chrome fixtures passed all but the known `headingWait` check. Not tried in Tuff or Firefox, at a real shop, or with real cards in the 1Password app. No benchmark was run.
