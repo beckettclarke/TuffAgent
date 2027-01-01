@@ -67,6 +67,7 @@ try {
   const br = await chromium.connectOverCDP(`http://127.0.0.1:${b.port}`), ctx = br.contexts()[0], id = extensionId(ROOT);
   await waitFor(async () => ctx.serviceWorkers().some((w) => w.url().includes(id)), { what: 'the extension to load', timeout: 20000 });
   await ctx.route('https://useast.cloud.gettuff.app/**', serve);
+  await ctx.route('https://account.gettuff.app/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'Account' }));
   const url = `chrome-extension://${id}/src/panel/sidepanel.html`, page = await ctx.newPage(), errs = [];
   page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => errs.push(e.message));
@@ -149,6 +150,10 @@ try {
   await page.waitForFunction(() => /of 1,000 credits left/.test(document.querySelector('#account').textContent));
   ok('upgraded', srv.plan === 'pro');
   await fits('account');
+  await page.click('[data-do="web"]');
+  await waitFor(async () => ctx.pages().some((p) => p.url() === 'https://account.gettuff.app/'), { what: 'the account page on the web', timeout: 5000 });
+  await page.bringToFront();
+  ok('the account opens on the web', true);
   await page.click('[data-do="cancel"]');
   await fits('cancel');
   await page.click('[data-do="cancel-yes"]');

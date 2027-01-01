@@ -8,6 +8,7 @@ import { fa } from './icons.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const SITE = 'https://agent.beckettclarke.ca';
+const WEB_ACCOUNT = 'https://account.gettuff.app';
 const credits = (n) => `${Number(n).toLocaleString('en-US')} credits`;
 const RESEND_S = 30;
 
@@ -300,6 +301,7 @@ export function createAccountSheet({ sheet, account, show, choosePlan, ownKey, t
       <div class="set-rows">
         ${me.plan && me.status === 'active' ? row('change', `<i class="ic">${tier(Math.max(0, at))}</i>`, esc(me.plan.name), `$${me.plan.price} a month`, me.ends ? '' : `<span class="set-n">Change</span>${fa('chevron-right', 'set-go')}`) : ''}
         ${me.had_plan ? row('portal', fa('credit-card'), 'Payment and receipts', '', `<i class="spin"></i>${fa('arrow-up-right-from-square', 'set-go')}`) : ''}
+        ${row('web', fa('globe'), 'Manage on the web', '', fa('arrow-up-right-from-square', 'set-go'))}
         ${hasKeys() ? '' : row('own', fa('key'), 'Use your own API key')}
         <div class="set-row">${fa('user-round')}${text(esc(me.email))}<button type="button" class="btn ghost sm" data-do="signout">Sign out<i class="spin"></i></button></div>
       </div>
@@ -341,6 +343,7 @@ export function createAccountSheet({ sheet, account, show, choosePlan, ownKey, t
   const DO = {
     choose: () => choosePlan(),
     portal: (b) => run(b, portal),
+    web: () => chrome.tabs.create({ url: WEB_ACCOUNT }),
     change: () => { if (!account.me.ends) { view = 'change'; to = ''; sure = ''; turn = 'push'; paint(); back.focus({ focusVisible: false }); } },
     cancel: () => question('cancel'),
     delete: () => question('delete'),
