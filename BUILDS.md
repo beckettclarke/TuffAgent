@@ -2,6 +2,20 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0dj (2027-01-01)
+
+Unit tests, all 16 Chrome fixture suites, `check-ask.mjs`, `check-takeover.mjs` and the new `check-secrets.mjs` passed in Chrome on macOS. Not tried in Tuff or Firefox, on Spotify's own dashboard, or with a page's Copy button and the system clipboard. No benchmark was run.
+
+### Agent behaviour
+- Keys, tokens and passwords on a page reach the model as `{{secret:name}}`, and are covered in pictures. `type` and `paste` put the real value in; other tools refuse the placeholder. Found by known formats or by the label beside them (`TuffSecrets.find`): no false alarms in 3,754 texts from past bench runs, 0.4 ms per 10,000 characters.
+- A secret going into another site than its own asks first, once a run for each. Full Access only notes it.
+- New tool `ask_secret` (711 characters), in every run but scheduled ones. It waits for the user with Full Access too.
+- `run_js` is refused while a field holds a secret typed by placeholder. None is typed into Google Docs, Sheets, Slides or Canva, which draw their text.
+- `clipboard` copy on a password field gives a placeholder, where it gave the password.
+
+### Added
+- A private card for giving the agent a password, key or code.
+
 ## 1.39.0di (2027-01-01)
 
 Unit tests, the companion's Go tests, `check-companion-install.mjs` and all nine parts of `check-companion.mjs` passed in Chrome on macOS, with the companion updating itself in the `survive` part. The Chrome fixtures weren't run, as nothing in a page changed. Not tried in Tuff or Firefox. What a run does for its task is unchanged, so no benchmark was run.
