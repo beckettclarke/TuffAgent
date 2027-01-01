@@ -22,6 +22,16 @@
   if (m === 'frame') app.innerHTML = `<h1>Checkout</h1><form id="f">${['number', 'exp', 'csc'].map((n) => `<iframe src="${q.get('in')}/test/fixtures/checkout.html?m=field&n=${n}" width="300" height="70"></iframe>`).join('')}<button>Pay now</button></form>`;
   if (m === 'field') { document.body.innerHTML = { number: field('number', 'Card number', 'cc-number'), exp: field('exp', 'Expires', 'cc-exp'), csc: field('csc', 'Security code', 'cc-csc') }[q.get('n')]; document.querySelector('input').oninput = (e) => parent.postMessage({ [q.get('n')]: e.target.value }, '*'); }
   if (m === 'none') app.innerHTML = '<h1>Your cart</h1><p>One mug</p><button>Check out</button>';
+  // ?by=other: another extension fills in the card, which this one knows nothing of, and has a menu of its own.
+  window.dotted = [];
+  if (q.get('by') === 'other') {
+    const put = { number: '4000 0566 5566 5556', exp: '04/32', csc: '918', cardNumber: '4000056655665556', code: '918' };
+    for (const i of document.querySelectorAll('input')) if (put[i.name]) { i.value = put[i.name]; new MutationObserver(() => { if (getComputedStyle(i).webkitTextSecurity === 'disc') dotted.push(i.name); }).observe(i, { attributes: true }); }
+    const menu = document.createElement('com-1password-menu');
+    menu.style.cssText = 'position: fixed; left: 20px; top: 20px; width: 200px; height: 60px; background: #eee; z-index: 9';
+    menu.onclick = () => { window.picked = true; };
+    document.body.append(menu);
+  }
   addEventListener('message', (e) => Object.assign(inFrames, e.data));
   const country = document.querySelector('[name=country]'), state = document.querySelector('[name=state]');
   if (country) country.onchange = () => setTimeout(() => { state.innerHTML = country.value === 'US' ? '<option value=""></option><option value="TX">Texas</option>' : '<option value=""></option><option value="ON">Ontario</option>'; }, 50);

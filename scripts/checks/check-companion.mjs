@@ -509,7 +509,7 @@ try {
     const call = (name, args = {}) => (ctx) => { results.push(ctx.last); return { calls: [{ name, args }] }; };
     const over = (ctx) => { results.push(ctx.last); return { content: 'Finished.' }; };
     const tellAll = (op, on, more = '') => panel.evaluate(`const { companion } = await chrome.storage.local.get('companion'); const p = chrome.runtime.connect({ name: 'companion' }); p.postMessage({ op: '${op}', id: companion.agents[0].id, on: ${on}${more} }); await new Promise((r) => setTimeout(r, 500)); p.disconnect(); return true;`);
-    const left = async (url) => { const t = (await list()).filter((x) => x.type === 'page' && x.url === url).at(-1), c = await connectCdp(t.webSocketDebuggerUrl); const out = await c.evaluate('return { orders: window.orders, fields: Object.fromEntries([...document.querySelectorAll("input, select")].map((i) => [i.name, i.value])), dots: [...document.querySelectorAll("input")].filter((i) => getComputedStyle(i).webkitTextSecurity === "disc").map((i) => i.name) };'); await shot(c, `checkout-${new URL(url).searchParams.get('m')}`); c.close?.(); await fetch(`http://127.0.0.1:${b.port}/json/close/${t.id}`); return out; };
+    const left = async (url) => { const t = (await list()).filter((x) => x.type === 'page' && x.url === url).at(-1), c = await connectCdp(t.webSocketDebuggerUrl); const out = await c.evaluate('return { dotted: window.dotted, picked: window.picked === true, orders: window.orders, fields: Object.fromEntries([...document.querySelectorAll("input, select")].map((i) => [i.name, i.value])), dots: [...document.querySelectorAll("input")].filter((i) => getComputedStyle(i).webkitTextSecurity === "disc").map((i) => i.name) };'); await shot(c, `checkout-${new URL(url).searchParams.get('m')}`); c.close?.(); await fetch(`http://127.0.0.1:${b.port}/json/close/${t.id}`); return out; };
     const go = async (url, script, answer) => {
       results.length = 0;
       steps = [...script, over];
@@ -555,6 +555,14 @@ try {
     const none = await go(at2('none'), [call('fill_saved')], there(own));
     check(!none.asks.length && /No card or address fields/.test(none.said), 'with no such fields nobody is asked', none.said);
 
+    // ── A card something else filled in: 1Password's own menu, the browser, the user ──
+    const OTHER = ['4000 0566 5566 5556', '4000056655665556'];
+    const o1 = await go(at2('full') + '&by=other', [call('read_page'), call('screenshot'), call('click', { x: 60, y: 50 }), call('run_js', { code: 'return [...document.querySelectorAll("input")].map((i) => i.value).join("|")' })], inBrowser(`[...document.querySelectorAll('#dockCard button')].find((x) => x.textContent === 'Approve').click()`));
+    const page1 = o1.left;
+    check(o1.left.fields.number === OTHER[0] && /value=•••/.test(o1.said) && !OTHER.some((x) => o1.said.includes(x)) && !/918/.test(o1.said) && /•••\|04\/32\|•••/.test(o1.said), 'a card filled in by something else is hidden from the model too, from a script as well', o1.said);
+    check(page1.dotted.includes('number') && page1.dotted.includes('csc') && !page1.dots.length, 'and is dots in a picture, and only there', JSON.stringify(page1));
+    check(!page1.picked && /1Password's own menu/.test(o1.said), '1Password’s own menu isn’t pressed', JSON.stringify(page1));
+
     // ── What is being bought ──
     const goods = (m, next) => `${files.base}/test/fixtures/goods.html?m=${m}&next=${encodeURIComponent(next)}`, seen = [];
     const looks = async (r) => {
@@ -584,7 +592,7 @@ try {
     const kept = await panel.evaluate(`const s = await chrome.storage.local.get(null), t = await chrome.storage.session.get(null); let db = '';
       for (const { name } of await indexedDB.databases()) { const d = await new Promise((r) => { const q = indexedDB.open(name); q.onsuccess = () => r(q.result); }); for (const o of d.objectStoreNames) db += JSON.stringify(await new Promise((r) => { const q = d.transaction(o).objectStore(o).getAll(); q.onsuccess = () => r(q.result); })); d.close(); }
       return JSON.stringify(s) + JSON.stringify(t) + db;`), sent = mock.state.requests.map((r) => r.raw).join('\n');
-    check(kept.includes('ending 4242') && ![NUMBER, OWN, '5555 5555 5555 4444'].some((x) => kept.includes(x) || sent.includes(x)), 'no card number is kept by the browser or sent to a model');
+    check(kept.includes('ending 4242') && ![NUMBER, OWN, '4000 0566 5566 5556', '4000056655665556', '5555 5555 5555 4444'].some((x) => kept.includes(x) || sent.includes(x)), 'no card number is kept by the browser or sent to a model');
   }
   if (part === 'logins') {
     // ── Off ──

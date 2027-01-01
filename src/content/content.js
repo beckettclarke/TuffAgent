@@ -951,7 +951,7 @@
     const aria = (a) => el.getAttribute(a);
     if (t === 'input' || t === 'textarea') {
       if (el.type === 'checkbox' || el.type === 'radio') s += el.indeterminate ? ' mixed' : el.checked ? ' checked' : '';
-      else if (el.type === 'password' || cardHidden.has(el)) s += el.value ? ' value=•••' : '';
+      else if (el.type === 'password' || holdsCard(el)) s += el.value ? ' value=•••' : '';
       else {
         if (el.value) s += ` value="${clip(clean(el.value), 60)}"`;
         else if (el.placeholder && el.placeholder !== name) s += ` placeholder="${clip(el.placeholder, 40)}"`;
@@ -3001,6 +3001,8 @@
     if (t.x == null || t.y == null) throw new Error('needs ref, target (visible label), selector, or x/y');
     const x = +t.x, y = +t.y;
     if (!(x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight)) throw new Error(`(${x}, ${y}) is outside the ${innerWidth}×${innerHeight} viewport`);
+    // Its menu puts a login or card in without the user having been asked.
+    if (!t.hover && /^com-1password-/i.test(hitDeep(x, y).el?.tagName || '')) throw new Error('That is 1Password\'s own menu, which is for the user. Nothing was clicked. fill_saved puts in their card and address and sign_in a login, if you have them; if not, request_help. Escape closes the menu.');
     const s = snapAt(x, y, !!t.exact);
     fx.cursor(s?.x ?? x, s?.y ?? y);
     if (s) return { el: s.el, x: s.x, y: s.y, lx: s.lx, ly: s.ly, desc: s.snapped ? `${describe(s.el)} (snapped ${s.snapped}px from (${x}, ${y}))` : `${describe(s.el)} at (${x}, ${y})`, coordinate: true };
@@ -3884,6 +3886,8 @@
     ['city', /\bcity\b|\btown\b|\blocality\b/i], ['state', /\bstate\b|\bprovince\b|\bregion\b/i], ['postal', /\bpost(?:al)? ?code\b|\bzip\b/i], ['country', /\bcountry\b/i], ['company', /\bcompany\b|\borgani[sz]ation\b/i],
     ['given', /\b(?:first|given) ?name\b/i], ['family', /\b(?:last|family) ?name\b|\bsurname\b/i], ['name', /\b(?:full ?)?name\b/i]];
   const cardHidden = new WeakSet(); // fields that hold a card number or code put in from there
+  // Those, and ones filled in by anything else (cards.js).
+  const holdsCard = (el) => cardHidden.has(el) || !!globalThis.TuffCards?.of(el);
   // Each field's kind and part: Map(el → ['card' | 'address', part]).
   function checkoutFields() {
     const all = new Map();
@@ -4455,7 +4459,7 @@
       const r = focusTarget(el);
       return { kind: 'crop', rect: { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.w.toFixed(2), h: +r.h.toFixed(2) }, source: describe(el) };
     }
-    const txt = cardHidden.has(el) ? '' : (tag(el) === 'input' || tag(el) === 'textarea') ? el.value : (el.innerText || el.textContent || '');
+    const txt = holdsCard(el) ? '' : (tag(el) === 'input' || tag(el) === 'textarea') ? el.value : (el.innerText || el.textContent || '');
     const cleaned = String(txt).trim();
     if (!cleaned) throw new Error(`${describe(el)} has no text to copy.`);
     return { kind: 'text', text: cleaned, source: describe(el) };

@@ -51,6 +51,6 @@
     }
   },
   "content_scripts": [
-    { "matches": ["<all_urls>"], "js": ["src/content/keys.js", "src/content/obstacles.js", "src/content/content.js"], "run_at": "document_idle" }
+    { "matches": ["<all_urls>"], "js": ["src/content/keys.js", "src/content/obstacles.js", "src/content/cards.js", "src/content/content.js"], "run_at": "document_idle" }
   ]
 }

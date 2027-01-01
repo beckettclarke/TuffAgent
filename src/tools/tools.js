@@ -34,7 +34,7 @@ import { localTransport } from '../agent/companion.js';
 import { McpClient, localName, LOCAL_CALL_MS, LOCAL_FIRST_MS, namedTools, offeredTools, mcpToolDefs, mcpResult, mcpAsks, isMcpTool } from '../agent/mcp.js';
 import { NO_CHANGE, PanLog, SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
 import { cleanQuestions, answerText } from '../agent/ask.js';
-import { signInTool, signIn, scrub, forgetSecrets } from '../agent/signin.js';
+import { signInTool, signIn, scrub, hide, forgetSecrets } from '../agent/signin.js';
 import { fillTool, fillSaved } from '../agent/checkout.js';
 import { confirmMode, labelAsks, enterAsks, keyChunks, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from '../agent/safety.js';
 import { HUMAN_TYPE_DEFAULTS, cleanHumanType, planTextOps, planMarkdownOps, estimateOpsMs, normalizeSteps, simulateSteps, pauseScaleOf, STEP_MAX, WPM_MIN, WPM_MAX } from './humantype.js';
@@ -474,6 +474,7 @@ export function bindRun(signal) {
   loginOk.clear();
   savedOk.clear();
   forgetSecrets();
+  cardCodes.clear();
   runSites.clear();
   plan.beginTurn();
   signal.addEventListener('abort', () => { killJs(); }, { once: true });
@@ -724,7 +725,7 @@ async function csCall(at, method, args) {
   if (res?.missing) {
     // Another document sits in the frame now: its refs are stale (FRAME_GONE).
     if (fr?.prefix) throw FR.gone(fr);
-    try { await within(chrome.scripting.executeScript({ target, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/content.js'] }), CS_TIMEOUT); }
+    try { await within(chrome.scripting.executeScript({ target, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/cards.js', 'src/content/content.js'] }), CS_TIMEOUT); }
     catch (e) { if (e.late) throw new Error('The page did not respond (frozen or busy).'); const f = friendly(e); if (f) throw f; return null; }
     res = await attempt();
   }
@@ -815,7 +816,7 @@ export async function pillState({ paused = false } = {}, tabIds = [...agent.touc
     const call = () => chrome.scripting.executeScript({ target: { tabId }, func: (l, c) => (window.__tuff ? window.__tuff.overlay(true, l, c) : 'missing'), args: [label, ctl] });
     let r = await within(call(), 3000).catch(() => null);
     if (r?.[0]?.result !== 'missing') return;
-    await within(chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/content.js'] }), 3000).catch(() => {});
+    await within(chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/cards.js', 'src/content/content.js'] }), 3000).catch(() => {});
     r = await within(call(), 3000).catch(() => null);
   }));
 }
@@ -2734,6 +2735,19 @@ export function scaledClip({ vp, scroll, flat } = {}, width, zoom) {
   return scale < 0.9 ? { x: 0, y: scroll.y, width: vp.w, height: vp.h, scale } : null;
 }
 
+// A card number or code in a field of the page or a frame in it (cards.js). on: dots over it while a picture is
+// taken; false: off again; null: only look. Its number is taken out of every result from then on (scrub); a code,
+// three digits that could be anything, only out of what a script returns.
+const cardCodes = new Set();
+const noCodes = (s) => { for (const c of cardCodes) s = s.replace(new RegExp(`(?<!\\d)${c}(?!\\d)`, 'g'), '•••'); return s; };
+async function veilCards(tabId, on) {
+  const target = { tabId, allFrames: true };
+  try {
+    if (on !== false) await within(chrome.scripting.executeScript({ target, files: ['src/content/cards.js'] }), 3000);
+    const got = await within(chrome.scripting.executeScript({ target, func: (v) => globalThis.TuffCards?.veil(v), args: [on] }), 3000);
+    for (const { result: r } of got || []) { r?.numbers.forEach(hide); r?.codes.forEach((c) => cardCodes.add(c)); }
+  } catch { /* a page that scripts can't reach has no picture either */ }
+}
 export async function captureView(tabId, a = {}) {
   const id = tabId ?? await resolveTab(a);
   const detail = DETAIL[a.detail] ? a.detail : 'normal';
@@ -2750,7 +2764,8 @@ export async function captureView(tabId, a = {}) {
   }
   const tab = await chrome.tabs.get(id);
   if ((!tab.active || fullPage) && CAN_DEBUG) await ready(id);
-  const prep = await cs(id, 'capturePrep', { labels: a.labels !== false && !fullPage });
+  await veilCards(id, true);
+  const prep = await cs(id, 'capturePrep', { labels: a.labels !== false && !fullPage }).catch(async (e) => { await veilCards(id, false); throw e; });
   if (!prep) throw new Error('Page is navigating; no viewport capture was taken.');
   let vp = prep.vp;
 
@@ -2780,7 +2795,7 @@ export async function captureView(tabId, a = {}) {
         else if (tab.active) raw = await chrome.tabs.captureVisibleTab(tab.windowId, opts);
         else throw new Error(FULL_PAGE_UNSUPPORTED);
       }
-    } finally { await cs(id, 'captureDone').catch(() => {}); }
+    } finally { await Promise.all([cs(id, 'captureDone').catch(() => {}), veilCards(id, false)]); }
     const captureMs = performance.now() - c0;
     const masked = await maskBlocked(id, raw, { w: dim.width, h: dim.height }, prep.scroll || { x: 0, y: 0 });
     raw = masked.raw;
@@ -2895,7 +2910,7 @@ export async function captureView(tabId, a = {}) {
         raw = `data:image/${rawFormat};base64,${shot.data}`;
       }
     }
-  } finally { await cs(id, 'captureDone').catch(() => {}); }
+  } finally { await Promise.all([cs(id, 'captureDone').catch(() => {}), veilCards(id, false)]); }
   const captureMs = performance.now() - c0;
   const masked = await maskBlocked(id, raw, vp);
   raw = masked.raw;
@@ -4078,12 +4093,13 @@ export async function exec(name, a = {}, hooks = {}) {
     // An explicit view:"none"/"compact" asked for no image.
     if (AUTO_SHOT_TOOLS.has(name) && a.view !== 'none' && a.view !== 'compact') await surfaceShot(r, resultTab(a, tabBefore));
     r = clean(r);
-    for (const k of ['text', 'label']) if (r?.[k]) r[k] = scrub(r[k]);
+    for (const k of ['text', 'label']) if (r?.[k]) r[k] = scrub(name === 'run_js' ? noCodes(r[k]) : r[k]);
     if (guarded) callGuard.endCall(name, a, true, typeof r?.text === 'string' ? r.text : null);
     if (tr) r.metrics = { ...(r.metrics || {}), trace: traceText(tr, performance.now() - since) };
   } catch (e) {
     if (guarded) callGuard.endCall(name, a, e?.code === 'DIALOG_OPEN');
     if (guarded) await screenAfterMiss(e, a, hooks.view, tabBefore);
+    if (name === 'run_js' && e instanceof Error) { const said = noCodes(e.message); if (said !== e.message) e = Object.assign(new Error(said), { code: e.code }); }
     if (e instanceof Error && scrub(e.message) !== e.message) e = Object.assign(new Error(scrub(e.message)), e, { code: e.code }, e.imageText ? { imageText: scrub(e.imageText) } : {});
     if (tr && e && typeof e === 'object') e.metrics = { ...(e.metrics || {}), trace: traceText(tr, performance.now() - since) };
     throw clean(e);
@@ -5857,6 +5873,7 @@ async function run(name, a, hooks = {}) {
         if (r) throw new Error(`That frame is from ${r.host}. ${r.rule === 'blocked' ? blockedText(r.host) : readOnlyText(r.host, 'run_js')}`);
         frameIds = [f.frameId];
       }
+      await veilCards(id, null);
       const jsId = `${Date.now().toString(36)}.${++jsSeq}`;
       liveJs.set(jsId, { id: jsId, tabId: id, frameIds });
       // A snippet that waits on the user (a clipboard read opens a browser "Paste"
@@ -6388,7 +6405,7 @@ export async function pickElementOnTab(tabId) {
   }).catch(() => null);
   if (!check) return null;
   if (!check[0]?.result) {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/content.js'] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/keys.js', 'src/content/obstacles.js', 'src/content/cards.js', 'src/content/content.js'] });
   }
   const [res] = await chrome.scripting.executeScript({
     target: { tabId }, func: () => window.__tuff?.pickElement?.(),
