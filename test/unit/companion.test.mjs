@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import { McpClient } from '../../src/agent/mcp.js';
-import { tighten, runNote, answersFrom, filesFor, logFile, LOG_FILE, runLink, askLogins, downloadsFor, installCommand, systemOf, isOlder, isOutdated, sourceCommand, COMPANION_CAN, adAfterLaunch, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../../src/agent/companion.js';
+import { tighten, runNote, answersFrom, filesFor, logFile, LOG_FILE, runLink, askLogins, DOWNLOADS, releaseOf, installCommand, systemOf, isOlder, isOutdated, shouldUpdate, COMPANION_CAN, adAfterLaunch, localServers, localTransport, addServerCommand, COMPANION_VERSION, RUN_MINUTES } from '../../src/agent/companion.js';
 
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 const event = () => { const fs = []; return { addListener: (f) => fs.push(f), fire: (...a) => fs.forEach((f) => f(...a)) }; };
@@ -563,15 +563,31 @@ test('companion: a beat from the program is answered, and looking for a missing 
   assert.equal(p.sent.at(-1).status.state, 'connected');
   w.hosts[1].onMessage.fire({ beat: 1 });
   assert.deepEqual(w.hosts[1].sent, [{ beat: 1 }]);
+  // One too old to update itself isn't asked to.
+  p.onMessage.fire({ op: 'update' });
+  await tick();
+  assert.equal(w.hosts[1].sent.length, 1);
+  w.hosts[1].onMessage.fire({ hello: { version: '0.9.0', wire: 1, can: ['update'] } });
+  p.onMessage.fire({ op: 'update' });
+  await tick();
+  assert.equal(w.hosts[1].sent.at(-1).op.method, 'update');
 });
 
-test('companion: the command is one line for each system, and takes the companion from this version’s own release', () => {
+test('companion: the command is one line for each system, and takes the newest companion', () => {
   const id = 'abcdefghijklmnopabcdefghijklmnop';
   for (const system of ['mac', 'windows', 'linux']) {
-    const c = installCommand(system, id, downloadsFor('1.40.0'));
-    assert.ok(!c.includes('\n') && c.includes('/TuffAgent/releases/download/v1.40.0/install.') && c.includes(id), c);
+    const c = installCommand(system, id);
+    assert.ok(!c.includes('\n') && c.includes('/TuffAgent/releases/download/companion/install.') && c.includes(id), c);
+    const store = installCommand(system, 'nknnbegpmeogngiojobpmempjmjdbien');
+    assert.ok(!store.includes('nknn') && store.length < c.length && !store.includes('$'), 'the store’s own needs no ID');
+    assert.equal(installCommand(system, 'tuffagent@beckettclarke.ca'), store);
   }
-  assert.match(downloadsFor('1.40.0.3'), /\/releases\/latest\/download$/, 'a build between releases has none of its own');
+  const go = (f) => fs.readFileSync(new URL(`../../companion/${f}`, import.meta.url), 'utf8');
+  assert.ok(go('update.go').includes(`updatesFrom = "${DOWNLOADS}"`), 'the companion looks for updates somewhere else');
+  for (const known of ['nknnbegpmeogngiojobpmempjmjdbien', 'tuffagent@beckettclarke.ca']) assert.ok(go('support.go').includes(`"${known}"`), known);
+  // The workflow's tag, and where the install scripts and companion.json say the programs are.
+  assert.ok(releaseOf('1.2.3').endsWith('/companion-v1.2.3'));
+  assert.match(fs.readFileSync(new URL('../../.github/workflows/companion.yml', import.meta.url), 'utf8'), /tags: \['companion-v\*'\]/);
   // Pasted into PowerShell it is read by that one first, which would fill in anything with a $.
   assert.doesNotMatch(installCommand('windows', id, 'https://a.test'), /\$/);
   assert.match(installCommand('mac', '{a-1}', 'https://a.test'), / '\{a-1\}'$/);
@@ -588,7 +604,7 @@ test('companion: an update is offered for an older version, and for one of the s
   const can = COMPANION_CAN, at = (x) => ({ on: true, state: 'connected', version: COMPANION_VERSION, can, ...x });
   const go = fs.readFileSync(new URL('../../companion/host.go', import.meta.url), 'utf8');
   const said = [.../can := \[\]string\{([^}]*)\}/.exec(go)[1].matchAll(/"(\w+)"/g), .../append\(can, "(\w+)"\)/g[Symbol.matchAll](go)].map((m) => m[1]);
-  assert.deepEqual(said.sort(), [...can].sort(), 'COMPANION_CAN and companion/host.go differ');
+  assert.deepEqual(said.sort(), [...can, 'update'].sort(), 'COMPANION_CAN and companion/host.go differ');
   const old = (x, system = 'mac') => isOutdated(x, system);
   assert.equal(old(at()), false);
   assert.equal(old(at({ version: '0.2.1' })), true);
@@ -597,7 +613,10 @@ test('companion: an update is offered for an older version, and for one of the s
   assert.equal(old(at({ version: '99.0.0', can: [] })), false, 'a newer one isn’t replaced by an older one');
   assert.equal(old({ on: true, state: 'version', older: true, version: '0.1.0' }), true);
   for (const s of [undefined, at({ on: false }), at({ state: 'lost' }), { on: true, state: 'version', older: false }]) assert.equal(old(s), false);
-  assert.equal(sourceCommand('{a-1}'), "go run -C companion . install --extension '{a-1}'");
+  // One that updates itself isn't the user's to update, but is told when TuffAgent is ahead of it.
+  const self = at({ version: '0.2.1', can: ['update'] });
+  assert.deepEqual([old(self), shouldUpdate(self), shouldUpdate(at({ can: [...can, 'update'] })), shouldUpdate(at({ version: '0.2.1' })), shouldUpdate({ ...self, state: 'lost' })], [false, true, false, false, false]);
+  assert.equal(old({ ...self, state: 'version', older: true }), true);
 });
 
 test('companion: 1Password’s accounts can be asked for before one is chosen, logins can’t', async () => {

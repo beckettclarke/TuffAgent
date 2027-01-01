@@ -17,6 +17,8 @@ func xdg(name, usual string) string {
 
 func defaultHome() string { return filepath.Join(xdg("XDG_DATA_HOME", ".local/share"), "tuffagent") }
 
+func trustDownload(string) {}
+
 func peerUser(fd int) (int, error) {
 	who, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
 	if err != nil {

@@ -559,6 +559,9 @@
     } else if (m.op === 'pays') {
       await edit((c) => { for (const a of c.agents) if (a.id === m.id) { if (m.on === true) a.trusted = a.pays = true; else delete a.pays; } });
       if (m.on !== true) unfree(m.id);
+    } else if (m.op === 'update') {
+      // It looks for a newer one now. Put in, its beats say `replaced`, and the rest is as above.
+      if (link.state === 'connected' && link.can.includes('update')) try { host?.postMessage({ op: { id: '', method: 'update' } }); } catch {}
     } else if (m.op === 'again') {
       // An older companion is connected and is being replaced.
       await startAgain();

@@ -31,6 +31,10 @@ The fourth number is the letter's position (a = 1, z = 26, aa = 27). `node test/
 3. Write **one** entry for it at the top of [`CHANGELOG.md`](CHANGELOG.md) (format below) that sums up every build since the previous release, in plain language for someone updating.
 4. Then follow [`STORE.md`](STORE.md) for the uploads (`node scripts/release/pack.mjs` refuses to pack a lettered build) then tag `v<version>` and push the tag (`git push origin v<version>`). The Release workflow (`.github/workflows/release.yml`) turns the tag into a GitHub release with both zips and this version's changelog entry as the notes; it fails if the tag doesn't match `manifest.json` or the changelog has no entry for it. The site's changelog page reads `CHANGELOG.md` from the `live` branch, so it updates when the site is next published.
 
+### The companion has versions of its own
+
+Raise it in `companion/support.go` and `COMPANION_VERSION` together when the program changes. It reaches people only through a `companion-v<version>` tag, which installs itself on every computer that has the companion, so push one only when the user asks. Before a public release of TuffAgent, check whether the companion on `main` is newer than the one that is out, and say so: it has to go first. See [`companion/README.md`](companion/README.md#releasing-it).
+
 ## Build log: one entry per letter
 
 Add an entry at the top of [`BUILDS.md`](BUILDS.md) with each letter bump. This is the internal record; users never see it.

@@ -19,10 +19,12 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import http from 'node:http';
+import { createHash } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { installCommand, downloadsFor } from '../../src/agent/companion.js';
+import { installCommand } from '../../src/agent/companion.js';
 import { findBrowser, launch, waitFor, extensionId, connectCdp, startStatic, startMockModel, openPanelWindow } from '../bench/bench-replay.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -34,11 +36,14 @@ const shots = opt('shots');
 
 const WIN = process.platform === 'win32';
 const built = path.join(ROOT, 'companion/build', WIN ? 'tuffagent.exe' : 'tuffagent');
+const newer = path.join(ROOT, 'companion/build', WIN ? 'newer.exe' : 'newer');
 const vault = path.join(ROOT, 'companion/build', WIN ? 'fake-1password.dll' : 'fake-1password.so');
 if (!process.argv.includes('--skip-build')) {
   const loud = { stdio: ['ignore', 'ignore', 'inherit'] };
   // -tags standin: the only build that takes the stand-in for 1Password.
   execFileSync('go', ['build', '-C', path.join(ROOT, 'companion'), '-tags', 'standin', '-o', built, '.'], loud);
+  // A newer one for it to find.
+  execFileSync('go', ['build', '-C', path.join(ROOT, 'companion'), '-tags', 'standin', '-ldflags', '-X main.version=99.0.0', '-o', newer, '.'], loud);
   execFileSync(process.env.CC || (WIN ? 'gcc' : 'cc'), ['-shared', ...(WIN ? [] : ['-fPIC']), '-o', vault, path.join(ROOT, 'scripts/checks/fake-1password.c')], loud);
 }
 
@@ -63,6 +68,16 @@ const home = path.join(temp, 'home');
 // The browser hands its environment to the host it starts.
 process.env.TUFFAGENT_HOME = home;
 process.env.TUFFAGENT_FAKE_1PASSWORD = vault;
+// Where it looks for a newer one: nowhere, but in the part that has one.
+let release = null;
+const github = http.createServer((q, r) => {
+  const body = q.url === '/companion.json' ? release && JSON.stringify(release) : fs.readFileSync(newer);
+  r.writeHead(body ? 200 : 404); r.end(body || '');
+});
+if (part === 'survive') {
+  await new Promise((r) => github.listen(0, '127.0.0.1', r));
+  process.env.TUFFAGENT_UPDATES = `http://127.0.0.1:${github.address().port}`;
+} else delete process.env.TUFFAGENT_UPDATES;
 // The list of accounts the 1Password app keeps; the key in it must never leave it.
 process.env.TUFFAGENT_FAKE_ACCOUNTS = path.join(temp, '1password.sqlite');
 // What Bitwarden's tool would keep in its data folder: nobody is logged in to it yet.
@@ -172,7 +187,7 @@ try {
     await sleep(500);
     await shot(panel, 'companion-off');
     const command = await panel.evaluate('return document.querySelector("#companionCmd").textContent;');
-    check(command === installCommand(WIN ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux', extId, downloadsFor(manifest.version)), 'its button opens a page with the command for this system', command);
+    check(command === installCommand(WIN ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux', extId), 'its button opens a page with the command for this system', command);
     await panel.send('Runtime.evaluate', { expression: 'document.querySelector("#companionCopy").click()', userGesture: true });
     await waitFor(async () => (await status()).state === 'missing', { what: 'the missing companion to be noticed' });
     check(await waitFor(() => panel.evaluate('return /Waiting for the command/.test(document.querySelector("#companionState").textContent) && !document.querySelector("#companionSetup").hidden;'), { what: 'the page to wait' }), 'copying the command turns it on and waits for it to be installed');
@@ -465,6 +480,17 @@ try {
     check(ended.status === 'done' && sock() === first, 'a companion replaced during a run stays until it ends', ended.text);
     await waitFor(async () => sock() && sock() !== first && (await status()).state === 'connected', { what: 'the new companion to be started', timeout: 25000 });
     check((await cli('status')).code === 0, 'then the browser changes to the new one by itself');
+
+    // ── Updated by itself ──
+    check((await status()).version !== '99.0.0' && JSON.parse(fs.readFileSync(path.join(home, 'update.json'), 'utf8')).error, 'with no newer one to be had it goes on as it is');
+    release = { version: '99.0.0', wire: 1, from: process.env.TUFFAGENT_UPDATES, programs: { [`tuffagent-${WIN ? 'windows' : process.platform}-${process.arch === 'arm64' ? 'arm64' : 'amd64'}${WIN ? '.exe' : ''}`]: createHash('sha256').update(fs.readFileSync(newer)).digest('hex') } };
+    fs.rmSync(path.join(home, 'update.json'));
+    // It looks as it starts.
+    process.kill(+sock().replace('.sock', ''), 'SIGKILL');
+    await waitFor(async () => { const s = await status(); return s.state === 'connected' && s.version === '99.0.0' && s.can.includes('update'); }, { what: 'the newer companion to be fetched and started', timeout: 45000 });
+    steps = [() => ({ content: 'Updated.' })];
+    const upd = await cc.use('browser_run', { task: 'After the update', url: shop });
+    check(upd.status === 'done', 'it fetches a newer one, the browser changes to it, and agents are still let in', upd.text);
 
     // ── Taking it all back ──
     steps = [slow, slow, slow, slow, slow, slow];
@@ -868,7 +894,7 @@ try {
     await shot(panel, 'update-dot');
     await panel.evaluate('document.querySelector("#companionBtn").click(); return true;');
     const opened = await waitFor(async () => { const x = await look(); return x.banner && x; }, { what: 'the update row' });
-    check(!opened.dot && !opened.setup && /^Update available\s+Copy command$/.test(opened.text) && (manifest.version.split('.').length > 3 ? opened.cmd.startsWith('go run -C companion') : opened.cmd === installCommand(WIN ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux', extId, downloadsFor(manifest.version))), 'opened, a row says so in place of the dot, with the command to copy', JSON.stringify(opened));
+    check(!opened.dot && !opened.setup && /^Update available\s+Copy command$/.test(opened.text) && opened.cmd === installCommand(WIN ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux', extId), 'opened, a row says so in place of the dot, with the command to copy', JSON.stringify(opened));
     await sleep(500);
     await shot(panel, 'update-banner');
     await panel.send('Runtime.evaluate', { expression: 'document.querySelector("#companionUpdateBtn").click()', userGesture: true });
@@ -941,7 +967,7 @@ try {
 } finally {
   for (const p of servers) p.kill();
   for (const c of open) { try { c.close?.(); } catch {} }
-  b.close(); files.server.close(); mock.server.close();
+  b.close(); files.server.close(); mock.server.close(); github.close();
   // The registry's entries too. Its own program is still open there for a moment.
   if (WIN) await cli('uninstall');
   setTimeout(() => { try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { console.log(`Left behind: ${temp} (${e.code})`); } console.log(failed ? `\n${failed} failed` : '\nAll passed'); process.exit(failed ? 1 : 0); }, 800);

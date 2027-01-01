@@ -4,7 +4,7 @@ import { HUMAN_TYPE_DEFAULTS, cleanHumanType, wantsHumanType, formatEstDuration,
 import { cleanServers, serverSlug, localName, localUrl, parseHeaders, MAX_TOOLS as MCP_MAX } from '../agent/mcp.js';
 import { signIn } from '../agent/mcpauth.js';
 import { pickLogin, findIn, whose } from '../agent/signin.js';
-import { tighten, runNote, answersFrom, filesFor, logFile, LOG_FILE, runLink, askLogins, localServers, addServerCommand, downloadsFor, installCommand, systemOf, isOutdated, sourceCommand, COMPANION_VERSION, HELP_MS, adAfterLaunch } from '../agent/companion.js';
+import { tighten, runNote, answersFrom, filesFor, logFile, LOG_FILE, runLink, askLogins, localServers, addServerCommand, installCommand, systemOf, isOutdated, shouldUpdate, COMPANION_VERSION, HELP_MS, adAfterLaunch } from '../agent/companion.js';
 import { validateSchedule, nextRun, describeSchedule, armSchedules, scheduleNote, steadyTimers, gapParts, sameTimes, pastRuns, KEEP_CHATS, TASK_LIMIT_MS } from '../agent/schedules.js';
 import { PACKS, packOf, packsForUrl } from '../../sites/index.js';
 import { complete, checkBackend, listModels, listBackendModels, firstTokenLimit, honestWait, requestClass, fetchHosts, warmTarget, warmConnection, WARM } from '../llm/llm.js';
@@ -6632,7 +6632,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && companionNow?.on && !companionPort && !BRIDGED) tellCompanion({ op: 'status' });
 });
 // Until when what the copied command installs is waited for.
-let companionDue = 0, companionUpdating = false, companionOld = false;
+let companionDue = 0, companionUpdating = false, companionOld = false, companionTold = false;
 const companionAsked = [];
 // Says something to it, and says it again on a new connection if nothing comes back: Tuff
 // puts the background script to sleep without closing the port. Each can safely be said twice.
@@ -6673,8 +6673,6 @@ const COMPANION_STATES = {
 // The same in a word or two, at the right of a line.
 const COMPANION_WORDS = { connecting: 'Connecting…', connected: 'Connected', missing: 'Not installed', lost: 'Reconnecting…', ungranted: 'Needs permission', blocked: 'Connecting…', version: 'Out of date' };
 const SYSTEM = systemOf(navigator.userAgent);
-// A build between public releases (four numbers).
-const BETWEEN = chrome.runtime.getManifest().version.split('.').length > 3;
 const TERMINALS = {
   mac: ['Terminal', 'To open Terminal, press ⌘ Space, type Terminal and press Return. Then paste the command and press Return.'],
   windows: ['PowerShell', 'To open PowerShell, press the Windows key, type PowerShell and press Enter. Then paste the command and press Enter.'],
@@ -6686,6 +6684,8 @@ function paintCompanion(s) {
   const here = s.on && s.state === 'connected';
   // A connection that is lost for a moment, or being made, says nothing new.
   if (!s.on || !['connecting', 'lost'].includes(s.state)) companionOld = isOutdated(s, SYSTEM);
+  // TuffAgent was updated and it wasn't yet.
+  if (shouldUpdate(s) && !companionTold) { companionTold = true; tellCompanion({ op: 'update' }); }
   const old = companionOld, name = old ? 'Companion: update available' : 'Companion';
   $('#companionDot').hidden = !old;
   $('#companionConnDot').hidden = !here || old;
@@ -6712,12 +6712,12 @@ function paintCompanion(s) {
   $('#companionRow').hidden = !s.on && setup;
   $('#companionFlip').hidden = s.on || !setup;
   $('#companionHead').textContent = `Paste this into ${TERMINALS[SYSTEM][0]}`;
-  $('#companionCmd').textContent = old && BETWEEN ? sourceCommand(chrome.runtime.id) : installCommand(SYSTEM, chrome.runtime.id, downloadsFor(chrome.runtime.getManifest().version));
+  $('#companionCmd').textContent = installCommand(SYSTEM, chrome.runtime.id);
   $('#companionHow').textContent = TERMINALS[SYSTEM][1];
   const line = $('#companionState');
   line.hidden = !s.on || ((here || old) && !due);
   line.classList.toggle('busy', due);
-  line.lastElementChild.textContent = due ? (companionUpdating ? `Paste it into ${TERMINALS[SYSTEM][0]}${BETWEEN ? ', in the TuffAgent folder' : ''}` : 'Waiting for the command to finish. The rest happens by itself.') : COMPANION_STATES[s.state]?.(s) || '';
+  line.lastElementChild.textContent = due ? (companionUpdating ? `Paste it into ${TERMINALS[SYSTEM][0]}` : 'Waiting for the command to finish. The rest happens by itself.') : COMPANION_STATES[s.state]?.(s) || '';
   $('#companionAllow').hidden = !(s.on && s.state === 'ungranted');
   $('#companionMore').hidden = setup || (s.on && s.state === 'version');
   $('#companionMore').inert = !s.on;

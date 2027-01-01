@@ -4,7 +4,7 @@
 import { capLimits } from './runlife.js';
 
 // The companion that comes with this version of TuffAgent; the same as `version` in companion/support.go.
-export const COMPANION_VERSION = '0.8.1';
+export const COMPANION_VERSION = '0.9.0';
 
 // The banner for the companion on the empty chat, as `companionAd` in local storage: how often the
 // panel was opened, once it was set up, and `done` when the user has answered it. It shows from the
@@ -16,16 +16,25 @@ export function adAfterLaunch(ad, hadIt = false) {
   return { ad: { opens }, show: opens >= AD_FROM };
 }
 
-// Where the ready-made companion is: in the GitHub release of TuffAgent itself, beside the zips
-// (.github/workflows/release.yml). A build between releases (four numbers) takes the latest one's.
-export const downloadsFor = (version) => `https://github.com/beckettclarke/TuffAgent/releases/${/^\d+\.\d+\.\d+$/.test(version) ? `download/v${version}` : 'latest/download'}`;
+// Where the ready-made companion is. Each version has a GitHub release of its own (releaseOf), apart from
+// TuffAgent's, and this address always has the install scripts of the newest (.github/workflows/companion.yml).
+const RELEASES = 'https://github.com/beckettclarke/TuffAgent/releases/download';
+export const DOWNLOADS = `${RELEASES}/companion`;
+export const releaseOf = (version) => `${RELEASES}/companion-v${version}`;
+// The companion lets these in without being told: the Chrome Web Store's and Firefox's (companion/support.go).
+const KNOWN_IDS = ['nknnbegpmeogngiojobpmempjmjdbien', 'tuffagent@beckettclarke.ca'];
 
 export const systemOf = (ua) => (/Windows/.test(ua) ? 'windows' : /Mac OS X|Macintosh/.test(ua) ? 'mac' : 'linux');
 
 // One line that downloads the companion from there, checks it and sets it up for the extension `id`. Each uses
 // only what its system comes with, in whatever shell it is pasted into: PowerShell or Command
 // Prompt on Windows, and on Linux curl or wget, as many have just one of the two.
-export function installCommand(system, id, from) {
+export function installCommand(system, id, from = DOWNLOADS) {
+  if (KNOWN_IDS.includes(id)) {
+    if (system === 'windows') return `powershell -c "irm ${from}/install.ps1 | iex"`;
+    if (system === 'mac') return `curl -fsSL ${from}/install.sh | sh`;
+    return `sh -c '(curl -fsSL ${from}/install.sh || wget -qO- ${from}/install.sh) | sh'`;
+  }
   const plain = /^[\w.@-]+$/.test(id);
   if (system === 'windows') return `powershell -c "& ([scriptblock]::Create((irm ${from}/install.ps1))) ${plain ? id : `'${id}'`}"`;
   if (system === 'mac') return `curl -fsSL ${from}/install.sh | sh -s -- ${plain ? id : `'${id}'`}`;
@@ -42,17 +51,17 @@ export function isOlder(a, b) {
 // What this version's companion can do, as its hello lists it (companion/host.go).
 // Builds between releases share a version, so an older one is also known by what it lacks.
 export const COMPANION_CAN = ['1password', 'accounts', 'vaults', 'mcp', 'bitwarden', 'raycast', 'checkout'];
-// Whether there is a newer companion than the one here: s is how it stands (companionbg.js status).
+// Whether the companion here (s, companionbg.js status) has to be updated with the command. One that
+// says it can 'update' does so by itself; it leaves that out when it couldn't, or was told not to.
 export function isOutdated(s, system) {
   if (!s?.on) return false;
   if (s.state === 'version') return !!s.older;
-  if (s.state !== 'connected' || isOlder(COMPANION_VERSION, s.version)) return false;
+  if (s.state !== 'connected' || s.can?.includes('update') || isOlder(COMPANION_VERSION, s.version)) return false;
   // There is no Raycast for Linux.
   return isOlder(s.version, COMPANION_VERSION) || COMPANION_CAN.some((k) => !s.can?.includes(k) && !(k === 'raycast' && system === 'linux'));
 }
-// A build between releases has no ready-made companion newer than the last release's: it is built
-// from the same copy of the source.
-export const sourceCommand = (id) => `go run -C companion . install --extension ${/^[\w.@-]+$/.test(id) ? id : `'${id}'`}`;
+// Whether it should look for the newer one now, and not when it next would.
+export const shouldUpdate = (s) => s?.on === true && s.state === 'connected' && !!s.can?.includes('update') && isOlder(s.version, COMPANION_VERSION);
 
 // How long a run may work when the user has set no time cap: nobody may be watching it.
 export const RUN_MINUTES = 60;

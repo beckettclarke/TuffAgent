@@ -3,20 +3,20 @@
 // downloads coming from this computer. Needs Go. It works in a throwaway home folder; on Windows
 // browsers look in the registry, so there an installed companion's entries are replaced, then removed.
 //
-//   node scripts/check-companion-install.mjs [--published]
+//   node scripts/checks/check-companion-install.mjs [--published [--from <address>]]
 //
-// --published takes the real downloads of this version from GitHub instead.
+// --published takes the real downloads from GitHub instead: the newest, or those at an address.
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { installCommand, COMPANION_VERSION, downloadsFor } from '../../src/agent/companion.js';
+import { installCommand, isOlder, COMPANION_VERSION, DOWNLOADS } from '../../src/agent/companion.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const WIN = process.platform === 'win32', MAC = process.platform === 'darwin', system = WIN ? 'windows' : MAC ? 'mac' : 'linux';
-const published = process.argv.includes('--published');
+const published = process.argv.includes('--published'), at = process.argv.indexOf('--from');
 let failed = 0;
 const check = (ok, what, detail = '') => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${!ok && detail ? `\n     ${String(detail).slice(0, 1500)}` : ''}`); };
 
@@ -34,7 +34,7 @@ const server = http.createServer((q, r) => {
   r.end(data);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const from = published ? downloadsFor(JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8')).version) : `http://127.0.0.1:${server.address().port}`;
+const from = published ? (at > 0 ? process.argv[at + 1] : DOWNLOADS) : `http://127.0.0.1:${server.address().port}`;
 if (!published) execFileSync(process.execPath, [path.join(ROOT, 'scripts/release/build-companion.mjs'), '--out', files, '--from', from, '--only', `${WIN ? 'windows' : process.platform}-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`], { stdio: ['ignore', 'ignore', 'inherit'] });
 
 // A home of its own, with a browser in it.
@@ -57,8 +57,9 @@ const run = (file, args, options) => new Promise((done) => {
 const shells = WIN ? { cmd: (c, o) => run(c, [], { ...o, shell: 'cmd.exe' }), powershell: (c, o) => run('powershell', ['-NoProfile', '-Command', c], o), pwsh: (c, o) => run('pwsh', ['-NoProfile', '-Command', c], o) }
   : Object.fromEntries(['sh', 'bash', 'zsh', 'fish'].filter((s) => (process.env.PATH || '').split(':').some((d) => fs.existsSync(path.join(d, s)))).map((s) => [s, (c, o) => run(s, ['-c', c], o)]));
 const ID = 'abcdefghijklmnopabcdefghijklmnop';
-const command = installCommand(system, ID, from);
-console.log(`${command}\n`);
+const STORE = 'nknnbegpmeogngiojobpmempjmjdbien';
+const command = installCommand(system, ID, from), short = installCommand(system, STORE, from);
+console.log(`${command}\n${short}\n`);
 
 try {
   // One after another on Windows, for the one registry they share.
@@ -66,7 +67,9 @@ try {
     const at = newHome(name), got = await sh(command, { env: at.env });
     const version = fs.existsSync(at.program) ? execFileSync(at.program, ['version'], { encoding: 'utf8', env: at.env }).trim() : 'nothing';
     const allowed = fs.existsSync(at.manifest) ? fs.readFileSync(at.manifest, 'utf8') : '';
-    check(got.code === 0 && version === COMPANION_VERSION && allowed.includes(ID) && JSON.parse(allowed).path === at.program && /Ready in: .*Chrome/.test(got.out), `pasted into ${name}, it is installed for this extension`, `${version}\n${got.out}`);
+    check(got.code === 0 && (published ? /^\d/.test(version) && !isOlder(version, COMPANION_VERSION) : version === COMPANION_VERSION) && allowed.includes(ID) && JSON.parse(allowed).path === at.program && /Ready in: .*Chrome/.test(got.out), `pasted into ${name}, it is installed for this extension`, `${version}\n${got.out}`);
+    const plain = newHome(`${name}-store`), none = await sh(short, { env: plain.env });
+    check(none.code === 0 && fs.existsSync(plain.manifest) && fs.readFileSync(plain.manifest, 'utf8').includes(STORE), `and the store’s own needs no ID in ${name}`, none.out);
     if (!WIN) check(!fs.readdirSync(at.home).some((f) => f.startsWith('.tuffagent')), `and leaves nothing else behind`, fs.readdirSync(at.home));
   };
   const all = Object.entries(shells);
@@ -80,6 +83,10 @@ try {
   check(again.code === 0 && busy.exitCode === null, 'run again while the companion is in use, it replaces it', again.out);
   busy.kill();
 
+  if (published && from === DOWNLOADS) {
+    const look = await run(at.program, ['update'], { env: at.env });
+    check(look.code === 0 && /is the newest/.test(look.out), 'it finds that it is the newest', look.out);
+  }
   if (!published) {
     // ── A download that isn't right ──
     spoil = true;

@@ -80,10 +80,12 @@ func (a arguments) word(i int, what string) (string, error) {
 	return a.words[i], nil
 }
 
-const help = `tuffagent ` + version + `: lets other agents use TuffAgent in your browser. Optional.
+var help = `tuffagent ` + version + `: lets other agents use TuffAgent in your browser. Optional.
 
   tuffagent install [--extension ID]   Tell your browsers where it is
   tuffagent uninstall                  Remove it from them, and its pairings
+  tuffagent update                     Get the newest version now. It also does that by itself
+  tuffagent update off | on            Whether it does
   tuffagent status                     Which browsers are connected
   tuffagent mcp                        The MCP server, for agents to start
 
@@ -317,6 +319,13 @@ To let Claude Code give it tasks:
 			say("Removed from: " + strings.Join(done, ", "))
 		}
 		say("If you added it to Claude Code: claude mcp remove --scope user tuffagent")
+	case "update":
+		if err := a.only(); err != nil {
+			return 0, err
+		}
+		if err := updateCommand(a.words); err != nil {
+			return 0, err
+		}
 	case "status":
 		if err := a.only("json"); err != nil {
 			return 0, err

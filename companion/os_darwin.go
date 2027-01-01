@@ -9,6 +9,10 @@ import (
 
 func defaultHome() string { return filepath.Join(userHome(), "Library/Application Support/TuffAgent") }
 
+// macOS can mark what a program started by a browser writes as a download from the web, and then
+// won't run it. Only for a file whose checksum was just checked.
+func trustDownload(path string) { _ = unix.Removexattr(path, "com.apple.quarantine") }
+
 func peerUser(fd int) (int, error) {
 	who, err := unix.GetsockoptXucred(fd, unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
 	if err != nil {

@@ -21,7 +21,7 @@ Bump `version` in `manifest.json` before each upload. Every store rejects a vers
 
 ### Automatic uploads
 
-Pushing a `v*.*.*` tag also runs the `chrome`, `firefox` and `edge` jobs in `.github/workflows/release.yml` (you can re-run them with the workflow's manual trigger and an existing tag). They wait until the ready-made companion for macOS, Windows and Linux is in the same GitHub release and its install command has worked on all three (the `companion` job).
+Pushing a `v*.*.*` tag also runs the `chrome`, `firefox` and `edge` jobs in `.github/workflows/release.yml` (you can re-run them with the workflow's manual trigger and an existing tag). They wait until the companion's install command has worked on macOS, Windows and Linux (the `companion` job). If that says the companion is too old, release it first: see [Releasing it](companion/README.md#releasing-it).
 
 - **Chrome:** `chrome-webstore-upload-cli` uploads the zip. With `STORE_SUBMIT: 'true'` (the setting now) it also submits for review; with `'false'` it stays a draft in the dashboard. It can't upload while an earlier version is still in review.
 - **Firefox:** `scripts/release/upload-amo.mjs` uploads the zip and waits for AMO's validation. With `STORE_SUBMIT: 'true'` (the setting now) it creates the version, which goes straight to review; with `'false'` it stops after validation.

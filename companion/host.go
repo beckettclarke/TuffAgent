@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -92,6 +93,10 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 	if raycastKind != "" {
 		can = append(can, "raycast")
 	}
+	// Left out when the last try failed, so that the panel offers the command instead.
+	if updatesItself() && readUpdateState().Error == "" {
+		can = append(can, "update")
+	}
 	if !tell(object{"hello": object{"version": version, "wire": wire, "can": can, "onepassword": onePasswordHere()}}) {
 		return nil
 	}
@@ -178,6 +183,8 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 	var local servers
 	defer local.close("", "", true)
 
+	go keepUpdated(over)
+
 	// Replaced while it runs, this is still the old one until the extension starts it again, which
 	// it does when nothing is going on.
 	began, _ := os.Stat(programPath())
@@ -231,6 +238,11 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 						reply = bitwarden.answer(m.Op)
 					case "raycast":
 						reply = answerRaycast(m.Op)
+					case "update":
+						reply = object{"result": object{}}
+						if updatesItself() {
+							_, _, _ = updateAndSay(context.Background(), false)
+						}
 					default:
 						reply = logins.answer(m.Op)
 					}

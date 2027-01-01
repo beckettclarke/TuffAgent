@@ -111,6 +111,9 @@ func uninstall() []string {
 	_ = os.Remove(tokensPath())
 	_ = os.Remove(serversPath())
 	_ = os.Remove(filepath.Join(home(), "tokens.lock"))
+	for _, f := range []string{updateStatePath(), updateLockPath(), noUpdatesPath()} {
+		_ = os.Remove(f)
+	}
 	removeRaycast()
 	if err := os.Remove(programPath()); err != nil && !os.IsNotExist(err) {
 		// Windows doesn't delete a program that is running, which this one may be.

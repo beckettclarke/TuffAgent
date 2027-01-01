@@ -12,8 +12,10 @@ import (
 
 type object = map[string]any
 
+// A variable so that the checks can build a newer one.
+var version = "0.9.0"
+
 const (
-	version = "0.8.1"
 	// Raised when the messages between the companion and the extension change incompatibly.
 	wire     = 1
 	hostName = "ca.beckettclarke.tuffagent"

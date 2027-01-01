@@ -23,7 +23,7 @@
 - `node scripts/checks/run-browser-checks.mjs [--chrome /path/to/chrome]` — headless Chrome fixture gate (`test/fixtures/*.html`).
 - `node scripts/checks/run-firefox-checks.mjs [--firefox /path/to/firefox]` — headless Firefox fixture gate.
 - `node scripts/checks/check-companion.mjs` — the optional companion end to end: the real `tuffagent` program, MCP, pairing, signing in, local MCP servers and Raycast's commands against headless Chrome with a stand-in model, 1Password and Bitwarden, in nine parallel parts (macOS, Windows and Linux; needs Go and a C compiler; about 40 s; `--part logins` runs one). The Tests workflow runs it on all three.
-- `node scripts/checks/check-companion-install.mjs` — the command on the Companion page, pasted into this system's own shells with the downloads served locally (needs Go; a few seconds; `--published` takes the real ones). Same workflow.
+- `node scripts/checks/check-companion-install.mjs` — the command on the Companion page, pasted into this system's own shells with the downloads served locally (needs Go; a few seconds; `--published` takes the real ones). Same workflow; the Companion and Release workflows run it on the real ones.
 - `go test -C companion .` — the companion's own unit tests.
 - `node scripts/bench/model-eval.mjs --list` — independent scenario evaluation harness.
 - `node scripts/checks/check-two-panels.mjs` — two panels sharing storage, the chats index lock and debugger claims, and that a run in one panel never offers Resume in the other (live, headless).

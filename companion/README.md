@@ -7,7 +7,16 @@ Optional, for macOS, Windows and Linux. Lets other agents on your computer, such
 1. Press the **Companion** button at the top of TuffAgent, then **Copy command**. If the browser asks whether TuffAgent may talk to other programs, allow it.
 2. Paste the command into Terminal (PowerShell on Windows) and press Enter.
 
-That is all: TuffAgent connects in a few seconds, and sets up [1Password](#1password) too if you have it. The command downloads a ready-made program, checks it, and puts it in your own account. It needs no administrator rights and nothing else installed.
+That is all: TuffAgent connects in a few seconds, and sets up [1Password](#1password) too if you have it. The command downloads a ready-made program from GitHub, checks it, and puts it in your own account. It needs no administrator rights and nothing else installed.
+
+With TuffAgent from the Chrome Web Store or Firefox Add-ons, this is the whole command:
+
+```bash
+curl -fsSL https://github.com/beckettclarke/TuffAgent/releases/download/companion/install.sh | sh   # macOS and Linux
+powershell -c "irm https://github.com/beckettclarke/TuffAgent/releases/download/companion/install.ps1 | iex"   # Windows
+```
+
+Any other copy, such as one from Edge Add-ons or loaded from a folder, has an ID the companion has to be told. The command on the Companion page has it in.
 
 To let Claude Code give TuffAgent tasks, run the line the command prints at the end. It has the place the program was put:
 
@@ -17,7 +26,7 @@ To let Claude Code give TuffAgent tasks, run the line the command prints at the 
 | Windows | `%LOCALAPPDATA%\TuffAgent\bin\tuffagent.exe` |
 | Linux | `~/.local/share/tuffagent/bin/tuffagent` |
 
-To update it, do the same again. The Companion page says when there is a newer one.
+It updates itself. While your browser is open it looks for a newer version on GitHub a few times a day, checks it, and changes to it once no task is running. `tuffagent update` does it now, `tuffagent update off` stops it doing so by itself, and `tuffagent update on` starts that again. If it can't update itself, the Companion page shows the command to do it with.
 
 It sets itself up in the browsers you have: Chrome, Edge, Brave, Vivaldi, Opera, Chromium and Firefox, and on a Mac also Tuff and Arc. If you add a browser later, run the command again from there.
 
@@ -147,7 +156,7 @@ The rules it keeps are in [`docs/invariants/companion.md`](../docs/invariants/co
 
 ## Development
 
-It is written in [Go](https://go.dev/dl/). To build and install it from a copy of this repository, or without one:
+It is written in [Go](https://go.dev/dl/). To try a change, build and install it from a copy of this repository, or without one. It stays until a version with a higher number is released:
 
 ```bash
 go run -C companion . install --extension <your extension's ID>
@@ -166,6 +175,14 @@ The second runs all of it in a throwaway browser profile with a scripted model a
 
 ### Releasing it
 
-It is part of TuffAgent's own release: the [Release workflow](../.github/workflows/release.yml) builds it for every system, adds it beside the Chrome and Firefox zips, and tries the install command on all three systems before anything goes to a store. The command on the Companion page takes it from the release of the TuffAgent it is shown in. A build between releases takes it from the latest release.
+It has releases of its own, apart from TuffAgent's. Its version is in `support.go` and, the same, as `COMPANION_VERSION` in [`src/agent/companion.js`](../src/agent/companion.js); both go up when the program changes. When it learns to do something new, add that to `can` in `host.go` and to `COMPANION_CAN`.
 
-It keeps a version of its own, in `support.go` and as `COMPANION_VERSION` in [`src/agent/companion.js`](../src/agent/companion.js). Change both when the program changes: it is how someone with an older one is offered the update, with a yellow dot on the Companion button and a row on its page. When it learns to do something new, add that to `can` in `host.go` and to `COMPANION_CAN`.
+To release what is on `main`:
+
+```bash
+git tag companion-v0.9.0 && git push origin companion-v0.9.0
+```
+
+The [Companion workflow](../.github/workflows/companion.yml) builds it for every system, puts it in a release named after the tag, and runs the install command on macOS, Windows and Linux. Only then does it point the release named `companion` at it. That one has a fixed address, which the install command and the updates read, so this is the moment everyone gets it: new installs at once, installed ones within hours.
+
+Release it before a TuffAgent that needs it. The Release workflow stops if the companion that is out is older than `COMPANION_VERSION`.

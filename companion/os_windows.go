@@ -22,6 +22,8 @@ const (
 	connectionRefused = windows.WSAECONNREFUSED
 )
 
+func trustDownload(string) {}
+
 func localData() string {
 	if set := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(set) {
 		return set

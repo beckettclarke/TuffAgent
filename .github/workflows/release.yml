@@ -1,12 +1,12 @@
 name: Release
 
 # Turns a pushed version tag (v1.36.0) into a GitHub release: the Chrome and
-# Firefox zips from scripts/pack.mjs and the ready-made companion for macOS,
-# Windows and Linux, with that version's CHANGELOG.md entry as the notes. Runs
-# only on tags, never on ordinary pushes.
+# Firefox zips from scripts/release/pack.mjs, with that version's CHANGELOG.md entry as
+# the notes. Runs only on tags, never on ordinary pushes.
 #
-# The `companion` job then installs the companion with the command the panel
-# gives, on all three systems. The stores wait for it.
+# First the `companion` job installs the companion with the command the panel
+# gives, on all three systems. It fails when the one that is out is older than
+# this version of TuffAgent needs: release the companion first (companion.yml).
 #
 # Afterwards the `chrome`, `firefox` and `edge` jobs send the new version to
 # those stores and submit it for review. Set STORE_SUBMIT to 'false' in a job
@@ -26,7 +26,27 @@ permissions:
   contents: write
 
 jobs:
+  companion:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Versions up to 1.39.0 have no ready-made companion.
+      - name: Install the companion with the command people paste
+        if: hashFiles('scripts/checks/check-companion-install.mjs') != ''
+        run: node scripts/checks/check-companion-install.mjs --published
+
   release:
+    needs: companion
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -45,15 +65,6 @@ jobs:
           [ "v$v" = "$TAG" ] || { echo "Tag $TAG but manifest.json says $v"; exit 1; }
       - name: Pack
         run: '[ -f scripts/release/pack.mjs ] && node scripts/release/pack.mjs || node scripts/pack.mjs'
-      # Versions up to 1.39.0 have no ready-made companion.
-      - uses: actions/setup-go@v5
-        if: hashFiles('scripts/release/build-companion.mjs', 'scripts/build-companion.mjs') != ''
-        with:
-          go-version-file: companion/go.mod
-          cache-dependency-path: companion/go.sum
-      - name: Build the companion
-        if: hashFiles('scripts/release/build-companion.mjs', 'scripts/build-companion.mjs') != ''
-        run: 'go test -C companion . && ([ -f scripts/release/build-companion.mjs ] && node scripts/release/build-companion.mjs || node scripts/build-companion.mjs)'
       - name: Notes from CHANGELOG.md
         run: |
           v=${TAG#v}
@@ -62,7 +73,7 @@ jobs:
       - name: Create or update the release
         run: |
           v=${TAG#v}
-          files=$(ls dist/tuffagent-$v-*.zip dist/companion/* 2>/dev/null || true)
+          files=$(ls dist/tuffagent-$v-*.zip)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $files --clobber
             gh release edit "$TAG" --notes-file notes.md
@@ -70,27 +81,8 @@ jobs:
             gh release create "$TAG" $files --title "TuffAgent $v" --notes-file notes.md --verify-tag
           fi
 
-  companion:
-    needs: release
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install it with the command people paste
-        if: hashFiles('scripts/release/build-companion.mjs', 'scripts/build-companion.mjs') != ''
-        run: '[ -f scripts/checks/check-companion-install.mjs ] && node scripts/checks/check-companion-install.mjs --published || node scripts/check-companion-install.mjs --published'
-
   chrome:
-    needs: [release, companion]
+    needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -129,7 +121,7 @@ jobs:
         run: npx --yes chrome-webstore-upload-cli@4 publish
 
   firefox:
-    needs: [release, companion]
+    needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -154,7 +146,7 @@ jobs:
         run: node ci/scripts/release/upload-amo.mjs dist/tuffagent-${TAG#v}-firefox.zip ${{ env.STORE_SUBMIT == 'true' && '--submit' || '' }}
 
   edge:
-    needs: [release, companion]
+    needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
