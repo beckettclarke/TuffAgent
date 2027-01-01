@@ -25,6 +25,7 @@
   addEventListener('message', (e) => Object.assign(inFrames, e.data));
   const country = document.querySelector('[name=country]'), state = document.querySelector('[name=state]');
   if (country) country.onchange = () => setTimeout(() => { state.innerHTML = country.value === 'US' ? '<option value=""></option><option value="TX">Texas</option>' : '<option value=""></option><option value="ON">Ontario</option>'; }, 50);
+  if (q.get('items')) app.insertAdjacentHTML('afterbegin', `<p>${q.get('items')}</p>`);
   const f = document.getElementById('f');
   if (f) f.onsubmit = (e) => { e.preventDefault(); orders.push({ ...inFrames, ...Object.fromEntries(new FormData(f)) }); app.innerHTML = '<h1>Thank you</h1>'; };
 </script>

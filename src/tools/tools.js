@@ -71,6 +71,8 @@ export const agent = {
   // user didn't give) happen whatever `confirm` says. null (tests, no panel):
   // nothing asks, and an upload from a disk path is refused.
   approve: null,
+  // What the run put in a cart ({ src, name, img }), for a run another agent started; null otherwise (goodsView).
+  goods: null,
   // async (questions) => answers (one { picked, other } per question), or null
   // when the user skipped them. The run waits on the user. null (tests, no
   // panel): ask_user is refused.
@@ -6233,6 +6235,52 @@ export async function runView() {
   if (image?.length > 800000) ({ image } = await captureView(id, { labels: false, register: false, detail: 'fast' }));
   no();
   return { image, tabs };
+}
+
+// ── What the run is buying ──
+// Pictures of the products it put in a cart, for the card an agent's app shows the user
+// with a payment. Kept only where agent.goods is a list: a run such an agent started.
+const GOODS_MAX = 8, GOODS_BYTES = 12e6, GOODS_PX = 640;
+async function goodsPicture(src) {
+  const r = await fetch(src, { credentials: 'omit', signal: AbortSignal.timeout(15000) });
+  const blob = r.ok ? await r.blob() : null;
+  if (!blob || blob.size > GOODS_BYTES || !/^image\//.test(blob.type)) throw new Error('No picture.');
+  const url = URL.createObjectURL(blob);
+  // An <img> runs nothing that may be in an SVG.
+  try { const img = new Image(); img.src = url; await img.decode(); return img; } finally { URL.revokeObjectURL(url); }
+}
+chrome.runtime?.onMessage?.addListener((m, sender) => {
+  const g = m?.tuffGoods, tabId = sender?.tab?.id;
+  if (!g || !agent.goods || sender.id !== chrome.runtime.id || (tabId !== agent.tabId && !agent.touched.has(tabId))) return;
+  const src = String(g.src || ''), name = String(g.name || '').slice(0, 120);
+  if (!/^(https?:|data:image\/)/.test(src)) return;
+  // Pressed twice, it is still one thing.
+  agent.goods = agent.goods.filter((x) => x.src !== src && (!name || x.name !== name)).slice(1 - GOODS_MAX);
+  agent.goods.push({ src, name, img: goodsPicture(src).catch(() => null) });
+});
+// One picture of them, side by side when there are several, and what they are called.
+// image is '' when none is known: the caller has the page's own picture (runView) instead.
+export async function goodsView() {
+  let all = [];
+  for (const g of agent.goods || []) { const img = await g.img; if (img) all.push({ name: g.name, img }); }
+  if (!all.length) return { goods: true, image: '', name: '' };
+  // Something it took out of the cart again isn't on the page any more. A page that names none of them says nothing.
+  const shown = await cs(agent.tabId, 'namesShown', all.map((g) => g.name)).catch(() => []);
+  if (shown?.some?.(Boolean)) all = all.filter((_, i) => shown[i]);
+  const name = all.map((g) => g.name).filter(Boolean).join(', ').slice(0, 300);
+  all = all.slice(-4);
+  const many = all.length > 1, size = (i) => [i.naturalWidth || 300, i.naturalHeight || 300];
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'), cell = GOODS_PX / 2;
+  if (many) { canvas.width = GOODS_PX; canvas.height = cell * Math.ceil(all.length / 2); }
+  else { const [w, h] = size(all[0].img), k = Math.min(1, GOODS_PX / Math.max(w, h)); canvas.width = Math.max(1, Math.round(w * k)); canvas.height = Math.max(1, Math.round(h * k)); }
+  // Many shops cut their products out.
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  all.forEach(({ img }, i) => {
+    const [w, h] = size(img), bw = many ? cell : canvas.width, bh = many ? cell : canvas.height, k = Math.min(bw / w, bh / h);
+    ctx.drawImage(img, (many ? (i % 2) * cell : 0) + (bw - w * k) / 2, (many ? (i >> 1) * cell : 0) + (bh - h * k) / 2, w * k, h * k);
+  });
+  return { goods: true, image: canvas.toDataURL('image/jpeg', 0.85), name };
 }
 
 // ── MCP servers (E5, mcp.js) ──

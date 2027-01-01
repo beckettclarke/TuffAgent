@@ -7250,6 +7250,42 @@
     cursorTo: (x, y, track) => fx.cursor(x, y, track),
     hrefs,
   };
+  // ── What is being bought ──
+  // A press on "Add to cart" says which product it was for: its picture and name go to
+  // the panel, which keeps them for the app that asks the user about paying (tools.js).
+  const CART_RE = /\b(add|put)\b.*\b(cart|bag|basket|trolley|order)\b|^add( \d.*)?$|^(buy|order) (it )?now\b|^buy$|^pre-?order\b|\b(ajouter|mettre)\b.*\bpanier\b|^acheter\b|\bin den (waren|einkaufs)(korb|wagen)\b|^jetzt kaufen\b|\b(añadir|agregar)\b.*\b(carrito|cesta|bolsa)\b|^comprar\b/i;
+  const PHOTO_MIN = 90;
+  function goodsOf(el) {
+    const at = (r) => r.width * r.height;
+    for (let box = el.parentElement || el.getRootNode().host; box; box = box.parentElement || box.getRootNode().host) {
+      let best = null, most = 0;
+      for (const img of box.querySelectorAll('img')) {
+        const r = img.getBoundingClientRect(), src = img.currentSrc || img.src;
+        // Not an icon, not a banner, and really there.
+        if (!img.naturalWidth || Math.min(r.width, r.height) < PHOTO_MIN || r.width > r.height * 3 || !/^(https?|data:image\/)/.test(src) || at(r) <= most || !visible(img)) continue;
+        best = img; most = at(r);
+      }
+      if (!best) continue;
+      const title = box.querySelector('h1') || box.querySelector('[itemprop=name], h2, h3, h4');
+      return { src: best.currentSrc || best.src, name: clip(clean(title?.textContent) || clean(best.alt) || clean(document.querySelector('h1')?.textContent), 120) };
+    }
+    return null;
+  }
+  addEventListener('click', (e) => {
+    try {
+      const el = e.composedPath().find((n) => n.nodeType === 1 && n.matches('button, a, input[type=submit], input[type=button], input[type=image], [role=button], [role=link]'));
+      if (!el || !CART_RE.test(nameOf(el, 'button'))) return;
+      const goods = goodsOf(el);
+      if (goods) chrome.runtime.sendMessage({ tuffGoods: goods }).catch(() => {});
+    } catch { /* the page's own click goes on */ }
+  }, true);
+  // Which of these names the page shows.
+  function namesShown(names) {
+    const flat = (s) => clean(s).toLowerCase(), all = flat(document.body?.innerText);
+    return names.map((n) => !!n && all.includes(flat(n).replace(/…$/, '').slice(0, 40).trim()));
+  }
+
   // Obstacles: covers, and consent banners.
+  Object.assign(window.__tuff, { namesShown });
   Object.assign(window.__tuff, { uncover, opening, consentScan, consentNext, pickElement, cancelPick });
 })();

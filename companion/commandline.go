@@ -17,7 +17,7 @@ type arguments struct {
 	options map[string][]string
 }
 
-var flags = map[string]bool{"json": true, "no-wait": true, "keep-tab": true, "help": true, "stay": true}
+var flags = map[string]bool{"json": true, "no-wait": true, "keep-tab": true, "help": true, "stay": true, "buying": true}
 
 func parseArguments(all []string) (arguments, error) {
 	a := arguments{options: map[string][]string{}}
@@ -100,6 +100,7 @@ const help = `tuffagent ` + version + `: lets other agents use TuffAgent in your
   tuffagent runs                       The runs started here
   tuffagent file ID NAME [--out PATH]  A file it made, to standard output or PATH
   tuffagent look ID --out PATH         A picture of the page a working run is on
+                    [--buying]         What it put in a cart instead, from the product's page
   tuffagent steer ID "message"
   tuffagent answer ID "answer" ["answer" …]
   tuffagent pause | resume | stop ID   stop all stops every one
@@ -512,7 +513,7 @@ In Raycast, open Settings › Script Commands › Add Script Directory and choos
 		}
 		_, _ = os.Stdout.Write(data)
 	case "look":
-		if err := a.only("browser", "as", "json", "out"); err != nil {
+		if err := a.only("browser", "as", "json", "out", "buying"); err != nil {
 			return 0, err
 		}
 		id, err := a.word(0, "which run")
@@ -522,11 +523,19 @@ In Raycast, open Settings › Script Commands › Add Script Directory and choos
 		if a.get("out") == "" {
 			return 0, fail("Say where the picture goes, with --out PATH.")
 		}
-		seen, err := by.call(context.Background(), "look", object{"id": id}, usualTimeout)
+		params := object{"id": id}
+		if a.has("buying") {
+			params["goods"] = true
+		}
+		seen, err := by.call(context.Background(), "look", params, usualTimeout)
 		if err != nil {
 			return 0, err
 		}
 		data, mime := picture(seen)
+		// An older TuffAgent answers with the page.
+		if a.has("buying") && (data == nil || seen["goods"] != true) {
+			return 0, fail("There is no picture of what it is buying.")
+		}
 		if data == nil {
 			return 0, fail("The browser sent no picture.")
 		}
@@ -534,7 +543,11 @@ In Raycast, open Settings › Script Commands › Add Script Directory and choos
 			return 0, err
 		}
 		if json {
-			say(pretty(object{"mime": mime, "bytes": len(data), "path": a.get("out")}))
+			said := object{"mime": mime, "bytes": len(data), "path": a.get("out")}
+			if name := text(seen, "name"); name != "" {
+				said["name"] = name
+			}
+			say(pretty(said))
 		}
 	case "steer", "answer", "pause", "resume", "stop":
 		if err := a.only("browser", "as", "json"); err != nil {

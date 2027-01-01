@@ -396,6 +396,11 @@
     },
     // What the run's page shows now. The run's page refuses while the page is the user's.
     async look(agent, p) {
+      // Or, with goods, the products it put in a cart.
+      if (p.goods === true) {
+        const seen = (await order(mine(agent, p.id), { op: 'look', goods: true })) || {};
+        return { goods: seen.goods === true, image: seen.goods === true ? String(seen.image || '') : '', name: String(seen.name || '').slice(0, 300) };
+      }
       const { image, tabs } = (await order(mine(agent, p.id), { op: 'look' })) || {};
       return { image: String(image || ''), tabs: Array.isArray(tabs) ? tabs : [] };
     },

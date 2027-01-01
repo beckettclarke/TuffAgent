@@ -555,6 +555,32 @@ try {
     const none = await go(at2('none'), [call('fill_saved')], there(own));
     check(!none.asks.length && /No card or address fields/.test(none.said), 'with no such fields nobody is asked', none.said);
 
+    // ── What is being bought ──
+    const goods = (m, next) => `${files.base}/test/fixtures/goods.html?m=${m}&next=${encodeURIComponent(next)}`, seen = [];
+    const looks = async (r) => {
+      const out = path.join(temp, `goods-${seen.length}.jpg`), o = await cli('look', r.id, '--buying', '--out', out, '--json', '--as', 'Claude Code');
+      // The middle of each quarter of the picture, as red, green and blue.
+      const px = o.code ? null : await panel.evaluate(`const i = new Image(); i.src = 'data:image/jpeg;base64,${fs.readFileSync(out, 'base64')}'; await i.decode(); const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0); const at = (a, b) => [...x.getImageData(c.width * a, c.height * b, 1, 1).data].slice(0, 3).map((v) => (v > 127 ? 1 : 0)).join(''); return { w: c.width, h: c.height, left: at(0.25, 0.5), right: at(0.75, 0.5) };`);
+      seen.push({ ...o, px, name: o.code ? '' : JSON.parse(o.out).name });
+      await there(false)(r);
+    };
+    const pay = call('click', { target: 'Pay now' });
+    const buy = async (url, ...script) => {
+      steps = [...script, pay, over];
+      const { id } = await cc.use('browser_run', { task: 'Buy it', url, seconds: 0 });
+      await looks(await phone(id));
+      await phone(id);
+      return seen.at(-1);
+    };
+    const g1 = await buy(goods('page', at2('full')), call('click', { target: 'Add to cart' }));
+    check(g1.px?.left === '100' && g1.px.right === '100' && g1.px.w === g1.px.h && g1.name === 'Red Mug', 'the product’s own picture is there when it pays, from a page it left at once', JSON.stringify(g1));
+    const g2 = await buy(goods('list', at2('full')), call('click', { target: 'Add Green Mug to cart' }), call('click', { target: 'Add Yellow Mug to cart' }), call('click', { target: 'Go to checkout' }));
+    check(g2.px?.left === '010' && g2.px.right === '110' && g2.name === 'Green Mug, Yellow Mug', 'two things are side by side', JSON.stringify(g2));
+    const g3 = await buy(goods('list', at2('full') + '&items=1%20x%20Yellow%20Mug'), call('click', { target: 'Add Green Mug to cart' }), call('click', { target: 'Add Yellow Mug to cart' }), call('click', { target: 'Go to checkout' }));
+    check(g3.px?.left === '110' && g3.px.right === '110' && g3.name === 'Yellow Mug', 'what isn’t in the order any more is left out', JSON.stringify(g3));
+    const g4 = await buy(at2('full'));
+    check(g4.code !== 0 && /no picture of what/.test(g4.err), 'with nothing put in a cart it says so', JSON.stringify(g4));
+
     const kept = await panel.evaluate(`const s = await chrome.storage.local.get(null), t = await chrome.storage.session.get(null); let db = '';
       for (const { name } of await indexedDB.databases()) { const d = await new Promise((r) => { const q = indexedDB.open(name); q.onsuccess = () => r(q.result); }); for (const o of d.objectStoreNames) db += JSON.stringify(await new Promise((r) => { const q = d.transaction(o).objectStore(o).getAll(); q.onsuccess = () => r(q.result); })); d.close(); }
       return JSON.stringify(s) + JSON.stringify(t) + db;`), sent = mock.state.requests.map((r) => r.raw).join('\n');

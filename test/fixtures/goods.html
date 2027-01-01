@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Products</title>
+<style>.banner { width: 900px; height: 120px; display: block; } .small { width: 24px; } .big { width: 320px; height: 320px; } .card { display: inline-block; margin: 20px; } .card img { width: 140px; height: 140px; }</style></head>
+<body>
+<!-- Products for scripts/check-companion.mjs (part "checkout"). ?m=page is one product's page, whose button leaves for &next= at once; ?m=list is several. -->
+<main id="app"></main>
+<script>
+  const q = new URLSearchParams(location.search), app = document.getElementById('app');
+  const art = (fill, w = 400, h = 400) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="${fill}"/></svg>`)}`;
+  if (q.get('m') === 'page') app.innerHTML = `<img class="banner" src="${art('#00f', 900, 120)}" alt="Sale"><div><img class="big" src="${art('#f00')}" alt=""><form><h1>Red Mug</h1><img class="small" src="${art('#000')}" alt="Secure"><button>Add to cart</button></form></div>`;
+  else app.innerHTML = `<h1>All mugs</h1>${[['Green Mug', '#0f0'], ['Yellow Mug', '#ff0']].map(([n, c]) => `<div class="card"><img src="${art(c)}" alt="${n}"><h3>${n}</h3><button aria-label="Add ${n} to cart">Add</button></div>`).join('')}<a href="${q.get('next')}">Go to checkout</a>`;
+  const f = document.querySelector('form');
+  if (f) f.onsubmit = (e) => { e.preventDefault(); location.href = q.get('next'); };
+</script>
+</body>
+</html>

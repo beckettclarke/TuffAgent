@@ -1,5 +1,5 @@
 import { CAN_DEBUG, FIREFOX } from './compat.js';
-import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, runView, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from '../tools/tools.js';
+import { resetSnapshots, agent, bindRun, setLockedTab, exec, normalize, preLabel, waitSpan, toolsFor, overlayOff, detachAll, scheduleIdleDetach, currentTabInfo, runView, goodsView, restoreChecklist, openChecklist, plan, parseArgs, callOf, TOOLS, initialView, pickElementOnTab, cancelPickOnTab, loadMcp, pauseTools, resumeTools, clearPause, pillPress, pillState } from '../tools/tools.js';
 import { HUMAN_TYPE_DEFAULTS, cleanHumanType, wantsHumanType, formatEstDuration, planTextOps } from '../tools/humantype.js';
 import { cleanServers, serverSlug, localName, localUrl, parseHeaders, MAX_TOOLS as MCP_MAX } from '../agent/mcp.js';
 import { signIn } from '../agent/mcpauth.js';
@@ -7041,7 +7041,7 @@ async function runBridged() {
   // Never while the user has the page, or is asked to do something on it: they may be typing a password.
   const mayLook = () => { if (!running || hold) throw new Error(running ? 'The user has the page right now, so it can’t be shown.' : 'There is no picture: it isn’t working on a page right now.'); };
   const link = runLink(BRIDGED, async (o) => {
-    if (o.op === 'look') { mayLook(); const seen = await runView(); mayLook(); return seen; }
+    if (o.op === 'look') { mayLook(); const seen = await (o.goods ? goodsView() : runView()); mayLook(); return seen; }
     if (o.op === 'stop') { stopped = true; reply?.(null); stop(); }
     else if (o.op === 'pause') { if (!hold && !takeOver('agent')) throw new Error('There is nothing to pause right now.'); }
     else if (o.op === 'resume') { if (!hold) throw new Error('It isn’t paused.'); letGo(); }
@@ -7065,6 +7065,7 @@ async function runBridged() {
   const spec = await link.spec;
   if (!spec) { window.close(); return; }
   const me = await chrome.tabs.getCurrent().catch(() => null);
+  agent.goods = [];
   bridge = {
     by: spec.by,
     trusted: spec.trusted === true,
