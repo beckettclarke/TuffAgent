@@ -2,6 +2,16 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0dk (2027-01-01)
+
+Unit tests, the companion's Go tests, `check-companion-install.mjs` and all nine parts of `check-companion.mjs` passed in Chrome on macOS. Updating itself and the install command passed on Windows and Linux in the Tests workflow before the files were renamed. The Chrome fixtures weren't run. Not tried in Tuff or Firefox, and the changed Release workflow hasn't run yet. What a run does for its task is unchanged, so no benchmark was run.
+
+### Changed
+- The companion is in TuffAgent's own GitHub release again, beside the zips, and not in releases of its own as in 1.39.0di. The install command and the updates read GitHub's latest release, which a release becomes only once the companion in it was installed on all three systems. Its files are now called `companion-macos-arm64` and so on.
+
+### Fixed
+- On Windows, the companion didn't notice an update it made in its first ten seconds, and went on as the old one.
+
 ## 1.39.0dj (2027-01-01)
 
 Unit tests, all 16 Chrome fixture suites, `check-ask.mjs`, `check-takeover.mjs` and the new `check-secrets.mjs` passed in Chrome on macOS. Not tried in Tuff or Firefox, on Spotify's own dashboard, or with a page's Copy button and the system clipboard. No benchmark was run.
