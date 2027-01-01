@@ -108,7 +108,7 @@ async function runSuite(cdpPort, url, fnName) {
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     // Wait until window.__tuff and the check entry point are ready (extension content script loads at document_idle).
-    const ready = await cdp.send('Runtime.evaluate', {
+    const look = () => cdp.send('Runtime.evaluate', {
       expression: `(async () => {
         const deadline = Date.now() + 12000;
         while (Date.now() < deadline) {
@@ -119,6 +119,8 @@ async function runSuite(cdpPort, url, fnName) {
       })()`,
       awaitPromise: true, returnByValue: true,
     });
+    // A new tab can still be on its blank page, which the fixture then replaces: look again there.
+    const ready = await look().catch((e) => { if (/context/i.test(e.message)) return look(); throw e; });
     if (ready?.result?.value !== true) {
       throw new Error(`Timed out waiting for ${fnName} and content script (${JSON.stringify(ready?.result?.value)})`);
     }
@@ -194,7 +196,7 @@ async function main() {
     let failed = 0;
     for (const s of suites) {
       console.log(`\n── ${s.name} ──`);
-      const res = await runSuite(cdpPort, s.url, s.fn);
+      const res = await runSuite(cdpPort, s.url, s.fn).catch((e) => ({ ok: false, error: e.message, logs: [] })); // the other suites still run
       for (const line of res.logs || []) console.log('  ' + line);
       // The suites return one row per check ({ name, pass, detail }), failures first.
       const rows = Array.isArray(res.out) ? res.out : [];
