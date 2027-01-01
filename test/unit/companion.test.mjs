@@ -577,7 +577,7 @@ test('companion: the command is one line for each system, and takes the newest c
   const id = 'abcdefghijklmnopabcdefghijklmnop';
   for (const system of ['mac', 'windows', 'linux']) {
     const c = installCommand(system, id);
-    assert.ok(!c.includes('\n') && c.includes('/TuffAgent/releases/download/companion/install.') && c.includes(id), c);
+    assert.ok(!c.includes('\n') && c.includes('/TuffAgent/releases/latest/download/install.') && c.includes(id), c);
     const store = installCommand(system, 'nknnbegpmeogngiojobpmempjmjdbien');
     assert.ok(!store.includes('nknn') && store.length < c.length && !store.includes('$'), 'the store’s own needs no ID');
     assert.equal(installCommand(system, 'tuffagent@beckettclarke.ca'), store);
@@ -585,9 +585,8 @@ test('companion: the command is one line for each system, and takes the newest c
   const go = (f) => fs.readFileSync(new URL(`../../companion/${f}`, import.meta.url), 'utf8');
   assert.ok(go('update.go').includes(`updatesFrom = "${DOWNLOADS}"`), 'the companion looks for updates somewhere else');
   for (const known of ['nknnbegpmeogngiojobpmempjmjdbien', 'tuffagent@beckettclarke.ca']) assert.ok(go('support.go').includes(`"${known}"`), known);
-  // The workflow's tag, and where the install scripts and companion.json say the programs are.
-  assert.ok(releaseOf('1.2.3').endsWith('/companion-v1.2.3'));
-  assert.match(fs.readFileSync(new URL('../../.github/workflows/companion.yml', import.meta.url), 'utf8'), /tags: \['companion-v\*'\]/);
+  // Where the install scripts and companion.json say the programs are: TuffAgent's own release, by its tag.
+  assert.ok(releaseOf('1.40.0').endsWith('/releases/download/v1.40.0'));
   // Pasted into PowerShell it is read by that one first, which would fill in anything with a $.
   assert.doesNotMatch(installCommand('windows', id, 'https://a.test'), /\$/);
   assert.match(installCommand('mac', '{a-1}', 'https://a.test'), / '\{a-1\}'$/);

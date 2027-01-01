@@ -21,7 +21,7 @@ sum() {
 # All of it in here, so that half a download does nothing.
 main() {
   case "$(uname -s)" in
-    Darwin) system=darwin ;;
+    Darwin) system=macos ;;
     Linux) system=linux ;;
     *) stop "There is no companion for $(uname -s)." ;;
   esac
@@ -31,8 +31,8 @@ main() {
     *) stop "There is no ready-made companion for $(uname -m)." ;;
   esac
   # A terminal opened with Rosetta says it is on Intel.
-  if [ "$system" = darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then chip=arm64; fi
-  file="tuffagent-$system-$chip"
+  if [ "$system" = macos ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then chip=arm64; fi
+  file="companion-$system-$chip"
   want=$(echo "$sums" | awk -v f="$file" '$2 == f { print $1 }')
   [ -n "$want" ] || stop "There is no $file in this version."
 

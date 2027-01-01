@@ -12,8 +12,8 @@ That is all: TuffAgent connects in a few seconds, and sets up [1Password](#1pass
 With TuffAgent from the Chrome Web Store or Firefox Add-ons, this is the whole command:
 
 ```bash
-curl -fsSL https://github.com/beckettclarke/TuffAgent/releases/download/companion/install.sh | sh   # macOS and Linux
-powershell -c "irm https://github.com/beckettclarke/TuffAgent/releases/download/companion/install.ps1 | iex"   # Windows
+curl -fsSL https://github.com/beckettclarke/TuffAgent/releases/latest/download/install.sh | sh   # macOS and Linux
+powershell -c "irm https://github.com/beckettclarke/TuffAgent/releases/latest/download/install.ps1 | iex"   # Windows
 ```
 
 Any other copy, such as one from Edge Add-ons or loaded from a folder, has an ID the companion has to be told. The command on the Companion page has it in.
@@ -175,14 +175,6 @@ The second runs all of it in a throwaway browser profile with a scripted model a
 
 ### Releasing it
 
-It has releases of its own, apart from TuffAgent's. Its version is in `support.go` and, the same, as `COMPANION_VERSION` in [`src/agent/companion.js`](../src/agent/companion.js); both go up when the program changes. When it learns to do something new, add that to `can` in `host.go` and to `COMPANION_CAN`.
+It is part of TuffAgent's own release: the [Release workflow](../.github/workflows/release.yml) builds it for every system and adds it beside the Chrome, Edge and Firefox zips. It installs it from there on macOS, Windows and Linux, and only then makes that release GitHub's latest. The install command and the updates read the latest release, so this is the moment everyone gets it: new installs at once, installed ones within hours. The stores take longer to review the extension, so a companion has to work with the TuffAgent from before it too.
 
-To release what is on `main`:
-
-```bash
-git tag companion-v0.9.0 && git push origin companion-v0.9.0
-```
-
-The [Companion workflow](../.github/workflows/companion.yml) builds it for every system, puts it in a release named after the tag, and runs the install command on macOS, Windows and Linux. Only then does it point the release named `companion` at it. That one has a fixed address, which the install command and the updates read, so this is the moment everyone gets it: new installs at once, installed ones within hours.
-
-Release it before a TuffAgent that needs it. The Release workflow stops if the companion that is out is older than `COMPANION_VERSION`.
+It keeps a version of its own, in `support.go` and, the same, as `COMPANION_VERSION` in [`src/agent/companion.js`](../src/agent/companion.js). Both go up when the program changes, and only then: a release with the same companion in it makes nobody update. When it learns to do something new, add that to `can` in `host.go` and to `COMPANION_CAN`.

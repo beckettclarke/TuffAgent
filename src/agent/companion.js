@@ -16,11 +16,11 @@ export function adAfterLaunch(ad, hadIt = false) {
   return { ad: { opens }, show: opens >= AD_FROM };
 }
 
-// Where the ready-made companion is. Each version has a GitHub release of its own (releaseOf), apart from
-// TuffAgent's, and this address always has the install scripts of the newest (.github/workflows/companion.yml).
-const RELEASES = 'https://github.com/beckettclarke/TuffAgent/releases/download';
-export const DOWNLOADS = `${RELEASES}/companion`;
-export const releaseOf = (version) => `${RELEASES}/companion-v${version}`;
+// Where the ready-made companion is: in the GitHub release of TuffAgent itself, beside the zips
+// (.github/workflows/release.yml). DOWNLOADS is always the newest release's, releaseOf one version's.
+const RELEASES = 'https://github.com/beckettclarke/TuffAgent/releases';
+export const DOWNLOADS = `${RELEASES}/latest/download`;
+export const releaseOf = (version) => `${RELEASES}/download/v${version}`;
 // The companion lets these in without being told: the Chrome Web Store's and Firefox's (companion/support.go).
 const KNOWN_IDS = ['nknnbegpmeogngiojobpmempjmjdbien', 'tuffagent@beckettclarke.ca'];
 

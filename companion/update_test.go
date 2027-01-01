@@ -8,9 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +52,7 @@ func TestAnUpdateIsCheckedAndPutInPlace(t *testing.T) {
 	}
 	data := must(os.ReadFile(fresh))
 	sum := sha256.Sum256(data)
-	name := "tuffagent-" + runtime.GOOS + "-" + runtime.GOARCH + path.Ext(programName)
+	name := downloadName()
 
 	var says release
 	var gives []byte

@@ -24,9 +24,9 @@ import (
 // task is running (`replaced` in host.go). Nothing runs for this while the browser is closed.
 // The rules it keeps are in docs/invariants/companion.md, 10.
 
-// Where the newest one is described, in companion.json: the release the Companion workflow points
-// at the newest version, once that was tried on every system. Empty, it never looks.
-var updatesFrom = "https://github.com/beckettclarke/TuffAgent/releases/download/companion"
+// Where the newest one is described, in companion.json: TuffAgent's newest GitHub release,
+// which is only made the newest once the companion in it was tried on every system. Empty, it never looks.
+var updatesFrom = "https://github.com/beckettclarke/TuffAgent/releases/latest/download"
 
 const (
 	updateEvery = 6 * time.Hour
@@ -138,6 +138,11 @@ func newestRelease(ctx context.Context) (r release, err error) {
 	return r, nil
 }
 
+// What the program for this system is called in a release, as in install.sh and install.ps1.
+func downloadName() string {
+	return "companion-" + strings.Replace(runtime.GOOS, "darwin", "macos", 1) + "-" + runtime.GOARCH + path.Ext(programName)
+}
+
 // What a companion on disk says it is; "" when it can't be run.
 func versionOf(program string) string {
 	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
@@ -176,7 +181,7 @@ func update(ctx context.Context, anyWire bool) (now string, done bool, err error
 	if !isOlder(now, newest.Version) || (newest.Wire != wire && !anyWire) {
 		return now, false, nil
 	}
-	name := "tuffagent-" + runtime.GOOS + "-" + runtime.GOARCH + path.Ext(programName)
+	name := downloadName()
 	want := newest.Programs[name]
 	if want == "" {
 		return now, false, fail("There is no %s in version %s.", name, newest.Version)

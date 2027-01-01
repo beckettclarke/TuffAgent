@@ -483,7 +483,7 @@ try {
 
     // ── Updated by itself ──
     check((await status()).version !== '99.0.0' && JSON.parse(fs.readFileSync(path.join(home, 'update.json'), 'utf8')).error, 'with no newer one to be had it goes on as it is');
-    release = { version: '99.0.0', wire: 1, from: process.env.TUFFAGENT_UPDATES, programs: { [`tuffagent-${WIN ? 'windows' : process.platform}-${process.arch === 'arm64' ? 'arm64' : 'amd64'}${WIN ? '.exe' : ''}`]: createHash('sha256').update(fs.readFileSync(newer)).digest('hex') } };
+    release = { version: '99.0.0', wire: 1, from: process.env.TUFFAGENT_UPDATES, programs: { [`companion-${WIN ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux'}-${process.arch === 'arm64' ? 'arm64' : 'amd64'}${WIN ? '.exe' : ''}`]: createHash('sha256').update(fs.readFileSync(newer)).digest('hex') } };
     fs.rmSync(path.join(home, 'update.json'));
     // It looks as it starts.
     process.kill(+sock().replace('.sock', ''), 'SIGKILL');

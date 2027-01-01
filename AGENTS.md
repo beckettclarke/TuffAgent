@@ -29,11 +29,11 @@ The fourth number is the letter's position (a = 1, z = 26, aa = 27). `node test/
 1. Choose the next number from everything in `BUILDS.md` since the last release: **minor** (1.35.x → 1.36.0) if any of it added features or tools or changed agent behaviour on purpose (system prompt rules, tool availability, reasoning or retry policy, defaults); otherwise **patch** (1.35.0 → 1.35.1). **Major** only when the user asks for it.
 2. Set `"version"` and `"version_name"` to it, three numbers, no letter.
 3. Write **one** entry for it at the top of [`CHANGELOG.md`](CHANGELOG.md) (format below) that sums up every build since the previous release, in plain language for someone updating.
-4. Then follow [`STORE.md`](STORE.md) for the uploads (`node scripts/release/pack.mjs` refuses to pack a lettered build) then tag `v<version>` and push the tag (`git push origin v<version>`). The Release workflow (`.github/workflows/release.yml`) turns the tag into a GitHub release with both zips and this version's changelog entry as the notes; it fails if the tag doesn't match `manifest.json` or the changelog has no entry for it. The site's changelog page reads `CHANGELOG.md` from the `live` branch, so it updates when the site is next published.
+4. Then follow [`STORE.md`](STORE.md) for the uploads (`node scripts/release/pack.mjs` refuses to pack a lettered build) then tag `v<version>` and push the tag (`git push origin v<version>`). The Release workflow (`.github/workflows/release.yml`) turns the tag into a GitHub release with the zips, the companion for each system and this version's changelog entry as the notes; it fails if the tag doesn't match `manifest.json` or the changelog has no entry for it. The site's changelog page reads `CHANGELOG.md` from the `live` branch, so it updates when the site is next published.
 
-### The companion has versions of its own
+### The companion is in the same release
 
-Raise it in `companion/support.go` and `COMPANION_VERSION` together when the program changes. It reaches people only through a `companion-v<version>` tag, which installs itself on every computer that has the companion, so push one only when the user asks. Before a public release of TuffAgent, check whether the companion on `main` is newer than the one that is out, and say so: it has to go first. See [`companion/README.md`](companion/README.md#releasing-it).
+The Release workflow adds it beside the zips, and installed companions then update themselves to it. It keeps a version of its own: raise `version` in `companion/support.go` and `COMPANION_VERSION` together when the program changes, once per public release, and not otherwise. See [`companion/README.md`](companion/README.md#releasing-it).
 
 ## Build log: one entry per letter
 

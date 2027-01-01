@@ -30,7 +30,7 @@ const server = http.createServer((q, r) => {
   if (!fs.existsSync(file)) { r.writeHead(404); r.end('Not Found'); return; }
   r.writeHead(200, { 'content-type': 'application/octet-stream' });
   const data = fs.readFileSync(file);
-  if (spoil && name.startsWith('tuffagent-')) data[data.length - 1] ^= 1;
+  if (spoil && name.startsWith('companion-')) data[data.length - 1] ^= 1;
   r.end(data);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));

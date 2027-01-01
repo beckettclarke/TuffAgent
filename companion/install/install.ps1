@@ -16,7 +16,7 @@ $sums = @'
 
 # A 32-bit PowerShell on 64-bit Windows says x86, with the real one beside it.
 $chip = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-$file = "tuffagent-windows-$($chip.ToLower()).exe"
+$file = "companion-windows-$($chip.ToLower()).exe"
 $want = $sums -split '\r?\n' | Where-Object { $_.EndsWith("  $file") } | ForEach-Object { $_.Split(' ')[0] }
 if (-not $want) { throw "There is no ready-made companion for Windows on $chip." }
 
