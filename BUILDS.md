@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0df (2026-12-31)
+
+So TuffAssistant can keep the companion up to date without the user. Unit tests, the companion's Go tests and all nine parts of `check-companion.mjs` passed in Chrome on macOS, with a companion replaced during a run in the `pairing` part. The Chrome fixtures weren't run again, as nothing in a page changed. Not tried in Tuff or Firefox. What a run does for its task is unchanged, so no benchmark was run.
+
+### Changed
+- The companion (0.8.1) notices when its program was replaced, and the extension then starts the new one once no run is going. Before, that only happened with the Companion page open.
+
 ## 1.39.0de (2026-12-31)
 
 A card in a page's fields was only hidden from the model when `fill_saved` had put it there. Unit tests and all nine parts of `check-companion.mjs` passed in Chrome on macOS, with a card filled in by something else in the `checkout` part. The Chrome fixtures passed all but the known `headingWait` check. Not tried in Tuff or Firefox, or with the real 1Password extension. No benchmark was run.
