@@ -191,7 +191,7 @@
     // The accounts can be asked for before one is chosen: that is how it is.
     if (!on || !op.on || !(op.account || m.method === 'accounts')) return done({ error: { message: '1Password is off. The Companion button at the top of TuffAgent turns it on.' } });
     // A companion that doesn't know of vaults would use them all.
-    await askHost(port, m.method === 'accounts' ? 'accounts' : op.vaults ? 'vaults' : '1password', { method: m.method, ...(op.keep ? { keep: true } : {}), ...(op.vaults ? { vaults: op.vaults.map((v) => v.id) } : {}), account: op.account, urls: m.urls, login: m.login, want: m.want }, LOGIN_MS, '1Password wasn’t unlocked in time.', done);
+    await askHost(port, m.method === 'accounts' ? 'accounts' : m.method === 'saved' || m.method === 'details' ? 'checkout' : op.vaults ? 'vaults' : '1password', { method: m.method, ...(op.keep ? { keep: true } : {}), ...(op.vaults ? { vaults: op.vaults.map((v) => v.id) } : {}), account: op.account, urls: m.urls, login: m.login, want: m.want }, LOGIN_MS, '1Password wasn’t unlocked in time.', done);
   }
 
   // ── MCP servers on this computer (mcp.js): asked by the extension's own pages, never by agents ──
@@ -429,10 +429,13 @@
       if (r.status === 'approval') {
         // From an agent the user trusts, about money only with the switch for that, and only for the very question it was shown.
         // The MCP server doesn't show the key, so that a model can't say yes by itself.
-        const [word, key] = answers, ok = /^approve$/i.test(word);
+        const [word, key, more] = answers, ok = /^approve$/i.test(word);
         if (!agent.trusted || !r.ask?.answerable || (r.ask.money && !agent.pays)) throw new Refusal('Only the user can approve that, in the browser.', 'user');
-        if (answers.length !== 2 || !(ok || /^deny$/i.test(word)) || !key || key !== r.ask.key) throw new Refusal('Only the user can approve that. To pass on their word, give Approve or Deny and then the key of what is asked now.', 'user');
-        await order(r, { op: 'approve', key, ok });
+        // What to fill in comes with the yes (checkout.js), and goes to the run's page alone.
+        let fill = null;
+        if (ok && r.ask.wants) { try { fill = JSON.parse(more); } catch {} }
+        if (answers.length !== (ok && r.ask.wants ? 3 : 2) || (ok && r.ask.wants && (!fill || typeof fill !== 'object')) || !(ok || /^deny$/i.test(word)) || !key || key !== r.ask.key) throw new Refusal('Only the user can approve that. To pass on their word, give Approve or Deny and then the key of what is asked now.', 'user');
+        await order(r, { op: 'approve', key, ok, ...(fill ? { fill } : {}) });
         return shown(r);
       }
       if (!answers.some(Boolean)) throw new Refusal('answers is empty.');

@@ -34,7 +34,9 @@ export function scrub(text) {
   for (const s of [...used].sort((a, b) => b.length - a.length)) if (text.includes(s)) text = text.replaceAll(s, '•••');
   return text;
 }
-const hide = (s) => {
+export const hide = (s) => {
+  // A card number, as it is often spaced.
+  if (/^\d{12,19}$/.test(s)) for (const gap of [' ', '-']) used.add((s.length === 15 ? s.replace(/^(.{4})(.{6})/, `$1${gap}$2${gap}`) : s.replace(/(.{4})(?=.)/g, `$1${gap}`)));
   // Also as an address or a page's source would hold it.
   const url = encodeURIComponent(s), html = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   for (const x of [s, url, url.replace(/%20/g, '+'), url.replace(/%[0-9A-F]{2}/g, (h) => h.toLowerCase()), html, html.replace(/"/g, '&quot;')]) used.add(x);

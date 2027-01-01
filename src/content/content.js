@@ -951,7 +951,7 @@
     const aria = (a) => el.getAttribute(a);
     if (t === 'input' || t === 'textarea') {
       if (el.type === 'checkbox' || el.type === 'radio') s += el.indeterminate ? ' mixed' : el.checked ? ' checked' : '';
-      else if (el.type === 'password') s += el.value ? ' value=•••' : '';
+      else if (el.type === 'password' || cardHidden.has(el)) s += el.value ? ' value=•••' : '';
       else {
         if (el.value) s += ` value="${clip(clean(el.value), 60)}"`;
         else if (el.placeholder && el.placeholder !== name) s += ` placeholder="${clip(el.placeholder, 40)}"`;
@@ -3872,6 +3872,85 @@
     return true;
   }
 
+  // ── Filling in a saved card or address (checkout.js, docs/invariants/companion.md) ──
+  const AUTOFILL = {
+    card: { 'cc-name': 'name', 'cc-given-name': 'given', 'cc-family-name': 'family', 'cc-number': 'number', 'cc-exp': 'exp', 'cc-exp-month': 'month', 'cc-exp-year': 'year', 'cc-csc': 'csc' },
+    address: { name: 'name', 'given-name': 'given', 'family-name': 'family', email: 'email', tel: 'phone', 'tel-national': 'phone', organization: 'company', 'street-address': 'street', 'address-line1': 'line1', 'address-line2': 'line2', 'address-level2': 'city', 'address-level1': 'state', 'postal-code': 'postal', country: 'country', 'country-name': 'country' },
+  };
+  // For fields that don't say what they are, by their names and labels. The first that fits.
+  const CARD_HINTS = [['csc', /\b(?:cvv|cvc|csc|cvn)\d?\b|security code|card code/i], ['number', /\b(?:card|cc) ?(?:number|num|no)\b/i], ['name', /name (?:on|of) (?:the )?card|card ?holder|\bcc ?name\b/i],
+    ['month', /\b(?:exp\w*|card|cc).{0,12}\bmonth\b|\bexp ?mm\b/i], ['year', /\b(?:exp\w*|card|cc).{0,12}\byear\b|\bexp ?yy(?:yy)?\b/i], ['exp', /\bexp(?:iry|iration|ires|date)?\b|\bvalid (?:thru|until)\b|^mm ?\/ ?yy/i]];
+  const ADDRESS_HINTS = [['email', /\be-?mail\b/i], ['phone', /\b(?:phone|mobile|tel(?:ephone)?)\b/i], ['line2', /\b(?:address|line|street) ?(?:line )?2\b|\bapartment\b|\bapt\b|\bsuite\b|\bunit\b/i], ['line1', /\bstreet\b|\baddress(?: line)?(?: ?1)?\b/i],
+    ['city', /\bcity\b|\btown\b|\blocality\b/i], ['state', /\bstate\b|\bprovince\b|\bregion\b/i], ['postal', /\bpost(?:al)? ?code\b|\bzip\b/i], ['country', /\bcountry\b/i], ['company', /\bcompany\b|\borgani[sz]ation\b/i],
+    ['given', /\b(?:first|given) ?name\b/i], ['family', /\b(?:last|family) ?name\b|\bsurname\b/i], ['name', /\b(?:full ?)?name\b/i]];
+  const cardHidden = new WeakSet(); // fields that hold a card number or code put in from there
+  // Each field's kind and part: Map(el → ['card' | 'address', part]).
+  function checkoutFields() {
+    const all = new Map();
+    for (const el of elements(document.body || document.documentElement)) {
+      const t = tag(el);
+      if (!(t === 'select' || t === 'textarea' || (t === 'input' && takesText(el) && !/^(?:search|date|url)$/.test(el.type))) || el.matches(':disabled') || el.readOnly || !visible(el)) continue;
+      const says = autofills(el), kinds = ['card', 'address'];
+      let is = kinds.map((k) => [k, says.map((x) => AUTOFILL[k][x]).find(Boolean)]).find(([, part]) => part);
+      if (!is) {
+        // The label beside it says more than a name made by a program, so both are looked at.
+        const hints = [spaced([el.name, el.id].join(' ')), spaced([nameOf(el, roleOf(el)), el.placeholder].filter(Boolean).join(' '))];
+        is = [['card', hints.some((h) => /\b(?:gift|promo\w*|coupon|voucher|discount|loyalty|member\w*|reward\w*)\b/i.test(h)) ? [] : CARD_HINTS], ['address', ADDRESS_HINTS]].map(([k, list]) => [k, list.find(([, re]) => hints.some((h) => re.test(h)))?.[0]]).find(([, part]) => part);
+      }
+      if (is) all.set(el, is);
+    }
+    // A lone email box or name isn't an address: only what shares a form with a street is.
+    const homes = new Set([...all].filter(([, [k, part]]) => k === 'address' && (part === 'line1' || part === 'street')).map(([el]) => el.form || null));
+    for (const [el, [k]] of all) if (k === 'address' && !homes.has(el.form || null)) all.delete(el);
+    return all;
+  }
+  function checkoutForm() {
+    const all = [...checkoutFields().values()], of = (k) => [...new Set(all.filter(([kind]) => kind === k).map(([, part]) => part))];
+    return { card: of('card'), address: of('address') };
+  }
+  const asWritten = (s) => clean(String(s)).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f.]/g, '');
+  // Puts ways[part] (how it can be written, likeliest first) in each of that kind's fields: { filled, left }, by part.
+  async function checkoutFill(kind, ways, origin) {
+    if (location.origin !== origin) return null;
+    const put = [], left = new Set();
+    // The country first: it can change which other fields and states there are.
+    for (const first of [true, false]) for (const [el, [k, part]] of checkoutFields()) {
+      if (k !== kind || (part === 'country') !== first || !(/^about:/.test(el.ownerDocument.URL) || el.ownerDocument.location.origin === origin)) continue;
+      const list = ways[part];
+      if (!list) { if (el.required) left.add(part); continue; }
+      let value;
+      if (tag(el) === 'select') {
+        const opts = [...el.options].filter((o) => !o.disabled), is = (o, w) => asWritten(o.value) === asWritten(w) || asWritten(o.text) === asWritten(w);
+        // "03 - March" starts with the way it is written.
+        value = list.map((w) => opts.find((o) => is(o, w))).find(Boolean)?.value
+          ?? (part === 'month' || part === 'country' || part === 'state' ? list.map((w) => opts.find((o) => o.value && new RegExp(`^${asWritten(w).replace(/[^\w ]/g, '\\$&')}\\b`).test(asWritten(o.text)))).find(Boolean)?.value : undefined);
+        if (value === undefined) { left.add(part); continue; }
+      } else {
+        const max = el.maxLength > 0 ? el.maxLength : Infinity, shape = `${el.placeholder} ${el.getAttribute('aria-label') || ''}`;
+        const fits = list.filter((w) => w.length <= max);
+        value = part === 'exp' ? (el.type === 'month' ? list[2] : /y{4}|a{4}/i.test(shape) ? list[1] : list[0]) : part === 'year' && /(?<!y)yy(?!y)/i.test(shape) ? list.at(-1) : fits[0];
+        if (!value) { left.add(part); continue; }
+        if (tag(el) !== 'textarea') value = value.replace(/\n/g, ', ');
+      }
+      if (part === 'number' || part === 'csc') {
+        cardHidden.add(el);
+        el.style.setProperty('-webkit-text-security', 'disc', 'important');
+      }
+      el.focus({ preventScroll: true });
+      setNative(el, value);
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText' }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new FocusEvent('blur', { composed: true }));
+      el.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
+      put.push({ el, part, value });
+      if (first) await new Promise((r) => setTimeout(r, 200));
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    const plain = (s) => asWritten(s).replace(/[^\p{L}\p{N}]/gu, ''), filled = [];
+    for (const p of put) if (p.el.isConnected && plain(p.el.value) === plain(p.value)) filled.push(p.part); else left.add(p.part);
+    return { filled, left: [...left] };
+  }
+
   // type with submit:true, once the value is in. A date or time field submits
   // its form on Enter as a text field does; a drop-down, colour, range or
   // slider does not, so the result says so instead of claiming a submit. With
@@ -4376,7 +4455,7 @@
       const r = focusTarget(el);
       return { kind: 'crop', rect: { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.w.toFixed(2), h: +r.h.toFixed(2) }, source: describe(el) };
     }
-    const txt = (tag(el) === 'input' || tag(el) === 'textarea') ? el.value : (el.innerText || el.textContent || '');
+    const txt = cardHidden.has(el) ? '' : (tag(el) === 'input' || tag(el) === 'textarea') ? el.value : (el.innerText || el.textContent || '');
     const cleaned = String(txt).trim();
     if (!cleaned) throw new Error(`${describe(el)} has no text to copy.`);
     return { kind: 'text', text: cleaned, source: describe(el) };
@@ -7147,7 +7226,7 @@
     fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, dropWatch, dropSeen, dropRelease, dropFiles, tableRead, tableWrite, tableSlice, tableRestore,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock, backgroundHint,
-    signInForm, signInFill, signInSubmit, signInClear,
+    signInForm, signInFill, signInSubmit, signInClear, checkoutForm, checkoutFill,
     comboInfo, optionFind, comboValue, comboDone, comboMiss, lateChanges,
     dragDone: (desc, diff, drew) => { const c = dragCheck(drew); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },
     text, waitFor, arrived, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext, changeReport, headingWait, entersStep, surfaceAppeared,

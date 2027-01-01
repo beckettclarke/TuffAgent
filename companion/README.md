@@ -70,6 +70,8 @@ TuffAgent can be kept to some of your vaults: after **Test**, open **Uses every 
 
 A login is used only on the websites saved in it, and it follows each website's autofill setting in 1Password. It doesn't create accounts, change passwords or use passkeys, and it can't read codes sent by text or email.
 
+At a checkout, TuffAgent can also fill in a credit card and an identity's address you keep in 1Password. It asks which ones for each site, never shows the card to the model, and paying asks you again. An app you let approve payments can fill in ones you saved there instead.
+
 The 1Password app has to be installed the usual way. On Linux that means under `/opt/1Password`, from 1Password's package or archive, not as a Snap or Flatpak.
 
 ## Bitwarden

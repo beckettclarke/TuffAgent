@@ -20,7 +20,14 @@ static const char *VAULTS = "[{\"id\":\"v1\",\"title\":\"Personal\"},{\"id\":\"v
 static const char *ITEMS =
     "[{\"id\":\"ada\",\"title\":\"Shop\"," SITE("http://127.0.0.1") "},"
     "{\"id\":\"work\",\"title\":\"Shop at work\"," SITE("http://127.0.0.1") "},"
-    "{\"id\":\"clinic\",\"title\":\"Private clinic\"," SITE("https://clinic.test") "}]";
+    "{\"id\":\"clinic\",\"title\":\"Private clinic\"," SITE("https://clinic.test") "},"
+    "{\"id\":\"visa\",\"title\":\"Everyday Visa\",\"category\":\"CreditCard\",\"state\":\"active\",\"websites\":[]},"
+    "{\"id\":\"home\",\"title\":\"Ada at home\",\"category\":\"Identity\",\"state\":\"active\",\"websites\":[]}]";
+static const char *VISA =
+    "{\"id\":\"visa\",\"fields\":[" FIELD("cardholder", "Text", "Ada Lovelace") "," FIELD("type", "CreditCardType", "Visa") "," FIELD("ccnum", "CreditCardNumber", "4242424242424242") "," FIELD("cvv", "Concealed", "737") "," FIELD("expiry", "MonthYear", "03/2031") "]}";
+static const char *HOME =
+    "{\"id\":\"home\",\"fields\":[" FIELD("firstname", "Text", "Ada") "," FIELD("lastname", "Text", "Lovelace") "," FIELD("email", "Email", "ada@example.test") "," FIELD("defphone", "Phone", "416-555-0148") ","
+    "{\"id\":\"address\",\"title\":\"address\",\"fieldType\":\"Address\",\"value\":\"\",\"details\":{\"type\":\"Address\",\"content\":{\"street\":\"12 Engine Street\",\"city\":\"Toronto\",\"country\":\"ca\",\"zip\":\"M5V 2T6\",\"state\":\"ON\"}}}]}";
 static const char *ADA =
     "{\"id\":\"ada\",\"fields\":[" FIELD("username", "Text", "ada@example.test") "," FIELD("password", "Concealed", "Corr3ct!horse&battery") ","
     "{\"id\":\"TOTP_1\",\"title\":\"one-time password\",\"sectionId\":\"more\",\"fieldType\":\"Totp\",\"value\":\"otpauth://totp/x\",\"details\":{\"type\":\"Otp\",\"content\":{\"code\":\"246810\"}}}]}";
@@ -50,7 +57,7 @@ static const char *answer(const char *request, const char *body, int *ok) {
     if (strstr(request, "\"kind\":\"init_client\"")) return "1";
     if (strstr(body, "\"name\":\"VaultsList\"")) return VAULTS;
     if (strstr(body, "\"name\":\"ItemsList\"")) return strstr(body, "\"vault_id\":\"v1\"") ? ITEMS : "[]";
-    if (strstr(body, "\"name\":\"ItemsGet\"")) return strstr(body, "\"item_id\":\"ada\"") ? ADA : WORK;
+    if (strstr(body, "\"name\":\"ItemsGet\"")) return strstr(body, "\"item_id\":\"ada\"") ? ADA : strstr(body, "\"item_id\":\"visa\"") ? VISA : strstr(body, "\"item_id\":\"home\"") ? HOME : WORK;
     *ok = 0;
     return "{\"name\":\"Other\",\"message\":\"unknown call\"}";
 }

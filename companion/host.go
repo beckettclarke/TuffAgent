@@ -88,7 +88,7 @@ func runHost(input io.Reader, output io.Writer, beat time.Duration) error {
 		_, err = output.Write(packFrame(data))
 		return err == nil
 	}
-	can := []string{"1password", "accounts", "vaults", "mcp", "bitwarden"}
+	can := []string{"1password", "accounts", "vaults", "mcp", "bitwarden", "checkout"}
 	if raycastKind != "" {
 		can = append(can, "raycast")
 	}

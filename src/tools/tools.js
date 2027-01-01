@@ -35,6 +35,7 @@ import { McpClient, localName, LOCAL_CALL_MS, LOCAL_FIRST_MS, namedTools, offere
 import { NO_CHANGE, PanLog, SnapshotDeltas, viewPageUrl, ViewRegistry, sameView, sameViewExceptLayout, staleButUnchanged, visualError, validateViewArgs, validateBurstArgs, validateRepeatArgs, validateDragPathsArgs, coordinateView, mapPoint, mapRegion, skippedView, validateRegion, validateRegions, checkedFullPageSize, captureOutputSize } from './visual.js';
 import { cleanQuestions, answerText } from '../agent/ask.js';
 import { signInTool, signIn, scrub, forgetSecrets } from '../agent/signin.js';
+import { fillTool, fillSaved } from '../agent/checkout.js';
 import { confirmMode, labelAsks, enterAsks, keyChunks, jsAsks, dialogAsks, checkoutUrl, secretAsks, SECRET_NAMES, siteRuleFor, mutates, blockedText, readOnlyText, siteOf, credentialsFor, injectionNote, crossSiteTracker, outgoingText } from '../agent/safety.js';
 import { HUMAN_TYPE_DEFAULTS, cleanHumanType, planTextOps, planMarkdownOps, estimateOpsMs, normalizeSteps, simulateSteps, pauseScaleOf, STEP_MAX, WPM_MIN, WPM_MAX } from './humantype.js';
 import { isGdocsUrl, gdocsHumanText, gdocsHumanPosition, gdocsHumanMarkEdited } from '../../sites/gdocs.js';
@@ -151,6 +152,8 @@ async function approveCanvas(at) {
 
 // Logins the user agreed to this run, each for one site (signin.js).
 const loginOk = new Set();
+// The card and address they agreed to this run, each for one site (checkout.js).
+const savedOk = new Map();
 
 // Text read on one site, put into another (B3): asked once per pair of sites a
 // run, in 'risky' and 'all'. The tracker keeps what each site's pages showed.
@@ -467,6 +470,7 @@ export function bindRun(signal) {
   crossOk.clear();
   mcpOk.clear();
   loginOk.clear();
+  savedOk.clear();
   forgetSecrets();
   runSites.clear();
   plan.beginTurn();
@@ -3911,10 +3915,10 @@ export const humanTypeTool = () => fn('human_type', `Type text realistically key
 // Core tools, plus site packs (e.g. Google Docs) only when active.
 // runJs:false (Settings › Browsing › Run JavaScript off) leaves run_js out.
 // ask: what the user typed, for packs that offer some tools only on request (packTools).
-export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false, ask = null, signIn: canSignIn = false, humanType = false } = {}) => {
+export const toolsFor = (vision, packIds = [], { singleTab = false, consult = null, context = [], runJs = true, mcp = false, ask = null, signIn: canSignIn = false, saved = false, humanType = false } = {}) => {
   const enabled = TOOLS.filter((t) => !DISABLED_TOOLS.has(t.function.name) && (runJs || t.function.name !== 'run_js'));
   const core = vision ? enabled : enabled.filter((t) => t.function.name !== 'screenshot');
-  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => packTools(p, ask)), ...(humanType ? [humanTypeTool()] : []), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(canSignIn ? [signInTool(tabId, canSignIn === true ? undefined : canSignIn)] : []), ...(mcp ? mcpDefs : [])];
+  const all = [...core, ...PACKS.filter((p) => packIds.includes(p.id)).flatMap((p) => packTools(p, ask)), ...(humanType ? [humanTypeTool()] : []), ...(consult ? [consultTool(consult)] : []), ...(context?.length ? [contextTool(context)] : []), ...(canSignIn ? [signInTool(tabId, canSignIn === true ? undefined : canSignIn)] : []), ...(saved ? [fillTool(tabId, saved)] : []), ...(mcp ? mcpDefs : [])];
   if (!singleTab) return all;
   return all.filter((t) => !BROWSER_ONLY_TOOLS.has(t.function.name)).map(stripTabId);
 };
@@ -3998,6 +4002,7 @@ export function preLabel(name, a = {}) {
     case 'clipboard': return { copy: `Copying${at}`, read: 'Reading clipboard', write: 'Writing clipboard', paste: `Pasting${at}`, clear: 'Clearing clipboard' }[a.action] || 'Clipboard';
     case 'table': return a.action === 'write' ? `Editing table${a.table ? ` ${a.table}` : ''}` : `Reading table${a.table ? ` ${a.table}` : ''}`;
     case 'request_help': return 'Waiting for user';
+    case 'fill_saved': return a.only === 'card' ? 'Filling in your card' : a.only === 'address' ? 'Filling in your address' : 'Filling in your details';
     case 'sign_in': return `Signing in with ${agent.logins?.name || '1Password'}`;
     case 'ask_user': { const n = Array.isArray(a.questions) ? a.questions.length : 1; return n > 1 ? `Asking you ${n} questions` : 'Asking you a question'; }
     case 'surface_inspect': return `Inspecting ${a.operation || 'surface'}`;
@@ -5731,6 +5736,13 @@ async function run(name, a, hooks = {}) {
       try { return await signInStep(a, t0); } finally { signingIn = false; }
     }
 
+    case 'fill_saved': {
+      if (!agent.saved) throw new Error('fill_saved is off: the user hasn\'t connected 1Password. request_help if a card is needed.');
+      const id = await resolveTab(a), state = { tabId: id };
+      const r = await fillSaved(a, { saved: agent.saved, agreed: savedOk, page: cs, sleep, unattended: askMode() === 'off', ...docsOf(id) });
+      return { text: await afterAction(id, t0, r.text, state), label: r.label };
+    }
+
     case 'request_help': {
       const reason = String(a.reason || '').trim();
       const needed = String(a.needed_from_user || '').trim();
@@ -6181,18 +6193,21 @@ async function run(name, a, hooks = {}) {
 
 // ── sign_in (signin.js) ──
 let signingIn = false;
+// A tab's documents that may hold a form, and the addresses from the page down to each.
+const docsOf = (id) => ({
+  // Frames the user's site rules leave alone have no place here.
+  places: async () => { await FR.scan(id); return [id, ...FR.live(id).filter((f) => !FR.ruleOf(f))]; },
+  urls: async (at) => { const out = []; for (let f = typeof at === 'object' ? at : null; f; f = f.parent) out.unshift(f.url); return [(await chrome.tabs.get(id)).url || '', ...out]; },
+});
 async function signInStep(a, t0) {
   if (!agent.logins) throw new Error('sign_in is off: the user hasn\'t connected 1Password or Bitwarden. request_help if they must sign in.');
   const id = await resolveTab(a), state = { tabId: id };
-  const urlOf = async () => (await chrome.tabs.get(id)).url || '';
   let r;
   try {
     r = await signIn(a, {
       logins: agent.logins, allowed: loginOk, sleep, page: cs, unattended: askMode() === 'off' || !!agent.signsAlone?.(),
       loading: async () => (await chrome.tabs.get(id)).status === 'loading',
-      // Frames the user's site rules leave alone have no place here.
-      places: async () => { await FR.scan(id); return [id, ...FR.live(id).filter((f) => !FR.ruleOf(f))]; },
-      urls: async (at) => { const out = []; for (let f = typeof at === 'object' ? at : null; f; f = f.parent) out.unshift(f.url); return [await urlOf(), ...out]; },
+      ...docsOf(id),
     });
   } catch (e) {
     if (e?.name === 'AbortError' || e?.code === 'DIALOG_OPEN') throw e;

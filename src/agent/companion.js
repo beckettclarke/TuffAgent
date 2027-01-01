@@ -41,7 +41,7 @@ export function isOlder(a, b) {
 
 // What this version's companion can do, as its hello lists it (companion/host.go).
 // Builds between releases share a version, so an older one is also known by what it lacks.
-export const COMPANION_CAN = ['1password', 'accounts', 'vaults', 'mcp', 'bitwarden', 'raycast'];
+export const COMPANION_CAN = ['1password', 'accounts', 'vaults', 'mcp', 'bitwarden', 'raycast', 'checkout'];
 // Whether there is a newer companion than the one here: s is how it stands (companionbg.js status).
 export function isOutdated(s, system) {
   if (!s?.on) return false;
@@ -146,7 +146,8 @@ export function runLink(id, order, { connect = () => chrome.runtime.connect({ na
   };
 }
 
-// One question about logins: accounts, check, find { urls } or get { login, urls, want }. The user may
+// One question about logins: accounts, check, find { urls } or get { login, urls, want }; or about cards and
+// addresses: saved { urls } or details { login, urls }. The user may
 // have to unlock 1Password first, so it can take a while. With from: 'bitwarden', it is asked instead:
 // status, unlock { password? }, lock, find or get. With from: 'raycast': status, add or remove.
 export function askLogins(method, params = {}, signal, connect = () => chrome.runtime.connect({ name: 'companion-logins' })) {

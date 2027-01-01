@@ -6,12 +6,12 @@
 // native hosts in the registry: there the entries of an installed companion are replaced, then
 // removed, so install yours again afterwards.
 //
-//   node scripts/check-companion.mjs [--chrome /path] [--skip-build] [--shots /dir] [--part pairing|asking|trust|control|survive|logins|local|bitwarden]
+//   node scripts/check-companion.mjs [--chrome /path] [--skip-build] [--shots /dir] [--part pairing|asking|trust|control|survive|logins|checkout|local|bitwarden]
 //
 // 1Password is played by scripts/fake-1password.c and Bitwarden's tool by scripts/fake-bw.mjs: the
 // real ones are never touched. Raycast isn't either: its commands are run as it would run them.
 //
-// Eight parts, each with a browser and folders of its own, at the same time (one after another on
+// Nine parts, each with a browser and folders of its own, at the same time (one after another on
 // Windows, for the one registry they share); --part runs one.
 //
 // The browser gets a copy of the extension that already has `nativeMessaging`: nobody is
@@ -42,7 +42,7 @@ if (!process.argv.includes('--skip-build')) {
   execFileSync(process.env.CC || (WIN ? 'gcc' : 'cc'), ['-shared', ...(WIN ? [] : ['-fPIC']), '-o', vault, path.join(ROOT, 'scripts/checks/fake-1password.c')], loud);
 }
 
-const PARTS = ['pairing', 'asking', 'trust', 'control', 'survive', 'logins', 'local', 'bitwarden'];
+const PARTS = ['pairing', 'asking', 'trust', 'control', 'survive', 'logins', 'checkout', 'local', 'bitwarden'];
 const part = opt('part');
 if (!part) {
   const run = (name) => new Promise((done) => {
@@ -501,6 +501,65 @@ try {
   const keptNow = () => panel.evaluate(`const s = await chrome.storage.local.get(null), t = await chrome.storage.session.get(null); let db = '';
     for (const { name } of await indexedDB.databases()) { const d = await new Promise((r) => { const q = indexedDB.open(name); q.onsuccess = () => r(q.result); }); for (const o of d.objectStoreNames) db += JSON.stringify(await new Promise((r) => { const q = d.transaction(o).objectStore(o).getAll(); q.onsuccess = () => r(q.result); })); d.close(); }
     return JSON.stringify(s) + JSON.stringify(t) + db;`);
+  if (part === 'checkout') {
+    // ── The user's card and address at a checkout ──
+    const NUMBER = '4242424242424242', OWN = '5555555555554444', at2 = (m, host = '127.0.0.1') => `${files.base.replace('127.0.0.1', host)}/test/fixtures/checkout.html?m=${m}`;
+    const phone = async (id) => waitFor(async () => { const x = JSON.parse((await cli('runs', '--json', '--as', 'Claude Code')).out).runs.find((y) => y.id === id); return /done|approval|failed|stopped/.test(x?.status) && x; }, { what: 'the run to end or ask' });
+    const results = [];
+    const call = (name, args = {}) => (ctx) => { results.push(ctx.last); return { calls: [{ name, args }] }; };
+    const over = (ctx) => { results.push(ctx.last); return { content: 'Finished.' }; };
+    const tellAll = (op, on, more = '') => panel.evaluate(`const { companion } = await chrome.storage.local.get('companion'); const p = chrome.runtime.connect({ name: 'companion' }); p.postMessage({ op: '${op}', id: companion.agents[0].id, on: ${on}${more} }); await new Promise((r) => setTimeout(r, 500)); p.disconnect(); return true;`);
+    const left = async (url) => { const t = (await list()).filter((x) => x.type === 'page' && x.url === url).at(-1), c = await connectCdp(t.webSocketDebuggerUrl); const out = await c.evaluate('return { orders: window.orders, fields: Object.fromEntries([...document.querySelectorAll("input, select")].map((i) => [i.name, i.value])), dots: [...document.querySelectorAll("input")].filter((i) => getComputedStyle(i).webkitTextSecurity === "disc").map((i) => i.name) };'); await shot(c, `checkout-${new URL(url).searchParams.get('m')}`); c.close?.(); await fetch(`http://127.0.0.1:${b.port}/json/close/${t.id}`); return out; };
+    const go = async (url, script, answer) => {
+      results.length = 0;
+      steps = [...script, over];
+      const { id } = await cc.use('browser_run', { task: 'Buy it', url, keep_tab: true, seconds: 0 }), asks = [];
+      for (let r = await phone(id); ; r = await phone(id)) {
+        if (r.status !== 'approval') return { r, asks, said: results.join('\n'), left: await left(url) };
+        asks.push(r.ask);
+        await answer(r);
+        await waitFor(async () => { const x = JSON.parse((await cli('runs', '--json', '--as', 'Claude Code')).out).runs.find((y) => y.id === id); return x.ask?.key !== r.ask.key; }, { what: 'the answer to be taken' });
+      }
+    };
+    const inBrowser = (press) => async (r) => { const run = await page(`run=${r.id}`, 'the run’s page'); await shot(run, 'checkout-card'); await run.evaluate(`const wait = (ms) => new Promise((r) => setTimeout(r, ms)); ${press}; return true;`).catch(() => {}); };
+    const there = (fill) => async (r) => { const key = r.ask.key; const o = await cc.use('browser_answer', { run_id: r.id, answers: fill && r.ask.wants ? ['Approve', key, JSON.stringify(typeof fill === 'function' ? fill(r.ask) : fill)] : [fill ? 'Approve' : 'Deny', key] }); check(!o.bad, 'the answer given in the app is taken', o.text); };
+
+    const off = await go(at2('full'), [call('fill_saved')], async () => {});
+    check(!tools().includes('fill_saved') && /fill_saved is off/.test(off.said), 'with nowhere to take them from, it isn’t offered', off.said);
+    await panel.evaluate(`const p = chrome.runtime.connect({ name: 'companion' }); p.postMessage({ op: '1password', on: true, account: 'TESTACCOUNT', name: 'Ada' }); await new Promise((r) => setTimeout(r, 400)); p.disconnect(); return true;`);
+
+    // ── In the browser, from 1Password ──
+    const pick = `for (let i = 0; i < 2; i++) { document.querySelector('#dockCard .aq-opt').click(); await wait(500); } document.querySelector('#dockCard .aq-next').click()`;
+    const a = await go(at2('full'), [call('fill_saved'), call('read_page'), call('run_js', { code: 'return document.querySelector("[name=number]").value' })], async (r) => (r.ask.wants || /JavaScript/.test(r.ask.text) ? inBrowser(`[...document.querySelectorAll('#dockCard button')].find((x) => x.textContent === 'Approve').click()`)(r) : inBrowser(pick)(r)));
+    check(a.asks[0].answerable === false && a.asks[0].money && !a.asks[0].choices, 'without the switch for payments the browser asks, and the agent isn’t told what there is', JSON.stringify(a.asks));
+    check(a.left.fields.number === NUMBER && a.left.fields.exp === '03/31' && a.left.fields.csc === '737' && a.left.fields.holder === 'Ada Lovelace', 'the card is filled in', JSON.stringify(a.left));
+    check(a.left.fields.line1 === '12 Engine Street' && a.left.fields.city === 'Toronto' && a.left.fields.state === 'ON' && a.left.fields.zip === 'M5V 2T6' && a.left.fields.country === 'CA' && a.left.fields.email === 'ada@example.test', 'and the address, lists included', JSON.stringify(a.left));
+    check(!a.left.fields.newsletter && !a.left.fields.gift && !a.left.orders.length, 'nothing else is, and nothing is sent', JSON.stringify(a.left));
+    check(a.left.dots.sort().join() === 'csc,number' && /ending 4242/.test(a.said) && /value=•••/.test(a.said), 'the number and code are dots on the page and in what the model reads', a.said);
+
+    // ── In the app, once payments may be approved there ──
+    await tellAll('pays', true);
+    const byId = (ask) => Object.fromEntries(ask.choices.map((c) => [c.kind, { id: c.id }]));
+    const c1 = await go(at2('hints'), [call('fill_saved')], there(byId));
+    check(c1.asks[0].answerable && c1.asks[0].wants.join() === 'card,address' && c1.asks[0].choices.some((c) => c.title === 'Everyday Visa' && c.detail === 'ending 4242') && !JSON.stringify(c1.asks).includes(NUMBER), 'the app is told what to choose from, and no number', JSON.stringify(c1.asks));
+    check(c1.left.fields.cardNumber === NUMBER && c1.left.fields.expMonth === '3' && c1.left.fields.expYear === '2031' && c1.left.fields.street === '12 Engine Street' && c1.left.fields.province === 'Ontario', 'a form that only has labels and lists is filled in too', JSON.stringify(c1.left) + c1.said);
+    const own = { card: { values: { name: 'Ada L', number: '5555 5555 5555 4444', month: '11', year: '30', csc: '123' } }, address: { values: { name: 'Ada Lovelace', line1: '1 Other Road', line2: 'Unit 5', city: 'Austin', state: 'Texas', postal: '78701', country: 'United States' } } };
+    const d = await go(at2('full'), [call('fill_saved'), call('read_page'), call('click', { target: 'Pay now' })], there(own));
+    check(d.left.orders.length === 1 && d.left.orders[0].number === OWN && d.left.orders[0].state === 'TX' && d.left.orders[0].line2 === 'Unit 5' && d.asks.length === 2 && /Pay now/.test(d.asks[1].text), 'one saved in the app works the same, and paying asks again', JSON.stringify([d.left, d.asks]) + d.said);
+    const e = await go(at2('frame') + `&in=${files.base.replace('127.0.0.1', 'localhost')}`, [call('fill_saved'), call('click', { target: 'Pay now' })], there(own));
+    check(/through localhost/.test(e.asks[0].text) && e.left.orders[0]?.number === OWN && e.left.orders[0]?.csc === '123', 'card fields in a payment company’s frames, and the question names it', JSON.stringify([e.left, e.asks]) + e.said);
+    const f = await go(at2('full'), [call('fill_saved')], there(null));
+    check(/didn't allow/.test(f.said) && !f.left.fields.number && !f.left.fields.line1, 'denied, nothing is filled in', JSON.stringify(f.left) + f.said);
+    const g = await go(at2('full'), [call('fill_saved')], there({ card: { values: { number: '4242424242424241' } } }));
+    check(/no valid card number/.test(g.said) && !g.left.fields.number, 'a number that can’t be a card’s is turned down', g.said);
+    const none = await go(at2('none'), [call('fill_saved')], there(own));
+    check(!none.asks.length && /No card or address fields/.test(none.said), 'with no such fields nobody is asked', none.said);
+
+    const kept = await panel.evaluate(`const s = await chrome.storage.local.get(null), t = await chrome.storage.session.get(null); let db = '';
+      for (const { name } of await indexedDB.databases()) { const d = await new Promise((r) => { const q = indexedDB.open(name); q.onsuccess = () => r(q.result); }); for (const o of d.objectStoreNames) db += JSON.stringify(await new Promise((r) => { const q = d.transaction(o).objectStore(o).getAll(); q.onsuccess = () => r(q.result); })); d.close(); }
+      return JSON.stringify(s) + JSON.stringify(t) + db;`), sent = mock.state.requests.map((r) => r.raw).join('\n');
+    check(kept.includes('ending 4242') && ![NUMBER, OWN, '5555 5555 5555 4444'].some((x) => kept.includes(x) || sent.includes(x)), 'no card number is kept by the browser or sent to a model');
+  }
   if (part === 'logins') {
     // ── Off ──
     const off = await signIn(at('one'));

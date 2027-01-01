@@ -2048,7 +2048,7 @@ function requestBody(effort = S.reasoning) {
   const body = {
     model: applyRoutingSuffix(be.id, curModel(), S.routing),
     messages: buildMessages(),
-    tools: toolsFor(info?.vision !== false, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: agent.logins?.name || false, humanType: !!runHumanType }),
+    tools: toolsFor(info?.vision !== false, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: agent.logins?.name || false, saved: agent.saved?.name || false, humanType: !!runHumanType }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
     max_tokens: outputCap(info, moreOutput),
@@ -2342,6 +2342,8 @@ async function run({ resume = false } = {}) {
   agent.signsAlone = freeRun;
   const managers = companion?.on ? managersIn(companion) : [];
   setSignIcon(managers);
+  let askVault = null;
+  const canSave = companion?.on && managers.length > 0;
   if (managers.length && (!TASK || BRIDGED || full())) {
     const tries = new Map();
     // It can hold a question of its own (it is locked). With nobody there, that isn't waited on for ever.
@@ -2362,6 +2364,7 @@ async function run({ resume = false } = {}) {
       try { return await fn(); } finally { endHold(h0); activity.set('act', 'Signing in', mark); }
     };
     const ask = (m, method, params) => held(`Waiting for ${m.name}`, () => (bridge ? bridge.waitsFor(m.name, () => vault(m, method, params)) : vault(m, method, params)), m.icon);
+    askVault = ask;
     const unlock = async (m) => !full() && held('Waiting for you to unlock Bitwarden', () => asking('approval', { text: `Unlock ${m.name}` }, () => askUnlock(turn, m, signal)), m.icon);
     agent.logins = {
       name: managers.map((m) => m.name).join(' or '),
@@ -2390,6 +2393,33 @@ async function run({ resume = false } = {}) {
         log('code', { site, from: bridge.by, ok: !!code });
         return holdSeq === seq0 ? code : '';
       } } : {}),
+    };
+  }
+  // Cards and addresses for a checkout (checkout.js): from 1Password, and from the app of an agent that may pay.
+  const keeper = canSave ? managers.find((m) => m.id === '1password') : null;
+  if ((keeper && (!TASK || BRIDGED || full())) || bridge?.pays) {
+    agent.saved = {
+      name: [keeper?.name, bridge?.pays && bridge.by].filter(Boolean).join(' or '),
+      list: async (urls) => {
+        if (!keeper) return [];
+        try { return (await askVault(keeper, 'saved', { urls })).saved || []; }
+        // The app may still have some.
+        catch (e) { if (e?.name === 'AbortError' || !bridge?.pays) throw e; return []; }
+      },
+      get: (id, urls) => askVault(keeper, 'details', { login: id, urls }),
+      choose: async (wants, choices, where) => {
+        const seq0 = holdSeq, what = wants.map((k) => `your ${k}`).join(' and ');
+        watch.hold();
+        activity.set('wait', 'Waiting for your approval', fa('hand'));
+        const h0 = startHold(), pays = !!bridge?.pays;
+        const picked = await asking('approval', { text: `Fill in ${what} on ${where.site}${where.inside ? `, through ${where.inside}` : ''}`, answerable: pays, money: true, ...(pays ? { wants, choices } : {}) },
+          () => askSaved(turn, wants, choices, where, signal, pays ? bridge.nodder : null));
+        endHold(h0);
+        const ok = picked && holdSeq === seq0;
+        log('approval', { action: `Fill in ${what}`, site: where.site, ok: !!ok });
+        activity.set('act', ok ? 'Filling in your details' : 'Denied');
+        return ok ? picked : null;
+      },
     };
   }
   const spentBefore = spentToday(daySpend);
@@ -3297,7 +3327,7 @@ async function run({ resume = false } = {}) {
     agent.contextFiles = [];
     agent.approve = agent.unasked = null;
     agent.ask = null;
-    agent.logins = null;
+    agent.logins = agent.saved = null;
     agent.pill = null;
     dropHold();
     runSpec = null;
@@ -3947,6 +3977,21 @@ async function askLogin(turn, logins, { site, inside }, signal) {
     buttons: [{ id: 'deny', label: 'Deny', done: 'Denied' }, { id: 'ok', label: 'Sign in', done: 'Approved', primary: true }],
   }, signal, bridge?.nodder);
   return id === 'ok' ? l.id : null;
+}
+
+// fill_saved: which card and address go into the page. Resolves { card, address }, each { id } of a choice
+// or { values } from the app of the agent that asked, or null for a no.
+async function askSaved(turn, wants, choices, { site, inside }, signal, remote) {
+  const of = (k) => choices.filter((c) => c.kind === k), some = wants.filter((k) => of(k).length), ask = some.length ? some : wants;
+  const names = (k) => { const all = of(k), name = (c) => [c.title, c.detail].filter(Boolean).join(', '); return all.map((c, i) => (all.some((x, j) => j !== i && name(x) === name(c)) ? `${name(c)} (${i + 1})` : name(c))); };
+  let given = null;
+  const got = await askCard(turn, ask.map((k) => ({
+    question: `Fill in ${some.length ? `which ${k}` : `your ${wants.join(' and ')}`} on ${site}${inside ? `, through ${inside}` : ''}?${bridge ? ` Asked by ${bridge.by}.` : ''}`,
+    icon: some.length ? ONEPASSWORD : 'credit-card', title: 'Fill in your details?', header: k === 'card' ? 'Card' : 'Address', multi: false, fixed: true,
+    hint: some.length ? `Pick one, or skip to fill in nothing.${remote ? ` ${bridge.by} has the ones you saved there.` : ''}` : `Choose in ${bridge?.by}, or skip to fill in nothing.`, options: names(k).map((label) => ({ label })),
+  })).slice(0, some.length || 1), signal, remote && ((finish) => remote((ok, fill) => { given = ok ? fill : null; finish(ok ? ask.slice(0, some.length || 1).map(() => ({ picked: ['Chosen there'], other: '' })) : null); })));
+  if (given) return Object.fromEntries(wants.filter((k) => given[k]).map((k) => [k, given[k]]));
+  return got && some.length ? Object.fromEntries(some.map((k, i) => [k, { id: of(k)[names(k).indexOf(got[i].picked[0])]?.id }])) : null;
 }
 
 // sign_in: a password manager that is locked. The user unlocks it in the companion's sheet, the
@@ -7004,7 +7049,7 @@ async function runBridged() {
     else if (o.op === 'approve') {
       // Checked here again: another question may have come up since.
       if (hold || !nod || !ask?.answerable || ask.key !== o.key) throw new Error('That isn’t being asked any more, or only the user can answer it in the browser.');
-      nod(o.ok === true);
+      nod(o.ok === true, o.fill);
     }
     else if (o.op === 'code') {
       if (hold || !take || code?.key !== o.key) throw new Error('No code is being waited for any more.');

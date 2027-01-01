@@ -30,8 +30,10 @@ type onePassword struct {
 	send    func([]byte) ([]byte, error)
 	client  *uint64
 	// When it was last asked something: it lets go after ten minutes without.
-	used    time.Time
-	list    []login
+	used time.Time
+	list []login
+	// Cards and identities, read along with the logins.
+	saved   []login
 	listed  time.Time
 	offered map[string]bool
 	// The vaults the user lets TuffAgent use; nil for all of them.
@@ -46,6 +48,8 @@ type website struct{ url, behavior string }
 type login struct {
 	vault, id, title string
 	websites         []website
+	// 1Password's word for what it is.
+	category string
 }
 
 func (l login) key() string { return l.vault + "/" + l.id }
@@ -286,7 +290,7 @@ func (o *onePassword) items() ([]login, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []login{}
+	out, saved := []login{}, []login{}
 	for _, v := range vaults {
 		vault := text(v, "id")
 		if o.only != nil && !slices.Contains(o.only, vault) {
@@ -297,8 +301,14 @@ func (o *onePassword) items() ([]login, error) {
 			return nil, err
 		}
 		for _, item := range all {
-			l := login{vault: vault, id: text(item, "id"), title: text(item, "title")}
-			if text(item, "category") != "Login" || text(item, "state") == "archived" || l.id == "" {
+			l := login{vault: vault, id: text(item, "id"), title: text(item, "title"), category: text(item, "category")}
+			if text(item, "state") == "archived" || l.id == "" {
+				continue
+			}
+			if l.category == "CreditCard" || l.category == "Identity" {
+				saved = append(saved, l)
+			}
+			if l.category != "Login" {
 				continue
 			}
 			if l.title == "" {
@@ -312,7 +322,7 @@ func (o *onePassword) items() ([]login, error) {
 			out = append(out, l)
 		}
 	}
-	o.list, o.listed = out, time.Now()
+	o.list, o.saved, o.listed = out, saved, time.Now()
 	return out, nil
 }
 
@@ -622,6 +632,10 @@ func (l *logins) do(m object) (object, error) {
 		return l.app.find(urls)
 	case "get":
 		return l.app.get(text(m, "login"), urls, stringsIn(m["want"]))
+	case "saved":
+		return l.app.cards(urls)
+	case "details":
+		return l.app.details(text(m, "login"), urls)
 	}
 	return nil, fail("The companion doesn’t know that. Update it.")
 }
