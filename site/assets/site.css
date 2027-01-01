@@ -18,6 +18,8 @@
   --secondary: #aaaab0;
   --line: #ffffff26;
   --accent: #f7a12f;
+  --header: 70px;
+  scroll-padding-top: var(--header);
   color-scheme: dark;
   font: 16px/1.55 "Schibsted Grotesk", system-ui, sans-serif;
   color: var(--ink);
@@ -48,10 +50,15 @@ header, #menu, .brand, .actions, .github {
   align-items: center;
 }
 header.wrap {
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: 4;
-  width: min(90%, 1320px);
-  min-height: 84px;
+  width: 100%;
+  min-height: var(--header);
+  padding-inline: max(5%, 50% - 660px);
+  background: #030304d9;
+  backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--line);
   justify-content: space-between;
   font-size: clamp(15px, 1.15vw, 17px);
   font-weight: 500;
@@ -68,6 +75,11 @@ header.wrap {
 #menu a:hover, .actions a:hover, footer a:hover { color: #fff; }
 #toggle, #menu .account { display: none; }
 
+/* The line under the header fades in once the page has scrolled. */
+@supports (animation-timeline: scroll()) {
+  header.wrap { animation: header-line linear both; animation-timeline: scroll(); animation-range: 0 48px; }
+  @keyframes header-line { from { border-color: transparent; } }
+}
 header [aria-current=page] { color: var(--ink); }
 h1, h2 { line-height: 1.05; letter-spacing: -.04em; text-wrap: balance; }
 details + details { border-top: 1px solid var(--line); }
@@ -125,11 +137,13 @@ footer {
 footer div { display: flex; flex-direction: column; gap: 12px; align-items: start; }
 
 @media (max-width: 1000px) {
-  .wrap, header.wrap { width: 91%; }
+  .wrap { width: 91%; }
+  header.wrap { padding-inline: 4.5%; }
   .brand { font-size: 20px; }
 }
 @media (max-width: 800px) {
-  header.wrap { gap: 14px; min-height: 70px; flex-wrap: wrap; }
+  :root { --header: 60px; }
+  header.wrap { gap: 14px; flex-wrap: wrap; }
   .actions { margin-left: auto; gap: 18px; }
   .actions .account { display: none; }
   #menu .account { display: block; }
@@ -144,7 +158,7 @@ footer div { display: flex; flex-direction: column; gap: 12px; align-items: star
     display: grid;
     gap: 0;
   }
-  #toggle:not([hidden]) + #menu { position: absolute; top: 100%; box-shadow: 0 15px 30px #0006; }
+  #toggle:not([hidden]) + #menu { position: absolute; top: calc(100% + 6px); left: 4.5%; width: 91%; box-shadow: 0 15px 30px #0006; }
   #toggle[aria-expanded=false]:not([hidden]) + #menu {
     visibility: hidden;
     opacity: 0;

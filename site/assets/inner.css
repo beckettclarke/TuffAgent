@@ -163,8 +163,8 @@ td:first-child { color: var(--ink); font-weight: 510; min-width: 9em; }
 
 .privacy .wrap, .terms .wrap, .changelog .wrap { max-width: 1040px; }
 .with-aside, .release { grid-template-columns: minmax(0, 25%) minmax(0, 1fr); }
-.aside, .release > div:first-child { position: sticky; top: 32px; }
-.aside { display: grid; max-height: calc(100dvh - 64px); overflow-y: auto; }
+.aside, .release > div:first-child { position: sticky; top: calc(var(--header) + 32px); }
+.aside { display: grid; max-height: calc(100dvh - var(--header) - 64px); overflow-y: auto; }
 .aside .k { color: var(--ink); margin-bottom: 8px; }
 .aside a { padding-block: 5px; }
 .prose h2, #earlier h2 { font-size: clamp(28px, 2.45vw, 36px); }
