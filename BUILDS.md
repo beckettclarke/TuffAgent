@@ -2,20 +2,20 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
-## 1.39.0dd (2026-12-31)
-
-Seen in Tuff at a shop's checkout. Reproduced and fixed in a WebKit view running the real page script, not yet in Tuff itself or at that shop. Unit tests passed. The Chrome fixtures passed all but the known `headingWait` check. `check-takeover.mjs` fails its three trusted-click checks with and without this change. Not tried in Firefox. No benchmark was run.
-
-### Fixed
-- On a site whose security policy bans inline styles, WebKit dropped the overlay's styles, so the pill's logo covered the page and the glow, cursor and buttons lost their look. The overlay and the element picker now use an adopted stylesheet (`fillRoot` in `content.js`), which the policy doesn't touch.
-
-## 1.39.0dd (2026-12-31)
+## 1.39.0de (2026-12-31)
 
 A card in a page's fields was only hidden from the model when `fill_saved` had put it there. Unit tests and all nine parts of `check-companion.mjs` passed in Chrome on macOS, with a card filled in by something else in the `checkout` part. The Chrome fixtures passed all but the known `headingWait` check. Not tried in Tuff or Firefox, or with the real 1Password extension. No benchmark was run.
 
 ### Agent behaviour
 - A filled-in card number or security code reads as `•••` whoever put it there, is dots in every picture, and is taken out of what scripts return. Each picture and each `run_js` makes two more short calls into the page.
 - 1Password's own menu in the page isn't clicked. The result points to `fill_saved`, `sign_in` and `request_help`.
+
+## 1.39.0dd (2026-12-31)
+
+Seen in Tuff at a shop's checkout. Reproduced and fixed in a WebKit view running the real page script, not yet in Tuff itself or at that shop. Unit tests passed. The Chrome fixtures passed all but the known `headingWait` check. `check-takeover.mjs` fails its three trusted-click checks with and without this change. Not tried in Firefox. No benchmark was run.
+
+### Fixed
+- On a site whose security policy bans inline styles, WebKit dropped the overlay's styles, so the pill's logo covered the page and the glow, cursor and buttons lost their look. The overlay and the element picker now use an adopted stylesheet (`fillRoot` in `content.js`), which the policy doesn't touch.
 
 ## 1.39.0dc (2026-12-31)
 
