@@ -49,7 +49,7 @@ try {
   // The chats index: both panels saving rows at once, through the lock the panel
   // uses (Web Locks are shared across the extension's pages), keep every row.
   const saves = (p, tag) => p.evaluate(async (tag) => {
-    const { lockFor } = await import('/shared.js');
+    const { lockFor } = await import('/src/storage/shared.js');
     const withLock = lockFor();
     await Promise.all(Array.from({ length: 20 }, (_, i) => withLock('tuff-chats', async () => {
       const { lockTest = [] } = await chrome.storage.local.get('lockTest');
@@ -63,8 +63,8 @@ try {
   if (rows.length !== 40) throw new Error('lost chat rows');
   await A.evaluate(() => chrome.storage.local.remove('lockTest'));
   // A debugger claim made in one panel is seen by the other, and gone once dropped.
-  await A.evaluate(async () => { const { debuggerClaims } = await import('/shared.js'); globalThis.__claims = debuggerClaims(); globalThis.__claims.hold(4242); });
-  const seen = () => B.evaluate(async () => { const { debuggerClaims } = await import('/shared.js'); return debuggerClaims().othersHold(4242); });
+  await A.evaluate(async () => { const { debuggerClaims } = await import('/src/storage/shared.js'); globalThis.__claims = debuggerClaims(); globalThis.__claims.hold(4242); });
+  const seen = () => B.evaluate(async () => { const { debuggerClaims } = await import('/src/storage/shared.js'); return debuggerClaims().othersHold(4242); });
   if (!(await seen())) throw new Error('B did not see A’s debugger claim');
   await A.evaluate(() => globalThis.__claims.drop(4242));
   await waitFor(async () => !(await seen()), { what: 'the dropped claim to clear', timeout: 3000 });
