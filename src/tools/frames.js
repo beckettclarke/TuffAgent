@@ -616,7 +616,7 @@ export function createFrames({ cs, sleep, move, onFrame, rule = () => null, gate
     const b = await boxOf(at), vp = await cs(at.tabId, 'viewport');
     const x2 = r1(b.ox + p.x2 * b.sx), y2 = r1(b.oy + p.y2 * b.sy);
     if (vp && !(x2 >= 0 && y2 >= 0 && x2 <= vp.w && y2 <= vp.h)) throw new Error(`The drag would end at (${x2}, ${y2}), outside the ${vp.w}×${vp.h} window; no input was sent. Scroll the destination into view first.`);
-    return { ...p, x1: s.x, y1: s.y, x2, y2, covered: s.covered, cover: s.cover };
+    return { ...p, ...(p.via ? { via: p.via.map((v) => ({ x: r1(b.ox + v.x * b.sx), y: r1(b.oy + v.y * b.sy) })) } : {}), x1: s.x, y1: s.y, x2, y2, covered: s.covered, cover: s.cover };
   }
 
   // ── What an action in a frame changed around the frame ──

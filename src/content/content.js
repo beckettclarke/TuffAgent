@@ -3544,8 +3544,9 @@
     const surfaceEl = opaqueSurface(from.el);
     // Keep the watch alive so surface drags can still report surrounding DOM text updates.
     if (surfaceEl) dragged = null;
-    return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, desc: `${from.desc} to ${to.desc}`, coordinate: t.x != null || t.to_x != null, surface: !!surfaceEl,
-      draggable: !!dragSource(from.el), drawing: !!wired };
+    const via = sideways(to);
+    return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, ...(via ? { via } : {}), desc: `${from.desc} to ${to.desc}`, coordinate: t.x != null || t.to_x != null, surface: !!surfaceEl,
+      draggable: !!dragSource(from.el), drawing: !!wired || bare };
   }
   function listOrder(parent) {
     const items = parent ? [...parent.children].filter(visible) : [];
@@ -3578,6 +3579,18 @@
     const v = valueNow(el);
     if (v !== d.value) return moved(` (value ${d.value ?? '—'} → ${v ?? '—'})`);
     const sel = String(el.ownerDocument.getSelection() || '');
+  // Block editors open a gap at every joint a dragged block passes, which pushes down what
+  // it was heading for: four blocks aimed straight into the mouths of four “if” blocks all
+  // landed above them. So a part comes in level, from the open side, and the place aimed
+  // at is the nearest one all the way.
+  const SIDE = { run: 120, least: 50 };
+  function sideways(to) {
+    if (!wired?.onPart) return null;
+    const box = hitDeep(to.x, to.y).el, svg = box && (tag(box) === 'svg' ? box : box.ownerSVGElement);
+    if (!svg) return null;
+    const r = svg.getBoundingClientRect(), room = Math.min(SIDE.run, Math.min(r.right, innerWidth) - 8 - to.x);
+    return room >= SIDE.least ? [{ x: to.x + room, y: to.y }] : null;
+  }
     if (sel && sel !== d.sel) return moved(` (selected “${clip(clean(sel), 80)}”)`);
     const lines = svgLines(el);
     if (d.lines != null && lines > d.lines) return { text: ` (the drawing gained ${lines - d.lines} connector line${lines - d.lines === 1 ? '' : 's'})`, moved: true };
