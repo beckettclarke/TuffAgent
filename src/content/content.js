@@ -3400,22 +3400,43 @@
   }
   function dropSpot(w) {
     const got = draggedGroup(w);
-    if (!got) return '';
-    const item = got.el;
+    if (!got) {
+      const r = w.el.isConnected && !/^(svg|canvas|img)$/.test(tag(w.el)) ? rectOf(w.el) : null;
+      return { text: '', again: r && r.w * r.h <= (innerWidth * innerHeight) / 4 ? dropAgain(w.el, w.from, w.to) : '' };
+    }
+    const item = got.el, again = dropAgain(item, w.from, w.to, true);
     const owner = ownerOf(item.parentElement, item);
     if (owner) {
       const words = ownWords(owner), was = got.parent && ownerOf(got.parent, item);
-      return words ? ` (${was === owner ? 'still' : 'now'} attached to “${words}”)` : '';
+      return { text: words ? ` (${was === owner ? 'still' : 'now'} attached to “${words}”)` : '', again };
     }
     // Loose. Worth saying only on top of a part it could have joined, in a drawing that nests its parts.
     const root = item.ownerSVGElement;
-    if (!root || item.ownerDocument !== document || !kinds(item).some((c) => root.querySelector(`g.${CSS.escape(c)} g.${CSS.escape(c)}`))) return '';
+    if (!root || item.ownerDocument !== document || !kinds(item).some((c) => root.querySelector(`g.${CSS.escape(c)} g.${CSS.escape(c)}`))) return { text: '', again };
     for (const e of item.getRootNode().elementsFromPoint(w.to.x, w.to.y)) {
       if (within(item, e)) continue;
       const under = root.contains(e) ? ownerOf(e, item) : null, words = under && ownWords(under);
-      if (words) return ` (dropped on “${words}” but not attached to it: it lies loose)`;
+      if (words) return { text: ` (dropped on “${words}” but not attached to it: it lies loose)`, again };
     }
-    return '';
+    return { text: '', again };
+  }
+  // The same thing dropped on the same spot again and again: it isn't staying there.
+  // sure: the item itself was seen to be put elsewhere. Otherwise a start in the same
+  // place may be a swipe or a pan, which is meant to be repeated.
+  const DROPS = { near: 16, times: 3, keep: 20, ms: 300_000 };
+  const drops = [];
+  function dropAgain(el, from, to, sure = false) {
+    const words = clip(clean(el.textContent), 200), now = Date.now();
+    const close = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) <= DROPS.near;
+    const d = drops.find((o) => o.el === el && o.words === words && close(o.to, to) && now - o.at < DROPS.ms);
+    if (!d) {
+      drops.unshift({ el, words, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, n: 1, at: now });
+      drops.length = Math.min(drops.length, DROPS.keep);
+      return '';
+    }
+    if (!sure && close(d.from, from)) return '';
+    d.n++; d.at = now;
+    return d.n % DROPS.times ? '' : `\nNote: this same item has now been dropped on this spot ${d.n} times. The spot may not take it: check that it is the right item and that its type and shape fit there. If they do, move what is next to the spot out of the way first, or make the change through the app's own fields, menus or editor model instead of dragging.`;
   }
   // The two ends of a line in viewport coordinates.
   function lineEnds(el, off) {
@@ -3446,13 +3467,13 @@
           obs.observe(w.root, { subtree: true, childList: true });
         });
       }
-      const land = dropSpot(w);
+      const { text: land, again } = dropSpot(w);
       const now = drawnLines(w.root), fresh = now.filter((el) => !w.keys.has(lineKey(el)));
       if (!fresh.length) {
-        if (land) return land;
-        if (now.length < w.count) return ` (the drawing lost ${w.count - now.length} line${w.count - now.length === 1 ? '' : 's'})`;
+        if (land) return land + again;
+        if (now.length < w.count) return ` (the drawing lost ${w.count - now.length} line${w.count - now.length === 1 ? '' : 's'})` + again;
         w.mo.takeRecords().forEach((m) => { if (m.type === 'childList') w.kids = true; else w.attrs = true; });
-        return put && !w.kids && !w.attrs ? ' (nothing in the drawing changed)' : '';
+        return put && !w.kids && !w.attrs ? ' (nothing in the drawing changed)' : again;
       }
       const off = rectOf(w.root), reach = DRAWN.reach;
       const box = (el, was) => { if (!el) return null; const b = el.isConnected ? rectOf(el) : { x: off.x + was.x, y: off.y + was.y, w: was.w, h: was.h }; return { x1: b.x - reach, y1: b.y - reach, x2: b.x + b.w + reach, y2: b.y + b.h + reach }; };
@@ -3465,9 +3486,9 @@
         return (on(a, w.from, fromBox) && on(b, w.to, toBox)) || (on(b, w.from, fromBox) && on(a, w.to, toBox));
       });
       if (joins) return ' (a new line now joins the two)';
-      if (land) return land;
+      if (land) return land + again;
       const gained = now.length - w.count;
-      return gained > 0 ? ` (the drawing gained ${gained} line${gained === 1 ? '' : 's'})` : '';
+      return (gained > 0 ? ` (the drawing gained ${gained} line${gained === 1 ? '' : 's'})` : '') + again;
     } finally { unwire(); }
   }
 
@@ -3544,7 +3565,7 @@
     const d = dragged;
     dragged = null;
     if (!d) return { text: '', moved: true };
-    if (/new line|gained|attached to/.test(drew)) return { text: drew, moved: true };
+    if (/new line|gained|attached to|^\nNote: /.test(drew)) return { text: drew, moved: true };
     const el = d.el.isConnected ? d.el : byRef(d.ref);
     if (!el) return { text: ' (the dragged element was re-rendered; check the result)', moved: true };
     const r = rectOf(el);

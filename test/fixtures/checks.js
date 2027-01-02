@@ -421,7 +421,7 @@ window.runChecks = async () => {
   // A block editor in Blockly's shape: a palette in a drawing of its own, an attached
   // block's group inside its owner's, and a drop that snaps to the nearest slot that
   // takes the block, not to the one under the pointer. Only “ask” takes a round block.
-  await check('svg blocks: a drag says what the block attached to, or that it lies loose', async () => {
+  await check('svg blocks: a drag says what the block attached to, or that it lies loose, and a third try at one spot is called out', async () => {
     const NS = 'http://www.w3.org/2000/svg', y0 = scrollY;
     const box = document.body.appendChild(document.createElement('div'));
     box.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#fff;display:flex';
@@ -452,12 +452,13 @@ window.runChecks = async () => {
     try {
       const first = await drag('#blkPal .plus', 100, 75);
       const second = await drag('#blkWs .plus', 100, 75);
+      const third = await drag('#blkWs .plus', 102, 73);
       const loose = await drag('#blkWs .cond', 180, 45);
       const away = await drag('#blkWs .plus', 300, 250);
       const lacks = (s, ...parts) => { const f = parts.filter((p) => s.includes(p)); return f.length ? { pass: false, detail: `should not say ${f.join(', ')}: ${s}` } : true; };
       const results = [has(first, 'now attached to “ask … and wait”'), lacks(first, 'Note:', 'the drawing gained'),
         has(second, 'still attached to “ask … and wait”'), lacks(second, 'Note:'),
-        lacks(away, 'attached', 'Note:'),
+        has(third, 'dropped on this spot 3 times'), lacks(away, 'attached', 'Note:'),
         has(loose, 'dropped on “ask … and wait” but not attached to it')];
       return results.find((r) => r !== true) || true;
     } finally { removeEventListener('mousedown', down, true); removeEventListener('mouseup', up, true); box.remove(); scrollTo(0, y0); }
