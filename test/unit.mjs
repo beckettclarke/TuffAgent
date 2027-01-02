@@ -1118,6 +1118,15 @@ await test('batch: plans accept the shapes models write and refuse what needs a 
   assert.deepEqual([clickAt.length, clickAt.cut, clickAt[0][1].x, clickAt[0][1].y, clickAt[0][1].space, clickAt[0][1].view_id], [2, undefined, 120, 80, 'image', 4]);
   const lateClick = planBatch({ actions: [{ action: 'click', ref: 'e1' }, { action: 'click', x: 120, y: 80 }] }, normalize);
   assert.deepEqual([lateClick.map(([n]) => n), lateClick.cut], [['click'], { from: 2, total: 2, kind: 'click' }]);
+  // Typing into a part of a drawing may be followed by more aimed steps, if the page says it is one.
+  const pt = (x) => ({ action: 'click', x, y: 80 }), typed = (o) => ({ action: 'type', text: 'hi', ...o });
+  const drawn = planBatch({ actions: [pt(1), typed(), pt(2), typed(), { action: 'scroll' }, pt(3)] }, normalize);
+  assert.deepEqual([drawn.length, drawn.onDrawing, drawn.cut], [5, 2, { from: 6, total: 6, kind: 'click' }]);
+  assert.equal(planBatch({ actions: [pt(1), { action: 'click', target: 'num1' }, pt(2)] }, normalize).onDrawing, 2, 'an option picked from its menu too');
+  for (const t of [typed({ submit: true }), typed({ ref: 'e5' })]) {
+    const p = planBatch({ actions: [pt(1), t, pt(2)] }, normalize);
+    assert.deepEqual([p.length, p.onDrawing], [2, undefined]);
+  }
   const late = planBatch({ actions: [{ action: 'click', ref: 'e1' }, { action: 'drag', ref: 'e2', to_ref: 'e3' }, at, { action: 'click', ref: 'e4' }] }, normalize);
   assert.deepEqual([late.map(([n]) => n), late.cut], [['click', 'drag'], { from: 3, total: 4, kind: 'drag' }]);
   // Coordinate drags go together when they were all measured on one view.

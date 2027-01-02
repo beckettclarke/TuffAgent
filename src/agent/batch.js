@@ -81,15 +81,31 @@ export function planBatch(a = {}, normalize = (n, x) => [n, x]) {
     const other = plan.findIndex((p) => !isCoordStep(p));
     const late = other < 0 ? -1 : plan.findIndex((p, i) => i > other && isCoordStep(p));
     if (late > 0) {
-      const { length: total } = plan;
-      const kind = plan[late][0];
-      plan.splice(late);
-      plan.cut = { from: late + 1, total, kind };
+      // Words typed into a part of a drawing (a block's field, a shape's label), or an option
+      // picked from the menu it opened, move nothing else in it, so the next aimed step may
+      // follow them there. Whether every point is on a drawing, and whether a click did pick
+      // an option, is the page's to say: tools.js asks, and cuts the plan here if not.
+      const intoFocus = ([n, s]) => (n === 'type' && !s.submit || n === 'key') && !aimed(s) || n === 'click' && aimed(s);
+      const rest = plan.findIndex((p, i) => i >= other && !isCoordStep(p) && !intoFocus(p));
+      const next = rest < 0 ? -1 : plan.findIndex((p, i) => i > rest && isCoordStep(p));
+      if (isCoordStep(plan[0]) && intoFocus(plan[other])) {
+        if (next > 0) cutPlan(plan, next);
+        plan.onDrawing = late;
+      } else cutPlan(plan, late);
     }
     const basis = new Set(measured.filter((p) => plan.includes(p)).map(([, s]) => `${s.view_id ?? a.view_id ?? ''}|${s.space ?? a.space ?? ''}`));
     if (basis.size > 1) throw new Error('batch: measure every coordinate step on the same view (one view_id, one space). No actions ran.');
   }
   return plan;
+}
+
+// A click that picked from an open menu, by its result.
+export const PICKED = /^Clicked \[\w+\] (?:option|menuitem\w*) /;
+// Leaves out the steps from index k on, and remembers it.
+export function cutPlan(plan, k) {
+  const total = plan.cut?.total ?? plan.length, kind = plan[k][0];
+  plan.splice(k);
+  plan.cut = { from: k + 1, total, kind };
 }
 
 // The refs a plan aims at, checked against the page before anything runs.

@@ -3044,6 +3044,12 @@
     return !!opaqueAt(x, y);
   }
 
+  // The same for exactly this point, not for a control close by that a click would snap to.
+  function onDrawing({ x, y } = {}) {
+    const on = surfaceOf(hitDeep(+x, +y).el);
+    return !!on && /^(svg|canvas)$/.test(tag(on));
+  }
+
   function burstPoints({ points = [] } = {}) {
     const out = points.map((p, i) => {
       const x = +p.x, y = +p.y;
@@ -7383,7 +7389,7 @@
   }
 
   window.__tuff = {
-    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, burstPoints, type, key, insertAtCaret, placeCaret, humanOp, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, menuSubs, elementRect,
+    snapshot, find, refsGone, click, clickBurst, clickRepeat, point, surfaceAt, onDrawing, burstPoints, type, key, insertAtCaret, placeCaret, humanOp, keyPrep, caretMark, caretCheck, scroll, hover, selectOption, drag, dragPoints, dragCheck, drawn, dragBurst, dragBurstPoints, reorderPlan, reorderStatus, surfaceInspect, paste, pasteImage, clipboardCopy, menuFind, menuHas, menuSubs, elementRect,
     fullPageSize, expectText, resolveDownloadLink, findFileInput, verifyFileInput, assignFileInputSynthetic, dropWatch, dropSeen, dropRelease, dropFiles, tableRead, tableWrite, tableSlice, tableRestore,
     prepField: (t) => { const info = prepField(t); delete info.el; return info; },
     setValue, setSlider, fieldState, reselect, guard, unguard, allowDialog, execPaste, fieldKind, editorFocused, editorText, riskOf, enterRisk, keyRisk, fieldRisk, submitBlock, backgroundHint,

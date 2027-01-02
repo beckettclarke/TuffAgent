@@ -8,7 +8,7 @@ import { callKind } from '../agent/converge.js';
 import { consultTool, runConsult } from '../llm/consult.js';
 import { findFile, readText, cleanText, CONTEXT_MAX_CHARS } from '../agent/context.js';
 import { validateTextOutput, normalizeImageFilename, formatBytes } from '../formats/outputs.js';
-import { planBatch, batchRefs, stepPoints, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from '../agent/batch.js';
+import { planBatch, cutPlan, PICKED, batchRefs, stepPoints, BATCH_BREAK, BATCH_MAX, BATCH_TOOLS } from '../agent/batch.js';
 import { createCallGuard, isReadOnlyCall } from '../agent/guard.js';
 import { cleanExpect, validateExpect, evaluateExpect, formatExpectReport, expectSchemaFor, expectBatchStepSchema } from '../agent/expect.js';
 import { PlanStore, PLAN_LIMITS } from '../agent/plan.js';
@@ -4869,8 +4869,13 @@ async function run(name, a, hooks = {}) {
           catch (e) { throw new Error(`No actions ran: ${e.message}`); }
         }
       }
-      const lastMeasured = plan.findLastIndex(([n, s]) => stepPoints(n, s).length > 0);
       const measured = await measureCoords(id, a, plan);
+      if (plan.onDrawing != null) {
+        const points = plan.flatMap(([n, s]) => stepPoints(n, s).map(([x, y]) => ({ x: s[x], y: s[y] })));
+        const on = await Promise.all(points.map((p) => cs(id, 'onDrawing', p).catch(() => false)));
+        if (!on.every(Boolean)) cutPlan(plan, plan.onDrawing);
+      }
+      const lastMeasured = plan.findLastIndex(([n, s]) => stepPoints(n, s).length > 0);
       const lines = [], labels = [];
       let last = null, idle = 0;
       // A dialog in the page that one of the steps opens ("Submit this order?"). The rest of
@@ -4915,6 +4920,8 @@ async function run(name, a, hooks = {}) {
         // The rest of the plan was written for the page as it was.
         const why = BATCH_BREAK.test(r.text || '') ? 'the page navigated or opened a tab' : dialogSince(id, stepAt) ? 'a dialog opened'
           : asks?.outside && asks.key !== dialogBefore ? `a dialog is open that was not there before, and step ${k + 2} aims outside it: ${asks.desc}. Answer it first`
+          : plan.onDrawing != null && k < lastMeasured && name === 'click' && !stepPoints(name, step).length && !PICKED.test(r.text || '') ? `the click in step ${k + 1} may have changed the picture the later points were measured on (only picking from a menu can't)`
+          : name === 'drag' && k < lastMeasured && / so nothing was picked up: /.test(r.text || '') ? `the drag in step ${k + 1} picked nothing up and may have scrolled what the later points were measured on`
           : domShifted ? 'the drag moved a DOM item and shifted the layout; drag remaining items by ref (to_ref works on tray or column headings too)'
             : k < lastMeasured && !await measured.holds() ? 'the page scrolled or changed size, so the measured points no longer fit'
               // What follows the drags (usually Submit) was meant for what they should have done.
