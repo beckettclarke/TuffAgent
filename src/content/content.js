@@ -2640,7 +2640,8 @@
     return r.width >= 100 && r.height >= 100;
   }
   function surfaceOf(el) {
-    for (let e = el, k = 0; e && e.nodeType === 1 && k < 12; e = e.parentElement || e.parentNode?.host, k++) {
+    // Steps inside a drawing don't count: each block of a stack sits in the one above it.
+    for (let e = el, k = 0; e && e.nodeType === 1 && k < 12; e = e.parentElement || e.parentNode?.host, k += e?.ownerSVGElement ? 0 : 1) {
       if (e.tagName === 'CANVAS' || e.getAttribute('role') === 'application' || e.hasAttribute('data-tuff-canvas')) return e;
       if (isSvgSurface(e)) return e;
     }
