@@ -3722,20 +3722,32 @@ body.running .composer.asking .activity { margin-right: -12px; }
 .aq-other .aq-mark { cursor: pointer; }
 .aq-other textarea { flex: 1; min-width: 0; height: 17px; max-height: 120px; resize: none; overflow-y: auto; border: 0; outline: 0; padding: 0; background: transparent; color: var(--fg-strong); font: inherit; }
 .aq-other textarea::placeholder { color: var(--fg-3); }
-/* ask_secret */
-.sec-form { display: flex; flex-direction: column; gap: 10px; }
-.sec-row { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.sec-row label { font: 500 11.5px/1.35 var(--font); color: var(--fg-2); overflow-wrap: anywhere; }
-.sec-box { position: relative; }
+/* ask_secret: the site, its boxes, and one row of buttons. Stop is in the status row, in place of the time. */
+.dk-secret { margin-left: -2px; gap: 12px; }
+.sec-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sec-site { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--line-2); background: var(--raise-2); color: var(--fg-2); }
+.sec-site img { width: 19px; height: 19px; border-radius: 4px; object-fit: contain; }
+.sec-head > div { flex: 1; min-width: 0; }
+/* A long address is cut at its start: the end is what says whose site it is. */
+.sec-head b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font: 620 14.5px/1.2 var(--font); letter-spacing: -.01em; color: var(--fg-strong); }
+.sec-head small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--fg-2); }
+.sec-form { display: flex; flex-direction: column; gap: 8px; }
+.sec-box { position: relative; min-height: 50px; padding: 7px 44px 7px 13px; border-radius: 11px; border: 1px solid var(--line-2); background: var(--surface); cursor: text; transition: border-color .15s; }
+.sec-box:focus-within { border-color: var(--fg-3); }
+.sec-box label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11px/15px var(--font); color: var(--fg-2); cursor: text; }
 .sec-box textarea {
-  display: block; width: 100%; height: 38px; max-height: 96px; resize: none; padding: 9px 42px 9px 11px; border-radius: 10px; outline: 0;
-  border: 1px solid var(--line-2); background: var(--surface); color: var(--fg-strong); font: 13px/1.4 var(--font); overflow-wrap: anywhere;
-  -webkit-text-security: disc; transition: border-color .15s;
+  display: block; width: 100%; height: 19px; max-height: 76px; resize: none; padding: 0; border: 0; outline: 0;
+  background: none; color: var(--fg-strong); font: 13.5px/19px var(--font); overflow-wrap: anywhere; -webkit-text-security: disc;
 }
 .sec-box textarea.shown { -webkit-text-security: none; }
-.sec-box textarea:focus { border-color: var(--fg-3); }
-.sec-box .reveal { position: absolute; right: 4px; top: 4px; transform: none; }
-.sec-note { color: var(--fg-3); font-size: 11px; }
+.sec-box .reveal { right: 8px; top: 9px; transform: none; }
+.sec-form .ap-acts { flex-wrap: nowrap; gap: 8px; margin-top: 2px; }
+.sec-form .ap-acts .btn { height: 36px; border-radius: 11px; }
+.sec-form .ap-ok { flex: 1; }
+#askStop { display: none; width: 22px; height: 22px; margin-right: -6px; border-radius: 7px; }
+.asking-secret #askStop { display: grid; }
+.asking-secret .act-time { display: none; }
+.asking-secret .act-take { margin-right: 0; }
 /* What the chat keeps of a bottom-bar card: plain greys, no warning colour. */
 .approve-card.rec .ap-text b { color: var(--fg-2); }
 .approve-card.rec .ap-text span:empty, .approve-card.rec .ap-text small:empty { display: none; }

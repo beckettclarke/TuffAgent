@@ -1468,6 +1468,7 @@ function paintDock() {
   else dockSlot.replaceChildren();
   dockSlot.hidden = !top;
   composerBox.classList.toggle('asking', !!top);
+  composerBox.classList.toggle('asking-secret', !!top?.classList.contains('dk-secret'));
   if (top) { closeSlash(); closeMention(); }
 }
 // A bottom-bar card: its head (icon, title, and Stop while a run waits on it);
@@ -1934,29 +1935,34 @@ function askReplay(turn, { questions = [], answers = null, secret = false } = {}
 
 // ask_secret: each secret in a box of its own, hidden as it is typed. They go from here to tools.js, which
 // gives the model a placeholder (secrets.js). Resolves one value per secret, or null when skipped or stopped.
-function secretCard(turn, { reason, secrets, site, open }, signal) {
+// The site leads, as the panel sees it and not as the model names it. Stop is in the status row above (#askStop).
+function secretCard(turn, { reason, secrets, site, tab, open }, signal) {
   return new Promise((resolve) => {
-    const card = dockCard({ icon: 'key', title: site ? `For ${site}` : 'Secret', cls: 'dk-secret', canStop: true });
+    const many = secrets.length > 1;
+    const card = el('div', 'dock-card dk-secret', `<div class="sec-head"><span class="sec-site" aria-hidden="true">${fa('key')}</span><div><b><bdi></bdi></b><small></small></div></div>`);
     card.setAttribute('role', 'group');
     card.setAttribute('aria-label', `The agent asks for ${secrets.join(', ')}`);
-    const body = el('div', 'dk-body', '<span></span>'), form = el('form', 'sec-form');
+    card.querySelector('bdi').textContent = site || (many ? 'Enter these secrets' : 'Enter this secret');
+    card.querySelector('b').title = site;
+    card.querySelector('small').textContent = open ? 'The AI can’t see it. This page isn’t encrypted.' : 'The AI can’t see what you type.';
+    if (site) siteIconInto(card.querySelector('.sec-site'), tab);
+    const form = el('form', 'sec-form');
     form.autocomplete = 'off';
-    body.querySelector('span').textContent = reason;
     const boxes = secrets.map((label) => {
-      const row = el('div', 'sec-row', `<label></label><div class="sec-box"><textarea rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-bwignore></textarea><button type="button" class="reveal" aria-pressed="false"></button></div>`);
+      const row = el('div', 'sec-box', `<label></label><textarea rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-bwignore></textarea><button type="button" class="reveal" aria-pressed="false"></button>`);
       const box = row.querySelector('textarea'), eye = row.querySelector('.reveal');
       box.id = `sec-${newId()}`;
       row.querySelector('label').htmlFor = box.id;
-      row.querySelector('label').textContent = label;
+      row.querySelector('label').textContent = row.querySelector('label').title = label;
       const show = (on) => { box.classList.toggle('shown', on); eye.setAttribute('aria-pressed', String(on)); eye.title = on ? 'Hide' : 'Show'; eye.setAttribute('aria-label', `${eye.title} ${label}`); eye.innerHTML = fa(on ? 'eye-slash' : 'eye'); };
       eye.onclick = () => { show(!box.classList.contains('shown')); box.focus(); };
+      row.onclick = (e) => { if (e.target === row) box.focus(); };
       show(false);
       form.appendChild(row);
       return box;
     });
-    form.appendChild(el('small', 'sec-note', open ? 'Hidden from the model. This page isn’t encrypted.' : 'Hidden from the model.'));
-    form.appendChild(el('div', 'ap-acts', '<button type="button" class="btn ghost sm sec-skip">Skip</button><span class="aq-gap"></span><button type="submit" class="btn sm ap-ok" disabled>Use<kbd class="aq-key" aria-hidden="true">⏎</kbd></button>'));
-    card.append(body, form);
+    form.appendChild(el('div', 'ap-acts', '<button type="button" class="btn ghost sec-skip">Skip</button><button type="submit" class="btn ap-ok" disabled>Continue<kbd class="aq-key" aria-hidden="true">⏎</kbd></button>'));
+    card.append(form);
     const go = form.querySelector('[type=submit]');
     const finish = (values, label) => {
       signal?.removeEventListener('abort', onAbort);
@@ -1972,7 +1978,7 @@ function secretCard(turn, { reason, secrets, site, open }, signal) {
     signal?.addEventListener('abort', onAbort, { once: true });
     form.oninput = () => {
       go.disabled = !boxes.some((b) => b.value.trim());
-      for (const b of boxes) { b.style.height = 'auto'; b.style.height = `${Math.min(b.scrollHeight + 2, 96)}px`; }
+      for (const b of boxes) { b.style.height = 'auto'; b.style.height = `${Math.min(b.scrollHeight, 76)}px`; }
     };
     // Enter goes on to the next empty box, then uses them. A key of several lines is pasted, not typed.
     form.onkeydown = (e) => {
@@ -4319,6 +4325,17 @@ function favIconCandidates(favIconUrl, pageUrl) {
   } catch {}
   return list;
 }
+// A tab's site icon in place of what `box` holds, once one loads.
+function siteIconInto(box, tab) {
+  const srcs = favIconCandidates(tab?.favIconUrl || tabFavCache.get(`${tab?.id}|${tab?.url}`), tab?.url);
+  const img = new Image();
+  img.alt = '';
+  img.referrerPolicy = 'no-referrer';
+  const next = () => { if (srcs.length) img.src = srcs.shift(); };
+  img.onerror = next;
+  img.onload = () => { if (img.naturalWidth) box.replaceChildren(img); else next(); };
+  next();
+}
 function tabIconNode(tab, cls = 'ctx-ic') {
   const key = tab?.id && tab?.url ? `${tab.id}|${tab.url}` : '';
   const initialFav = safeFavIcon(tab?.favIconUrl) || (key ? tabFavCache.get(key) : '') || '';
@@ -4870,6 +4887,7 @@ function submit() {
 }
 sendBtn.onclick = () => (running && !input.value.trim() ? stop() : submit());
 $('#takeOver').onclick = () => takeOver('panel');
+$('#askStop').onclick = () => stop();
 document.querySelectorAll('.sugg').forEach((b) => {
   b.onclick = () => {
     if (b.getAttribute('aria-disabled') === 'true') { toast('Open a web page first: TuffAgent can’t work on this one', 3000); return; }

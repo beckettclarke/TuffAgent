@@ -161,7 +161,8 @@ try {
     ];
     await send('Sign in to the server');
     const card = await dock('.dk-secret');
-    check(/For localhost/.test(card) && /To sign in to the server/.test(card) && /Admin password/.test(card) && /Old password/.test(card), `${mode}: the card says what, why and where`, card);
+    check(/^localhost/.test(card) && /AI can’t see/.test(card) && /Admin password/.test(card) && /Old password/.test(card), `${mode}: the card says what and where, and that it stays private`, card);
+    check(await panel.evaluate('return !!document.querySelector("#askStop").offsetWidth;'), `${mode}: Stop is in the status row`);
     if (confirm === 'risky') await save('card-empty.png', (await sleep(350), await panel.send('Page.captureScreenshot', { format: 'png' })).data);
     // Typed by a person: real keys.
     await panel.send('Input.insertText', { text: GIVEN });
@@ -172,7 +173,7 @@ try {
     await panel.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
     await panel.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await waitFor(() => page('return window.saved.length === 1;'), { what: 'the form to be saved', timeout: 30000 });
-    await waitFor(() => panel.evaluate('return /One more/.test(document.querySelector("#dockCard")?.textContent || "");'), { what: 'the second card', timeout: 20000 });
+    await waitFor(() => panel.evaluate('return /API key/.test(document.querySelector("#dockCard")?.textContent || "");'), { what: 'the second card', timeout: 20000 });
     await press('.sec-skip');
     await ended();
     const form = await page('return window.saved[0];');

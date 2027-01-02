@@ -5858,8 +5858,8 @@ async function run(name, a, hooks = {}) {
     case 'ask_secret': {
       const ask = SECRETS.cleanAsk(a);
       if (!agent.askSecret) throw new Error('There is no one to ask for a secret in this run. Go on without it, or request_help.');
-      const id = await resolveTab(a).catch(() => null), url = id == null ? '' : (await chrome.tabs.get(id).catch(() => null))?.url || '';
-      const site = siteOfUrl(url), values = await agent.askSecret({ ...ask, site: /^https?:/.test(url) ? hostOf(url) : '', open: !SAFE_URL.test(url) && !!site });
+      const id = await resolveTab(a).catch(() => null), tab = id == null ? null : await chrome.tabs.get(id).catch(() => null), url = tab?.url || '';
+      const site = siteOfUrl(url), values = await agent.askSecret({ ...ask, site: /^https?:/.test(url) ? hostOf(url) : '', tab, open: !SAFE_URL.test(url) && !!site });
       const given = ask.secrets.map((label, i) => [label, String(values?.[i] ?? '')]).filter(([, v]) => v);
       const asked = { secret: true, questions: ask.secrets.map((question) => ({ question, options: [] })), answers: given.length ? ask.secrets.map((l) => ({ picked: [], other: given.some(([x]) => x === l) ? 'Hidden' : '' })) : null };
       if (!given.length) return { text: 'The user gave nothing. Don\'t ask for it in the chat: go on without it, or say what you need it for.', label: 'You skipped it', asked };
