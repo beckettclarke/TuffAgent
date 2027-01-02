@@ -3314,7 +3314,7 @@
   // the line a beat after the mouse-up, so that is waited for (DRAWN.cap).
   const DRAWN = { lines: 'path, line, polyline', cap: 400, quiet: 50, reach: 14, max: 2000 };
   let wired = null;
-  const unwire = () => { wired?.mo.disconnect(); wired = null; };
+  const unwire = () => { wired?.mo.disconnect(); wired?.put.disconnect(); wired = null; };
   // A line's geometry: a list drawn again from the app's state (new elements,
   // same shapes) is then not a set of new lines.
   const lineKey = (el) => `${el.getAttribute('d') || ''}|${el.getAttribute('points') || ''}|${['x1', 'y1', 'x2', 'y2'].map((k) => el.getAttribute(k) || '').join(',')}|${el.getAttribute('transform') || ''}`;
@@ -3341,7 +3341,81 @@
     const w = { root, fromAt: spot(start), toAt: spot(dest), el: start, x: r.x, y: r.y, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, dest, count: lines.length, keys: new Set(lines.map(lineKey)), kids: false, attrs: false };
     w.mo = new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'childList') w.kids = true; else w.attrs = true; } });
     w.mo.observe(root, { subtree: true, childList: true, attributes: true });
+    // Groups put somewhere else by the drag. Watched in the whole document: a palette is often a drawing of its own.
+    w.added = new Set();
+    w.taken = (ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1 && n.tagName === 'g' && w.added.size < DRAWN.max) w.added.add(n); };
+    w.put = new MutationObserver(w.taken);
+    w.put.observe(root.getRootNode(), { subtree: true, childList: true });
+    w.held = [];
+    // A drag aimed at a whole stack grabs the part under the pointer.
+    const grip = hitDeep(from.x, from.y).el;
+    for (let e = grip && within(root, grip) ? grip : start; e && e !== root; e = e.parentElement) if (tag(e) === 'g') w.held.push({ el: e, parent: e.parentElement });
     wired = w;
+  }
+
+  // Where a dragged part ended up. Block editors (Blockly, Scratch) snap a part to
+  // the nearest place that takes it, which may not be the one aimed at, and a part
+  // that fits nowhere just lies on top. Both look right in a picture: one run
+  // dropped a block on the same slot seven times. These editors keep an attached
+  // part's group inside its owner's, with a class in common, so it can be read.
+  const STATE_CLASS = /select|dragging|hover|focus|active|highlight/i;
+  const kinds = (el) => [...el.classList].filter((c) => !STATE_CLASS.test(c));
+  const alike = (a, b) => kinds(a).some((c) => b.classList.contains(c));
+  function ownerOf(from, item) {
+    for (let e = from; e && e.nodeType === 1 && tag(e) !== 'svg'; e = e.parentElement) if (tag(e) === 'g' && alike(item, e)) return e;
+    return null;
+  }
+  // The group that was dragged: the copy a palette made of the one grabbed, or the
+  // innermost one round the grabbed point that was put somewhere else. (An editor may
+  // also put the stack round it, or the palette's own part, back in front of the rest.)
+  function draggedGroup(w) {
+    w.taken(w.put.takeRecords());
+    const fresh = [...w.added].filter((g) => g.isConnected);
+    for (const h of w.held) {
+      const k = kinds(h.el);
+      const el = k.length && fresh.findLast((g) => g.ownerSVGElement !== w.root && k.every((c) => g.classList.contains(c)));
+      if (el) return { el, parent: null };
+    }
+    const own = w.held.filter((h) => h.el.isConnected && w.added.has(h.el));
+    return own.find((h) => h.el.parentElement !== h.parent) || own[0] || null;
+  }
+  // A part's own words, without those of the parts attached to it: “ask … and wait”.
+  function ownWords(el) {
+    const bits = [];
+    const walk = (n) => {
+      for (const c of n.children) {
+        const nested = tag(c) === 'g' && alike(el, c);
+        const words = nested ? '…' : tag(c) === 'text' ? clean(c.textContent) : '';
+        if (!nested && tag(c) !== 'text') { walk(c); continue; }
+        const b = c.getBoundingClientRect();
+        if (words && b.width) bits.push({ words, nested, x: b.x, y: b.y + b.height / 2, h: b.height });
+      }
+    };
+    walk(el);
+    const text = bits.filter((b) => !b.nested);
+    // Only what sits in a row of words, not the parts stacked below.
+    const rows = bits.filter((b) => !b.nested || text.some((o) => Math.abs(o.y - b.y) <= o.h / 2 && b.h <= o.h * 3));
+    rows.sort((a, b) => (Math.abs(a.y - b.y) > Math.min(a.h, b.h) / 2 ? a.y - b.y : a.x - b.x));
+    return clip(rows.map((b) => b.words).join(' '), 60);
+  }
+  function dropSpot(w) {
+    const got = draggedGroup(w);
+    if (!got) return '';
+    const item = got.el;
+    const owner = ownerOf(item.parentElement, item);
+    if (owner) {
+      const words = ownWords(owner), was = got.parent && ownerOf(got.parent, item);
+      return words ? ` (${was === owner ? 'still' : 'now'} attached to “${words}”)` : '';
+    }
+    // Loose. Worth saying only on top of a part it could have joined, in a drawing that nests its parts.
+    const root = item.ownerSVGElement;
+    if (!root || item.ownerDocument !== document || !kinds(item).some((c) => root.querySelector(`g.${CSS.escape(c)} g.${CSS.escape(c)}`))) return '';
+    for (const e of item.getRootNode().elementsFromPoint(w.to.x, w.to.y)) {
+      if (within(item, e)) continue;
+      const under = root.contains(e) ? ownerOf(e, item) : null, words = under && ownWords(under);
+      if (words) return ` (dropped on “${words}” but not attached to it: it lies loose)`;
+    }
+    return '';
   }
   // The two ends of a line in viewport coordinates.
   function lineEnds(el, off) {
@@ -3372,8 +3446,10 @@
           obs.observe(w.root, { subtree: true, childList: true });
         });
       }
+      const land = dropSpot(w);
       const now = drawnLines(w.root), fresh = now.filter((el) => !w.keys.has(lineKey(el)));
       if (!fresh.length) {
+        if (land) return land;
         if (now.length < w.count) return ` (the drawing lost ${w.count - now.length} line${w.count - now.length === 1 ? '' : 's'})`;
         w.mo.takeRecords().forEach((m) => { if (m.type === 'childList') w.kids = true; else w.attrs = true; });
         return put && !w.kids && !w.attrs ? ' (nothing in the drawing changed)' : '';
@@ -3389,6 +3465,7 @@
         return (on(a, w.from, fromBox) && on(b, w.to, toBox)) || (on(b, w.from, fromBox) && on(a, w.to, toBox));
       });
       if (joins) return ' (a new line now joins the two)';
+      if (land) return land;
       const gained = now.length - w.count;
       return gained > 0 ? ` (the drawing gained ${gained} line${gained === 1 ? '' : 's'})` : '';
     } finally { unwire(); }
@@ -3467,7 +3544,7 @@
     const d = dragged;
     dragged = null;
     if (!d) return { text: '', moved: true };
-    if (/new line|gained/.test(drew)) return { text: drew, moved: true };
+    if (/new line|gained|attached to/.test(drew)) return { text: drew, moved: true };
     const el = d.el.isConnected ? d.el : byRef(d.ref);
     if (!el) return { text: ' (the dragged element was re-rendered; check the result)', moved: true };
     const r = rectOf(el);

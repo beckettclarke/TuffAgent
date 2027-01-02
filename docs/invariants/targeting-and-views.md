@@ -35,6 +35,7 @@ Rules that must hold across `visual.js`, `tools.js`, `content.js`, and `expect.j
    - Snapshots on large pages keep the lines nearest the viewport and say how many lines were left out ("… N lines not shown" adds up exactly). The change report's whole-page walk is time-budgeted; when it runs out, controls inside the mutated subtrees are still listed.
    - A batch stops after a step that opened a dialog over the page (`dialogGate`: a modal, or a dialog with a see-through layer behind it) when the next step names something outside it. One that was open before the batch began does not stop it.
    - A `drag_paths` path with `via` (up to `VIA_MAX` bends) is one press, moves through every bend in order, and one release; bends are mapped and checked on the same view as the ends, before any input.
+   - In an SVG block editor a drag says what the part attached to only from the page's own nesting: its group sits inside another group that shares a class with it. "Not attached" is said only where the drawing does nest such groups. The place aimed at is never taken as the place it went.
 
 8. **Panning (`PanLog`, `visual.js`).**
    - A map's edge is recorded only when a drag that began on the surface itself moved nothing in the whole view, never from the area round its two ends alone.

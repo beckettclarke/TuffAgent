@@ -418,6 +418,50 @@ window.runChecks = async () => {
       return has(String(r?.text ?? r), 'a new line now joins the two');
     } finally { pad.removeEventListener('mouseup', wire); pad.querySelectorAll('path').forEach((p) => p.remove()); scrollTo(0, y0); }
   });
+  // A block editor in Blockly's shape: a palette in a drawing of its own, an attached
+  // block's group inside its owner's, and a drop that snaps to the nearest slot that
+  // takes the block, not to the one under the pointer. Only “ask” takes a round block.
+  await check('svg blocks: a drag says what the block attached to, or that it lies loose', async () => {
+    const NS = 'http://www.w3.org/2000/svg', y0 = scrollY;
+    const box = document.body.appendChild(document.createElement('div'));
+    box.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#fff;display:flex';
+    const block = (kind, x, y, w, words) => `<g class="${kind} blk canDrag" transform="translate(${x},${y})"><path d="M0 0H${w}V30H0Z" fill="#9c6"></path>${words.map(([t, tx]) => `<text x="${tx}" y="20">${t}</text>`).join('')}</g>`;
+    box.innerHTML = `<svg id="blkPal" width="120" height="300"><g class="layer">${block('plus', 10, 10, 50, [['+', 20]])}</g></svg>`
+      + `<svg id="blkWs" width="400" height="300"><g class="layer">${block('ask', 20, 20, 200, [['ask', 5], ['and wait', 120]])}${block('cond', 20, 60, 200, [['if', 5], ['then', 120]])}</g></svg>`;
+    const ws = box.querySelector('#blkWs'), layer = ws.querySelector('.layer'), ask = ws.querySelector('.ask');
+    let held = null;
+    const down = (e) => {
+      const g = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.blk');
+      if (!g || !box.contains(g)) return;
+      held = g;
+      // The palette keeps its own block and puts it back in front.
+      if (g.closest('#blkPal')) { held = g.cloneNode(true); g.parentNode.appendChild(g); }
+      held.classList.add('blkSelected');
+      layer.appendChild(held);
+    };
+    const up = (e) => {
+      if (!held) return;
+      const o = ws.getBoundingClientRect(), x = e.clientX - o.left, y = e.clientY - o.top, slot = y < 100 && held.matches('.plus');
+      (slot ? ask : layer).appendChild(held);
+      held.setAttribute('transform', slot ? 'translate(50,0)' : `translate(${x - 25},${y - 15})`);
+      held = null;
+    };
+    addEventListener('mousedown', down, true); addEventListener('mouseup', up, true);
+    const at = (sel) => { const r = box.querySelector(sel).getBoundingClientRect(); return { x: r.x + 8, y: r.y + 24 }; };
+    const drag = async (sel, x, y) => { const f = at(sel), o = ws.getBoundingClientRect(); const r = await T.drag({ x: f.x, y: f.y, to_x: o.left + x, to_y: o.top + y }); return String(r?.text ?? r); };
+    try {
+      const first = await drag('#blkPal .plus', 100, 75);
+      const second = await drag('#blkWs .plus', 100, 75);
+      const loose = await drag('#blkWs .cond', 180, 45);
+      const away = await drag('#blkWs .plus', 300, 250);
+      const lacks = (s, ...parts) => { const f = parts.filter((p) => s.includes(p)); return f.length ? { pass: false, detail: `should not say ${f.join(', ')}: ${s}` } : true; };
+      const results = [has(first, 'now attached to “ask … and wait”'), lacks(first, 'Note:', 'the drawing gained'),
+        has(second, 'still attached to “ask … and wait”'), lacks(second, 'Note:'),
+        lacks(away, 'attached', 'Note:'),
+        has(loose, 'dropped on “ask … and wait” but not attached to it')];
+      return results.find((r) => r !== true) || true;
+    } finally { removeEventListener('mousedown', down, true); removeEventListener('mouseup', up, true); box.remove(); scrollTo(0, y0); }
+  });
   await check('drag: an offset that leaves the viewport is refused before input', async () => {
     const y0 = scrollY;
     try { await T.drag({ target: 'Port A', dx: -50000, dy: 0 }); return { pass: false, detail: 'no error' }; }

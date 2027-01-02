@@ -154,3 +154,8 @@ test('scripts that each find something new are not a loop; failed and repeated o
   assert.equal(l.note({ name: 'click', edited: true }), false);
   assert.equal(js(l, 3), false);
 });
+
+test('a block that attached is a change; one dropped loose is not called one', () => {
+  assert.equal(changedSomething('drag', true, 'Dragged [e1] g "+" to (5, 5) (now attached to “ask … and wait”)\npixel_changed: null'), true);
+  assert.equal(changedSomething('drag', true, 'Dragged [e1] g "+" to (5, 5) (dropped on “if then” but not attached to it: it lies loose)\npixel_changed: null'), null);
+});

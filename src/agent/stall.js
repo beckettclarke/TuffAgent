@@ -31,7 +31,7 @@ export function isSelectionKeys(name, args) {
 }
 
 // Whether an action's result shows the page reacting.
-const CHANGED = /\n\n(?:New on screen|Changed|New text):|left the screen\)|new or changed lines follow\]|Page context after major update|Page navigated|URL changed →|Opened (?:a |link |tab )|now the current tab|pixel_changed: true|a new line now joins|the drawing (?:gained|lost) \d/;
+const CHANGED = /\n\n(?:New on screen|Changed|New text):|left the screen\)|new or changed lines follow\]|Page context after major update|Page navigated|URL changed →|Opened (?:a |link |tab )|now the current tab|pixel_changed: true|a new line now joins|now attached to “|the drawing (?:gained|lost) \d/;
 const NOTHING = /pixel_changed[:=] ?false|nothing moved|did not move|no visible change|nothing in the drawing changed/i;
 // Newly painted rejection text after an action (only inside the "New text:"
 // diff block, so static page prose never triggers it).
