@@ -26,7 +26,7 @@ import { probeEndpoint, OLLAMA_NOTE } from '../llm/endpoint.js';
 import { StallWatch, ScriptLoop, isSelectionKeys, isPageRejection } from '../agent/stall.js';
 import { isIndependentAfterFailure } from '../agent/guard.js';
 import { callKind, closingStretch, verifyRound, verifyStart } from '../agent/converge.js';
-import { BatchHint } from '../agent/batch.js';
+import { BatchHint, BlockHint } from '../agent/batch.js';
 import { validateFile, activeFiles, filesBlock, fileSummary, normalizeFile, fileListed, filesOfChats, CONTEXT_MAX_FILES, CONTEXT_MAX_BYTES, CONTEXT_ACCEPT } from '../agent/context.js';
 import { mergeOutputs, formatBytes, fileExtLabel, outputIcon, outputBlob, slimOutputsForExport, OUTPUT_PREVIEW_CHARS } from '../formats/outputs.js';
 import { confirmMode, moneyAsks, plainAction, approvalQuestion, cleanSiteRules, SUGGESTED_SITE_RULES, SITE_RULES } from '../agent/safety.js';
@@ -2680,7 +2680,7 @@ async function run({ resume = false } = {}) {
   let lastHeading = headingsIn(initial.text || '').at(-1) || '';
   consultGate.see(`${String(startUrl || '').split('#')[0]}|${lastHeading}`);
   const probes = new ProbeCount();
-  const batchHint = new BatchHint();
+  const batchHint = new BatchHint(), blockHint = new BlockHint();
   batchHint.see(initial?.text);
   if (initial.text) log('tool', { name: 'initial_view', auto: true, ok: true, visual: initial.visual, ...initial.metrics,
     result: initial.visual && initial.image ? `Initial visual context, view_id ${initial.view_id}` : initial.text.slice(0, 4000) });
@@ -3298,10 +3298,11 @@ async function run({ resume = false } = {}) {
         });
         if (checklistLive) calls.forEach((tc, k) => { if (kinds[k] === 'edit') plan.noteEdit(normalize(...callOf(tc))[0]); });
         const tick = checklistLive && !results.some((r) => r?.content?.includes('<plan_reminder>')) ? plan.tickNudge() : '';
-        const tip = batchHint.round(calls.map((tc, k) => {
+        const round = calls.map((tc, k) => {
           const [name, args] = normalize(tc.function.name, parseArgs(tc.function.arguments) || {});
           return { name, args, ok: results[k]?._ok !== false, text: results[k]?.content };
-        }));
+        });
+        const tip = blockHint.round(round) || batchHint.round(round);
         const v = verifyRound(verify, { kinds, plan: checklistLive && plan.items.length ? { total: plan.items.length, open: openItems().length } : null });
         verify = v.state;
         if (tick || v.note || tip) results[results.length - 1].content += tick + v.note + tip;

@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONVERGE, callKind, keysOnlyLook, verifyRound, verifyStart } from '../../src/agent/converge.js';
 import { PlanStore, PLAN_LIMITS } from '../../src/agent/plan.js';
-import { BatchHint } from '../../src/agent/batch.js';
+import { BatchHint, BlockHint } from '../../src/agent/batch.js';
 
 // Feed rounds ('E' edit, 'r' look, 'n' neutral, 'A' nothing) and collect [round, note] pairs.
 function run(seq, plan = null, state = verifyStart()) {
@@ -169,4 +169,17 @@ test('batch hint: batches, failures, reads and a new page do not count', () => {
   assert.equal(['e1', 'e2', 'e1', 'e2'].map((ref) => g.round([{ name: 'click', args: { ref }, ok: true, text: nav }])).join(''), '');
   // Several calls in one reply are already the fast way.
   assert.equal(h.round([{ name: 'click', args: { ref: 'e1' }, ok: true }, { name: 'click', args: { ref: 'e2' }, ok: true }]), '');
+});
+
+test('block hint: at the first single drag of a part, once more after four, never for batches or plain drags', () => {
+  const h = new BlockHint();
+  const one = (text, name = 'drag') => h.round([{ name, args: {}, ok: true, text }]);
+  const on = 'Dragged [e5] g "ask" at (1, 2) to (3, 4) (now attached to “when clicked”)';
+  assert.equal(one('Dragged (1, 2) on [e9] canvas to (3, 4)'), '', 'a canvas is no block editor');
+  assert.match(one(on), /<blocks_tip>[\s\S]*ONE batch/);
+  assert.equal(one(on) + one(on) + one(on), '');
+  assert.equal(one(`Ran 2 of 2 actions in order:\n1. ${on}\n2. ${on}`, 'batch'), '', 'several at once is the fast way');
+  assert.equal(one(on) + one(on) + one(on), '');
+  assert.match(one(on), /<blocks_tip>/);
+  for (let k = 0; k < 9; k++) assert.equal(one(on), '');
 });

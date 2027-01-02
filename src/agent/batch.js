@@ -143,3 +143,23 @@ export class BatchHint {
     return '\n\n<batch_tip>Your last action aimed at a control that was already listed before the one before it ran, so both could have gone in one batch call. Each separate call costs a full round trip: send every step you already know together, and stop only where a step reveals what comes next.</batch_tip>';
   }
 }
+
+// A run building in a block editor (parts that snap together, told by what its drags
+// answer) one drag per reply: 54 drags over 219 calls in one logged run, for a program
+// that takes about a dozen batches. It is told how to do several from one picture, at the
+// first such drag and once more if it goes on singly. Same feed as BatchHint.
+export class BlockHint {
+  #notes = 0; #single = 0;
+  round(calls = []) {
+    const c = calls.find((x) => x.ok !== false && /^(?:Dragged|Ran \d+ of \d+ actions)[\s\S]*(?: attached to “|it lies loose|so nothing was picked up)/.test(x.text || ''));
+    if (!c) return '';
+    if (c.name === 'batch' && (c.text.match(/^\d+\. Dragged/gm) || []).length > 1) { this.#single = 0; return ''; }
+    this.#single++;
+    if (this.#notes >= 2 || this.#single < (this.#notes ? 4 : 1)) return '';
+    this.#notes++; this.#single = 0;
+    return `\n\n<blocks_tip>Parts snap together here, so plan the whole stack and place many per call. In ONE batch, all measured on this view: drag every part you need from the palette as shown (the same one as often as you need it), then click each field and type its text, or click a dropdown and click its option by label, and last click the next palette category by label: the result brings its picture.
+- A part lands where its top-left corner goes, shifted by where you grabbed it. Grab by the left edge or first word, and release with that corner at the bottom-left of the part above, in the mouth of a C-shaped part, or at the left end of the slot.
+- Each part in a stack sits one part-height below the last, so work out the later drops from the picture. A C-shaped part dropped above others swallows them: add those in order, top to bottom. Fill mouths and slots from the bottom of the stack up, so what grows doesn't move the next target.
+- Dragging a part takes everything below it along. After a wrong drop, undo it (key) instead of dragging pieces back.</blocks_tip>`;
+  }
+}
