@@ -6,7 +6,7 @@
 // Run with: node --test test/stall-signals.test.mjs (test/unit.mjs runs it too).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { StallWatch, changedSomething, advisoryText, isSelectionKeys, isPageRejection } from '../../src/agent/stall.js';
+import { StallWatch, ScriptLoop, changedSomething, advisoryText, isSelectionKeys, isPageRejection } from '../../src/agent/stall.js';
 
 const feed = (w, calls) => { let last = null; for (const [name, text = 'ok', args = {}] of calls) last = w.finish({ name, args: { ...args, n: Math.random() }, ok: true, text }) || last; return w.pending; };
 const shot = ['screenshot', 'Area screenshot of Page — view_id 3; 1024×720 image'];
@@ -138,4 +138,19 @@ test('same-page fires on ineffective/rejected actions even when every tool retur
     const r = wOk.finish({ name: 'gdocs_insert', args: { i }, ok: true, text: 'Inserted paragraph', page: 'https://docs.google.com/document/d/abc', heading: 'Report' });
     assert.equal(r, null);
   }
+});
+
+test('scripts that each find something new are not a loop; failed and repeated ones are', () => {
+  const js = (l, n, over = {}) => l.note({ name: 'run_js', sig: `run_js ${n}`, text: `{"found":"block number ${n} at x ${n * 10}, y 200"}`, ...over });
+  const l = new ScriptLoop();
+  for (let i = 0; i < 30; i++) assert.equal(js(l, i), false);
+  assert.equal(js(l, 31, { ok: false, text: 'Error: SyntaxError' }), true);
+  assert.equal(js(l, 3), true, 'the same script again');
+  assert.equal(js(l, 32, { text: '{"found":"block number 4 at x 40, y 200"}' }), true, 'another script, the same answer');
+  // Short answers say nothing: many scripts return true.
+  assert.equal(js(l, 33, { text: 'true' }), false);
+  assert.equal(js(l, 34, { text: 'true' }), false);
+  // An edit changes the page, so asking again is fair.
+  assert.equal(l.note({ name: 'click', edited: true }), false);
+  assert.equal(js(l, 3), false);
 });

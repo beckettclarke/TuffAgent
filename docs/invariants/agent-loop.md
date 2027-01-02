@@ -65,6 +65,7 @@ Rules that must hold across `sidepanel.js`, `tools.js`, `guard.js`, `plan.js`, `
 11. **Stall signals (`stall.js`).**
    - Screenshots count toward a signal (`looking`) only when they outnumber every other call in the window: reading a canvas between actions that work is not a loop.
    - A tool whose result is a value (`run_js`) and a click that only puts the caret in a text field are unknown, not "changed nothing".
+   - `run_js` calls count as grinding only when they failed or repeated an answer given since the last edit (`ScriptLoop`). Scripts that each find something new are progress, however many.
 
 
 12. **Take over (`takeOver` in `sidepanel.js`, `pauseTools` / `resumeTools` in `tools.js`).**

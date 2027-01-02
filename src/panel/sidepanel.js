@@ -23,7 +23,7 @@ import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from '../agent
 import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
 import { sortModels, SORTS } from './modelsort.js';
 import { probeEndpoint, OLLAMA_NOTE } from '../llm/endpoint.js';
-import { StallWatch, isSelectionKeys, isPageRejection } from '../agent/stall.js';
+import { StallWatch, ScriptLoop, isSelectionKeys, isPageRejection } from '../agent/stall.js';
 import { isIndependentAfterFailure } from '../agent/guard.js';
 import { callKind, closingStretch, verifyRound, verifyStart } from '../agent/converge.js';
 import { BatchHint } from '../agent/batch.js';
@@ -2539,14 +2539,15 @@ async function run({ resume = false } = {}) {
     return true;
   };
   // Small steps repeated toward one goal (arrow-key nudges, drags that move
-  // nothing, probing the page with run_js), counted since the checklist last
+  // nothing, scripts that fail or answer the same again), counted since the checklist last
   // changed. Past a limit the model is told to change approach.
   const grind = { keys: 0, selectKeys: 0, drags: 0, js: 0, next: {} };
+  const scripts = new ScriptLoop();
   const GRIND = {
     keys: [20, 'key presses', 'Tapping keys to nudge or step through things is the slow path: type the value into the app\'s number field, or use a menu command.'],
     selectKeys: [6, 'range-selection key calls', 'Highlighting text by stepping Shift+Arrow keys is fragile: use gdocs_select/gdocs_format with text:"…" (on Google Docs) or triple-click / shift-click instead.'],
     drags: [5, 'drags that moved nothing', 'Dragging is not working here: use the app\'s size and position fields, or a site tool.'],
-    js: [10, 'run_js calls', 'Probing the page with run_js is not converging: use read_page, find, screenshot, a site tool, or act on what you already know.'],
+    js: [5, 'run_js calls that failed or repeated an answer', 'These scripts are not getting anywhere: use read_page, find, screenshot, a site tool, or act on what you already know.'],
   };
   // Edits and reads, for the check before the final answer: a site pack's own
   // tools, and the core tools that put content into the page. A plain click is
@@ -2974,8 +2975,9 @@ async function run({ resume = false } = {}) {
           else grind.keys += globalThis.TuffKeys.parse(String(args.keys)).reduce((n, k) => n + (k.text ? 0 : k.n), 0);
         }
         if (name === 'drag' && /nothing moved|did not move/.test(content)) grind.drags++;
-        if (name === 'run_js') grind.js++;
-        probes.note({ name, sig, ok, text: content, kind: callKind(normName, normArgs, ok, content) });
+        const kind = callKind(normName, normArgs, ok, content);
+        if (scripts.note({ name, sig, ok, text: content, edited: kind === 'edit' })) grind.js++;
+        probes.note({ name, sig, ok, text: content, kind });
         for (const [k, [max, what, tip]] of Object.entries(GRIND)) {
           if (grind[k] <= Math.max(max, grind.next[k] || 0)) continue;
           said += `\n\nNote: ${grind[k]} ${what} since the checklist last changed. ${tip} Stop and take a different approach.`;

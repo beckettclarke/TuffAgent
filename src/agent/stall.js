@@ -70,6 +70,25 @@ export function changedSomething(name, ok, text, args = null) {
   return false;
 }
 
+// run_js calls that get nowhere: one that failed, or one whose answer was already
+// given since the last edit. Scripts that each find something new are progress,
+// however many: every call used to count, and a run was told to stop at the eleventh,
+// two calls before the one that solved its task.
+export class ScriptLoop {
+  constructor() { this.seen = new Set(); }
+  // edited: this call changed the page, so the same script may now answer anew.
+  // → true when the call was a wasted script.
+  note({ name, sig = '', ok = true, text = '', edited = false } = {}) {
+    if (name !== 'run_js') { if (edited) this.seen.clear(); return false; }
+    if (!ok) return true;
+    // Different scripts often answer "true" or "undefined"; only a real answer repeats.
+    const keys = [sig, ...(text.length >= 40 ? [`= ${text}`] : [])];
+    const again = keys.some((k) => this.seen.has(k));
+    for (const k of keys) this.seen.add(k);
+    return again;
+  }
+}
+
 function summarizeCalls(calls) {
   const counts = new Map();
   for (const c of calls) counts.set(c.name, (counts.get(c.name) || 0) + 1);
