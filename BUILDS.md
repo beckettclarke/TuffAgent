@@ -2,6 +2,13 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0dm (2027-01-01)
+
+Unit tests, `check-secrets.mjs`, `check-ask.mjs` and `check-takeover.mjs` passed in Chrome on macOS. Not tried in Tuff or Firefox. What a run does is unchanged, so no benchmark was run.
+
+### Changed
+- The card that asks for a secret is smaller and plainer: the site's icon and address, "The AI can't see what you type", each secret's name inside its box, and Skip and Continue in one row. Stop is beside Take over while it is open. The model's reason is no longer on the card, only in the notification.
+
 ## 1.39.0dl (2027-01-01)
 
 From a Scratch run (1.39.0dj, DeepSeek V4.1 Flash) that spent 23 of its 86 model calls dragging a round `+` block at a slot that only takes hexagonal ones. Tried with real mouse input on Scratch's own editor in Chrome. Unit tests and the fixtures passed in Chrome, and as page scripts in Firefox, except `dynamic.html`: three "ran out of time" checks there, and `infinite feed` in Firefox, fail the same way on 1.39.0dk on a busy Mac. The Firefox gate's extension part didn't start (it looks for `compat.js` at its old path). Not tried in Tuff. No benchmark was run.
