@@ -2,6 +2,15 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0dl (2027-01-01)
+
+From a Scratch run (1.39.0dj, DeepSeek V4.1 Flash) that spent 23 of its 86 model calls dragging a round `+` block at a slot that only takes hexagonal ones. Tried with real mouse input on Scratch's own editor in Chrome. Unit tests and the fixtures passed in Chrome, and as page scripts in Firefox, except `dynamic.html`: three "ran out of time" checks there, and `infinite feed` in Firefox, fail the same way on 1.39.0dk on a busy Mac. The Firefox gate's extension part didn't start (it looks for `compat.js` at its old path). Not tried in Tuff. No benchmark was run.
+
+### Agent behaviour
+- A drag in an SVG block editor (Scratch, Blockly) says what the block attached to ("now attached to “ask … and wait”"), or that it was dropped on a block without attaching. Read from how the page nests the blocks (`dropSpot` in `content.js`).
+- Every third drop of the same item on the same spot (within 16 px, in 5 minutes) in an SVG drawing adds a note that the spot may not take it (`DROPS`).
+- The `run_js` note counts only calls that failed or repeated an answer since the last edit (`ScriptLoop`), and comes after 5 of them. It used to count every call and come after 10: on that run it said to stop just before the scripts that solved it. Replayed on its log, the new count stays at 3.
+
 ## 1.39.0dk (2027-01-01)
 
 Unit tests, the companion's Go tests, `check-companion-install.mjs` and all nine parts of `check-companion.mjs` passed in Chrome on macOS. Updating itself and the install command passed on Windows and Linux in the Tests workflow before the files were renamed. The Chrome fixtures weren't run. Not tried in Tuff or Firefox, and the changed Release workflow hasn't run yet. What a run does for its task is unchanged, so no benchmark was run.
