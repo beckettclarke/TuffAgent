@@ -3320,7 +3320,8 @@
   // ends sit on the drag's two ends is said to join them. Editors often commit
   // the line a beat after the mouse-up, so that is waited for (DRAWN.cap).
   const DRAWN = { lines: 'path, line, polyline', cap: 400, quiet: 50, reach: 14, max: 2000 };
-  let wired = null;
+  let wired = null, bare = false;
+  const BARE = ' (it started on empty background, so nothing was picked up: start on the item\'s own colour or its words)';
   const unwire = () => { wired?.mo.disconnect(); wired?.put.disconnect(); wired = null; };
   // A line's geometry: a list drawn again from the app's state (new elements,
   // same shapes) is then not a set of new lines.
@@ -3331,6 +3332,7 @@
     // A measured start is aimed at the whole drawing: what was grabbed is the part under it.
     const start = tag(from.el) === 'svg' ? hitDeep(from.x, from.y).el : from.el;
     const root = start?.ownerSVGElement;
+    bare = !root && tag(start) === 'svg' && partClasses().size > 0;
     if (!root) return;
     const lines = drawnLines(root);
     if (lines.length > DRAWN.max) return;
@@ -3357,6 +3359,11 @@
     // A drag aimed at a whole stack grabs the part under the pointer.
     const grip = hitDeep(from.x, from.y).el;
     for (let e = grip && within(root, grip) ? grip : start; e && e !== root; e = e.parentElement) if (tag(e) === 'g') w.held.push({ el: e, parent: e.parentElement });
+    // What they say, read now: a part dropped back on its palette is gone after.
+    w.parts = partClasses();
+    const mine = w.held.filter((h) => isPart(h.el, w.parts));
+    for (const h of mine.slice(0, 3)) h.words = ownWords(h.el);
+    w.onPart = mine.length > 0;
     wired = w;
   }
 
@@ -3368,6 +3375,18 @@
   const STATE_CLASS = /select|dragging|hover|focus|active|highlight/i;
   const kinds = (el) => [...el.classList].filter((c) => !STATE_CLASS.test(c));
   const alike = (a, b) => kinds(a).some((c) => b.classList.contains(c));
+  // The classes this drawing's parts go by: those of a group that sits in another of its kind.
+  // Empty for a drawing that isn't built of nested parts.
+  function partClasses() {
+    const out = new Set();
+    for (const g of document.querySelectorAll('svg g[class] g[class]')) {
+      for (let e = g.parentElement; e && tag(e) !== 'svg'; e = e.parentElement) if (tag(e) === 'g') for (const c of kinds(g)) if (e.classList.contains(c)) out.add(c);
+    }
+    return out;
+  }
+  const isPart = (el, parts) => tag(el) === 'g' && kinds(el).some((c) => parts.has(c));
+  // Parts that came along with a dragged one (a block takes all those below it).
+  const along = (el) => { const n = [...el.querySelectorAll('g[class]')].filter((g) => alike(el, g) && !/shadow/i.test(g.getAttribute('class'))).length; return n ? `, with the ${n} attached to it` : ''; };
   function ownerOf(from, item) {
     for (let e = from; e && e.nodeType === 1 && tag(e) !== 'svg'; e = e.parentElement) if (tag(e) === 'g' && alike(item, e)) return e;
     return null;
@@ -3383,6 +3402,8 @@
       const el = k.length && fresh.findLast((g) => g.ownerSVGElement !== w.root && k.every((c) => g.classList.contains(c)));
       if (el) return { el, parent: null };
     }
+    // Gone altogether: the stack it was in, put back in front, is not what was dragged.
+    if (w.held.find((h) => h.words)?.el.isConnected === false) return null;
     const own = w.held.filter((h) => h.el.isConnected && w.added.has(h.el));
     return own.find((h) => h.el.parentElement !== h.parent) || own[0] || null;
   }
@@ -3406,26 +3427,32 @@
     return clip(rows.map((b) => b.words).join(' '), 60);
   }
   function dropSpot(w) {
-    const got = draggedGroup(w);
+    let got = draggedGroup(w);
+    if (got && !got.el.isConnected) got = null;
+    if (w.parts.size && !w.onPart) return { text: BARE, again: dropAgain(w.el, w.from, w.to) };
     if (!got) {
+      const gone = w.held.findLast((h) => h.words && !h.el.isConnected);
+      if (gone && w.parts.size) return { text: ` (“${gone.words}” is no longer in the drawing: dropped there, it was deleted with everything attached to it)`, again: '' };
       const r = w.el.isConnected && !/^(svg|canvas|img)$/.test(tag(w.el)) ? rectOf(w.el) : null;
       return { text: '', again: r && r.w * r.h <= (innerWidth * innerHeight) / 4 ? dropAgain(w.el, w.from, w.to) : '' };
     }
     const item = got.el, again = dropAgain(item, w.from, w.to, true);
-    const owner = ownerOf(item.parentElement, item);
+    const owner = ownerOf(item.parentElement, item), was = got.parent && ownerOf(got.parent, item), rest = along(item);
     if (owner) {
-      const words = ownWords(owner), was = got.parent && ownerOf(got.parent, item);
-      return { text: words ? ` (${was === owner ? 'still' : 'now'} attached to “${words}”)` : '', again };
+      const words = ownWords(owner);
+      return { text: words ? ` (${was === owner ? 'still' : 'now'} attached to “${words}”${rest})` : '', again };
     }
+    const off = was && ownWords(was);
+    const loose = { text: off ? ` (taken off “${off}”: it lies loose${rest})` : '', again };
     // Loose. Worth saying only on top of a part it could have joined, in a drawing that nests its parts.
     const root = item.ownerSVGElement;
-    if (!root || item.ownerDocument !== document || !kinds(item).some((c) => root.querySelector(`g.${CSS.escape(c)} g.${CSS.escape(c)}`))) return { text: '', again };
+    if (!root || item.ownerDocument !== document || !kinds(item).some((c) => root.querySelector(`g.${CSS.escape(c)} g.${CSS.escape(c)}`))) return loose;
     for (const e of item.getRootNode().elementsFromPoint(w.to.x, w.to.y)) {
       if (within(item, e)) continue;
       const under = root.contains(e) ? ownerOf(e, item) : null, words = under && ownWords(under);
-      if (words) return { text: ` (dropped on “${words}” but not attached to it: it lies loose)`, again };
+      if (words) return { text: ` (dropped on “${words}” but not attached to it: it lies loose${rest})`, again };
     }
-    return { text: '', again };
+    return loose;
   }
   // The same thing dropped on the same spot again and again: it isn't staying there.
   // sure: the item itself was seen to be put elsewhere. Otherwise a start in the same
@@ -3456,7 +3483,7 @@
   }
   async function drawn() {
     const w = wired;
-    if (!w) return '';
+    if (!w) return bare ? BARE : '';
     try {
       if (!w.root.isConnected) return '';
       const count = () => drawnLines(w.root).length;
@@ -3474,11 +3501,16 @@
           obs.observe(w.root, { subtree: true, childList: true });
         });
       }
+      // A part being deleted may shrink away in a layer of its own first.
+      const item = w.parts.size && w.onPart ? draggedGroup(w)?.el : null, under = hitDeep(w.to.x, w.to.y).el;
+      const layer = item?.ownerSVGElement, passing = layer && layer !== w.root && layer !== (under?.ownerSVGElement || under);
+      for (let k = 0; passing && item.isConnected && k < DRAWN.cap; k += DRAWN.quiet) await new Promise((r) => setTimeout(r, DRAWN.quiet));
       const { text: land, again } = dropSpot(w);
       const now = drawnLines(w.root), fresh = now.filter((el) => !w.keys.has(lineKey(el)));
       if (!fresh.length) {
         if (land) return land + again;
-        if (now.length < w.count) return ` (the drawing lost ${w.count - now.length} line${w.count - now.length === 1 ? '' : 's'})` + again;
+        // (Nested parts are outlines, not lines: their number says nothing.)
+        if (now.length < w.count && !w.parts.size) return ` (the drawing lost ${w.count - now.length} line${w.count - now.length === 1 ? '' : 's'})` + again;
         w.mo.takeRecords().forEach((m) => { if (m.type === 'childList') w.kids = true; else w.attrs = true; });
         return put && !w.kids && !w.attrs ? ' (nothing in the drawing changed)' : again;
       }
@@ -3492,9 +3524,10 @@
         const [a, b] = ends;
         return (on(a, w.from, fromBox) && on(b, w.to, toBox)) || (on(b, w.from, fromBox) && on(a, w.to, toBox));
       });
+      if (land && w.parts.size) return land + again;
       if (joins) return ' (a new line now joins the two)';
       if (land) return land + again;
-      const gained = now.length - w.count;
+      const gained = w.parts.size ? 0 : now.length - w.count;
       return (gained > 0 ? ` (the drawing gained ${gained} line${gained === 1 ? '' : 's'})` : '') + again;
     } finally { unwire(); }
   }
@@ -3545,6 +3578,18 @@
   }
   // A slider's or field's value, to tell a drag that changed it from one that did nothing.
   const valueNow = (el) => ('value' in el && tag(el) !== 'button' ? String(el.value) : el.getAttribute('aria-valuenow'));
+  // Block editors open a gap at every joint a dragged block passes, which pushes down what
+  // it was heading for: four blocks aimed straight into the mouths of four “if” blocks all
+  // landed above them. So a part comes in level, from the open side, and the place aimed
+  // at is the nearest one all the way.
+  const SIDE = { run: 120, least: 50 };
+  function sideways(to) {
+    if (!wired?.onPart) return null;
+    const box = hitDeep(to.x, to.y).el, svg = box && (tag(box) === 'svg' ? box : box.ownerSVGElement);
+    if (!svg) return null;
+    const r = svg.getBoundingClientRect(), room = Math.min(SIDE.run, Math.min(r.right, innerWidth) - 8 - to.x);
+    return room >= SIDE.least ? [{ x: to.x + room, y: to.y }] : null;
+  }
   function dragPoints(t) {
     const { from, to } = dragEnds(t);
     const surfaceEl = opaqueSurface(from.el);
@@ -3585,18 +3630,6 @@
     const v = valueNow(el);
     if (v !== d.value) return moved(` (value ${d.value ?? '—'} → ${v ?? '—'})`);
     const sel = String(el.ownerDocument.getSelection() || '');
-  // Block editors open a gap at every joint a dragged block passes, which pushes down what
-  // it was heading for: four blocks aimed straight into the mouths of four “if” blocks all
-  // landed above them. So a part comes in level, from the open side, and the place aimed
-  // at is the nearest one all the way.
-  const SIDE = { run: 120, least: 50 };
-  function sideways(to) {
-    if (!wired?.onPart) return null;
-    const box = hitDeep(to.x, to.y).el, svg = box && (tag(box) === 'svg' ? box : box.ownerSVGElement);
-    if (!svg) return null;
-    const r = svg.getBoundingClientRect(), room = Math.min(SIDE.run, Math.min(r.right, innerWidth) - 8 - to.x);
-    return room >= SIDE.least ? [{ x: to.x + room, y: to.y }] : null;
-  }
     if (sel && sel !== d.sel) return moved(` (selected “${clip(clean(sel), 80)}”)`);
     const lines = svgLines(el);
     if (d.lines != null && lines > d.lines) return { text: ` (the drawing gained ${lines - d.lines} connector line${lines - d.lines === 1 ? '' : 's'})`, moved: true };
@@ -5956,6 +5989,25 @@
     }
     return best;
   }
+  // True once the page's drawings have stopped moving (a palette scrolling to the
+  // category just clicked), false when it has none: a picture taken sooner shows
+  // things where they no longer are.
+  const STILL = { gap: 60, same: 2, cap: 900 };
+  async function surfaceStill() {
+    const s = largestSurface();
+    if (!s) return false;
+    const where = () => [...document.querySelectorAll('svg')].filter((e) => !e.ownerSVGElement && visible(e)).flatMap((e) => [...e.querySelectorAll('g')].slice(0, 12))
+      .map((g) => { const r = g.getBoundingClientRect(); return `${Math.round(r.x)},${Math.round(r.y)}`; }).join();
+    await stoodStill(s.el);
+    const end = performance.now() + STILL.cap;
+    for (let was = where(), same = 0; same < STILL.same && performance.now() < end;) {
+      await new Promise((r) => setTimeout(r, STILL.gap));
+      const now = where();
+      same = now === was ? same + 1 : 0;
+      was = now;
+    }
+    return true;
+  }
   async function surfaceAppeared() {
     if (/(^|\.)canva\.com$|^docs\.google\.com$/.test(location.hostname)) return null;
     let best = largestSurface();
@@ -5995,25 +6047,6 @@
       out.push({ el, role, r });
       if (out.length >= max) break;
     }
-  // True once the page's drawings have stopped moving (a palette scrolling to the
-  // category just clicked), false when it has none: a picture taken sooner shows
-  // things where they no longer are.
-  const STILL = { gap: 60, same: 2, cap: 900 };
-  async function surfaceStill() {
-    const s = largestSurface();
-    if (!s) return false;
-    const where = () => [...document.querySelectorAll('svg')].filter((e) => !e.ownerSVGElement && visible(e)).flatMap((e) => [...e.querySelectorAll('g')].slice(0, 12))
-      .map((g) => { const r = g.getBoundingClientRect(); return `${Math.round(r.x)},${Math.round(r.y)}`; }).join();
-    await stoodStill(s.el);
-    const end = performance.now() + STILL.cap;
-    for (let was = where(), same = 0; same < STILL.same && performance.now() < end;) {
-      await new Promise((r) => setTimeout(r, STILL.gap));
-      const now = where();
-      same = now === was ? same + 1 : 0;
-      was = now;
-    }
-    return true;
-  }
     return out;
   }
 

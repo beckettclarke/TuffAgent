@@ -453,12 +453,14 @@ window.runChecks = async () => {
       const first = await drag('#blkPal .plus', 100, 75);
       const second = await drag('#blkWs .plus', 100, 75);
       const third = await drag('#blkWs .plus', 102, 73);
+      const o = ws.getBoundingClientRect(), b = await T.drag({ x: o.left + 350, y: o.top + 200, to_x: o.left + 300, to_y: o.top + 120 }), bare = String(b?.text ?? b);
       const loose = await drag('#blkWs .cond', 180, 45);
       const away = await drag('#blkWs .plus', 300, 250);
       const lacks = (s, ...parts) => { const f = parts.filter((p) => s.includes(p)); return f.length ? { pass: false, detail: `should not say ${f.join(', ')}: ${s}` } : true; };
       const results = [has(first, 'now attached to “ask … and wait”'), lacks(first, 'Note:', 'the drawing gained'),
         has(second, 'still attached to “ask … and wait”'), lacks(second, 'Note:'),
-        has(third, 'dropped on this spot 3 times'), lacks(away, 'attached', 'Note:'),
+        has(third, 'dropped on this spot 3 times'), has(away, 'taken off “ask and wait”: it lies loose'), lacks(away, 'Note:', 'the drawing lost'),
+        has(bare, 'nothing was picked up'),
         has(loose, 'dropped on “ask … and wait” but not attached to it')];
       return results.find((r) => r !== true) || true;
     } finally { removeEventListener('mousedown', down, true); removeEventListener('mouseup', up, true); box.remove(); scrollTo(0, y0); }
