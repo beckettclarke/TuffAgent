@@ -151,7 +151,7 @@ test('run_js switch: off removes the tool and refuses a call', async () => {
   assert.ok(toolsFor(true).some((t) => t.function.name === 'run_js'));
   assert.ok(!toolsFor(true, [], { runJs: false }).some((t) => t.function.name === 'run_js'));
   agent.runJs = false;
-  try { await assert.rejects(exec('run_js', { code: '1' }), /run_js is turned off/); }
+  try { await assert.rejects(exec('run_js', { code: '1' }), /run_js is off for this run/); }
   finally { agent.runJs = true; }
 });
 
@@ -442,4 +442,10 @@ test('money: asked even of an agent the user trusts, and so is what its name can
     assert.equal(S.moneyAsks('Click [e3] button "Send"', 'https://a.test/', u), true, u);
   }
   for (const u of ['https://mail.google.com/', 'https://app.schoology.com/', 'https://std.example/']) assert.equal(S.moneyAsks('Click [e3] button "Send"', u), false, u);
+});
+
+test('a request that rules out code leaves run_js out, and other talk of code does not', async () => {
+  const { rulesOutCode } = await import('../../src/agent/rules.js');
+  for (const s of ['make a basic calculator do normally dont read site code', "don't use JavaScript", 'do it without running any scripts', 'never look at the page source code', 'do not use run_js']) assert.ok(rulesOutCode(s), s);
+  for (const s of ['read the site code and explain it', "don't forget the promo code", 'run the script', 'find open source code for a parser', "don't read my email", '']) assert.ok(!rulesOutCode(s), s);
 });

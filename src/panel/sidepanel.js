@@ -19,7 +19,7 @@ import { appOf, agentIcon, agentLabel, mapSides, companionMap, mapWords } from '
 import { fa, toolIcon, providerIcon, ONEPASSWORD, BITWARDEN } from './icons.js';
 import { activity, MATRIX_HTML } from './activity.js';
 import { systemPrompt as buildPrompt, searchEngine, SEARCH_ENGINES } from '../agent/prompt.js';
-import { parseSlash, addRule, removeRule, rulesBlock, MAX_RULES } from '../agent/rules.js';
+import { parseSlash, addRule, removeRule, rulesBlock, rulesOutCode, MAX_RULES } from '../agent/rules.js';
 import { slashQuery, matchSlash, exactSlash, wrapIndex } from './slash.js';
 import { sortModels, SORTS } from './modelsort.js';
 import { probeEndpoint, OLLAMA_NOTE } from '../llm/endpoint.js';
@@ -2117,7 +2117,7 @@ function requestBody(effort = S.reasoning) {
   const body = {
     model: applyRoutingSuffix(be.id, curModel(), S.routing),
     messages: buildMessages(),
-    tools: toolsFor(info?.vision !== false, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: S.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: agent.logins?.name || false, saved: agent.saved?.name || false, secrets: !!agent.askSecret, humanType: !!runHumanType }),
+    tools: toolsFor(info?.vision !== false, [...chatPacks], { singleTab: isSingleTab(), consult: consultSpec(), context: agent.contextFiles.map((f) => f.name), runJs: agent.runJs !== false, mcp: !!agent.mcpOn, ask: packAsk, signIn: agent.logins?.name || false, saved: agent.saved?.name || false, secrets: !!agent.askSecret, humanType: !!runHumanType }),
     tool_choice: 'auto',
     parallel_tool_calls: true,
     max_tokens: outputCap(info, moreOutput),
@@ -2618,6 +2618,8 @@ async function run({ resume = false } = {}) {
   // Attached files and pictures can hold the actual task, so with any of them nothing is left out.
   const askedText = [...chatRules, ...messages.filter((m) => typed(m) && !m._steer).map((m) => m._display ?? '')].join('\n');
   packAsk = chatFiles.length || chatUserFiles.length || messages.some((m) => m._userImg) ? null : askedText;
+  // Settled here for the whole run, like the tools above.
+  agent.runJs = S.runJs !== false && !rulesOutCode(askedText);
   agent.humanType = cleanHumanType(S.humanType);
   runHumanType = wantsHumanType(`${askedText}\n${S.instructions || ''}`) ? { ...agent.humanType } : null;
   // MCP servers' tools (E5): listed while the opening view is read, then fixed for the run.

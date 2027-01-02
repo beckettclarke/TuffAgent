@@ -4539,7 +4539,7 @@ async function run(name, a, hooks = {}) {
     throw new Error(`"${name}" is unavailable in single-tab mode. Work only within the locked tab.`);
   }
   if (name === 'run_js' && agent.runJs === false) {
-    throw new Error('run_js is turned off in Settings › Browsing. Use the other tools (get_text, find, table, click, type).');
+    throw new Error('run_js is off for this run (turned off in Settings › Browsing, or the user said not to read or run code). Use the other tools (get_text, find, table, click, type).');
   }
   // resolveTab reads it to apply the user's Site rules (a read or an action?).
   if (a && typeof a === 'object') a[TOOL] = name;
