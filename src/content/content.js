@@ -5989,6 +5989,25 @@
       out.push({ el, role, r });
       if (out.length >= max) break;
     }
+  // True once the page's drawings have stopped moving (a palette scrolling to the
+  // category just clicked), false when it has none: a picture taken sooner shows
+  // things where they no longer are.
+  const STILL = { gap: 60, same: 2, cap: 900 };
+  async function surfaceStill() {
+    const s = largestSurface();
+    if (!s) return false;
+    const where = () => [...document.querySelectorAll('svg')].filter((e) => !e.ownerSVGElement && visible(e)).flatMap((e) => [...e.querySelectorAll('g')].slice(0, 12))
+      .map((g) => { const r = g.getBoundingClientRect(); return `${Math.round(r.x)},${Math.round(r.y)}`; }).join();
+    await stoodStill(s.el);
+    const end = performance.now() + STILL.cap;
+    for (let was = where(), same = 0; same < STILL.same && performance.now() < end;) {
+      await new Promise((r) => setTimeout(r, STILL.gap));
+      const now = where();
+      same = now === was ? same + 1 : 0;
+      was = now;
+    }
+    return true;
+  }
     return out;
   }
 
@@ -7371,7 +7390,7 @@
     sealField, signInForm, signInFill, signInSubmit, signInClear, checkoutForm, checkoutFill,
     comboInfo, optionFind, comboValue, comboDone, comboMiss, lateChanges,
     dragDone: (desc, diff, drew) => { const c = dragCheck(drew); const f = dragFailed(desc, c, diff); if (f) throw f; return c.text; },
-    text, waitFor, arrived, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext, changeReport, headingWait, entersStep, surfaceAppeared,
+    text, waitFor, arrived, viewport, viewMeta, autoView, paintSettle, begin, changes, changedContext, changeReport, headingWait, entersStep, surfaceAppeared, surfaceStill,
     settle: (q, c) => finish(q, c),
     // Tests: how long the whole-page walk behind the change report may take.
     screenBudget: (ms) => { SCREEN_MS = ms; },

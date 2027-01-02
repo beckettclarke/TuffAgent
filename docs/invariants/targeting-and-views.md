@@ -36,6 +36,8 @@ Rules that must hold across `visual.js`, `tools.js`, `content.js`, and `expect.j
    - A batch stops after a step that opened a dialog over the page (`dialogGate`: a modal, or a dialog with a see-through layer behind it) when the next step names something outside it. One that was open before the batch began does not stop it.
    - A `drag_paths` path with `via` (up to `VIA_MAX` bends) is one press, moves through every bend in order, and one release; bends are mapped and checked on the same view as the ends, before any input.
    - In an SVG block editor a drag says what the part attached to only from the page's own nesting: its group sits inside another group that shares a class with it. "Not attached" is said only where the drawing does nest such groups. The place aimed at is never taken as the place it went.
+   - A dragged part comes in level from the right (`sideways`), because these editors open a gap at each joint it passes, which moves the place aimed at. Other drags keep their straight line: in a drawing app the path is the stroke.
+   - While the model works by eye on a drawing (`EYES`), a click, key or batch that gave no picture brings one, taken once the drawing stands still (`surfaceStill`).
 
 8. **Panning (`PanLog`, `visual.js`).**
    - A map's edge is recorded only when a drag that began on the surface itself moved nothing in the whole view, never from the area round its two ends alone.

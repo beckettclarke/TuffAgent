@@ -707,7 +707,7 @@ function stripBatchMajor(text) {
 }
 
 // Internal page calls that never show the "Working" overlay pill.
-const QUIET_CALLS = new Set(['surfaceAppeared', 'headingWait', 'entersStep', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'reorderPlan', 'reorderStatus', 'refsGone', 'dialogGate', 'changedContext', 'menuHas', 'elementRect', 'fullPageSize', 'expectText', 'resolveDownloadLink', 'findFileInput', 'dropWatch', 'dropSeen', 'dropRelease', 'verifyFileInput', 'tableRead', 'tableSlice', 'tableRestore',
+const QUIET_CALLS = new Set(['surfaceAppeared', 'surfaceStill', 'headingWait', 'entersStep', 'changeReport', 'viewMeta', 'autoView', 'surfaceAt', 'onDrawing', 'burstPoints', 'dragBurstPoints', 'surfaceInspect', 'reorderPlan', 'reorderStatus', 'refsGone', 'dialogGate', 'changedContext', 'menuHas', 'elementRect', 'fullPageSize', 'expectText', 'resolveDownloadLink', 'findFileInput', 'dropWatch', 'dropSeen', 'dropRelease', 'verifyFileInput', 'tableRead', 'tableSlice', 'tableRestore',
   'cursorTo', 'quiet', 'changes', 'capturePrep', 'paintSettle', 'begin', 'viewport', 'frames', 'frameInfo', 'frameBox', 'activeFrame', 'labelProbe', 'pointerAt', 'arrived', 'drawn', 'hrefs', 'uncover', 'consentNext', 'caretMark', 'caretCheck']);
 // Page calls whose result can list a cross-origin frame: a snapshot, or an
 // action's report of what came on screen. frames.js writes the frame's contents in.
@@ -4179,6 +4179,7 @@ export async function exec(name, a = {}, hooks = {}) {
     r = await Promise.race([work, whenStopped(callSignal())]);
     // An explicit view:"none"/"compact" asked for no image.
     if (AUTO_SHOT_TOOLS.has(name) && a.view !== 'none' && a.view !== 'compact') await surfaceShot(r, resultTab(a, tabBefore));
+    if (guarded) await eyesShot(name, a, r, agent.lockedTabId ?? resultTab(a, tabBefore));
     r = clean(r);
     for (const k of ['text', 'label']) if (r?.[k]) r[k] = scrub(name === 'run_js' ? noCodes(r[k]) : r[k]);
     if (guarded) callGuard.endCall(name, a, true, typeof r?.text === 'string' ? r.text : null);
@@ -4291,6 +4292,37 @@ async function surfaceShot(r, id) {
     r.text = `${r.text || ''}\n\nA drawing surface came into view (${s.desc}); a capture of it is attached:\n${shot.text}${over}${expert}`;
     r.image = shot.image; r.imageText = shot.imageText;
     r.metrics = { ...(r.metrics || {}), view_id: r.metrics?.view_id ?? shot.view_id, auto_view_id: shot.view_id, capture_ms: shot.metrics?.capture_ms, encode_ms: shot.metrics?.encode_ms };
+  } catch {}
+}
+
+// Working by eye on a drawing (a block editor, a board, a map): the model aims at
+// the latest picture, and a click on a control beside the drawing (a palette's
+// category, a colour, a closed menu) changes what it aims at without giving one. In
+// one logged run 29 of 219 calls were screenshots taken for just that, and 7 more
+// aimed at the old picture and were refused. So while it works that way, such a
+// call brings the new picture with it.
+// left: how many more calls that stays so without another look or aimed input.
+const EYES = { calls: 4 };
+const eyes = { tab: null, left: 0 };
+const aimsByEye = (name, a) => name === 'click_points' || name === 'drag_paths'
+  || (name === 'batch' ? Array.isArray(a.actions) && a.actions.some((s) => s && (s.start_x != null || s.x != null)) : name === 'drag' || name === 'click' ? a.x != null || a.to_x != null : false)
+  || (name === 'screenshot' && a.ref == null && a.target == null && a.selector == null && a.scope !== 'full_page' && !a.save_as);
+// What the last step opened is acted on by ref: no picture needed yet.
+const OPENED = /\] (?:listbox|menu|dialog|alertdialog|textbox|combobox|searchbox)\b/;
+async function eyesShot(name, a, r, id) {
+  if (!r || id == null) return;
+  if (aimsByEye(name, a)) { eyes.tab = id; eyes.left = EYES.calls; }
+  else if (eyes.tab === id && eyes.left > 0) eyes.left--;
+  else return;
+  if (!agent.vision || r.image || !AUTO_SHOT_TOOLS.has(name) || a.view === 'none' || a.view === 'compact' || halted() || dialogs.has(id)) return;
+  const text = String(r.text || ''), last = text.split(/\n(?=\d+\. )/).pop();
+  if (OPENED.test(last.split(/\nNew on screen:\n/)[1] || '') || BATCH_BREAK.test(text) || await blockedRule(id)) return;
+  try {
+    if (!await cs(id, 'surfaceStill')) return;
+    const shot = await captureView(id, { detail: 'normal', labels: true });
+    r.text = `${text}\n\nFresh view:\n${shot.text}`;
+    r.image = shot.image; r.imageText = shot.imageText;
+    r.metrics = { ...(r.metrics || {}), view_id: shot.view_id, auto_view_id: shot.view_id, capture_ms: shot.metrics?.capture_ms, encode_ms: shot.metrics?.encode_ms };
   } catch {}
 }
 
