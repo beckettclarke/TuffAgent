@@ -2,6 +2,23 @@
 
 One entry per lettered build between public releases, newest first; see [`AGENTS.md`](AGENTS.md). Internal only: users read [`CHANGELOG.md`](CHANGELOG.md), which gets one entry per release. Changes that can affect benchmark speed or accuracy go under **Agent behaviour**.
 
+## 1.39.0dn (2027-01-02)
+
+From a Scratch run (1.39.0dm, DeepSeek V4.1 Flash, low) that was asked for a calculator and had no arithmetic in it after 219 model calls, 16:16 and $0.14. 29 of those calls were screenshots after a click that gave no picture, 8 inputs were refused on an old view, 8 drags started on empty background, and 22 were `run_js` although the user had said not to read site code. No site pack and nothing of Scratch's own model is used: it all works from pictures and mouse input.
+
+Measured by hand, not by a model: the same calculator, built on Scratch's own editor in Chrome through these tools with points read off the pictures, took 14 tool calls and gave 12 × 4 = 48. **No model run has been made on this build yet.** Unit tests and all 16 Chrome fixture suites passed. Not tried in Tuff or Firefox.
+
+### Agent behaviour
+- A block dragged in an SVG block editor comes in level from the right (`sideways`, `SIDE`). On a straight line the editor opened a gap at each joint on the way, which moved the target: 4 of 4 blocks aimed into an “if” landed above it, and 4 of 4 land inside now.
+- While the model works by eye on a drawing, a click, key or batch without a picture brings one, taken once the drawing stands still (`EYES`: until 4 calls without a look or an aimed input).
+- In a batch on a drawing, aimed steps may follow typing, keys and a picked menu option (`onDrawing`, `PICKED`). It stops after a drag that picked nothing up.
+- A note on building many blocks from one picture, at the first single drag in a block editor and once more after four (`BlockHint`, about 1,100 characters).
+- `run_js` is left out of a run whose request says not to read, use or run code (`rulesOutCode`).
+
+### Fixed
+- Blocks more than 12 levels deep in a stack weren't taken for part of the drawing (`surfaceOf`).
+- A drag in a block editor says when nothing was picked up, what a block was taken off, how many came with it, and when it was deleted. It used to say “the drawing lost 4 lines”.
+
 ## 1.39.0dm (2027-01-01)
 
 Unit tests, `check-secrets.mjs`, `check-ask.mjs` and `check-takeover.mjs` passed in Chrome on macOS. Not tried in Tuff or Firefox. What a run does is unchanged, so no benchmark was run.
